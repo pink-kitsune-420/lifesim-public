@@ -218,15 +218,20 @@ export interface HeldNow {
   /** While you are being heard: what you can say. */
   says: { key: string; label: string }[];
 }
+const MANY = /^the (circle|conclave|tribunal|row)$/i;
 const WAYS = ['jail.bail', 'jail.hearing', 'jail.send', 'jail.chore', 'jail.loosen', 'jail.escape'];
 const after = (label: string) => label.replace(/^[^:]*: /, '');
-export function heldNow(game: Game): HeldNow | null {
+/** `near`: whether you stand before whoever decides. Only matters to those who came by themselves. */
+export function heldNow(game: Game, near = true): HeldNow | null {
   const h = heldOf(game.world, game.player.id);
   const all = () => game.options(game.player.id).filter((o) => o.category === 'Jail');
-  if (courtNow(game, game.player.id)) {
+  const court = courtNow(game, game.player.id);
+  if (court) {
     const { who } = courtOf(game);
+    if (court === 'bailed' && !near)
+      return { title: `Your hearing is now. ${cap(who)} ${MANY.test(who) ? 'are' : 'is'} waiting inside for you to step up`, left: '', waits: [], ways: [], shut: false, says: [] }; // prettier-ignore
     const says = all().filter((o) => o.actionId === 'jail.plead' && o.enabled);
-    return { title: `${cap(who)} ${/^the (circle|conclave|tribunal|row)$/i.test(who) ? 'want' : 'wants'} to hear it from you`, left: '', waits: [], ways: [], shut: true, says: says.map((o) => ({ key: o.key, label: after(o.label) })) }; // prettier-ignore
+    return { title: `${cap(who)} ${MANY.test(who) ? 'want' : 'wants'} to hear it from you`, left: '', waits: [], ways: [], shut: true, says: says.map((o) => ({ key: o.key, label: after(o.label) })) }; // prettier-ignore
   }
   if (!h) return null;
   const min = Math.max(0, h.until - game.world.time);

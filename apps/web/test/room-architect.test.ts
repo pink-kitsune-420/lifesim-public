@@ -116,4 +116,24 @@ describe('Phase 6 Room Architect & Engine-Synced Room Templates', () => {
     expect(built.hasTvScreen).toBe(false);
     built.dispose();
   });
+
+  it('hangs a television where people sit of an evening, and never in a great hall or a medieval room', () => {
+    const { content } = loadMods(BUNDLED_MODS, [...DEFAULT_MODS]);
+    const game = Game.create(content, content.scenarios.all()[0]!.id, { seed: 1, player: { name: 'T', pronouns: 'they', age: 24 } });
+    const has = (kit: 'industrial' | 'medieval', kind: string, room: string) => {
+      const place = { ...game.world.places[game.player.location]!, kind };
+      const r = { id: room, name: room, kind: room, description: '' };
+      const zone = buildInteriorZone(place, r);
+      const plan = buildScenePlan({ kit, place, room: r, bounds: zone.bounds, portals: zone.portals, stations: [], fixtures: [] });
+      const props = plan.props.filter((p) => p.kind !== 'tv');
+      const mats = createWorldMaterials({ cel: false, ink: null });
+      const built = buildArchitecturalRoom({ mats, game, place, zone: { ...zone, plan: { ...plan, props } }, cameraMode: 'third-person', actorAge: 24, allowAdultProps: false }); // prettier-ignore
+      const { hasTvScreen, theme } = built;
+      built.dispose();
+      return [theme.templateKind, hasTvScreen];
+    };
+    expect(has('industrial', 'home', 'living')).toEqual(['living', true]);
+    expect(has('industrial', 'castle', 'hall')).toEqual(['hall', false]);
+    expect(has('medieval', 'home', 'living')).toEqual(['living', false]);
+  });
 });

@@ -16,6 +16,7 @@ import {
   heldOf,
   jailer,
   judge,
+  courtNow,
   courtOf,
 } from '@lifesim/bundled';
 import { benchIn, benchOf, besideCells, cellsOf, watchOver } from './held-here';
@@ -169,7 +170,10 @@ export class Residents {
     const minds = cell && heldAt(world, placeId).some((id) => heldOf(world, id)?.room === zone.room.id) ? jailer(this.game)?.id : undefined;
     // And whoever decides sits where people are heard, as long as somebody is.
     const hears =
-      zone.plan && heldAt(world, placeId).some((id) => heldOf(world, id)?.court && heldOf(world, id)?.room === zone.room.id)
+      zone.plan &&
+      (heldAt(world, placeId).some((id) => heldOf(world, id)?.court && heldOf(world, id)?.room === zone.room.id) ||
+        // Whoever left a pledge comes up by themselves.
+        (courtNow(this.game, this.game.player.id) === 'bailed' && zone.room.id === courtOf(this.game).room))
         ? judge(this.game)?.id
         : undefined;
     for (const c of this.others()) {

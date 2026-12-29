@@ -236,6 +236,7 @@ export class StreetState {
   tense = $state.raw<Tense | null>(null);
   /** What holds you, and how long still. */
   held = $state.raw<HeldNow | null>(null);
+  private nearBench = true;
   /** How tall its strip is, with what is in reach under it. */
   heldHeight = $state(0);
   /** How tall its panel is on the screen, in pixels. */
@@ -1155,13 +1156,18 @@ export class StreetState {
       } else this.squaring = { ...this.squaring, k };
     }
     const s = standoffOf(game.world);
+    // Out on a pledge they walk up to it themselves.
+    const near = !game.player.flags.onBail || ctrl.atTheBench();
+    if (this.tenseFor !== session.version || this.nearBench !== near) {
+      this.nearBench = near;
+      const held = heldNow(game, near);
+      if (JSON.stringify(this.held) !== JSON.stringify(held)) this.held = held;
+    }
     if (this.tenseFor !== session.version) {
       this.tenseFor = session.version;
       const was = this.tense;
       const now = tenseHere(game);
       if (JSON.stringify(was) !== JSON.stringify(now)) this.tense = now;
-      const held = heldNow(game);
-      if (JSON.stringify(this.held) !== JSON.stringify(held)) this.held = held;
       // So could being near somebody who bites. Once an hour is enough.
       if (inDanger(game, game.player.id) && !(Math.abs(game.world.time - this.keptAt) < 60)) {
         this.keptAt = game.world.time;

@@ -62,6 +62,7 @@ import {
   spaceOf as skyOf,
   whyNoSpace,
   worldMapChunkDb,
+  courtOf,
   currentRoomOf,
   currentSpotOf,
   enterRoom,
@@ -4063,6 +4064,15 @@ export class WorldController {
     const cells = outside.active ? cellsOf(outside.open, place) : this.zone.plan?.cell ? [this.zone.plan.cell] : [];
     if (player.posture === 'sit' && this.pen) player.posture = 'stand';
     if (cells.some((c) => within(c, player)) && !this.stepOutside()) this.goInside();
+  }
+  /** Whether they stand before whoever decides, close enough to be spoken to. */
+  atTheBench(): boolean {
+    const { outside, player, game } = this;
+    const { room } = courtOf(game);
+    const here = outside.active ? outside.open.houseAt(player.x, player.z, player.y)?.roomId : this.zone.room.id;
+    if (here !== room) return false;
+    const bench = outside.active ? benchOf(outside.open, game.player.location, room) : this.zone.plan && benchIn(this.zone.plan);
+    return !bench || Math.hypot(player.x - bench.dock.x, player.z - bench.dock.z) < 2.5;
   }
   /** The cell they are locked up in, when that is what holds them. */
   getCell(): Cell | null {

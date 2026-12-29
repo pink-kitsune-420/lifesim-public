@@ -350,7 +350,7 @@ You walk about your cell like any other room, and what there is to do is beside 
 
 **Ways out** in the same strip lists what might end it sooner:
 
-- **A pledge.** You leave some money and go home. Turn up for your hearing the next day the court is open, between nine and four, and it comes back. Stay away and it is gone, and they look for you again.
+- **A pledge.** You leave some money and go home. Turn up for your hearing the next day the court is open, between nine and four, walk up to the bench, and it comes back. Stay away and it is gone, and they look for you again.
 - **A hearing.** They bring you up to the courtroom, and you choose what to say. Being sorry always helps a little. Saying that it wasn't like that can clear you, or change nothing.
 - **Somebody who likes you.** Send word. They may put up the money, speak for you at the hearing, or not come.
 - **Work.** Every hour of it is an hour less, up to a third of your time.

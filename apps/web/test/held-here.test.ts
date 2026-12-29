@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  bailOf,
   blueprintFor,
   BUNDLED_MODS,
+  courtOf,
   DEFAULT_MODS,
+  enterRoom,
   heldOf,
   jailer,
   judge,
@@ -14,7 +17,7 @@ import {
 } from '@lifesim/bundled';
 import { Game, loadMods, type Content } from '@lifesim/engine';
 import { within } from '../src/lib/world/cells';
-import { heldNow, heldReach } from '../src/lib/world/held-here';
+import { benchIn, benchOf, heldNow, heldReach } from '../src/lib/world/held-here';
 import { splitHouseCut } from '../src/lib/world/house-parts';
 import { buildNearModularShell } from '../src/lib/world/modular-building';
 import { WorldController } from '../src/lib/world/world-controller';
@@ -84,6 +87,41 @@ describe('being held, where you stand', () => {
       expect(heldNow(g)!.waits.length, s).toBeGreaterThan(1);
     }
     expect(barred).toBeGreaterThan(5);
+  }, 60000);
+
+  it('has somebody waiting for whoever left a pledge, and hears them once they step up', () => {
+    for (const s of ['city', 'aldermere', 'wrenfield']) {
+      const g = start(s);
+      const c = new WorldController(g);
+      walk(c, 0, 0, 2);
+      expect(caught(g, 72)?.as, s).toBe('cell');
+      g.addStats(g.player.id, { money: 500 });
+      expect(g.perform(g.options(g.player.id, { action: 'jail.bail' })[0]!.key).ok, s).toBe(true);
+      const b = bailOf(g, g.player.id)!;
+      g.advance(b.from + 30 - g.world.time);
+      g.emit('move', { who: g.player.id, to: b.place });
+      c.syncFromGame();
+      c.stepOutside();
+      walk(c, 0, 0, 3);
+      // At the door nobody asks anything yet, but it says where to go.
+      expect(c.atTheBench(), s).toBe(false);
+      expect(heldNow(g, false)!.says, s).toEqual([]);
+      expect(heldNow(g, false)!.title, s).toContain('waiting inside');
+      const room = courtOf(g).room;
+      enterRoom(g, b.place, room);
+      if (c.isOutside) expect(c.walkIntoBuildingRoom(b.place, room), s).toBe(true);
+      else c.syncFromGame();
+      const bench = c.isOutside ? benchOf(c.getOpenWorld(), b.place, room)! : benchIn(c.getZone().plan!);
+      for (let i = 0; i < 200 && !c.atTheBench(); i++) {
+        const [x, z] = [bench.dock.x - c.getPlayer().x, bench.dock.z - c.getPlayer().z];
+        walk(c, x / Math.hypot(x, z), z / Math.hypot(x, z), 1);
+      }
+      expect(c.atTheBench(), s).toBe(true);
+      expect(heldNow(g)!.says.length, s).toBeGreaterThan(2);
+      const there = c.getNpcsInRoom().find((n) => n.id === judge(g)!.id);
+      expect(there, s).toBeDefined();
+      expect(Math.hypot(there!.x - c.getPlayer().x, there!.z - c.getPlayer().z), s).toBeLessThan(5);
+    }
   }, 60000);
 
   it('leaves the driving to people who are free to go about', () => {
