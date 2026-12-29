@@ -152,7 +152,13 @@ test('what one draws on a wall, the other sees there', async ({ page, browser })
     await page.evaluate(() => (globalThis as any).lifesim.session.mutate((g: any) => g.give(g.player.id, 'drawing-chalk', 1)));
     const stage = page.getByTestId('world-stage-top-down');
     await stage.getByRole('button', { name: 'Go outside', exact: true }).click();
-    await stage.getByRole('button', { name: 'Chalk here' }).click();
+    const chalk = stage.getByRole('button', { name: 'Chalk here' });
+    // An omnibus before the door can leave them a step too far from the wall.
+    await expect(async () => {
+      if (!(await chalk.isVisible())) await page.keyboard.press('w', { delay: 250 });
+      await expect(chalk).toBeVisible({ timeout: 2000 });
+    }).toPass({ timeout: 40_000 });
+    await chalk.click();
     const box = (await page.getByTestId('drawing-canvas').boundingBox())!;
     await page.mouse.move(box.x + 30, box.y + 30);
     await page.mouse.down();
