@@ -104,6 +104,10 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Rain and snow no longer look up every roof for every drop, and the views no longer stop to check their shaders.
 - Money no longer overlaps the Multiplayer button when two needs are low.
 
+### Checks
+
+- We now check that you can answer an unfinished story by keyboard after importing a month-old save, then open Settings and search with larger text.
+
 ## [0.10.0-alpha.8.1] - 2026-12-27
 
 ### Added
