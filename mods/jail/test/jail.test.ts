@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Game, loadMods, type Content, type Json } from '@lifesim/engine';
-import { BUNDLED_MODS, DEFAULT_MODS, modsForSetting } from '@lifesim/bundled';
+import { BUNDLED_MODS, DEFAULT_MODS, draftWorldPackOffline, modsForSetting, packToMod } from '@lifesim/bundled';
 import { animalsOf, needsOf } from '@lifesim/mod-animals';
 import { chargeOf, keeperOf, layCharge } from '@lifesim/mod-combat';
 import { whyNoWayOut } from '@lifesim/mod-core-life';
@@ -178,6 +178,22 @@ describe('small things', () => {
     }
     expect(least).toBeGreaterThan(5);
     expect(g.world.time).toBeGreaterThan(1440 * 2);
+  });
+
+  it('stay out of a world somebody made until they are needed there', () => {
+    const built = packToMod(draftWorldPackOffline('Rainy cyberpunk port with credits').pack);
+    if (!built.ok) throw new Error('no pack');
+    const { mod } = built;
+    const all = [...BUNDLED_MODS, mod];
+    const { content } = loadMods(all, [...modsForSetting(all, mod.id, DEFAULT_MODS, DEFAULT_MODS), mod.id]);
+    const sc = content.scenarios.all().find((x) => content.scenarios.ownerOf(x.id) === mod.id)!;
+    const g = Game.create(content, sc.id, { seed: 5, player: { name: 'Robin', pronouns: 'they', age: 30 } });
+    g.advance(120);
+    expect(jailPlace(g)).toBeUndefined();
+    expect(go(g, 72).done.ok).toBe(true);
+    expect(heldOf(g.world, g.player.id)?.as).toBe('cell');
+    expect(g.player.location).toBe(jailPlace(g)!.id);
+    expect(jailer(g)).toBeTruthy();
   });
 
   it('send somebody for you who belongs in that world', () => {

@@ -44,9 +44,17 @@ export function jailer(game: Game, j = jailOf(game)): Character | undefined {
   return c && c.location === jailPlace(game, j)?.id ? c : undefined;
 }
 
-/** Put the place up. In worlds from before there were any, too. */
-export function standJail(game: Game): void {
-  if (!Object.keys(game.world.places).length) return;
+/** A world somebody made themselves, out of a pack. */
+const theirOwn = (game: Game): boolean => {
+  const owner = game.content.scenarios.ownerOf(game.world.scenario);
+  return !!game.content.mods.find((m) => m.id === owner)?.tags.includes('pack');
+};
+/**
+ * Put the place up. In worlds from before there were any, too. One that somebody made has what they put in it, and
+ * gets a jail only when it is `needed`.
+ */
+export function standJail(game: Game, needed = false): void {
+  if (!Object.keys(game.world.places).length || (!needed && theirOwn(game))) return;
   const j = jailOf(game);
   if (j.place && !game.world.places[j.place.id]) {
     const { district, ...place } = structuredClone(j.place);
@@ -174,7 +182,9 @@ export const jail: ModDefinition = {
         return `${by.offer} (${forHours(hours)}${by.as === 'work' ? ' of work' : ''})`;
       },
       take(game, who, c) {
-        if (jailsOn(game, who)) take(game, who, c);
+        if (!jailsOn(game, who)) return true;
+        standJail(game, true);
+        take(game, who, c);
         return true;
       },
     });
@@ -203,7 +213,7 @@ export const jail: ModDefinition = {
       const { who, to } = ev.data as { who: Id; to: Id };
       if (game.world.characters[who]?.isPlayer && to === jailPlace(game)?.id) meetKeeper(game);
     });
-    api.system({ id: 'jail.place', every: 60, run: standJail });
+    api.system({ id: 'jail.place', every: 60, run: (game) => standJail(game) });
     api.system({
       id: 'jail.held',
       each: 'player',
