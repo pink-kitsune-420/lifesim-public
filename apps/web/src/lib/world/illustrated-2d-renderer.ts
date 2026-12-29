@@ -420,6 +420,7 @@ export class Illustrated2DRenderer {
       this.camPosVec.set(pose.pos.x, pose.pos.y, pose.pos.z);
       this.camTargetVec.set(player.x, player.y + 1, player.z);
       this.streetScene.revealPlayer(this.camPosVec, this.camTargetVec, { cutaway: true, occlude: true, along: driven });
+      this.streetScene.setDrawings(worldCtrl.getDrawings());
       this.streetScene.updateDoors([player, ...worldCtrl.getNpcsInRoom()], open.getOpenDoorKeys(), open.getClosedDoorKeys(), dt);
       const ride = worldCtrl.getRide();
       this.streetScene.setRide(ride, (rx, rz) => worldCtrl.groundAt(rx, rz), dt, ride && lookedInto(ride) ? { x: player.x, z: player.z } : null);

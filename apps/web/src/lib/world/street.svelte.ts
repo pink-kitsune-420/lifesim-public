@@ -69,6 +69,7 @@ import {
   landToken,
 } from '@lifesim/bundled';
 import { AnglingState } from './angling.svelte';
+import { WallState } from './wall-drawing.svelte';
 import { CLIMB, galeTrees, treeCare } from './cut-trees';
 import { BUILD_HAND, cargoCare, DRAW, houseCare, landAhead, workMotion } from './house-site';
 import { HouseBuildState } from './house-build.svelte';
@@ -352,6 +353,7 @@ export class StreetState {
     if (this.atWork) ctrl.keepAtIt();
     this.fight.update(ctrl);
     this.angling.update(ctrl);
+    if (!this.everything) this.wall.update(ctrl);
     this.updateTense(ctrl);
     if ((this.fight.view || this.tense) && this.caring) this.caring = null;
     if (this.tense && this.magic) this.magic = null;
@@ -1435,6 +1437,8 @@ export class StreetState {
   }
 
   readonly angling = new AnglingState();
+  /** Drawing on walls and signs. */
+  readonly wall = new WallState();
   readonly build = new HouseBuildState();
   /** Cast a line; or, where that is chosen and not played, do the next thing about it. */
   private async fish(i: Interactable): Promise<void> {

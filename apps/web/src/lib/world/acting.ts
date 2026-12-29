@@ -255,6 +255,17 @@ const hammer = (k: number) =>
     lKnee: at(0.545, 0.712),
     lAnkle: at(0.56, 0.92),
   });
+/** A hand up at a wall, going over it. Seen from the front, so that whoever stands behind them sees the arm too. */
+const drawing = (k: number) =>
+  posed('studio-stand', {
+    nose: at(0.494 - k * 0.012, 0.143),
+    rShoulder: at(0.426, 0.238 - k * 0.006),
+    rElbow: at(0.318 - k * 0.022, 0.262 - k * 0.05),
+    rWrist: at(0.282 - k * 0.058, 0.142 - k * 0.05),
+    lElbow: at(0.632, 0.4),
+    lWrist: at(0.6, 0.52),
+  });
+const DRAWING = [drawing(0), drawing(1), 1.7] as const;
 /** Poses of our own, by motion. */
 const HELD: Record<string, readonly [from: SkeletonPose, to: SkeletonPose, seconds: number]> = {
   riding: [astride, astride, 1],
@@ -275,6 +286,9 @@ const HELD: Record<string, readonly [from: SkeletonPose, to: SkeletonPose, secon
   fishing: [angling(0), angling(1), 3.4],
   'fishing-afloat': [rowing(0), rowing(0.3), 3.4],
   watering: [stroke(0.8), stroke(1.6), 1.8],
+  spraying: DRAWING,
+  brushing: DRAWING,
+  chalking: DRAWING,
   chopping: [chop(0), chop(1), STROKE.chopping!],
   sawing: [saw(0), saw(1), STROKE.sawing!],
   hammering: [hammer(0), hammer(1), STROKE.hammering!],

@@ -130,3 +130,39 @@ test('two people share a world, and find it again after the server was away', as
     await context.close();
   }
 });
+
+test('what one draws on a wall, the other sees there', async ({ page, browser }) => {
+  test.slow();
+  await serve();
+  const errors = watchErrors(page);
+  const context = await browser.newContext();
+  const other = await context.newPage();
+  await fakeModel(other);
+  const drawn = (at: Page) =>
+    at.evaluate(() => ((globalThis as any).lifesim.session.game.world.flags.drawings?.list ?? []).map((d: any) => [d.by, d.tool, d.strokes]));
+  try {
+    await enter(page, 'Wren');
+    await enter(other, 'Ada');
+    const { id } = await look(page);
+    await page.evaluate(() => (globalThis as any).lifesim.session.mutate((g: any) => g.give(g.player.id, 'drawing-chalk', 1)));
+    const stage = page.getByTestId('world-stage-top-down');
+    await stage.getByRole('button', { name: 'Go outside', exact: true }).click();
+    await stage.getByRole('button', { name: 'Chalk here' }).click();
+    const box = (await page.getByTestId('drawing-canvas').boundingBox())!;
+    await page.mouse.move(box.x + 30, box.y + 30);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 5 });
+    await page.mouse.up();
+    await page.getByTestId('drawing-hud').getByRole('button', { name: /^Done/ }).click();
+    // With both of them busy nobody has to wait for the clock.
+    await expect.poll(() => look(page).then((s) => s.doing)).toBe('Draw');
+    await other.evaluate(() => void (globalThis as any).lifesim.session.perform('core-life.breathe||'));
+    await expect.poll(() => drawn(other).then((list) => list.length), { timeout: 60_000 }).toBe(1);
+    const [there, here] = [await drawn(other), await drawn(page)];
+    expect(there).toEqual(here);
+    expect(there[0].slice(0, 2)).toEqual([id, 'chalk']);
+  } finally {
+    await context.close();
+  }
+  expect(errors).toEqual([]);
+});

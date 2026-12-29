@@ -17,6 +17,8 @@ import { isTree, type OpenWorld, type OutdoorChunk, type OutdoorObject } from '.
 import { buildPartsMesh, disposeParts, type WorldMaterials } from './prop-mesh';
 import { fromAfar } from './car-parts';
 import { boardOf, buildDoorLeafParts, hashText, type PropPart } from './prop-parts';
+import { paintDrawing, houseOf, type ShownDrawing } from './drawn-walls';
+import { DrawnWalls } from './drawn-walls-3d';
 import { emblemOf, paintHanging, paintName, paintPlate, signLook } from './sign-painting';
 import type { GroundCoverDensity, MeshDetailLevel } from '../perf-presets';
 import { rideLook, type RideSpec, type RideState } from './vehicles';
@@ -78,6 +80,8 @@ interface SignEntry {
   side: 1 | -1;
   /** What its pictures are kept under. */
   keys: string[];
+  /** Somebody painted it themselves: what that picture is kept under. */
+  own?: string;
 }
 
 /** Houses, and the walls and towers round a town: what somebody can stand behind and not be seen, so that it makes way for them. */
@@ -252,6 +256,9 @@ export class StreetScene {
   } | null = null;
   private hidden: THREE.Object3D[] = [];
   private hiddenSigns: SignEntry[] = [];
+  /** Houses that have made way for the player, or are cut open. */
+  private readonly away = new Set<string>();
+  private readonly walls = new DrawnWalls();
   private splitQuads: QuadBatch[] = [];
   private readonly cutMeshes = new Map<string, { key: string; group: THREE.Group }>();
   private readonly nearMeshes = new Map<string, NearEntry>();
@@ -427,13 +434,64 @@ export class StreetScene {
 
   private releaseSignMesh(entry: SignEntry): void {
     this.signsGroup.remove(entry.mesh);
-    for (const key of entry.keys) {
-      const pooled = this.signMatPool.get(key);
-      if (!pooled || --pooled.refs > 0) continue;
-      pooled.tex.dispose();
-      pooled.mat.dispose();
-      this.signMatPool.delete(key);
+    for (const key of entry.keys) this.releasePicture(key);
+    if (entry.own) this.releasePicture(entry.own);
+  }
+  private releasePicture(key: string): void {
+    const pooled = this.signMatPool.get(key);
+    if (!pooled || --pooled.refs > 0) return;
+    pooled.tex.dispose();
+    pooled.mat.dispose();
+    this.signMatPool.delete(key);
+  }
+
+  /** What people have drawn round here, on walls and on their own signs. Call it once houses have made way for the player. */
+  setDrawings(list: readonly ShownDrawing[]): void {
+    if (list.length || this.walls.count) {
+      const near = (d: ShownDrawing) => {
+        for (const c of this.chunks.values()) {
+          const o = houseOf(c.of.objects, d);
+          if (!o) continue;
+          const close = this.nearMeshes.get(o.id);
+          return { o, parts: close?.visible ? close.parts : o.parts, shown: !this.away.has(o.id) };
+        }
+        return null;
+      };
+      this.walls.update(
+        list.filter((d) => !d.sign),
+        near,
+      );
     }
+    if (list === this.signsFrom.list && this.chunksVersion === this.signsFrom.v) return;
+    this.signsFrom = { list, v: this.chunksVersion };
+    const own = new Map(list.filter((d) => d.sign).map((d) => [d.place, d]));
+    for (const built of this.chunks.values())
+      for (const entry of built.signs) {
+        if (entry.o.kind !== 'building') continue;
+        const d = entry.o.placeId ? own.get(entry.o.placeId) : undefined;
+        const key = d && `own|${d.n}|${d.look}|${d.name ? entry.label : ''}|${d.strokes}`;
+        if (entry.own === key) continue;
+        const was = entry.own;
+        const mesh = entry.mesh as THREE.Mesh;
+        const picture = d && key ? this.ownSign(entry, d, key) : this.signMatPool.get(entry.keys[0]!);
+        if (!picture) continue;
+        mesh.material = picture.mat;
+        if (key) entry.own = key;
+        else delete entry.own;
+        if (was) this.releasePicture(was);
+      }
+  }
+  private signsFrom: { list: readonly ShownDrawing[]; v: number } = { list: [], v: -1 };
+  /** The board with nothing on it but its edge, or with the old name too, and over that what they painted. */
+  private ownSign({ o, label, side }: SignEntry, d: ShownDrawing, key: string): SignPicture | null {
+    const kit = o.blueprint?.kit ?? '';
+    const seed = signSeed(o);
+    const look = signLook(kit, seed, o.blueprint?.category === 'home');
+    const at = signSpot(o, side);
+    return this.signPicture(key, at.w, at.h, look.lit || d.look === 'light', (c, w, h) => {
+      paintName(c, w, h, d.name ? label : '', look, null, seed);
+      paintDrawing(c, w, h, d);
+    });
   }
 
   /** The materials are shared with the rooms; whoever made them disposes them. */
@@ -442,7 +500,7 @@ export class StreetScene {
     this.signsGroup.name = 'street_signs';
     this.below = new UnderWater(mats);
     this.cover = new GroundCover3D(mats);
-    this.group.add(this.signsGroup, this.cover.group, this.far.group, this.heavens.group, this.below.group);
+    this.group.add(this.signsGroup, this.walls.group, this.cover.group, this.far.group, this.heavens.group, this.below.group);
   }
 
   /** Bring the streets around a point up to date. Returns true when something was added or removed. */
@@ -765,6 +823,7 @@ export class StreetScene {
     this.hidden = [];
     for (const s of this.hiddenSigns) s.mesh.visible = s.visibleByDist;
     this.hiddenSigns = [];
+    this.away.clear();
     const activeSplit = new Set<QuadBatch>();
     const activeCuts = new Set<string>();
     const activeCutObjs: OutdoorObject[] = [];
@@ -861,6 +920,7 @@ export class StreetScene {
         const cut = splitHouseCut(o, feet, camDir);
         if (!cut) continue;
         activeCuts.add(o.id);
+        this.away.add(o.id);
         activeCutObjs.push(o);
         mesh.visible = false;
         this.hidden.push(mesh);
@@ -955,6 +1015,7 @@ export class StreetScene {
         for (const ind of q.individuals) {
           if (blockedIds.has(ind.o.id)) {
             ind.mesh.visible = false;
+            this.away.add(ind.o.id);
             this.hidden.push(ind.mesh);
             const nm = this.nearMeshes.get(ind.o.id);
             if (nm) {
@@ -998,6 +1059,7 @@ export class StreetScene {
               dl.pivot.visible = withinLv && (!!dl.spec.interior || !near.culledSides[dl.spec.side]);
             }
             activeCuts.add(ind.o.id);
+            this.away.add(ind.o.id);
             activeCutObjs.push(ind.o);
             const s = signById.get(ind.o.id);
             if (s) {
@@ -1144,6 +1206,7 @@ export class StreetScene {
     // Paint goes dark with the wall it is on; only a lit sign stays bright.
     this.signLight = 0.34 + 0.66 * Math.min(1, Math.max(0, daylight01));
     for (const p of this.signMatPool.values()) if (!p.lit) p.mat.color.setScalar(this.signLight);
+    this.walls.setLight(this.signLight);
   }
 
   /** The street lamps on walls and people round `at`. Call it once the camera is in place. */
@@ -1312,6 +1375,7 @@ export class StreetScene {
       pooled.mat.dispose();
     }
     this.signMatPool.clear();
+    this.walls.dispose();
     this.signGeo.dispose();
     this.plateGeo.dispose();
     if (this.rideMesh) disposeParts(this.rideMesh);

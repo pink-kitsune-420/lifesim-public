@@ -2,6 +2,7 @@
   import AnimalCare from './AnimalCare.svelte';
   import BuildHud from './BuildHud.svelte';
   import FightHud from './FightHud.svelte';
+  import DrawingHud from './DrawingHud.svelte';
   import FishingHud from './FishingHud.svelte';
   import HoldButton from './HoldButton.svelte';
   import TensePanel from './TensePanel.svelte';
@@ -52,6 +53,7 @@
   };
 </script>
 
+{#if street.wall.at}<DrawingHud wall={street.wall} />{/if}
 <div class="reach">
   {#if !street.fight.view}
     <div class="street-bar" data-over-stage class:above={street.craft || street.drone} role="group" aria-label="Getting around">
@@ -87,6 +89,17 @@
       {/if}
       {#if street.caster && !street.riding && !street.flying}
         <button type="button" onclick={() => (street.magic ? (street.magic = null) : street.openSpells())}>Spells</button>
+      {/if}
+      {#if street.wall.offer && !street.riding && !street.flying}
+        {@const o = street.wall.offer}
+        {#if o.tool}
+          <button type="button" disabled={going} title="{o.tool.verb} on the wall in front of you" onclick={() => street.wall.begin()}>
+            {o.tool.verb} here
+          </button>
+        {/if}
+        {#if o.scrub}
+          <button type="button" disabled={going} title="Get the drawing here off the wall" onclick={() => street.wall.scrub()}>Scrub off</button>
+        {/if}
       {/if}
       {#if !street.riding && !street.flying && !street.swimming && !street.adrift && !street.drone && street.treeM === null}
         {#if street.insideBuilding}
@@ -207,7 +220,7 @@
     />{:else if street.magic}<SpellBook {street} />{:else if street.putting}<PutPicker {street} />{:else if street.caring}<AnimalCare {street} />{/if}
   <div class="prompts" data-over-stage>
     {#if notice}<div class="notice" role="status">{notice}</div>{/if}
-    {#each street.build.active || street.putting || street.caring || street.magic || street.fight.view || street.tense || street.angling.view ? [] : prompts as thing (thing.id)}
+    {#each street.build.active || street.wall.at || street.putting || street.caring || street.magic || street.fight.view || street.tense || street.angling.view ? [] : prompts as thing (thing.id)}
       <div class="prompt" data-testid={thing.kind === 'door' || thing.kind === 'station' ? `world-${thing.kind}-prompt` : 'world-prompt'}>
         <span>
           <strong>{thing.label}</strong>

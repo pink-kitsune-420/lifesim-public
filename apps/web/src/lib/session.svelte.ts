@@ -480,6 +480,8 @@ class Session extends SessionSaves {
   clockConfig = $state<WorldClockConfig>(defaultWorldClockConfig());
   timedActivity = $state<TimedActivityState | null>(null);
   manualWarp = $state(false);
+  /** Minutes a second that what we are doing now should at least go by with: it was already done by hand. */
+  brisk = 0;
   taskQueue = $state<TaskQueueState>(createTaskQueue());
   readyToSkip = $state(false);
   /** The world we are in when it is run on a server: our copy of it. */
@@ -810,7 +812,8 @@ class Session extends SessionSaves {
       ? Math.max(FAST_FORWARD_RATE_MIN_PER_SEC, gameMinutesPerRealSecond(this.clockConfig.dayLengthMinutes, this.clockConfig.rateMultiplier))
       : gameMinutesPerRealSecond(this.clockConfig.dayLengthMinutes, this.clockConfig.rateMultiplier);
 
-    const whole = this.clockAcc.step(dtSeconds, rateMinPerSec);
+    if (!this.timedActivity) this.brisk = 0;
+    const whole = this.clockAcc.step(dtSeconds, Math.max(rateMinPerSec, this.brisk));
     if (whole < 1) return;
     const step = this.timedActivity ? Math.min(whole, Math.max(1, this.timedActivity.remainingMinutes)) : whole;
     this.advanceGameWithTimedActivity(g, step);

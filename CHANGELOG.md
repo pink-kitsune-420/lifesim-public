@@ -24,6 +24,9 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Buildings look like what they are made of: brick, stone, timber and plaster, boards, tiles, slate and thatch, with frames, sills, lintels, shutters, balconies, gutters, dormers and chimneys that fit their time. No two houses in a row have to look the same.
 - Large buildings look like what they are for: courts with columns, a pediment and a dome or a bell, barns of boards with cross-braced doors, a hayloft and bales, stadiums with arches, a roof over the stands and floodlights, arenas with flags, theatres with a lit canopy and posters, stations with a clock, chapels, castles and mills of stone. Close by they have real windows now.
 - Some houses have bays over the street and a second gable.
+- Draw on walls and paint your own sign, by hand, with the mouse, a finger or a pen. There is charcoal, chalk, paint, spray cans or a light pen, depending on the world. It goes up line by line while you stand there, lies over bricks, sills and timbers, is saved, and everyone in a shared world sees it.
+- Rain takes chalk off a wall, and a bucket and scrubbing brush takes off the rest. You can hide a drawing from yourself, and keep people from drawing on your own walls.
+- Being seen drawing on somebody else's wall can cost you a fine or a night in a cell, where there is law. Both this and drawing itself can be turned off in the options.
 - Signs are painted the way each world would do it, from carved boards to enamel and gilt, with a picture of the trade, and hang out over the street where people once did that.
 - Streets have kerbs, gutters, paving of their time, and mended patches.
 - Large buildings are as large as they really are, each world in its own way: a town's court, barns, works, theatres and mansions, a village's of hand-raised timber, and an arena with a full-sized pitch, stands all round and a car park.

@@ -3,7 +3,7 @@ import type { Rod } from './fight-shoot';
 type V = { x: number; y: number; z: number };
 
 /** What somebody works with, by what they are doing. */
-const TOOLS = new Set(['chopping', 'sawing', 'chainsawing', 'hammering']);
+const TOOLS = new Set(['chopping', 'sawing', 'chainsawing', 'hammering', 'spraying', 'brushing', 'chalking']);
 export const hasTool = (motion: string | undefined): motion is string => !!motion && TOOLS.has(motion);
 /** Seconds one stroke takes. */
 export const STROKE: Record<string, number> = { chopping: 1.5, sawing: 1.1, chainsawing: 0.24, hammering: 0.8 };
@@ -48,6 +48,19 @@ export function toolRods(motion: string, seconds: number, hand: V, yaw: number):
       { a: at(up * 0.05, -ax * 0.05, head), b: at(up * 0.08, -ax * 0.08, head), r: 0.026, c: EDGE },
     ];
   }
+  if (motion === 'spraying')
+    return [
+      { a: at(0.03, -0.09), b: at(0.03, 0.07), r: 0.033, c: '#c9ced6' },
+      { a: at(0.03, -0.05), b: at(0.03, 0.03), r: 0.034, c: '#d0453c' },
+      { a: at(0.03, 0.07), b: at(0.03, 0.105), r: 0.017, c: '#f4f1ea' },
+    ];
+  if (motion === 'brushing')
+    return [
+      { a: at(-0.05, -0.08), b: at(0.09, 0.09), r: 0.008, c: HAFT },
+      { a: at(0.09, 0.09), b: at(0.105, 0.108), r: 0.013, c: STEEL },
+      { a: at(0.105, 0.108), b: at(0.135, 0.145), r: 0.015, c: '#4a2c1d' },
+    ];
+  if (motion === 'chalking') return [{ a: at(0.02, 0), b: at(0.08, 0.05), r: 0.012, c: '#f4f1ea' }];
   if (motion === 'chainsawing')
     return [
       { a: at(-0.06, -0.02), b: at(0.2, -0.05), r: 0.075, c: '#d9652b' },
@@ -62,9 +75,11 @@ export function toolRods(motion: string, seconds: number, hand: V, yaw: number):
     { a: at(0, 0.03), b: at(-0.02, -0.06), r: 0.016, c: '#2b2f36' },
   ];
 }
+/** What takes both hands. */
+const BOTH = new Set(['chopping', 'chainsawing']);
 /** Where the left hand goes on it, or null for a tool that leaves it free. */
 export function otherHand(motion: string, seconds: number, hand: V, yaw: number): V | null {
-  if (motion === 'sawing' || motion === 'hammering') return null;
+  if (!BOTH.has(motion)) return null;
   const [a, u] = motion === 'chopping' ? swung(strokeAt(motion, seconds)).map((v) => v * -0.27) : [0.12, 0.07];
   return { x: hand.x + Math.sin(yaw) * a!, y: hand.y + u!, z: hand.z + Math.cos(yaw) * a! };
 }

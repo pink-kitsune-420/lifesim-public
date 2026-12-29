@@ -38,6 +38,8 @@ import {
 import { findClimbSurface, planVault, stepVault, type VaultState } from './climb-vault';
 import { transitMoversFromVehicles, transitVehiclesForStops, type TransitStop, type TransitVehicle } from './transit-lines';
 import { Balance, FIRM, footingAt, SeenPuddles, underfoot, type Footing } from './grip';
+import { SeenDrawings } from './seen-drawings';
+import type { ShownDrawing } from './drawn-walls';
 import { SeenStains } from './leave-marks';
 import type { ShownStain } from './stain-shapes';
 import { FightFx } from './fight-fx';
@@ -1119,6 +1121,33 @@ export class WorldController {
     if (!line) return rods;
     const pts = lineOf(line.from, line.to, this.loose.seconds);
     return [...rods, ...pts.slice(1).map((b, i): Rod => ({ a: pts[i]!, b, r: 0.012, c: i % 2 ? '#f2b56b' : '#e8873a' }))];
+  }
+  /** Somebody busy drawing on a wall: they stand still and face it. `left` once they have walked off. */
+  atWall: { yaw: number; x: number; z: number; motion: string; left?: true } | null = null;
+  /** What they have drawn so far. */
+  draft: ShownDrawing | null = null;
+  private readonly seenDrawings = new SeenDrawings();
+  /** What people have drawn on the walls round here. */
+  getDrawings(): readonly ShownDrawing[] {
+    return this.outside.active ? this.seenDrawings.of(this.game, this.player, this.draft) : [];
+  }
+  private stepAtWall(dt: number, moving: boolean): void {
+    const at = this.atWall;
+    const me = this.player;
+    if (!at) return;
+    if (!this.outside.active || this.outside.ride || this.swimming || moving || Math.hypot(me.x - at.x, me.z - at.z) > 0.8) {
+      at.left = true;
+      if (me.motion === at.motion) me.motion = undefined;
+      return;
+    }
+    me.motion = at.motion;
+    me.yawRad = stepShortestAngleYaw(me.yawRad, at.yaw, 7 * dt).yawRad;
+  }
+  /** Stop facing the wall. */
+  leaveWall(): void {
+    if (this.atWall && this.player.motion === this.atWall.motion) this.player.motion = undefined;
+    this.atWall = null;
+    this.draft = null;
   }
   private readonly seenStains = new SeenStains();
   private readonly seenPuddles = new SeenPuddles();
@@ -3982,6 +4011,7 @@ export class WorldController {
     if (this.stepAct(dt)) return { moved: true, portalTriggered: null };
     this.stepAngling(dt, Math.hypot(input.moveX ?? 0, input.moveZ ?? 0) > 0.05);
     if (!this.angling && this.player.motion === 'fishing') this.player.motion = undefined;
+    this.stepAtWall(dt, Math.hypot(input.moveX ?? 0, input.moveZ ?? 0) > 0.05);
     if (this.stepFloored(dt)) return { moved: true, portalTriggered: null };
     const turning = this.stepTension(dt, Math.hypot(input.moveX ?? 0, input.moveZ ?? 0) > 0.05) || this.faceTalk(dt);
 

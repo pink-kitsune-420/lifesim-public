@@ -2293,6 +2293,7 @@
           shadowDirty = true;
         }
         perfProfiler.end('3d.reveal', tRev0);
+        streetScene.setDrawings(worldCtrl.getDrawings());
         const ss = streetScene.getStats();
         perfProfiler.setCounter('chunksLoaded', ss.chunks);
         perfProfiler.setCounter('nearMeshes', ss.nearMeshes);
