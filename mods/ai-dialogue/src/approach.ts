@@ -4,7 +4,7 @@
 // soon as the player is free, so the model (if any) can voice the first line in `prepare`, and the written line is
 // the fallback.
 
-import { isResident } from '@lifesim/mod-core-life';
+import { isResident, nobodyComesUpTo } from '@lifesim/mod-core-life';
 import {
   AXES,
   diceFor,
@@ -153,10 +153,10 @@ export function registerApproach(api: ModApi): void {
       const player = game.player;
       if (pending) {
         const c = game.world.characters[pending.who];
-        if (!c || c.location !== player.location || game.world.time - pending.at > STAYS) clear(game);
+        if (!c || nobodyComesUpTo(game, player.id) || c.location !== player.location || game.world.time - pending.at > STAYS) clear(game);
         return;
       }
-      if (activeTalk(game) || game.world.time - lastApproach(game.world) < GAP) return;
+      if (activeTalk(game) || game.world.time - lastApproach(game.world) < GAP || nobodyComesUpTo(game, player.id)) return;
       // Not while another dialog is open (a story playing out).
       if (game.panels(SLOTS.dialog, { viewer: game.world.playerId }).length) return;
       const place = watchingFrom(game);
@@ -187,7 +187,14 @@ export function registerApproach(api: ModApi): void {
 
   const mine = (ctx: ActionCtx) => {
     const a = approachOf(ctx.game);
-    return !!a && !!ctx.target && a.who === ctx.target.id && ctx.actor.isPlayer === true && !activeTalk(ctx.game);
+    return (
+      !!a &&
+      !!ctx.target &&
+      a.who === ctx.target.id &&
+      ctx.actor.isPlayer === true &&
+      !activeTalk(ctx.game) &&
+      !nobodyComesUpTo(ctx.game, ctx.actor.id)
+    );
   };
 
   // The conversation they open. The UI performs it by itself as soon as it can (and headless players should too).

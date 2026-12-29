@@ -30,7 +30,7 @@ import {
   type Side,
   type SparringPartner,
 } from './bout';
-import { afterQuarrel, chargeOf, layCharge, mayBeCaught, walkedOut, type Fought, type Justice, type Keeper } from './aftermath';
+import { afterQuarrel, chargeOf, layCharge, mayBeCaught, walkedOut, type Custody, type Fought, type Justice, type Keeper } from './aftermath';
 import { brawlOf, endBrawl, stepBrawl, stepBrawls, type Brawl } from './brawls';
 import { standoffOf, stepGrudges, stepStandoff, type Standoff } from './quarrels';
 import { registerTense } from './tense';
@@ -417,6 +417,7 @@ export const combat: ModDefinition = {
     api.defineRegistry<BlowEffect>('blow-effects');
     api.defineRegistry<FightEffect>('fight-effects');
     api.defineRegistry<Keeper>('keepers');
+    api.defineRegistry<Custody>('custody');
     api.defineRegistry<Justice>('justice');
     registerTricks(api);
     registerViolence(api);

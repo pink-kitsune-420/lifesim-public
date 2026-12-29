@@ -38,6 +38,7 @@
     "@lifesim/mod-home": "*",
     "@lifesim/mod-industry": "*",
     "@lifesim/mod-infection": "*",
+    "@lifesim/mod-jail": "*",
     "@lifesim/mod-learning": "*",
     "@lifesim/mod-magic": "*",
     "@lifesim/mod-narrator": "*",

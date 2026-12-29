@@ -26,11 +26,17 @@ import {
 } from '../src';
 
 type Setting = string | boolean;
-const world = (id: string) => loadMods(BUNDLED_MODS, modsForSetting(BUNDLED_MODS, id, DEFAULT_MODS, DEFAULT_MODS)).content;
+const world = (id: string, without = '') =>
+  loadMods(
+    BUNDLED_MODS,
+    modsForSetting(BUNDLED_MODS, id, DEFAULT_MODS, DEFAULT_MODS).filter((m) => m !== without),
+  ).content;
 const content = world('aldermere');
+/** Where nobody has added real jails: time inside just goes by. */
+const jailless = world('aldermere', 'jail');
 
-function start(options: Record<string, Setting> = {}, seed = 5): Game {
-  const g = Game.create(content, 'aldermere.cottage', { seed, player: { name: 'Wren', pronouns: 'she', age: 27 }, options } as never);
+function start(options: Record<string, Setting> = {}, seed = 5, from = content): Game {
+  const g = Game.create(from, 'aldermere.cottage', { seed, player: { name: 'Wren', pronouns: 'she', age: 27 }, options } as never);
   while (g.world.time % 1440 < 600) g.advance(15);
   return g;
 }
@@ -140,8 +146,8 @@ describe('picking a fight', () => {
 
 describe('what it leaves behind', () => {
   /** Attack Tibalt with Hazel looking on. */
-  function attacked(options: Record<string, Setting> = {}, seed = 5, style?: Id) {
-    const g = start(options, seed);
+  function attacked(options: Record<string, Setting> = {}, seed = 5, style?: Id, from = content) {
+    const g = start(options, seed, from);
     const place = together(g, 'tibalt', 'hazel');
     g.give(g.player.id, 'longsword');
     standing(g, 'tibalt');
@@ -176,7 +182,7 @@ describe('what it leaves behind', () => {
     expect(a.stat(a.player.id, MONEY)).toBe(had - fine);
     expect(chargeOf(a, a.player.id)).toBeNull();
 
-    const b = attacked().g;
+    const b = attacked({}, 5, undefined, jailless).g;
     finishBout(b, 'you', 'yields');
     const at = b.world.time;
     expect(b.perform(keys(b, 'combat.cell')[0]!.key).ok).toBe(true);

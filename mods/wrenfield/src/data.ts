@@ -1,5 +1,6 @@
 // Wrenfield, eleven weeks after the fever came: one street with a wall round it, the town outside that, and the road
 // past the hospital. Everything here is data the shared mods read through place tags.
+import { COLD_STORE_PLACE } from './lock-up';
 import { hm, type District, type ItemDef, type Place, type Pronouns, type RoomDef, type RoutineBlock } from '@lifesim/engine';
 import type { AnimalSeed } from '@lifesim/mod-animals';
 import type { SparringPartner } from '@lifesim/mod-combat';
@@ -212,6 +213,7 @@ export const PLACES: Place[] = [
     description: 'A fire in a drum, two benches and a ladder up to the wall. Somebody is always awake here.',
     ambience: [{ from: hm(20), to: hm(5), text: 'Whoever is on the wall says “clear” to nobody, quietly, every few minutes.' }],
   }),
+  kept({ ...COLD_STORE_PLACE, public: true }),
 
   left(
     'old-town',

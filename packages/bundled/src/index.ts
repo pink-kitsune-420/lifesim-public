@@ -61,6 +61,7 @@ import { animals } from '@lifesim/mod-animals';
 import { farming } from '@lifesim/mod-farming';
 import { fishing } from '@lifesim/mod-fishing';
 import { drawing } from '@lifesim/mod-drawing';
+import { jail } from '@lifesim/mod-jail';
 import { foraging } from '@lifesim/mod-foraging';
 import { power } from '@lifesim/mod-power';
 export {
@@ -505,6 +506,7 @@ export const BUNDLED_MODS: ModDefinition[] = [
   factions,
   governments,
   drawing,
+  jail,
   spacecraft,
   augments,
   infection,
@@ -546,6 +548,7 @@ export const DEFAULT_MODS = [
   'factions',
   'governments',
   'drawing',
+  'jail',
   'spacecraft',
   'augments',
   'infection',
@@ -2297,3 +2300,4 @@ export {
   type WindowStyle,
   usualWindow,
 } from './building-blueprint';
+export { heldAt, heldOf, jailer, jailOf, jailPlace, owedOf, staysOf, type Held, type JailDef } from '@lifesim/mod-jail';

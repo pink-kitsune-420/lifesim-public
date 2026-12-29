@@ -15,6 +15,7 @@
     "@lifesim/mod-farming": "*",
     "@lifesim/mod-governments": "*",
     "@lifesim/mod-infection": "*",
+    "@lifesim/mod-jail": "*",
     "@lifesim/mod-power": "*",
     "@lifesim/mod-scavenging": "*",
     "@lifesim/mod-scenes": "*",

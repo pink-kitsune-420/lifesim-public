@@ -1,6 +1,7 @@
 // Aldermere: a grounded medieval setting, built only from mods. A walled market town with a castle above it and a
 // village beside it. It uses the same actions as the modern settings through place tags, says a few of them in older
 // words, and leaves out the mods that belong to another century.
+import type { JailDef } from '@lifesim/mod-jail';
 import type { FactionDef } from '@lifesim/mod-factions';
 import type { AreaDef } from '@lifesim/mod-governments';
 import { AREAS } from './areas';
@@ -50,6 +51,7 @@ import {
   JOBS,
   LAMP_ROUNDS,
   PLACES,
+  CASTLE_CELLS,
   CASTLE_GUARD,
   OUTLAWS,
   RESIDENTS,
@@ -254,6 +256,7 @@ export const aldermere: ModDefinition = {
     animals: '^0.1.0',
     farming: '^0.1.0',
     combat: '^0.2.0',
+    jail: '^0.1.0',
     magic: '^0.1.0',
     water: '^0.1.0',
     weather: '^0.2.0',
@@ -294,6 +297,7 @@ export const aldermere: ModDefinition = {
       for (const f of OUTLAWS) api.registry<Foe>('foes').add(f);
       api.registry<Keeper>('keepers').add(CASTLE_GUARD);
     }
+    if (api.isLoaded('jail')) api.registry<JailDef>('jails').add(CASTLE_CELLS);
     if (api.isLoaded('magic')) for (const t of SPELL_TEACHERS) api.registry<SpellTeacher>('spell-teachers').add(t);
     if (api.isLoaded('animals')) {
       const seeds = api.registry<AnimalSeed>('animal-seeds');

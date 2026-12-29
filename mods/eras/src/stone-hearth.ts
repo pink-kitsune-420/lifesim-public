@@ -1,4 +1,5 @@
 // Stone & Hearth: a primitive Neolithic river camp with mudbrick & lashed-timber huts, foraging, open fires and no grid or pipes.
+import { APART } from './amends';
 import { hm, type District, type ModDefinition, type Place, type WorldRulesDef } from '@lifesim/engine';
 import type { ArtBible } from '@lifesim/mod-scenes';
 import type { WaterDef } from '@lifesim/mod-water';
@@ -79,6 +80,7 @@ const ART_BIBLE: ArtBible = {
 };
 
 const SPEC: EraPackBootstrap = {
+  jail: APART,
   prefix: 'stone-hearth',
   startHour: 7,
   worldKit: 'primitive',
@@ -303,7 +305,7 @@ export const stoneHearth: ModDefinition = {
   version: '0.1.0',
   description: 'A primitive Neolithic river camp: mudbrick huts, lashed hide roofs, foraging, open fires and zero power grid or plumbing.',
   requires: { 'core-life': '^0.3.2', social: '^0.2.0', work: '^0.1.0' },
-  optional: { water: '^0.1.0', scenes: '^0.1.0' },
+  optional: { jail: '^0.1.0', water: '^0.1.0', scenes: '^0.1.0' },
   conflicts: [
     'city',
     'town',

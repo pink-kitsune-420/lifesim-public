@@ -413,7 +413,7 @@ export const glimmerfell: ModDefinition = {
   version: '0.1.0',
   description: 'High-fantasy twin realms: common High Arcana spells, Silverleaf Sanctum mentoring and the Star-Arch gateway into Feyspire Glade.',
   requires: { 'core-life': '^0.3.2', social: '^0.2.0', work: '^0.1.0' },
-  optional: { water: '^0.1.0', magic: '^0.1.0', spacecraft: '^0.1.0', scenes: '^0.1.0' },
+  optional: { jail: '^0.1.0', water: '^0.1.0', magic: '^0.1.0', spacecraft: '^0.1.0', scenes: '^0.1.0' },
   conflicts: [
     'city',
     'town',

@@ -1,5 +1,6 @@
 // Shared helpers for the compact era & alternate-history game packs in `mods/eras`.
 // Every world mutation flows through `game.emit()` so replay and save/load remain exact.
+import type { JailDef } from '@lifesim/mod-jail';
 import {
   hm,
   type Character,
@@ -82,6 +83,8 @@ export interface EraPackBootstrap {
   spellTeachers?: readonly { id: string; who?: string; place?: string; label?: string; spells: readonly string[]; fee: number; says?: string }[];
   /** Optional explicit WorldProfile override (palette, screen style, soundscape, vocabulary). */
   worldProfile?: WorldProfileOverride;
+  /** How people answer for things here, registered only when `api.isLoaded('jail')`. Without it: whatever suits the age. */
+  jail?: JailDef;
   /** Gas network registered only when `api.isLoaded('power')`. */
   gasNet?: {
     id: string;
@@ -127,6 +130,7 @@ export function makeEraResident(r: EraResident, t: number): Character {
 }
 
 export function registerEraCore(api: ModApi, spec: EraPackBootstrap): void {
+  if (spec.jail && api.isLoaded('jail')) api.registry<JailDef>('jails').add(spec.jail);
   if (spec.gasNet && api.isLoaded('power')) {
     api
       .registry<{

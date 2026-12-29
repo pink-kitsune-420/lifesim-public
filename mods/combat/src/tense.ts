@@ -2,7 +2,7 @@
 // you, or being asked to account for yourself. One list for every view to show.
 import { money, type ActionCtx, type Game, type Id, type ModApi } from '@lifesim/engine';
 import { MONEY } from '@lifesim/mod-core-life';
-import { chargeOf, keeperOf, payFine, serveTime, slipAway } from './aftermath';
+import { chargeOf, custodyOffer, keeperOf, payFine, serveTime, slipAway } from './aftermath';
 import { boutOf, weaponOf } from './bout';
 import { brawlOf, partThem, stayOut } from './brawls';
 import { backDown, comeToBlows, couldFace, mayBolt, squareUp, standoffOf, talkDown } from './quarrels';
@@ -138,17 +138,16 @@ export function registerTense(api: ModApi, unfit: (game: Game, who: Id) => strin
     id: 'combat.fine',
     label: (ctx) => `Pay the fine (${money(chargeOf(ctx.game, ctx.actor.id)?.fine ?? 0)})`,
     visible: (ctx) => !!held(ctx) && ctx.game.content.stats.has(MONEY),
-    available: (ctx) => ctx.game.stat(ctx.actor.id, MONEY) >= chargeOf(ctx.game, ctx.actor.id)!.fine || 'You don’t have it.',
+    // Where nobody is held, they take what there is.
+    available: (ctx) =>
+      ctx.game.stat(ctx.actor.id, MONEY) >= chargeOf(ctx.game, ctx.actor.id)!.fine || !custodyOffer(ctx.game, ctx.actor.id) || 'You don’t have it.',
     perform: (ctx) => payFine(ctx.game, ctx.actor.id),
   });
   api.action({
     ...base,
     id: 'combat.cell',
-    label(ctx) {
-      const h = chargeOf(ctx.game, ctx.actor.id)?.hours ?? 0;
-      return `Go with them (${h >= 48 ? `${Math.round(h / 24)} days` : `${h} hours`})`;
-    },
-    visible: (ctx) => !!held(ctx),
+    label: (ctx) => custodyOffer(ctx.game, ctx.actor.id) ?? 'Go with them',
+    visible: (ctx) => !!held(ctx) && !!custodyOffer(ctx.game, ctx.actor.id),
     perform: (ctx) => serveTime(ctx.game, ctx.actor.id),
   });
   api.action({

@@ -946,6 +946,7 @@ export class Game {
     const out: { def: ActionDef; ctx: ActionCtx; option: ActionOption }[] = [];
 
     const actorMinor = isMinor(this.world, actorId);
+    const hiding = this.content.gates.all().filter((g) => g.hides);
     const timeFactors = new Map<string, number>();
     const timeFactor = (category: string) => {
       let f = timeFactors.get(category);
@@ -955,6 +956,7 @@ export class Game {
     for (const def of only ? [this.content.actions.get(only)].filter((d): d is ActionDef => !!d) : this.content.actions.all()) {
       const romantic = isRomanticAction(def);
       if (romantic && actorMinor) continue;
+      if (hiding.some((g) => g.hides!(this, actorId, { actionId: def.id, category: def.category }))) continue;
       const targets: (Character | undefined)[] = def.target === 'character' ? (def.players ? others : residents) : [undefined];
       for (const target of targets) {
         // Age guard: never offered with someone under 18. Hidden, not disabled: there is nothing to explain.
@@ -970,7 +972,7 @@ export class Game {
             const category = variant?.category ?? def.category;
             if (available === true)
               for (const gate of this.content.gates.all()) {
-                const r = gate.check(ctx, { actionId: def.id, category });
+                const r = gate.check?.(ctx, { actionId: def.id, category }) ?? true;
                 if (r !== true) {
                   available = r;
                   break;

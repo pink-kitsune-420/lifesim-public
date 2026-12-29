@@ -9,6 +9,7 @@
   "dependencies": {
     "@lifesim/engine": "*",
     "@lifesim/mod-core-life": "*",
+    "@lifesim/mod-jail": "*",
     "@lifesim/mod-power": "*",
     "@lifesim/mod-scenes": "*",
     "@lifesim/mod-social": "*",

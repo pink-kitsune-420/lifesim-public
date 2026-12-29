@@ -1,0 +1,188 @@
+// Being held: what is kept about it, and how it begins and ends. Setting-free.
+import type { Game, Id, Json, World } from '@lifesim/engine';
+import { MINUTES_PER_DAY, minuteOfDay } from '@lifesim/engine';
+import { layCharge, type Charge } from '@lifesim/mod-combat';
+import { enterRoom, say } from '@lifesim/mod-core-life';
+import { jailOf, jailPlace, type JailDef, type Sentence } from './jails';
+
+export const JAILED = 'jail.on';
+export const LENGTH = 'jail.length';
+/** How much longer or shorter than usual. */
+export const LENGTHS = { short: 0.5, usual: 1, long: 2, severe: 4 } as const;
+/** When somebody comes with something to eat, in minutes of the day. */
+export const MEALS = [7 * 60 + 30, 12 * 60 + 30, 18 * 60 + 30] as const;
+/** How long somebody has for work they owe. */
+const TO_DO_IT = 3 * MINUTES_PER_DAY;
+
+/** Somebody who can't go where they like. */
+export interface Held {
+  as: 'cell' | 'stocks' | 'stay';
+  place: Id;
+  room?: string;
+  what: string;
+  since: number;
+  until: number;
+  /** Their things, looked after until they come out. */
+  kept: Record<Id, number>;
+  /** What has been brought and not eaten yet. */
+  plate?: string;
+  /** Scratches on the wall. */
+  marks: number;
+  washed?: number;
+}
+/** Hours of work somebody owes. */
+export interface Owed {
+  what: string;
+  task: string;
+  hours: number;
+  by: number;
+}
+/** What somebody has been held for, oldest first. */
+export interface Stay {
+  what: string;
+  at: number;
+  hours: number;
+}
+
+const flag = <T>(world: World, who: Id, key: string): T | null => (world.characters[who]?.flags[key] as unknown as T | undefined) ?? null;
+export const heldOf = (world: World, who: Id): Held | null => flag<Held>(world, who, 'held');
+export const owedOf = (world: World, who: Id): Owed | null => flag<Owed>(world, who, 'owesWork');
+export const staysOf = (world: World, who: Id): readonly Stay[] => flag<Stay[]>(world, who, 'stays') ?? [];
+/** Everybody held at a place, and those out in front of it. */
+export const heldAt = (world: World, place: Id): Id[] =>
+  Object.values(world.characters)
+    .filter((c) => heldOf(world, c.id)?.place === place)
+    .map((c) => c.id);
+
+/** Clothes stay on, and nobody takes away what somebody needs to be well. */
+const LEFT = /^(clothes|garment|sold:clothes|medicine|medical|health|aid|worn|jewellery)$/;
+export function handedIn(game: Game, who: Id): Record<Id, number> {
+  const out: Record<Id, number> = {};
+  for (const [id, n] of Object.entries(game.char(who).inventory)) {
+    if (n > 0 && !game.content.items.get(id)?.tags.some((t) => LEFT.test(t))) out[id] = n;
+  }
+  return out;
+}
+
+const scale = (game: Game): number => LENGTHS[game.option<string>(LENGTH) as keyof typeof LENGTHS] ?? 1;
+/** What a charge comes to here, in this world and with these options. */
+export function sentenceFor(game: Game, who: Id, c: Pick<Charge, 'hours'>): { jail: JailDef; by: Sentence; hours: number } {
+  const jail = jailOf(game);
+  const hours = Math.max(1, Math.round(c.hours * scale(game)));
+  let by: Sentence = jail.small && c.hours <= jail.small.upTo ? jail.small : jail.long;
+  // Nowhere to be kept to.
+  if (by.as === 'stay' && !game.world.places[game.char(who).homeId ?? '']) by = jail.long.as === 'cell' ? jail.long : by;
+  return { jail, by, hours: by.as === 'work' ? Math.max(1, Math.min(12, Math.ceil(hours / 2))) : hours };
+}
+export const forHours = (h: number): string => (h >= 48 ? `${Math.round(h / 24)} days` : h === 1 ? 'an hour' : `${h} hours`);
+
+/** Nobody under 18 is ever held. */
+const grown = (game: Game, who: Id): boolean => (game.char(who).age ?? 0) >= 18;
+export const jailsOn = (game: Game, who: Id): boolean => game.option<boolean>(JAILED) !== false && grown(game, who);
+
+/** They go along. */
+export function take(game: Game, who: Id, c: Charge): void {
+  const { jail, by, hours } = sentenceFor(game, who, c);
+  const now = () => game.world.time;
+  if (by.as === 'work') {
+    const before = owedOf(game.world, who);
+    game.setFlag(who, 'owesWork', { what: c.what, task: by.task ?? 'Help out', hours: hours + (before?.hours ?? 0), by: now() + TO_DO_IT } as never);
+    game.narrate(`${by.taken} ${forHours(hours)[0]!.toUpperCase()}${forHours(hours).slice(1)} of it, within three days.`, 'info');
+    return;
+  }
+  const home = game.char(who).homeId;
+  const place = by.as === 'stay' ? home! : jailPlace(game, jail)?.id;
+  if (!place) return;
+  // A walk there, with somebody on either side.
+  if (game.char(who).location !== place) {
+    game.emit('move', { who, to: place });
+    game.advance(15);
+  }
+  const held: Held = {
+    as: by.as,
+    place,
+    ...(by.as === 'cell' && by.room ? { room: by.room } : {}),
+    what: c.what,
+    since: now(),
+    until: now() + hours * 60,
+    kept: by.as === 'cell' ? handedIn(game, who) : {},
+    marks: 0,
+  };
+  game.emit('jail.in', { who, held });
+  if (held.room && who === game.world.playerId) enterRoom(game, place, held.room);
+  game.narrate(by.taken, 'warn');
+  if (Object.keys(held.kept).length) game.narrate(`Your things go into ${jail.kept}. You get a receipt.`, 'info');
+  game.remember(who, [], `Was held for ${c.what}.`, { kind: 'life', salience: 8 });
+  // Those who would lie awake over it hear of it first.
+  for (const other of Object.values(game.world.characters)) {
+    if (other.isPlayer || other.id === who || game.axis(other.id, who, 'rel.affection') < 40) continue;
+    game.remember(other.id, [who], `${game.char(who).name} was locked up for ${c.what}.`, { kind: 'life', salience: 7 });
+  }
+}
+
+/** The door opens. Whatever happened, nobody is ever left behind it. */
+export function release(game: Game, who: Id, quietly = false): void {
+  const h = heldOf(game.world, who);
+  if (!h) return;
+  const jail = jailOf(game);
+  const by = h.as === jail.small?.as && (!h.room || h.room === jail.small.room) ? jail.small : jail.long;
+  game.emit('jail.out', { who, at: game.world.time });
+  if (quietly) return;
+  game.narrate(by.over, 'good');
+  if (Object.keys(h.kept).length) game.narrate(`Out of ${jail.kept} come your things. You count them. It is all there.`, 'info');
+  game.interrupt('You are free to go.');
+}
+
+/** When somebody next comes with something to eat. */
+export function nextMeal(t: number): number {
+  const day = t - minuteOfDay(t);
+  return MEALS.map((m) => day + m).find((at) => at > t) ?? day + MINUTES_PER_DAY + MEALS[0];
+}
+export const nextMorning = (t: number): number => {
+  const day = t - minuteOfDay(t);
+  return day + 7 * 60 > t ? day + 7 * 60 : day + MINUTES_PER_DAY + 7 * 60;
+};
+
+/** Every quarter of an hour, for whoever is held: food, the end of it, and no harm meanwhile. */
+export function stepHeld(game: Game, who: Id): void {
+  const h = heldOf(game.world, who);
+  if (!h) return;
+  if (game.char(who).location !== h.place) return release(game, who, true);
+  if (game.world.time >= h.until) return release(game, who);
+  if (h.as === 'stay') return;
+  const nth = MEALS.findIndex((m) => {
+    const past = minuteOfDay(game.world.time) - m;
+    return past >= 0 && past < 15;
+  });
+  if (nth >= 0) {
+    game.emit('jail.meal', { who, plate: jailOf(game).meals[nth] ?? null });
+    if (!game.content.actions.get(game.char(who).activity?.action ?? '')?.id.startsWith('jail.'))
+      game.narrate(say(game, h.as === 'stocks' ? 'jail.fed' : 'jail.meal', { food: lower(jailOf(game).meals[nth]!) }, { who }), 'info');
+  }
+  keepWell(game, who);
+}
+const lower = (s: string) => s[0]!.toLowerCase() + s.slice(1);
+/** Nobody comes to harm in there, however long it is. */
+export function keepWell(game: Game, who: Id): void {
+  for (const [need, least] of [
+    ['need.food', 25],
+    ['need.energy', 20],
+    ['need.hygiene', 20],
+    ['need.social', 15],
+    ['need.fun', 12],
+  ] as const) {
+    const now = game.stat(who, need);
+    if (now < least) game.addStats(who, { [need]: least - now });
+  }
+}
+
+/** Work that was owed, and wasn't done. */
+export function stepOwed(game: Game, who: Id): void {
+  const o = owedOf(game.world, who);
+  if (!o || game.world.time < o.by) return;
+  game.setFlag(who, 'owesWork', null);
+  layCharge(game, who, { what: `${o.what}, and not putting it right`, fine: 20 + o.hours * 15, hours: Math.min(72, 12 + o.hours * 3) });
+  game.narrate('You said you would put it right, and you didn’t. That has been noticed.', 'warn');
+}
+
+export const asJson = (h: Held): Json => h as unknown as Json;

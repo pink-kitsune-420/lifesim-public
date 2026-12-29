@@ -312,7 +312,7 @@ export const brassworks: ModDefinition = {
   description:
     'Steampunk alternate history: high steam, coal-gas works, brass clockwork frames, telegraph comms and airship docks — no digital silicon.',
   requires: { 'core-life': '^0.3.2', social: '^0.2.0', work: '^0.1.0' },
-  optional: { power: '^0.1.0', water: '^0.1.0', magic: '^0.1.0', scenes: '^0.1.0' },
+  optional: { jail: '^0.1.0', power: '^0.1.0', water: '^0.1.0', magic: '^0.1.0', scenes: '^0.1.0' },
   conflicts: [
     'city',
     'town',

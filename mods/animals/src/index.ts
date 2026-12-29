@@ -2,7 +2,7 @@
 // who are kind to them. Setting-free: a setting lists who lives where in the `animal-seeds` registry, and sells
 // animals at places tagged `animals:<kind of trade>`.
 import { hm, money, SLOTS, type ActionCtx, type ActionVariant, type Game, type Id, type ModDefinition, type Panel } from '@lifesim/engine';
-import { MONEY, pay, registerActionCategory, round5, worldPositionOf, type TravelMode } from '@lifesim/mod-core-life';
+import { MONEY, nobodyComesUpTo, pay, registerActionCategory, round5, worldPositionOf, type TravelMode } from '@lifesim/mod-core-life';
 import {
   animalAt,
   animalKinds,
@@ -222,10 +222,13 @@ export const animals: ModDefinition = {
         const here = new Set(game.players());
         for (const a of Object.values(animalsOf(game.world))) {
           const needs = needsOf(game, a);
-          if (!a.owner || !here.has(a.owner)) {
-            // Somebody sees to those that aren't yours; the strays manage.
-            if (needs.food < 65 || needs.coat < 50)
-              tend(game, a, a.owner ?? game.world.playerId, { needs: { food: 90 - needs.food, coat: Math.max(0, 80 - needs.coat), company: 20 } });
+          const kept = !!a.owner && here.has(a.owner) && nobodyComesUpTo(game, a.owner);
+          if (!a.owner || !here.has(a.owner) || kept) {
+            // Somebody sees to those that aren't yours, or whose owner is kept from them; the strays manage.
+            if (needs.food < (kept ? 90 : 65) || needs.coat < 50)
+              tend(game, a, a.owner ?? game.world.playerId, {
+                needs: { food: Math.max(0, 90 - needs.food), coat: Math.max(0, 80 - needs.coat), company: 20 },
+              });
             continue;
           }
           const wants =
@@ -233,6 +236,25 @@ export const animals: ModDefinition = {
           if (!wants) continue;
           if (needs.food < 8) tend(game, a, a.owner, { bond: -6 });
           game.as(a.owner, () => game.narrate(`${a.name} ${wants}.`, 'warn'));
+        }
+      },
+    });
+
+    // Nobody is locked up with their dog, or sits on a horse in there: somebody takes it home.
+    api.system({
+      id: 'animals.taken-home',
+      each: 'player',
+      every: 15,
+      run(game) {
+        const me = game.player.id;
+        const with_ = Object.values(animalsOf(game.world)).filter((a) => a.follows === me);
+        if (!with_.length || !nobodyComesUpTo(game, me)) return;
+        for (const a of with_) {
+          tend(game, a, me, {
+            needs: { food: Math.max(0, 90 - needsOf(game, a).food) },
+            set: { follows: undefined, ridden: undefined, cart: undefined, spot: undefined, at: a.home },
+          });
+          game.narrate(`Somebody takes ${a.name} home, and will see to the feeding.`, 'info');
         }
       },
     });

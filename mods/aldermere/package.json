@@ -18,7 +18,8 @@
     "@lifesim/mod-scenes": "*",
     "@lifesim/mod-social": "*",
     "@lifesim/mod-water": "*",
-    "@lifesim/mod-work": "*"
+    "@lifesim/mod-work": "*",
+    "@lifesim/mod-jail": "*"
   },
   "license": "Apache-2.0",
   "scripts": {

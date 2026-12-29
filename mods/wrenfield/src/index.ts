@@ -62,6 +62,8 @@ import {
   type Turned,
 } from './data';
 import { registerWrenfieldLines } from './lines';
+import { COLD_STORE } from './lock-up';
+import type { JailDef } from '@lifesim/mod-jail';
 import { registerStores } from './stores';
 
 export { HOME, PLACES, RESIDENTS, STORES, TURNED } from './data';
@@ -302,6 +304,7 @@ export const wrenfield: ModDefinition = {
   optional: {
     factions: '^0.1.0',
     governments: '^0.1.0',
+    jail: '^0.1.0',
     activities: '^1.0.0',
     animals: '^0.1.0',
     farming: '^0.1.0',
@@ -375,6 +378,7 @@ export const wrenfield: ModDefinition = {
       }); // prettier-ignore
     }
     if (api.isLoaded('factions')) for (const f of GROUPS) api.registry<FactionDef>('factions').add(f);
+    if (api.isLoaded('jail')) api.registry<JailDef>('jails').add(COLD_STORE);
     if (api.isLoaded('governments')) for (const a of AREAS) api.registry<AreaDef>('areas').add(a);
     for (const p of SPARRING) api.registry<SparringPartner>('sparring-partners').add(p);
     if (api.isLoaded('animals')) for (const a of ANIMALS) api.registry<AnimalSeed>('animal-seeds').add(a);

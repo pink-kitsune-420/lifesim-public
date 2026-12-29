@@ -1,5 +1,6 @@
 // Sunreach: Solarpunk / Bio-Industrial alternate-history pack running on 100% clean solar, wind & hydro microgrids,
 // mass timber, living sedum roofs and cooperative greenbelt workshops — zero coal and zero gasworks.
+import { QUIET_HOUSE } from './amends';
 import { hm, type District, type ModDefinition, type Place, type WorldRulesDef } from '@lifesim/engine';
 import type { GridDef } from '@lifesim/mod-power';
 import type { ArtBible } from '@lifesim/mod-scenes';
@@ -110,6 +111,7 @@ const ART_BIBLE: ArtBible = {
 };
 
 const SPEC: EraPackBootstrap = {
+  jail: QUIET_HOUSE,
   prefix: 'sunreach',
   startHour: 8,
   worldKit: 'solarpunk',
@@ -310,7 +312,16 @@ export const sunreach: ModDefinition = {
   description:
     'Solarpunk alternate history: 100% solar, wind and hydro power, mass-timber housing, living roofs, local mesh comms and zero fossil fuel.',
   requires: { 'core-life': '^0.3.2', social: '^0.2.0', work: '^0.1.0' },
-  optional: { power: '^0.1.0', water: '^0.1.0', phone: '^0.1.0', internet: '^0.1.0', drones: '^0.1.0', spacecraft: '^0.1.0', scenes: '^0.1.0' },
+  optional: {
+    jail: '^0.1.0',
+    power: '^0.1.0',
+    water: '^0.1.0',
+    phone: '^0.1.0',
+    internet: '^0.1.0',
+    drones: '^0.1.0',
+    spacecraft: '^0.1.0',
+    scenes: '^0.1.0',
+  },
   conflicts: [
     'city',
     'town',

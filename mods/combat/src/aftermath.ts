@@ -28,10 +28,38 @@ export interface Justice {
   id: Id;
   scale(game: Game, place: Id, it: { armed: boolean }): number;
 }
+/** Whoever sees to where people are held. Without anybody, the hours simply pass. Mods add theirs to `custody`. */
+export interface Custody {
+  id: Id;
+  /** What going with them means here, for the button: "The stocks, 3 hours". Null: it isn't done here. Undefined: no say in it. */
+  offer(game: Game, who: Id, charge: Charge): string | null | undefined;
+  /** They go along. False: no say in it. */
+  take(game: Game, who: Id, charge: Charge, keeper: Keeper): boolean;
+  /** Who comes for somebody here, where nothing else says so: "two constables". */
+  called?(game: Game): string | undefined;
+}
+const custodyOf = (game: Game) => game.content.customRegistry<Custody>('custody')?.all() ?? [];
+/** What going with them comes to, or null where nobody is ever held. */
+export function custodyOffer(game: Game, who: Id): string | null {
+  const c = chargeOf(game, who);
+  if (!c) return null;
+  for (const k of custodyOf(game)) {
+    const it = k.offer(game, who, c);
+    if (it !== undefined) return it;
+  }
+  return `Go with them (${c.hours >= 48 ? `${Math.round(c.hours / 24)} days` : `${c.hours} hours`})`;
+}
 const ANYWHERE: Keeper = { id: 'keepers', called: 'two officers', holds: 'a small room with a drain in the floor' };
+const anywhere = (game: Game): Keeper => {
+  for (const k of custodyOf(game)) {
+    const called = k.called?.(game);
+    if (called) return { ...ANYWHERE, called };
+  }
+  return ANYWHERE;
+};
 export const keeperOf = (game: Game, place?: Id): Keeper => {
   const all = game.content.customRegistry<Keeper>('keepers')?.all() ?? [];
-  return all.find((k) => k.serves && place && k.serves(game, place)) ?? all.find((k) => !k.serves) ?? ANYWHERE;
+  return all.find((k) => k.serves && place && k.serves(game, place)) ?? all.find((k) => !k.serves) ?? anywhere(game);
 };
 
 /** What you have to answer for. */
@@ -192,8 +220,10 @@ export function mayBeCaught(game: Game, who: Id): void {
 export function payFine(game: Game, who: Id): void {
   const c = chargeOf(game, who);
   if (!c) return;
-  game.addStats(who, { [MONEY]: -c.fine });
+  const paid = Math.min(c.fine, Math.max(0, game.stat(who, MONEY)));
+  game.addStats(who, { [MONEY]: -paid });
   setCharge(game, who, null);
+  if (paid < c.fine) return game.narrate(`You turn out your pockets: ${money(paid)}. They look at it, and at you. “Go home,” they say.`, 'info');
   game.narrate(`You count out ${money(c.fine)}. It is written down, and so is your name. “Go home,” they tell you.`, 'info');
 }
 
@@ -203,6 +233,7 @@ export function serveTime(game: Game, who: Id): void {
   if (!c) return;
   const keeper = keeperOf(game, game.char(who).location);
   setCharge(game, who, null);
+  if (custodyOf(game).some((k) => k.take(game, who, c, keeper))) return;
   if (keeper.cell && game.world.places[keeper.cell] && game.char(who).location !== keeper.cell) game.emit('move', { who, to: keeper.cell });
   if (keeper.cell && keeper.cellRoom && who === game.player.id && game.player.location === keeper.cell) enterRoom(game, keeper.cell, keeper.cellRoom);
   for (let left = c.hours; left > 0; left -= 6) {

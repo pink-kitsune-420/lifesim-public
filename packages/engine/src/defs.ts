@@ -356,7 +356,12 @@ export interface WordsDef {
 
 export interface GateDef {
   id: string;
-  check(ctx: ActionCtx, option: { actionId: string; category: string }): true | string;
+  /**
+   * Things there is no question of just now (shopping, for somebody who is locked up): not offered at all, and not
+   * shown with a reason either. Asked once for each action, before anything else about it, so keep it cheap.
+   */
+  hides?(game: Game, who: Id, option: { actionId: string; category: string }): boolean;
+  check?(ctx: ActionCtx, option: { actionId: string; category: string }): true | string;
 }
 
 export interface ActionDef {

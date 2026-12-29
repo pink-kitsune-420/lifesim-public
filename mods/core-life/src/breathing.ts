@@ -61,13 +61,33 @@ export function overNothing(world: World, place?: Id): boolean {
   return !!ground?.adrift && ground.air === 'none';
 }
 
+/** Something else that can keep somebody where they are: a lock, a promise. Mods add theirs to `ways-out`. */
+export interface WayOut {
+  id: Id;
+  /** Why this person can't leave this place just now, or null. */
+  shut(game: Game, who: Id, place: Id): string | null;
+  /** Whether nobody can just walk up to them, either. */
+  alone?(game: Game, who: Id): boolean;
+}
+export const nobodyComesUpTo = (game: Game, who: Id): boolean =>
+  !!game.content
+    .customRegistry<WayOut>('ways-out')
+    ?.all()
+    .some((w) => w.alone?.(game, who));
+
 /** Why somebody can't go out of the door of a place, or null. */
-export const whyNoWayOut = (game: Game, who: Id, place = game.world.characters[who]?.location): string | null =>
-  overNothing(game.world, place) && !airSupplyOf(game, who, 'none')
+export const whyNoWayOut = (game: Game, who: Id, place = game.world.characters[who]?.location): string | null => {
+  for (const w of (place && game.content.customRegistry<WayOut>('ways-out')?.all()) || []) {
+    const no = w.shut(game, who, place!);
+    if (no) return no;
+  }
+  return overNothing(game.world, place) && !airSupplyOf(game, who, 'none')
     ? 'There is nothing outside to step on to, and nothing to breathe. You need a suit.'
     : null;
+};
 
 export function registerBreathing(api: ModApi): void {
+  api.defineRegistry<WayOut>('ways-out');
   api.defineRegistry<AirSupply>('air-supplies').add({
     id: 'charge',
     label: 'Nothing to breathe with, and no need to',

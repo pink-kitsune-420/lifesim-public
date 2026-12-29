@@ -316,7 +316,7 @@ export const newFoundry: ModDefinition = {
   description:
     'Second Industrial Revolution city: riveted steel skyscrapers, streetcars, early electric grid, coal-gas works, telephone exchange and radiator heat.',
   requires: { 'core-life': '^0.3.2', social: '^0.2.0', work: '^0.1.0' },
-  optional: { power: '^0.1.0', water: '^0.1.0', bank: '^0.1.0', scenes: '^0.1.0' },
+  optional: { jail: '^0.1.0', power: '^0.1.0', water: '^0.1.0', bank: '^0.1.0', scenes: '^0.1.0' },
   conflicts: [
     'city',
     'town',

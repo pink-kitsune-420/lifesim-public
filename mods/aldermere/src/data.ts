@@ -1,5 +1,6 @@
 // Aldermere: a walled market town, the castle above it and the village beside it. Everything here is data the shared
 // mods read through place tags. The land and its people are ordinary; what little magic there is stays half believed.
+import type { JailDef } from '@lifesim/mod-jail';
 import { hm, type District, type ItemDef, type Place, type Pronouns, type RoomDef, type RoutineBlock } from '@lifesim/engine';
 import type { AnimalSeed } from '@lifesim/mod-animals';
 import type { Foe, Keeper, SparringPartner } from '@lifesim/mod-combat';
@@ -363,6 +364,39 @@ export const CASTLE_GUARD: Keeper = {
   cellRoom: 'cells',
   holds: 'a cell under the gatehouse with one high window',
   fines: 0.5,
+};
+
+/** The stocks for the small things, and the cells under the castle for the rest. */
+export const CASTLE_CELLS: JailDef = {
+  id: 'aldermere.cells',
+  heard: (game) => !!game.world.places['castle.hall'],
+  at: 'castle.hall',
+  small: {
+    as: 'stocks',
+    upTo: 8,
+    offer: 'The stocks',
+    holds: 'the stocks by the castle gate',
+    taken: 'Two boards with holes in them close over your wrists. Everybody going up to the castle can see you, which is the idea.',
+    over: 'The boards are lifted off. You had forgotten what your shoulders were for.',
+  },
+  long: {
+    as: 'cell',
+    room: 'cells',
+    offer: 'The castle cells',
+    holds: CASTLE_GUARD.holds!,
+    taken: 'Down one stair, and then down another. The door is oak, four fingers thick, and a bar drops on the far side of it.',
+    over: 'The bar is lifted. You go up one stair, and then another, and the light hurts your eyes.',
+  },
+  keeper: {
+    role: 'Gaoler',
+    looks: 'a gaoler with a lantern and a ring of iron keys',
+    main: '#5b4636',
+    trim: '#a8a29e',
+    doing: 'watching over the cells',
+  },
+  meals: ['Bread and small beer', 'Pottage, mostly turnip', 'Bread, and a rind of cheese'],
+  kept: 'an oak chest on the landing',
+  view: ['Boots going by, and once a goose.', 'A slice of sky the width of your hand.', 'Horses, somewhere above, and somebody singing to them.'],
 };
 
 /** Those who live off the road. With fights set to training only they are just bad company. */
