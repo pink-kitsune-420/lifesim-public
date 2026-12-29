@@ -36,6 +36,9 @@ describe('jails', () => {
           jailPlace(g)!.rooms!.map((r) => r.id),
           s,
         ).toContain(j.long.room);
+        // Nobody of the town until you come there.
+        expect(jailer(g), s).toBeUndefined();
+        g.emit('move', { who: g.player.id, to: jailPlace(g)!.id });
         expect(!!jailer(g), s).toBe(!!j.keeper);
         if (j.keeper) expect(jailer(g)!.age).toBeGreaterThanOrEqual(18);
       }
@@ -117,8 +120,8 @@ describe('jails', () => {
     delete g.world.characters[jailer(g)?.id ?? `keeper.${jailOf(g).id}`];
     g.advance(60);
     expect(jailPlace(g)).toBeTruthy();
-    expect(jailer(g)).toBeTruthy();
     go(g, 24);
+    expect(jailer(g)).toBeTruthy();
     const { game } = Game.load(contentOf('city'), JSON.parse(JSON.stringify(g.save())) as never);
     expect(heldOf(game.world, game.player.id)).toEqual(heldOf(g.world, g.player.id) as unknown as Json);
   });

@@ -44,7 +44,7 @@ export function jailer(game: Game, j = jailOf(game)): Character | undefined {
   return c && c.location === jailPlace(game, j)?.id ? c : undefined;
 }
 
-/** Put the place up, and somebody to look after it. In worlds from before there were any, too. */
+/** Put the place up. In worlds from before there were any, too. */
 export function standJail(game: Game): void {
   if (!Object.keys(game.world.places).length) return;
   const j = jailOf(game);
@@ -54,6 +54,9 @@ export function standJail(game: Game): void {
     if (!at) return;
     game.emit('place.add', { place: { ...place, district: at, public: true } });
   }
+}
+/** Whoever has the keys, from the first time somebody comes in there: till then the town knows nothing of them. */
+export function meetKeeper(game: Game, j = jailOf(game)): void {
   const place = jailPlace(game, j);
   const id = keeperId(j);
   const { keeper } = j;
@@ -196,6 +199,10 @@ export const jail: ModDefinition = {
     });
 
     api.on('player.set', (_ev, game) => standJail(game));
+    api.on('move', (ev, game) => {
+      const { who, to } = ev.data as { who: Id; to: Id };
+      if (game.world.characters[who]?.isPlayer && to === jailPlace(game)?.id) meetKeeper(game);
+    });
     api.system({ id: 'jail.place', every: 60, run: standJail });
     api.system({
       id: 'jail.held',
