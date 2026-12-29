@@ -107,6 +107,7 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 ### Checks
 
 - We now check that you can answer an unfinished story by keyboard after importing a month-old save, then open Settings and search with larger text.
+- The chess check now walks straight to the dining table and confirms you can put the set there after you stop walking.
 
 ## [0.10.0-alpha.8.1] - 2026-12-27
 

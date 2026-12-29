@@ -14,18 +14,18 @@ test('a chess set put on a table is there to play after reloading the view', asy
     session.version++;
   });
 
-  // Walk to the table by the wall.
+  // Walk straight toward the dining table. A diagonal approach can carry us past its end before keyup on a slow frame.
   const put = page.getByRole('button', { name: 'Put something on' });
-  await page.keyboard.down('w');
   await page.keyboard.down('d');
   try {
     await expect(put).toBeVisible({ timeout: 10_000 });
   } finally {
-    await page.keyboard.up('w');
     await page.keyboard.up('d');
   }
+  await expect(put).toBeEnabled();
   await put.click();
   const picker = page.getByTestId('put-picker');
+  await expect(picker).toHaveAccessibleName('Put something on the table');
   await picker.getByRole('button', { name: /Chess and checkers set/ }).click();
   await picker.getByRole('button', { name: /Apple/ }).click();
   await expect(picker.getByRole('button', { name: /Apple/ })).toHaveCount(0);
