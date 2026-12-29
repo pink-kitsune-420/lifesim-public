@@ -6,13 +6,13 @@ import { ofThisAge, setWorldPosition } from '@lifesim/mod-core-life';
 import { areasAt, setLaw } from '@lifesim/mod-governments';
 import {
   answerFor, COLORS, DRAW, drawingsOf, drawKey, fitWork, hiddenFrom, ITEMS, metresOf, MOST, MOST_POINTS, packStrokes, pointsIn, readyWork, SCRUBBER,
-  strokesFit, thinOut, TOOLS, TROUBLE, unpackStrokes, WHERE, whyNot, WIDTHS, type Drawing, type PenStroke, type Work,
+  strokesFit, thinOut, TOOLS, TOWN, TROUBLE, unpackStrokes, WHERE, whyNot, WIDTHS, type Drawing, type PenStroke, type Work,
 } from '../src/index'; // prettier-ignore
 
-const make = (setting: string, seed = 5) => {
+const make = (setting: string, seed = 5, town = false) => {
   const { content } = loadMods(BUNDLED_MODS, modsForSetting(BUNDLED_MODS, setting, DEFAULT_MODS, DEFAULT_MODS));
   const sc = content.scenarios.all().find((s) => content.scenarios.ownerOf(s.id) === setting)!;
-  return Game.create(content, sc.id, { seed, player: { name: 'Alex', pronouns: 'they', age: 25 } });
+  return Game.create(content, sc.id, { seed, player: { name: 'Alex', pronouns: 'they', age: 25 }, options: { [TOWN]: town } });
 };
 const LINE: PenStroke = { color: 5, width: 2, points: [[0.1, 0.1], [0.5, 0.9], [0.9, 0.1]] }; // prettier-ignore
 const strokes = packStrokes([LINE]);

@@ -1,15 +1,35 @@
 // Drawing on walls and signs: by hand, stroke by stroke, saved with the world and seen by everyone in it. Setting-free:
 // what there is to draw with follows from how far a world has got, and what comes of it from its laws.
 import { MINUTES_PER_DAY, owns, type ActionCtx, type Game, type Id, type Json, type ModDefinition } from '@lifesim/engine';
-import { registerActionCategory, say, snowOn, weatherOver, worldPositionOf } from '@lifesim/mod-core-life';
+import { isAsleep, registerActionCategory, say, snowOn, weatherOver, worldPositionOf } from '@lifesim/mod-core-life';
 import type { LawDef } from '@lifesim/mod-governments';
-import { closedPlaces, drawingOf, drawingsOf, fitWork, TROUBLE, WHERE, whyNot, without, withWork, type Drawing, type Work } from './drawings';
+import {
+  closedPlaces,
+  drawingOf,
+  drawingsOf,
+  fitWork,
+  TROUBLE,
+  WHERE,
+  whyNot,
+  without,
+  withFound,
+  withTownWork,
+  withWork,
+  type Drawing,
+  type Found,
+  type TownWork,
+  type Work,
+} from './drawings';
 import { metresOf } from './strokes';
 import { ITEMS, SCRUBBER, toolOf, TOOLS, toolsHeld, type DrawingTool } from './tools';
+import { MOTIFS, WORDS, type MotifDef, type WallWords } from './motifs';
+import { drawingNow, TOWN, TOWN_STEP, townDraws } from './townsfolk';
 import { answerFor, TROUBLE_LINES, WALLS_LAW } from './trouble';
 
 export * from './drawings';
+export * from './motifs';
 export * from './strokes';
+export * from './townsfolk';
 export * from './tools';
 export * from './trouble';
 
@@ -32,7 +52,7 @@ export function drawingsNear(game: Game, who: Id, metres = NEAR_M): Drawing[] {
   if (!at || at.room !== null) return [];
   const far = (d: Drawing) => Math.hypot(d.x - at.x, d.z - at.z);
   return drawingsOf(game.world)
-    .filter((d) => far(d) <= metres)
+    .filter((d) => (!d.town || d.found) && far(d) <= metres)
     .sort((a, b) => far(a) - far(b));
 }
 /** The ones somebody would rather not see. */
@@ -41,7 +61,12 @@ export const hiddenFrom = (game: Game, who: Id): readonly number[] =>
   (game.world.characters[who]?.flags.hiddenDrawings as number[] | undefined) ?? NONE;
 
 const washes = (game: Game, d: Drawing) => !!toolOf(game, d.tool)?.washes;
-const what = (game: Game, d: Drawing) => (d.sign ? 'painted sign' : `${(toolOf(game, d.tool)?.label ?? 'paint').toLowerCase()} on the wall`);
+const what = (game: Game, d: Drawing) =>
+  d.sign
+    ? 'painted sign'
+    : d.what
+      ? `${d.what.replace(/^(a|an|the) /, '')} on the wall`
+      : `${(toolOf(game, d.tool)?.label ?? 'paint').toLowerCase()} on the wall`;
 const madeBy = (game: Game, who: Id, d: Drawing) => (d.by === who ? 'yours' : game.world.characters[d.by] ? `by ${game.displayName(who, d.by)}` : 'nobody knows whose'); // prettier-ignore
 
 /** Uses up some of what it was drawn with. */
@@ -65,6 +90,10 @@ export const drawing: ModDefinition = {
   setup(api) {
     const tools = api.defineRegistry<DrawingTool>('drawing-tools');
     for (const t of TOOLS) tools.add(t);
+    const motifs = api.defineRegistry<MotifDef>('drawing-motifs');
+    for (const m of MOTIFS) motifs.add(m);
+    const words = api.defineRegistry<WallWords>('wall-words');
+    for (const w of WORDS) words.add(w);
     for (const i of ITEMS) if (!api.content.items.has(i.id)) api.item(i);
     for (const [id, lines] of Object.entries(TROUBLE_LINES)) api.text(id, lines);
     const law = api.isLoaded('governments') && api.isLoaded('combat');
@@ -92,12 +121,37 @@ export const drawing: ModDefinition = {
       description: 'Where there are laws, being seen drawing on somebody else’s wall can mean a fine or a cell.',
     });
 
+    api.worldOption({
+      id: TOWN,
+      label: 'People in town draw too',
+      type: 'boolean',
+      default: true,
+      anytime: true,
+      description: 'They dress up the signs of the places they work at, chalk on walls, and leave a name at night.',
+    });
+
     // Another player's browser can send these too, so each checks for itself what it is given.
     api.event<Work>({
       id: 'drawing.made',
       noise: true,
       reduce(world, d) {
         const next = withWork(world, d);
+        if (next) world.flags.drawings = next as unknown as Json;
+      },
+    });
+    api.event<TownWork>({
+      id: 'drawing.town',
+      noise: true,
+      reduce(world, d) {
+        const next = withTownWork(world, d);
+        if (next) world.flags.drawings = next as unknown as Json;
+      },
+    });
+    api.event<Found>({
+      id: 'drawing.found',
+      noise: true,
+      reduce(world, d) {
+        const next = withFound(world, d);
         if (next) world.flags.drawings = next as unknown as Json;
       },
     });
@@ -131,6 +185,8 @@ export const drawing: ModDefinition = {
         if (gone.length) game.emit('drawing.gone', { ids: gone.map((d) => d.n) });
       },
     });
+
+    api.system({ id: 'drawing.town', every: TOWN_STEP, run: townDraws });
 
     const me = (ctx: ActionCtx) => ctx.actor.id;
     const base = { category: 'Drawing' } as const;
@@ -203,12 +259,55 @@ export const drawing: ModDefinition = {
         const d = chosen(ctx);
         if (!d) return;
         const who = me(ctx);
+        const underTheirHands = d.town && drawingNow(game.world, d.by) === d;
         game.emit('drawing.gone', { ids: [d.n] });
         if (!d.sign) game.addStats(who, { 'need.energy': -5, 'need.hygiene': -4 });
         const owner = game.world.places[d.place ?? '']?.owner;
         const theirs = owner && owner !== who && d.by !== who ? game.world.characters[owner] : undefined;
         if (theirs && !theirs.isPlayer) game.relate(theirs.id, who, { 'rel.affection': 3 });
+        if (underTheirHands) game.relate(d.by, who, { 'rel.affection': -5 });
         game.narrate(d.sign ? 'You take it down. The old name is still underneath.' : say(game, 'drawing.cleaned', {}, { who }), 'info');
+      },
+    });
+    /** Theirs, and they are here to be told so: at the wall this minute, or in the same room as you. */
+    const praised = (ctx: ActionCtx) => {
+      const { game } = ctx;
+      const indoors = worldPositionOf(game.world, me(ctx))?.room !== null;
+      const beside = near(ctx);
+      return drawingsOf(game.world).filter((d) => {
+        const maker = d.found ? game.world.characters[d.by] : undefined;
+        if (!maker || isAsleep(game, maker) || (maker.flags.praised as number[] | undefined)?.includes(d.n)) return false;
+        return drawingNow(game.world, maker.id) === d ? beside.includes(d) : indoors && maker.location === ctx.place.id;
+      });
+    };
+    api.action({
+      ...base,
+      id: 'drawing.praise',
+      label: 'Say you like what somebody drew',
+      visible: (ctx) => praised(ctx).length > 0,
+      variants: (ctx) =>
+        praised(ctx).map((d) => ({
+          key: String(d.n),
+          label: `Tell ${ctx.game.displayName(me(ctx), d.by)} you like ${d.sign ? 'the sign they painted' : `their ${what(ctx.game, d)}`}`,
+        })),
+      minutes: 5,
+      perform(ctx) {
+        const { game } = ctx;
+        const d = chosen(ctx);
+        const maker = d && game.world.characters[d.by];
+        if (!maker) return;
+        game.relate(maker.id, me(ctx), { 'rel.affection': 4, 'rel.trust': 1 });
+        const was = ((maker.flags.praised as number[] | undefined) ?? []).filter((n) => drawingOf(game.world, n));
+        game.setFlag(maker.id, 'praised', [...was, d.n]);
+        game.narrate(
+          say(
+            game,
+            drawingNow(game.world, maker.id) ? 'drawing.praised-now' : 'drawing.praised',
+            { name: game.displayName(me(ctx), maker.id) },
+            { who: maker.id },
+          ),
+          'good',
+        );
       },
     });
     api.action({
@@ -257,6 +356,8 @@ export const drawing: ModDefinition = {
       'You climb down and look up. {place} has a sign made by hand now.',
       'The last letter is a little smaller than the first. Nobody will mind but you.',
     ]);
+    api.text('drawing.praised', ['{name} looks at the wall as if somebody else had done it, and smiles.', '“That? It took me ten minutes.” It took longer than that. {name} is pleased.', '“You’re the first to say so,” says {name}, and stands a little straighter.']); // prettier-ignore
+    api.text('drawing.praised-now', ['{name} doesn’t turn round. “Wait until it’s done.” But the next line is a braver one.', '“Is it? The left side is wrong.” {name} goes on, and doesn’t change the left side.']); // prettier-ignore
     api.text('drawing.cleaned', ['It comes off a streak at a time. What is left could be the weather.', 'You scrub until the wall is wet and only a wall.', 'Your knuckles are raw, and you can still see where it was if you know.']); // prettier-ignore
   },
 };

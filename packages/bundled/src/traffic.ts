@@ -2,6 +2,7 @@
 // at corners, stop at red and brake for anyone in front of them. It is scenery, not saved: one instance per running
 // game steps it, and every view of that game draws the same cars.
 
+import { drawingNow } from '@lifesim/mod-drawing';
 import { roadPace } from '@lifesim/mod-core-life';
 import type { World } from '@lifesim/engine';
 import { cartLength, roadCartOf, cartPace } from './carts';
@@ -541,7 +542,7 @@ export class Traffic {
     const taken = this.activeDriverIds();
     // Carts come in from all round with carters of their own.
     const candidates = (mode === 'medieval-cart' ? [] : Object.values(this.world.characters))
-      .filter((c) => !c.isPlayer && !taken.has(c.id) && (typeof c.age !== 'number' || c.age >= 18))
+      .filter((c) => !c.isPlayer && !taken.has(c.id) && !drawingNow(this.world, c.id) && (typeof c.age !== 'number' || c.age >= 18))
       .sort((a, b) => a.id.localeCompare(b.id));
     const driverHash = Math.imul(this.nextId ^ (this.world.seed || 1), 2654435761) >>> 0;
     const driver = candidates.length ? candidates[driverHash % candidates.length] : undefined;
