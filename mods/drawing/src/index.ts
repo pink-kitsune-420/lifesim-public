@@ -127,7 +127,7 @@ export const drawing: ModDefinition = {
       type: 'boolean',
       default: true,
       anytime: true,
-      description: 'They dress up the signs of the places they work at, chalk on walls, and leave a name at night.',
+      description: 'They dress up the signs of the places they work at, chalk on walls, and spray them at night.',
     });
 
     // Another player's browser can send these too, so each checks for itself what it is given.
