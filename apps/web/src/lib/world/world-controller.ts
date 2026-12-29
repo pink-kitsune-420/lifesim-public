@@ -116,7 +116,7 @@ import { garmentSpace, roomDimensions, type GarmentSpace } from '../garment-spac
 import { planCarryPath, roomObstacles } from '../garment-route';
 import { buildRoomActivityStations, type ActivityStation } from './activity-stations';
 import { within, type Cell } from './cells';
-import { cellFor, cellsOf, heldLook, heldThings, stocksSpot } from './held-here';
+import { benchIn, benchOf, cellFor, cellsOf, heldLook, heldThings, stocksSpot } from './held-here';
 import { houseEntrySpot, type HouseRoomZone } from './house-furnish';
 import { bookOf } from './house-scene';
 import { CHUNK_METRES, OpenWorld, type OutdoorDoor } from './open-world';
@@ -3173,7 +3173,8 @@ export class WorldController {
 
   getNpcsInRoom(): WorldActorState[] {
     let list = this.residents.list();
-    if (this.outside.active || this.zone.flights.length) list = list.map((n) => ({ ...n, y: this.groundAt(n.x, n.z) }));
+    // On the floor they are said to be on; out of doors, on the ground.
+    if (this.outside.active || this.zone.flights.length) list = list.map((n) => ({ ...n, y: n.y || this.groundAt(n.x, n.z) }));
     if (this.outside.active) {
       const traffic = trafficOf(this.game.world);
       const driverActors: WorldActorState[] = [];
@@ -4037,6 +4038,12 @@ export class WorldController {
           hold(c.stand);
           Object.assign(player, { yawRad: Math.atan2(c.out.x, c.out.z), posture: 'stand' as const });
         }
+      }
+      // Before whoever decides, wherever in there they came in.
+      const bench = !h.court ? null : outside.active ? benchOf(open, h.place, h.room) : this.zone.plan && benchIn(this.zone.plan);
+      if (bench) {
+        hold(outside.active ? bench.dock : this.zone.clampPosition(bench.dock.x, bench.dock.z));
+        Object.assign(player, { yawRad: Math.atan2(bench.seat.x - bench.dock.x, bench.seat.z - bench.dock.z), posture: 'stand' as const });
       }
       this.pen = { key, at: { x: player.x, z: player.z } };
     } else if (inThere()) this.pen!.at = { x: player.x, z: player.z };

@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { blueprintFor, BUNDLED_MODS, DEFAULT_MODS, heldOf, jailer, modsForSetting, type Held } from '@lifesim/bundled';
+import {
+  blueprintFor,
+  BUNDLED_MODS,
+  DEFAULT_MODS,
+  heldOf,
+  jailer,
+  judge,
+  meetJudge,
+  meetKeeper,
+  modsForSetting,
+  trafficOf,
+  type Held,
+} from '@lifesim/bundled';
 import { Game, loadMods, type Content } from '@lifesim/engine';
 import { within } from '../src/lib/world/cells';
 import { heldNow, heldReach } from '../src/lib/world/held-here';
@@ -56,6 +68,7 @@ describe('being held, where you stand', () => {
       expect(!!at, s).toBe(!!keys);
       if (at) {
         expect(within(cell, at), s).toBe(false);
+        expect(at.y, s).toBeCloseTo(c.getPlayer().y, 1);
         expect(Math.hypot(at.x - cell.gate.x, at.z - cell.gate.z), s).toBeLessThan(2);
       }
       expect(
@@ -71,6 +84,70 @@ describe('being held, where you stand', () => {
       expect(heldNow(g)!.waits.length, s).toBeGreaterThan(1);
     }
     expect(barred).toBeGreaterThan(5);
+  }, 60000);
+
+  it('leaves the driving to people who are free to go about', () => {
+    const g = start('city');
+    meetKeeper(g);
+    meetJudge(g);
+    const staff = Object.keys(g.world.characters).filter((id) => /^(keeper|judge)\./.test(id));
+    expect(staff).toHaveLength(2);
+    // Nobody else could be at the wheel.
+    for (const c of Object.values(g.world.characters)) if (!c.isPlayer && !staff.includes(c.id)) c.age = 12;
+    const c = new WorldController(g);
+    walk(c, 0, 0, 30);
+    expect(trafficOf(g.world).cars.length).toBeGreaterThan(0);
+    expect(trafficOf(g.world).activeDriverIds().size).toBe(0);
+  });
+
+  it('puts you before whoever decides when you are heard, and back behind the bars after it', () => {
+    let faced = 0;
+    for (const s of SETTINGS) {
+      const g = start(s);
+      const c = new WorldController(g);
+      walk(c, 0, 0, 2);
+      if (caught(g, 72)?.as !== 'cell') continue;
+      c.syncFromGame();
+      walk(c, 0, 0, 3);
+      expect(
+        heldNow(g)!
+          .ways.map((w) => w.label)
+          .join('|'),
+        s,
+      ).toMatch(/pledge.*hear you.*Work at/);
+      expect(g.perform('jail.hearing||').ok, s).toBe(true);
+      expect(g.perform('jail.wait||hearing').ok, s).toBe(true);
+      c.syncFromGame();
+      walk(c, 0, 0, 3);
+      const now = heldNow(g)!;
+      expect(now.says.length, s).toBeGreaterThan(2);
+      expect(now.waits, s).toEqual([]);
+      expect(c.getCell(), s).toBeNull();
+      const me = c.getPlayer();
+      const decides = judge(g);
+      const there = c.getNpcsInRoom().find((n) => n.id === decides?.id);
+      expect(!!there, s).toBe(!!decides);
+      if (there) {
+        faced++;
+        const gap = Math.hypot(there.x - me.x, there.z - me.z);
+        expect(gap, s).toBeGreaterThan(1.2);
+        expect(gap, s).toBeLessThan(4);
+        // On the floor of the room, or up on the step behind the bench, and not down in the street.
+        expect(there.y, s).toBeGreaterThanOrEqual(me.y);
+        // Eye to eye.
+        for (const [a, b] of [
+          [me, there],
+          [there, me],
+        ] as const)
+          expect(Math.sin(a.yawRad) * (b.x - a.x) + Math.cos(a.yawRad) * (b.z - a.z), s).toBeGreaterThan(gap * 0.8);
+      }
+      expect(g.perform(now.says[0]!.key).ok, s).toBe(true);
+      c.syncFromGame();
+      walk(c, 0, 0, 3);
+      const cell = c.getCell();
+      if (heldOf(g.world, g.player.id) && cell) expect(within(cell, c.getPlayer()), s).toBe(true);
+    }
+    expect(faced).toBeGreaterThan(7);
   }, 60000);
 });
 

@@ -15,8 +15,11 @@ import {
   heldAt,
   heldOf,
   jailer,
+  judge,
+  courtOf,
 } from '@lifesim/bundled';
-import { besideCells, cellsOf, watchOver } from './held-here';
+import { benchIn, benchOf, besideCells, cellsOf, watchOver } from './held-here';
+import { JUDGE_STEP } from './modular-building';
 import type { Character, Game } from '@lifesim/engine';
 import type { OpenWorld } from './open-world';
 import { DRAWS } from './drawn-walls';
@@ -164,17 +167,37 @@ export class Residents {
     // Whoever has the keys is where somebody is locked up.
     const cell = zone.plan?.cell;
     const minds = cell && heldAt(world, placeId).some((id) => heldOf(world, id)?.room === zone.room.id) ? jailer(this.game)?.id : undefined;
+    // And whoever decides sits where people are heard, as long as somebody is.
+    const hears =
+      zone.plan && heldAt(world, placeId).some((id) => heldOf(world, id)?.court && heldOf(world, id)?.room === zone.room.id)
+        ? judge(this.game)?.id
+        : undefined;
     for (const c of this.others()) {
       if (c.location !== placeId) continue;
-      if (cell && c.id === minds) {
-        const goal = { ...cell.before, yaw: Math.atan2(cell.stand.x - cell.before.x, cell.stand.z - cell.before.z), posture: 'stand' as const };
+      const post =
+        cell && c.id === minds
+          ? { at: cell.before, to: cell.stand, posture: 'stand' as const, key: 'keys', motion: 'idle', doing: 'minding the cells' }
+          : c.id === hears
+            ? {
+                at: benchIn(zone.plan!).seat,
+                to: benchIn(zone.plan!).dock,
+                posture: 'sit' as const,
+                key: 'bench',
+                motion: 'reading',
+                doing: 'hearing a case',
+              }
+            : null;
+      if (post) {
+        const goal = { ...post.at, yaw: Math.atan2(post.to.x - post.at.x, post.to.z - post.at.z), posture: post.posture };
         here.add(c.id);
         taken.push(goal);
         this.rooms.set(c.id, zone.room.id);
         const r = this.people.get(c.id);
-        if (r?.goalKey === 'keys' && !r.leaving) continue;
-        const actor = { ...(r?.actor ?? this.actorFor(c, zone.room.id, goal)), motion: 'idle', doing: 'minding the cells' };
-        this.people.set(c.id, { actor, goal, goalKey: 'keys', way: r ? path(r.actor, goal) : [], leaving: false });
+        if (r?.goalKey === post.key && !r.leaving) continue;
+        const actor = { ...(r?.actor ?? this.actorFor(c, zone.room.id, goal)), motion: post.motion, doing: post.doing };
+        const made = { actor, goal, goalKey: post.key, way: r ? path(r.actor, goal) : [], leaving: false };
+        this.people.set(c.id, made);
+        if (!r) this.settle(made);
         continue;
       }
       const doing = residentDoing(this.game, c.id);
@@ -256,6 +279,7 @@ export class Residents {
     const gSpot = gatheringHere && anchor ? open.gatheringsNear(anchor.x, anchor.z, 28)[0] : undefined;
     const cerSpot = anchor ? open.ceremoniesNear(anchor.x, anchor.z, 28)[0] : undefined;
     const keeper = jailer(this.game)?.id;
+    const decides = judge(this.game)?.id;
     const benches: Point[] = [];
     if (anchor && !hasFire)
       for (const o of open.near(anchor.x, anchor.z, 20).flatMap((c) => c.objects))
@@ -275,6 +299,7 @@ export class Residents {
         !isLost(c) &&
         (staffMeta.shift === 'evening' ? tod >= 960 && tod < 1380 : tod >= 480 && tod < 1020);
       const keys = keeper === c.id ? watchOver(this.game, open, c.location) : null;
+      const bench = decides === c.id ? benchOf(open, c.location, courtOf(this.game).room) : null;
       let at: (Point & { y?: number; yaw: number }) | null = null;
       let motion = 'idle';
       let doing = 'on the way somewhere';
@@ -289,6 +314,16 @@ export class Residents {
         const { before, stand, floorY } = keys.at;
         at = { ...before, y: floorY, yaw: Math.atan2(stand.x - before.x, stand.z - before.z) };
         doing = 'minding the cells';
+        gatheredAtSpot = true;
+      } else if (bench) {
+        at = {
+          ...bench.seat,
+          y: bench.floorY + (bench.stands ? 0 : JUDGE_STEP),
+          yaw: Math.atan2(bench.dock.x - bench.seat.x, bench.dock.z - bench.seat.z),
+        };
+        posture = bench.stands ? 'stand' : 'sit';
+        motion = bench.stands ? 'idle' : 'reading';
+        doing = bench.stands ? 'listening' : 'reading through what comes next';
         gatheredAtSpot = true;
       } else if (drawing) {
         at = drawing;

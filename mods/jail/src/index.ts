@@ -1,9 +1,9 @@
 // Jails: a real place in every world, the time you spend there, and your things given back at the end of it. It answers
 // to a charge from the combat mod, whatever that was for. Setting-free: see `jails`.
-import { minuteOfDay, type ActionCtx, type Character, type Game, type Id, type ModDefinition } from '@lifesim/engine';
+import { minuteOfDay, type ActionCtx, type Game, type Id, type ModDefinition } from '@lifesim/engine';
 import type { Custody } from '@lifesim/mod-combat';
 import { AXES } from '@lifesim/mod-social';
-import { diceFor, isAsleep, MONEY, registerActionCategory, say, type WayOut } from '@lifesim/mod-core-life';
+import { diceFor, isAsleep, registerActionCategory, say, type WayOut } from '@lifesim/mod-core-life';
 import {
   forHours,
   heldOf,
@@ -15,6 +15,7 @@ import {
   nextMorning,
   owedOf,
   release,
+  runOf,
   sentenceFor,
   staysOf,
   stepHeld,
@@ -24,26 +25,18 @@ import {
 } from './held';
 import { JAILS, jailOf, jailPlace, type JailDef } from './jails';
 import { LINES } from './lines';
+import { jailer, meetJudge, meetKeeper } from './people';
+import { bailOf, registerWays, stepBail, stepRun, stepWays } from './ways';
 
 export * from './held';
 export * from './jails';
+export * from './people';
+export * from './ways';
 
 /** What somebody who is locked up can still do besides what there is in there: talk, look after themselves, think. */
 const STILL = new Set(['Jail', 'Social', 'Talk', 'Mental', 'Health', 'History', 'Goals', 'Diary']);
 /** What somebody who is kept to their home can't: leave it. */
 const AWAY = new Set(['Travel', 'Transport', 'Movement', 'Vehicles']);
-const FIRST = ['Ada', 'Bertram', 'Clem', 'Dorrit', 'Enid', 'Frank', 'Greta', 'Hob', 'Ines', 'Jory', 'Maud', 'Otto', 'Pearl', 'Silas'];
-const LAST = ['Ashdown', 'Birch', 'Crane', 'Dunmore', 'Fennick', 'Grubb', 'Holloway', 'Larch', 'Moss', 'Pike', 'Quill', 'Rook'];
-const DAYS = [0, 1, 2, 3, 4, 5, 6];
-export const keeperId = (j: JailDef): Id => `keeper.${j.id}`;
-/** They are always where the cells are. */
-export const isKeeper = (id: Id): boolean => id.startsWith('keeper.');
-/** Whoever has the keys, if they are there. */
-export function jailer(game: Game, j = jailOf(game)): Character | undefined {
-  const c = game.world.characters[keeperId(j)];
-  return c && c.location === jailPlace(game, j)?.id ? c : undefined;
-}
-
 /** A world somebody made themselves, out of a pack. */
 const theirOwn = (game: Game): boolean => {
   const owner = game.content.scenarios.ownerOf(game.world.scenario);
@@ -62,39 +55,6 @@ export function standJail(game: Game, needed = false): void {
     if (!at) return;
     game.emit('place.add', { place: { ...place, district: at, public: true } });
   }
-}
-/** Whoever has the keys, from the first time somebody comes in there: till then the town knows nothing of them. */
-export function meetKeeper(game: Game, j = jailOf(game)): void {
-  const place = jailPlace(game, j);
-  const id = keeperId(j);
-  const { keeper } = j;
-  if (!place || !keeper || j.long.as !== 'cell' || game.world.characters[id]) return;
-  let n = 7;
-  for (const ch of `${game.world.seed}|${id}`) n = (Math.imul(n, 31) + ch.charCodeAt(0)) >>> 0;
-  const pronouns = n & 1 ? 'she' : 'he';
-  game.emit('character.add', {
-    character: {
-      id,
-      name: `${FIRST[(n >>> 3) % FIRST.length]} ${LAST[(n >>> 9) % LAST.length]}`,
-      descriptor: keeper.looks,
-      pronouns,
-      age: 34 + ((n >>> 14) % 24),
-      lod: 'abstract',
-      location: place.id,
-      homeId: place.id,
-      stats: { [MONEY]: 380 },
-      inventory: {},
-      conditions: {},
-      traits: ['patient'],
-      routine: [{ days: DAYS, from: 0, to: 23 * 60 + 55, at: place.id, doing: keeper.doing }],
-      flags: {
-        // Dressed as the watch is.
-        patrolGuard: { areaId: '', slot: 0, role: keeper.role, eraStyle: '', uniformMain: keeper.main, uniformTrim: keeper.trim },
-        job: keeper.role,
-        facts: [`${pronouns} has the keys to ${place.name}`],
-      } as never,
-    } satisfies Character,
-  });
 }
 /** Where the town keeps such things: the district with the most in it that people go to. */
 function middleOf(game: Game): Id | undefined {
@@ -145,22 +105,42 @@ export const jail: ModDefinition = {
         const c = world.characters[d.who];
         if (!c || !d.held || !world.places[d.held.place]) return;
         for (const id of Object.keys(d.held.kept)) delete c.inventory[id];
-        c.flags.held = structuredClone(d.held) as never;
+        const kept = { ...d.held.kept };
+        // What they left behind the last time is still there.
+        for (const [id, n] of Object.entries(runOf(world, d.who)?.kept ?? {})) kept[id] = (kept[id] ?? 0) + n;
+        delete c.flags.run;
+        delete c.flags.onBail;
+        c.flags.held = { ...structuredClone(d.held), kept } as never;
       },
     });
-    api.event<{ who: Id; at: number }>({
+    api.event<{ who: Id; at: number; ran?: boolean }>({
       id: 'jail.out',
       noise: true,
       reduce(world, d) {
         const h = heldOf(world, d.who);
         const c = world.characters[d.who];
         if (!h || !c) return;
-        for (const [id, n] of Object.entries(h.kept)) c.inventory[id] = (c.inventory[id] ?? 0) + n;
+        // Whoever goes without asking goes without their things.
+        if (d.ran) c.flags.run = { place: h.place, at: d.at, kept: { ...h.kept } } as never;
+        else for (const [id, n] of Object.entries(h.kept)) c.inventory[id] = (c.inventory[id] ?? 0) + n;
         const stay = { what: h.what, at: h.since, hours: Math.round((d.at - h.since) / 60) };
         c.flags.stays = [...staysOf(world, d.who).slice(-19), stay] as never;
         delete c.flags.held;
       },
     });
+    api.event<{ who: Id }>({
+      id: 'jail.back',
+      noise: true,
+      reduce(world, d) {
+        const run = runOf(world, d.who);
+        if (!run) return;
+        const c = world.characters[d.who]!;
+        for (const [id, n] of Object.entries(run.kept)) c.inventory[id] = (c.inventory[id] ?? 0) + n;
+        delete c.flags.run;
+      },
+    });
+    /** For anybody who keeps count: somebody has been heard, and this is what was decided. */
+    api.event<{ who: Id; what: string; verdict: 'cleared' | 'less' | 'same'; place: Id }>({ id: 'jail.heard', noise: true, reduce() {} });
     api.event<{ who: Id; plate: string | null }>({
       id: 'jail.meal',
       noise: true,
@@ -203,6 +183,7 @@ export const jail: ModDefinition = {
       hides(game, who, o) {
         const h = heldOf(game.world, who);
         if (!h) return false;
+        if (h.court) return o.actionId !== 'jail.plead' && o.category !== 'Talk';
         if (h.as === 'stay') return AWAY.has(o.category) || o.actionId === 'core-life.arrive';
         return !STILL.has(o.category);
       },
@@ -212,6 +193,7 @@ export const jail: ModDefinition = {
     api.on('move', (ev, game) => {
       const { who, to } = ev.data as { who: Id; to: Id };
       if (game.world.characters[who]?.isPlayer && to === jailPlace(game)?.id) meetKeeper(game);
+      if (game.world.characters[who]?.isPlayer && bailOf(game, who)?.place === to) meetJudge(game);
     });
     api.system({ id: 'jail.place', every: 60, run: (game) => standJail(game) });
     api.system({
@@ -220,9 +202,14 @@ export const jail: ModDefinition = {
       every: 15,
       run(game) {
         stepHeld(game, game.player.id);
+        stepWays(game, game.player.id);
         stepOwed(game, game.player.id);
+        stepBail(game, game.player.id);
+        stepRun(game, game.player.id);
       },
     });
+
+    registerWays(api);
 
     // ---- what there is to do in there
     const me = (ctx: ActionCtx) => ctx.actor.id;
@@ -261,6 +248,7 @@ export const jail: ModDefinition = {
         return [
           { key: 'hour', label: 'Let an hour go by', data: 60 },
           ...(shut(ctx) ? [{ key: 'meal', label: 'Wait until they bring something to eat', data: nextMeal(t) - t }] : []),
+          ...(held(ctx)!.hearing ? [{ key: 'hearing', label: 'Wait for your hearing', data: Math.max(1, held(ctx)!.hearing! - t) }] : []),
           ...(at >= 18 * 60 || at < 6 * 60 ? [{ key: 'morning', label: 'Wait for the morning', data: nextMorning(t) - t }] : []),
         ]
           .filter((v) => t + v.data < end)

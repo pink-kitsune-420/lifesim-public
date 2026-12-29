@@ -29,6 +29,44 @@ export interface Held {
   /** Scratches on the wall. */
   marks: number;
   washed?: number;
+  /** What it would have cost to be let off. */
+  fine?: number;
+  /** Hours worked off. */
+  worked?: number;
+  /** When they will be heard, whether they have been, and since when they have stood there. */
+  hearing?: number;
+  heard?: boolean;
+  court?: number;
+  /** Their cell, while they are up in court. */
+  cell?: string;
+  /** Who will say something for them, and who has been told: `at` is when they get here. */
+  speaks?: Id;
+  asked?: { id: Id; at?: number }[];
+  /** How far the door has come loose, and whether that has been noticed. */
+  loose?: number;
+  ran?: boolean;
+}
+/** Let go on a promise to come and be heard, with money left behind. */
+export interface Bailed {
+  what: string;
+  place: Id;
+  sum: number;
+  /** Between these two they are expected. */
+  from: number;
+  to: number;
+  hours: number;
+  fine: number;
+  /** Whose money it is, if not theirs. */
+  by?: Id;
+  speaks?: Id;
+  worked?: number;
+  told?: boolean;
+}
+/** Got out by themselves: what they left behind. */
+export interface Run {
+  place: Id;
+  at: number;
+  kept: Record<Id, number>;
 }
 /** Hours of work somebody owes. */
 export interface Owed {
@@ -48,6 +86,7 @@ const flag = <T>(world: World, who: Id, key: string): T | null => (world.charact
 export const heldOf = (world: World, who: Id): Held | null => flag<Held>(world, who, 'held');
 export const owedOf = (world: World, who: Id): Owed | null => flag<Owed>(world, who, 'owesWork');
 export const staysOf = (world: World, who: Id): readonly Stay[] => flag<Stay[]>(world, who, 'stays') ?? [];
+export const runOf = (world: World, who: Id): Run | null => flag<Run>(world, who, 'run');
 /** Everybody held at a place, and those out in front of it. */
 export const heldAt = (world: World, place: Id): Id[] =>
   Object.values(world.characters)
@@ -64,11 +103,11 @@ export function handedIn(game: Game, who: Id): Record<Id, number> {
   return out;
 }
 
-const scale = (game: Game): number => LENGTHS[game.option<string>(LENGTH) as keyof typeof LENGTHS] ?? 1;
+export const lengthOf = (game: Game): number => LENGTHS[game.option<string>(LENGTH) as keyof typeof LENGTHS] ?? 1;
 /** What a charge comes to here, in this world and with these options. */
 export function sentenceFor(game: Game, who: Id, c: Pick<Charge, 'hours'>): { jail: JailDef; by: Sentence; hours: number } {
   const jail = jailOf(game);
-  const hours = Math.max(1, Math.round(c.hours * scale(game)));
+  const hours = Math.max(1, Math.round(c.hours * lengthOf(game)));
   let by: Sentence = jail.small && c.hours <= jail.small.upTo ? jail.small : jail.long;
   // Nowhere to be kept to.
   if (by.as === 'stay' && !game.world.places[game.char(who).homeId ?? '']) by = jail.long.as === 'cell' ? jail.long : by;
@@ -80,9 +119,12 @@ export const forHours = (h: number): string => (h >= 48 ? `${Math.round(h / 24)}
 const grown = (game: Game, who: Id): boolean => (game.char(who).age ?? 0) >= 18;
 export const jailsOn = (game: Game, who: Id): boolean => game.option<boolean>(JAILED) !== false && grown(game, who);
 
-/** They go along. */
-export function take(game: Game, who: Id, c: Charge): void {
-  const { jail, by, hours } = sentenceFor(game, who, c);
+/** They go along. `cell`: to the cells, however short it is, since that has been decided. */
+export function take(game: Game, who: Id, c: Charge, cell = false): void {
+  const usual = sentenceFor(game, who, c);
+  const { jail } = usual;
+  const by = cell ? jail.long : usual.by;
+  const hours = cell ? Math.max(1, Math.round(c.hours * lengthOf(game))) : usual.hours;
   const now = () => game.world.time;
   if (by.as === 'work') {
     const before = owedOf(game.world, who);
@@ -107,6 +149,10 @@ export function take(game: Game, who: Id, c: Charge): void {
     until: now() + hours * 60,
     kept: by.as === 'cell' ? handedIn(game, who) : {},
     marks: 0,
+    fine: c.fine,
+    ...(cell ? { heard: true } : {}),
+    // It is known here how the last time ended.
+    ...(runOf(game.world, who) ? { ran: true } : {}),
   };
   game.emit('jail.in', { who, held });
   if (held.room && who === game.world.playerId) enterRoom(game, place, held.room);
@@ -120,15 +166,16 @@ export function take(game: Game, who: Id, c: Charge): void {
   }
 }
 
-/** The door opens. Whatever happened, nobody is ever left behind it. */
-export function release(game: Game, who: Id, quietly = false): void {
+/** The door opens. Whatever happened, nobody is ever left behind it. `over`: another line than the usual one. */
+export function release(game: Game, who: Id, how: { quietly?: boolean; over?: string; vars?: Record<string, string> } = {}): void {
   const h = heldOf(game.world, who);
   if (!h) return;
   const jail = jailOf(game);
-  const by = h.as === jail.small?.as && (!h.room || h.room === jail.small.room) ? jail.small : jail.long;
+  const room = h.cell ?? h.room;
+  const by = h.as === jail.small?.as && (!room || room === jail.small.room) ? jail.small : jail.long;
   game.emit('jail.out', { who, at: game.world.time });
-  if (quietly) return;
-  game.narrate(by.over, 'good');
+  if (how.quietly) return;
+  game.narrate(how.over ? say(game, how.over, how.vars ?? {}, { who }) : by.over, 'good');
   if (Object.keys(h.kept).length) game.narrate(`Out of ${jail.kept} come your things. You count them. It is all there.`, 'info');
   game.interrupt('You are free to go.');
 }
@@ -147,7 +194,7 @@ export const nextMorning = (t: number): number => {
 export function stepHeld(game: Game, who: Id): void {
   const h = heldOf(game.world, who);
   if (!h) return;
-  if (game.char(who).location !== h.place) return release(game, who, true);
+  if (game.char(who).location !== h.place) return release(game, who, { quietly: true });
   if (game.world.time >= h.until) return release(game, who);
   if (h.as === 'stay') return;
   const nth = MEALS.findIndex((m) => {

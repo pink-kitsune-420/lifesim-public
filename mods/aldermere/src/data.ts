@@ -395,6 +395,13 @@ export const CASTLE_CELLS: JailDef = {
     doing: 'watching over the cells',
   },
   meals: ['Bread and small beer', 'Pottage, mostly turnip', 'Bread, and a rind of cheese'],
+  court: {
+    who: 'the steward',
+    room: 'hall',
+    chore: 'Turn the spit in the kitchen',
+    weak: 'the rotten end of the door post',
+    judge: { role: 'Steward', looks: 'a steward with a white staff and a heavy chain', main: '#1e3a5f', trim: '#d4af37' },
+  },
   kept: 'an oak chest on the landing',
   view: ['Boots going by, and once a goose.', 'A slice of sky the width of your hand.', 'Horses, somewhere above, and somebody singing to them.'],
 };

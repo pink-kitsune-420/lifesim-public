@@ -1,5 +1,78 @@
 // What it is like in there, in words. Any setting can add its own under the same keys.
 export const LINES: Readonly<Record<string, readonly string[]>> = {
+  'jail.bailed': [
+    'You sign your name twice and leave {sum} on the table. The door opens. It is only for now, they say.',
+    '{sum} goes into an envelope with your name on it. “Don’t make us come and find you,” somebody says.',
+  ],
+  'jail.bailed.by': [
+    '{name} counts out {sum} without looking at you, and then does look at you. The door opens. It is only for now.',
+    '{sum}, in {name}’s own handwriting. You walk out into the light together.',
+  ],
+  'jail.court.up': [
+    'They fetch you up. The room is higher than you remember rooms being. Everybody stands for {judge}, and then sits, except you.',
+    'Keys, stairs, a door held open. {judge} already there, reading something about you.',
+  ],
+  'jail.plead.sorry': [
+    'You say that you are sorry. It comes out smaller than you meant it, and truer.',
+    'You don’t dress it up. You did it, and you wish you hadn’t.',
+  ],
+  'jail.plead.explain': [
+    'You tell it from the beginning, the way it looked from where you were standing.',
+    'You say that it wasn’t like that, and then you say what it was like.',
+  ],
+  'jail.plead.friend': [
+    '{name} stands up, holding on to the bench in front, and says who you are when nobody is looking.',
+    'You had not expected {name} to be this good at it. Somebody at the back nods.',
+  ],
+  'jail.plead.quiet': ['You say nothing. It is written down that you said nothing.', 'You look at the floor. The clock gets louder.'],
+  'jail.ruled.cleared': [
+    'A page is turned over, and then the folder is shut. You can go.',
+    '“That is not what was described to me,” is the answer. And then: “Go home.”',
+  ],
+  'jail.ruled.less': ['There is a long look, and a shorter sentence.', '“Not nothing,” comes the answer. “But not all of it, either.”'],
+  'jail.ruled.same': [
+    'Nothing changes in the face across from you, and nothing changes on the paper.',
+    '“It stands,” is all that is said, and they are already reading the next one.',
+  ],
+  'jail.over.cleared': ['Nobody walks beside you on the way out. It feels strange.', 'You keep waiting for somebody to call you back. Nobody does.'],
+  'jail.sent': [
+    'You write a few lines to {name}, and cross most of them out. Somebody takes the note.',
+    'Somebody going that way will tell {name}. You try to imagine the face.',
+  ],
+  'jail.friend.no': [
+    'Word comes back from {name}: not today. It is a kind note, and it is a no.',
+    '{name} can’t come, somebody tells you. They don’t say why, and you don’t ask.',
+  ],
+  'jail.friend.pays': [
+    '{name} is standing on the other side with a purse out. “How much?” Then, to you: “Don’t say anything.”',
+    '“{sum},” says {name}. “I’ve had worse days.” It is clear that there were not many.',
+  ],
+  'jail.friend.speaks': [
+    '{name} comes, and holds on to a bar with one hand while you talk. “I’ll tell them what you’re like,” says {name}.',
+    '“I haven’t got that sort of money,” says {name}. “But I can stand up and say something.”',
+  ],
+  'jail.chored': [
+    'It is dull, and the hour goes faster than any other hour in here.',
+    'Your hands know what to do after a while, and leave you alone with your thoughts.',
+    'Somebody checks it, grunts, and makes a mark next to your name.',
+  ],
+  'jail.loosened': [
+    'You stop whenever there are footsteps. By the end {weak} moves, if you know where to push.',
+    'An hour for the width of a fingernail. You brush the dust under the blanket.',
+    'A little more. You press it all back so that nobody would see.',
+  ],
+  'jail.loosen.heard': [
+    'A light in your face. They look at {weak}, and then at you, for a long time.',
+    '“What’s that noise?” It was you, and now it isn’t. Somebody comes with tools and mends it.',
+  ],
+  'jail.escape.caught': [
+    'You get as far as the corridor, and there somebody is, with a cup in one hand.',
+    'It gives, all at once, and makes a noise like the end of the world.',
+  ],
+  'jail.escape.out': [
+    'It gives. You wait for a shout, and there isn’t one. Then you are outside, in what you are wearing. Everything else is still in {kept}.',
+    'Nobody looks up. You walk, you do not run, until the corner. Your things are still in {kept}, and by the morning they will be looking for you.',
+  ],
   'jail.meal': [
     'A hatch opens. {food}. The hatch closes.',
     'Footsteps, keys, and {food}. Nobody asks how you like it.',

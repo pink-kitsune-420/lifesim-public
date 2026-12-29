@@ -2300,4 +2300,23 @@ export {
   type WindowStyle,
   usualWindow,
 } from './building-blueprint';
-export { heldAt, heldOf, jailer, jailOf, jailPlace, owedOf, staysOf, type Held, type JailDef } from '@lifesim/mod-jail';
+export {
+  bailOf,
+  courtNow,
+  courtOf,
+  heldAt,
+  heldOf,
+  jailer,
+  jailOf,
+  jailPlace,
+  judge,
+  meetJudge,
+  meetKeeper,
+  owedOf,
+  runOf,
+  staysOf,
+  TO_LOOSEN,
+  type Bailed,
+  type Held,
+  type JailDef,
+} from '@lifesim/mod-jail';

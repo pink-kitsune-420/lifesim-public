@@ -404,6 +404,42 @@ export function contestCourtCase(
   return { ok: true, won };
 }
 
+/** Somebody has been heard about something they were held for: it goes into the same book as everything else. */
+export function recordRuling(game: Game, it: { who: Id; what: string; verdict: 'cleared' | 'less' | 'same'; place: Id }): void {
+  const areaId = primaryJusticeAreaAt(game, it.place);
+  if (!areaId || !game.world.characters[it.who]) return;
+  const cur = justiceOf(game.world);
+  const day = dayOf(game.world.time);
+  const id = `case:${areaId}:heard:${it.who}:${game.world.time}`;
+  const won = it.verdict === 'cleared';
+  const entry: CourtCase = {
+    id,
+    areaId,
+    defendantId: it.who,
+    kind: 'infraction',
+    summary: it.what,
+    fine: 0,
+    filedDay: day,
+    hearingDay: day,
+    status: won ? 'contested-won' : 'contested-lost',
+    witnessCount: 0,
+  };
+  saveJustice(game, { ...cur, cases: { ...cur.cases, [id]: entry } });
+  const { courtName } = courtThemeForArea(game, areaId);
+  const { name } = game.world.characters[it.who]!;
+  const text = `${courtName} heard ${name} about ${it.what}, and ${{ cleared: 'let them go', less: 'let them off with less', same: 'changed nothing' }[it.verdict]}.`;
+  game.emit('lore.add', {
+    entry: { id: `verdict:${id}`, title: won ? 'Court Acquittal' : 'Court Ruling', category: 'Civic', body: text, t: game.world.time },
+  });
+  const area = areaOf(game, areaId);
+  if (!area) return;
+  addFact(
+    game,
+    { id: `ruling:${id}`, about: [it.who], text, kind: 'event', juicy: 3 },
+    livingIn(game, area).filter((c) => !game.world.characters[c]?.isPlayer),
+  );
+}
+
 /** Claim or complete a lawful peacekeeping / patrol-assist / contraband-sweep contract. */
 export function claimBountyContract(game: Game, bountyId: Id, _actorId: Id): JusticeOpResult {
   const cur = justiceOf(game.world);

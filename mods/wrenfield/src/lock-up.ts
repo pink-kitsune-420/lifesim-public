@@ -51,6 +51,13 @@ export const COLD_STORE: JailDef = {
     over: 'The big handle turns. “Come on,” somebody says. “There’s work.”',
   },
   meals: ['Oats, with salt', 'Beans, the same as everybody', 'Soup, and nobody had seconds either'],
+  court: {
+    who: 'the Row',
+    room: 'front',
+    chore: 'Pick over the beans',
+    weak: 'the rusted bolt at the bottom of the cage',
+    judge: { role: 'Speaks for the Row', looks: 'somebody from the Row with rolled-up sleeves and a notebook', main: '#57534e', trim: '#d6d3d1' },
+  },
   kept: 'a crate with your name on it in chalk',
   view: ['There is a vent. Through it you can see one leaf.', 'Somebody on the wall says “clear”, to nobody.', 'You hear the big pot being scraped.'],
 };

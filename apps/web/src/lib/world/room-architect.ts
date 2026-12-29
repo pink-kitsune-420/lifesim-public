@@ -554,7 +554,13 @@ export function buildArchitecturalRoom(opts: {
       const sw = Math.max(0.55, Math.min(p.w * 0.86, 1.15) - 0.06);
       mountScreenUnit(p.x, p.y + 0.83, p.z, (p.turns ?? 0) * (Math.PI / 2), sw, 0.56);
     }
-    if (tvProps.length === 0 && !theme.isOutdoor && ['living', 'bedroom', 'bar', 'cafe', 'hall', 'lounge'].includes(templateKind)) {
+    // Where people sit down of an evening, in worlds that have such a thing. Not in a great hall, or before a judge.
+    if (
+      tvProps.length === 0 &&
+      !theme.isOutdoor &&
+      zone.plan?.kit !== 'medieval' &&
+      ['living', 'bedroom', 'bar', 'cafe', 'lounge'].includes(templateKind)
+    ) {
       mountScreenUnit(midX, 1.38, b.minZ + 0.05, 0, Math.min(1.25, Math.max(0.75, w * 0.34)), 0.68);
     }
   }

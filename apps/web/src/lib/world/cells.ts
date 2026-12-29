@@ -65,6 +65,22 @@ export function cellRow(w: number, n = cellsIn(w), back = false): CellPiece[] {
   ).flat();
 }
 
+/** Where somebody is heard: the seat of whoever decides, and where one stands in front of them. */
+export interface Bench {
+  seat: Point;
+  dock: Point;
+}
+/** The one in a room, by the names of what stands in it. */
+export function benchAmong(boxes: readonly (Box & { id: string })[]): Bench | null {
+  const [chair, bench] = ['judge-chair', 'judge-bench'].map((id) => boxes.find((b) => b.id === id));
+  if (!chair || !bench) return null;
+  const [seat, desk] = [mid(chair), mid(bench)];
+  const d = Math.hypot(desk.x - seat.x, desk.z - seat.z) || 1;
+  const [ux, uz] = [(desk.x - seat.x) / d, (desk.z - seat.z) / d];
+  // Between the bench and the tables, and to one side: whoever looks on sees them both.
+  return { seat, dock: { x: desk.x + ux * 1.15 - Math.abs(uz) * 0.95, z: desk.z + uz * 1.15 - Math.abs(ux) * 0.95 } };
+}
+
 const mid = (b: Box): Point => ({ x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2 });
 /** The cells among the things in a room, by the names of their pieces. */
 export function cellsAmong(boxes: readonly (Box & { id: string })[]): Cell[] {

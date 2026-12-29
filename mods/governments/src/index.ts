@@ -49,6 +49,7 @@ import {
   claimBountyContract,
   completeBountyContract,
   contestCourtCase,
+  recordRuling,
   courtThemeForArea,
   openBountiesOf,
   openCasesOf,
@@ -548,6 +549,8 @@ export const governments: ModDefinition = {
       },
     });
 
+    // Whoever holds people says how it went when they are heard.
+    api.on('jail.heard', (ev, game) => recordRuling(game, ev.data as unknown as Parameters<typeof recordRuling>[1]));
     api.action({
       id: 'governments.court-docket',
       label: 'Check court docket',

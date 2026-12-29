@@ -783,6 +783,8 @@ export function interactablesNear(game: Game, ctrl: WorldController, everything 
   const me = ctrl.getPlayer();
   const held = heldOf(game.world, game.player.id);
   if (held && held.as !== 'stay' && held.place === game.player.location) {
+    // Before whoever decides there is one thing to do, and that is to answer.
+    if (held.court) return [];
     // What is in there, and whoever stands at the bars.
     const things = heldReach(game, ctrl.getCell(), me, everything ? Infinity : 0.95).map((t) => ({ ...t, kind: 'held' as const }));
     return [...things, ...nearby(game, ctrl, everything).filter((i) => i.kind === 'person')];

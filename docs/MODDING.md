@@ -221,6 +221,8 @@ api.registry<JailDef>('jails').add({
 });
 ```
 
+`court` says who hears people (`who`), in which `room`, what work counts (`chore`), what gives in the end (`weak`) and, if somebody should sit there, how they look (`judge`). Without it, it is a judge in the room `courtroom`. Whenever somebody has been heard, the event `jail.heard` says who, what for and how it went.
+
 A room of kind `dungeon` gets bars, a gate, a bunk and a basin in the style of the world, if there is room for them.
 
 Anything else that keeps people where they are goes in core-life's registry `ways-out`: `shut(game, who, place)` returns the reason they can't leave, or null, and `alone` says that nobody can just walk up to them.

@@ -46,7 +46,23 @@ export interface JailDef {
   kept: string;
   /** What there is to see out of the window. */
   view: readonly string[];
+  /** Who hears people and where, what there is to do that counts, and what gives if you work at it long enough. */
+  court?: Court;
 }
+export interface Court {
+  /** "the judge", "the elders". */
+  who: string;
+  /** The room they are heard in. */
+  room: string;
+  /** On a button: "Scrub the corridor". */
+  chore: string;
+  /** "the lower hinge". */
+  weak: string;
+  /** Whoever decides, as somebody you can see. Without one it is those who are there anyway. */
+  judge?: { role: string; looks: string; main: string; trim: string };
+}
+const COURT: Court = { who: 'the judge', room: 'courtroom', chore: 'Scrub the corridor', weak: 'the lower hinge' };
+export const courtOf = (game: Game): Court => jailOf(game).court ?? COURT;
 
 export const room = (id: string, kind: string, name: string, description: string, tags: string[], level = 0): RoomDef => ({
   id,
@@ -106,6 +122,13 @@ export const JAILS: readonly JailDef[] = [
       over: 'Somebody says your name and a number, and holds the door for you.',
     },
     keeper: { role: 'Custody officer', looks: 'an officer with a ring of keys and reading glasses', main: '#1e3a8a', trim: '#cbd5e1', doing: 'looking after the cells' }, // prettier-ignore
+    court: {
+      who: 'the judge',
+      room: 'courtroom',
+      chore: 'Fold sheets in the laundry',
+      weak: 'the bolts of the food hatch',
+      judge: { role: 'Judge', looks: 'a judge in a black robe with half-moon glasses', main: '#18181b', trim: '#e5e7eb' },
+    },
     meals: ['Porridge and an apple', 'A cheese sandwich in plastic', 'Rice, beans and something orange'],
     kept: 'a grey tray with your name on a label',
     view: [
@@ -146,6 +169,13 @@ export const JAILS: readonly JailDef[] = [
       over: 'The key turns twice, the other way round.',
     },
     keeper: { role: 'Turnkey', looks: 'a turnkey with a grand moustache and iron keys', main: '#27303f', trim: '#c9a227', doing: 'minding the gaol' },
+    court: {
+      who: 'the magistrate',
+      room: 'courtroom',
+      chore: 'Pick old rope apart',
+      weak: 'the lower hinge',
+      judge: { role: 'Magistrate', looks: 'a magistrate with enormous whiskers and a black coat', main: '#1c1917', trim: '#d6d3d1' },
+    },
     meals: ['Gruel, and a heel of bread', 'Broth with a potato in it', 'Bread, dripping and weak tea'],
     kept: 'a numbered sack on a hook',
     view: [
@@ -191,6 +221,13 @@ export const JAILS: readonly JailDef[] = [
       trim: '#a8a29e',
       doing: 'watching over the gaol',
     },
+    court: {
+      who: 'the reeve',
+      room: 'courtroom',
+      chore: 'Card wool',
+      weak: 'the rotten end of the door post',
+      judge: { role: 'Reeve', looks: 'a reeve in a fur-edged gown, with ink on every finger', main: '#7f1d1d', trim: '#e7d8b1' },
+    },
     meals: ['Bread and small beer', 'Pottage, mostly turnip', 'Bread, and a rind of cheese'],
     kept: 'an oak chest under the bench',
     view: ['Boots going by, and once a goose.', 'A slice of sky the width of your hand.', 'Somebody is selling eggs, loudly.'],
@@ -231,6 +268,13 @@ export const JAILS: readonly JailDef[] = [
       main: '#312e81',
       trim: '#67e8f9',
       doing: 'tending the wards',
+    },
+    court: {
+      who: 'the conclave',
+      room: 'courtroom',
+      chore: 'Polish the lamps of the conclave',
+      weak: 'the faintest of the runes',
+      judge: { role: 'Speaker of the conclave', looks: 'a conclave speaker in white and silver', main: '#e2e8f0', trim: '#67e8f9' },
     },
     meals: ['Honeyed oats that stay warm', 'Bread, fruit and well water', 'Mushroom stew, and it is good'],
     kept: 'a box that only opens for you',
@@ -276,6 +320,13 @@ export const JAILS: readonly JailDef[] = [
       main: '#1e293b',
       trim: '#38bdf8',
       doing: 'on watch at the brig',
+    },
+    court: {
+      who: 'the tribunal',
+      room: 'courtroom',
+      chore: 'Clean filters',
+      weak: 'the panel beside the door',
+      judge: { role: 'Tribunal chair', looks: 'a tribunal chair in a grey uniform with one silver bar', main: '#475569', trim: '#e2e8f0' },
     },
     meals: ['A warm pouch marked “breakfast”', 'Noodles, and a square of something green', 'A tray with four compartments, three of them known'],
     kept: 'a sealed locker with your face on it',

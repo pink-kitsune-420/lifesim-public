@@ -33,6 +33,9 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Locked up, you are taken there and stay behind the bars until your time is up. Your things are kept for you and given back at the door. You can sleep, wash, eat what is brought, look out of the window, keep moving, talk to whoever has the keys and scratch the days into the wall, or skip ahead as far as you like.
 - Work notices when you don't turn up, those who are fond of you hear of it, and somebody takes your animals home and feeds them.
 - Cells stand in one row along the back wall with solid walls between them, a corridor with the keeper's desk in front, and a fenced yard outside.
+- There are ways out before your time is up: leave a pledge and come back for your hearing, ask to be heard, send word to somebody who is fond of you, or work an hour off for every hour you do.
+- Hearings take place in the real courtroom, in front of a judge, a steward, a conclave or whoever decides in that world. You choose whether to say you are sorry, say it wasn’t like that, let a friend speak for you or say nothing.
+- You can also work the door loose over several nights and get out. Your things stay behind, it goes on your account, and they come looking for you.
 - How long people are held, and whether there are jails at all, are options. Without them it is only fines. Nobody under 18 is ever held.
 - Signs are painted the way each world would do it, from carved boards to enamel and gilt, with a picture of the trade, and hang out over the street where people once did that.
 - Streets have kerbs, gutters, paving of their time, and mended patches.
@@ -42,6 +45,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Fixed
 
+- People inside buildings you can walk into stand on the floor and no longer a hand deep in it.
+- Castles, courts and other great halls no longer have a television on the wall.
 - In a building of several wings that faces away from you, the roof comes off the wing you are in, not another.
 - Smoke from the house in front no longer drifts across the room you are in.
 - A wardrobe no longer stands in rooms that are only noted as heated.

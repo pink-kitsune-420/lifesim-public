@@ -1,18 +1,37 @@
 <script lang="ts">
   import type { StreetState } from '../../lib/world/street.svelte';
 
-  // Locked up, or kept somewhere: where, for how long still, and the ways to let the time go by.
+  // Locked up, or kept somewhere: where, for how long still, the ways to let the time go by, and those to be out sooner.
+  // While you are being heard, what you can say.
   let { street }: { street: StreetState } = $props();
+  let open = $state(false);
 </script>
 
 {#if street.held}
-  <div class="held" role="group" aria-label={street.held.title} data-testid="held" bind:clientHeight={street.heldHeight}>
-    <p role="status"><strong>{street.held.title}</strong> <span>{street.held.left}</span></p>
+  {@const { title, left, waits, ways, says } = street.held}
+  <div class="held" role="group" aria-label={title} data-testid="held" bind:clientHeight={street.heldHeight}>
+    <p role="status">
+      <strong>{title}</strong>
+      {#if left}<span>{left}</span>{/if}
+    </p>
     <div>
-      {#each street.held.waits as w (w.key)}
+      {#each [...says, ...waits] as w (w.key)}
         <button type="button" disabled={street.busy} onclick={() => street.decide(w.key)}>{w.label}</button>
       {/each}
+      {#if ways.length}
+        <button type="button" aria-expanded={open} aria-controls="ways-out" onclick={() => (open = !open)}>Ways out</button>
+      {/if}
     </div>
+    {#if ways.length && open}
+      <ul id="ways-out">
+        {#each ways as w (w.key)}
+          <li>
+            <button type="button" disabled={street.busy || !!w.reason} onclick={() => street.decide(w.key)}>{w.label}</button>
+            {#if w.reason}<small>{w.reason}</small>{/if}
+          </li>
+        {/each}
+      </ul>
+    {/if}
   </div>
 {/if}
 
@@ -37,6 +56,27 @@
   }
   span {
     margin-left: 0.4rem;
+    color: var(--muted);
+  }
+  ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+    gap: 0.35rem 0.75rem;
+    width: 100%;
+    max-height: 32vh;
+    margin: 0;
+    padding: 0.35rem 0 0;
+    border-top: 1px solid var(--line);
+    overflow-y: auto;
+    list-style: none;
+  }
+  li button {
+    width: 100%;
+    text-align: left;
+  }
+  small {
+    display: block;
+    padding: 0.1rem 0.2rem 0;
     color: var(--muted);
   }
   div > div {

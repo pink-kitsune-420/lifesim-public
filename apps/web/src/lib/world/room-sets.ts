@@ -12,6 +12,7 @@ export type FurnShape =
   | 'pallet-rack'
   | 'machine-bench'
   | 'court-bench'
+  | 'judge-seat'
   | 'pump-unit'
   | 'detergent-shelf'
   | 'folding-table'
@@ -471,7 +472,7 @@ export function wishesFor(r: RoomNeeds): Wish[] | null {
           d: 4.7,
           at: ['back'],
           pieces: [
-            piece('judge-chair', 'armchair', 0.8, 0.75, 0, -1.9),
+            piece('judge-chair', 'judge-seat', 1.2, 0.9, 0, -1.9),
             piece('judge-bench', 'court-bench', 3.4, 0.9, 0, -0.95),
             // Two to a table, facing the bench.
             piece('defence', 'writing-table', 1.9, 0.75, -1.5, 1.2, 2),
@@ -488,7 +489,7 @@ export function wishesFor(r: RoomNeeds): Wish[] | null {
           d: 1.8,
           at: ['back'],
           front: 0.8,
-          pieces: [piece('judge-chair', 'chair', 0.5, 0.5, 0, -0.62), piece('judge-bench', 'court-bench', 2.6, 0.85, 0, 0.4)],
+          pieces: [piece('judge-chair', 'judge-seat', 1, 0.5, 0, -0.62), piece('judge-bench', 'court-bench', 2.6, 0.85, 0, 0.4)],
         },
         single('judge-bench', 'court-bench', 2.2, 0.85, ['back', 'left', 'right'], { front: 0.7 }),
       ],

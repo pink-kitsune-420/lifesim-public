@@ -56,6 +56,13 @@ export const QUIET_HOUSE: JailDef = {
     doing: 'keeping the Quiet House',
   },
   meals: ['Oats, seeds and a pear', 'Flatbread and whatever is ripe', 'Lentils with too much coriander'],
+  court: {
+    who: 'the circle',
+    room: 'hall',
+    chore: 'Shell beans for the kitchen',
+    weak: 'the window catch',
+    judge: { role: 'Listener', looks: 'a listener with a clay mug in both hands', main: '#0f766e', trim: '#fde68a' },
+  },
   kept: 'a basket with your name on a leaf',
   view: ['Bees, going about it properly.', 'Somebody is tying up beans, and waves.', 'The wind turbines turn, all of them a little out of step.'],
 };

@@ -58,3 +58,34 @@ test('they lock you up, you stay in there through a reload, and come out at the 
   expect((await held(page)).chalk).toBe(1);
   expect(errors).toEqual([]);
 });
+
+test('you ask to be heard, stand before the judge and say something, and it is decided', async ({ page }) => {
+  test.slow();
+  const errors = watchErrors(page);
+  await page.goto('/');
+  await page.getByTestId('title-play-now').click();
+  await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
+  await page.getByTestId('view-mode-trigger').click();
+  await page.getByRole('group', { name: 'World view mode' }).getByRole('button', { name: '2D Side', exact: true }).click();
+  await page.evaluate(() => {
+    const { session } = (globalThis as any).lifesim;
+    session.mutate((g: any) => g.setFlag(g.player.id, 'charge', { what: 'a beating', fine: 40, hours: 72, at: g.world.time, caught: true }));
+  });
+  const strip = page.getByTestId('world-stage-side-2d').getByTestId('held');
+  await page.evaluate(() => (globalThis as any).lifesim.session.perform('combat.cell||'));
+  await expect(strip).toContainText('to go', { timeout: 30_000 });
+
+  await strip.getByRole('button', { name: 'Ways out' }).click();
+  await expect(strip.getByRole('button', { name: /as a pledge/ })).toBeVisible();
+  expect((await a11yProblems(page)).filter((p) => p.includes('held') || p.startsWith('name'))).toEqual([]);
+  await strip.getByRole('button', { name: 'Ask the judge to hear you' }).click();
+  await strip.getByRole('button', { name: 'Wait for your hearing' }).click();
+  await page.evaluate(() => ((globalThis as any).lifesim.session.manualWarp = true));
+  await expect(strip).toContainText('The judge wants to hear it from you', { timeout: 60_000 });
+  const room = () => page.evaluate(() => (globalThis as any).lifesim.session.game.player.flags.held?.room);
+  expect(await room()).toBe('courtroom');
+  await strip.getByRole('button', { name: 'Say that you are sorry' }).click();
+  await expect.poll(room, { timeout: 30_000 }).toBe('cell-b');
+  await expect(strip).toContainText('to go');
+  expect(errors).toEqual([]);
+});

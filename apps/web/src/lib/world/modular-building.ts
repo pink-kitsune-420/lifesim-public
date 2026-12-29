@@ -61,7 +61,7 @@ import {
   type PropKind,
   type PropPart,
 } from './prop-parts';
-import { cellsAmong, type Cell } from './cells';
+import { benchAmong, cellsAmong, type Bench, type Cell } from './cells';
 import { createRoomOccupancy, type RoomAABB2D } from './room-slot-solver';
 import { buildWornBuilding } from './ruined-buildings';
 import type { RoomTemplateKind } from './room-themes';
@@ -82,6 +82,8 @@ export interface ModularInteriorResult {
   doorsByRoom: Map<string, { x: number; z: number }[]>;
   /** What there is to lock somebody up in, in world metres. */
   cells: (Cell & { roomId: string })[];
+  /** Where people are heard: the seat behind the bench, and the spot in front of it. */
+  benches: (Bench & { roomId: string })[];
 }
 
 const WALL_T = 0.22;
@@ -121,6 +123,8 @@ function withPanes(parts: PropPart[], bp: BuildingBlueprint): PropPart[] {
   return parts;
 }
 
+/** How far up a judge sits. */
+export const JUDGE_STEP = 0.48;
 const YARD_H = 2.6;
 const yardGround = (bp: BuildingBlueprint, vol: MassingVolume): string =>
   vol.role === 'yard' ? (bp.kit === 'medieval' ? '#a3967f' : '#a7a8a4') : bp.kit === 'medieval' ? '#a89f8f' : '#8fba74';
@@ -2355,6 +2359,19 @@ function buildCustomWorkProp(shape: FurnSpec['shape'], w: number, d: number, bp:
       box(w * 0.32, 1.31, 0, 0.22, 0.08, 0.08, shade(wood, 0.15)),
     ];
   }
+  if (shape === 'judge-seat') {
+    // Up on a step, so that whoever sits there looks over the bench.
+    const [wood, dark] = WOODS[era] ?? ['#7d5230', '#4f331f'];
+    const seat = JUDGE_STEP + 0.42;
+    return [
+      box(0, 0, 0, w, JUDGE_STEP, d, shade(dark, -0.1)),
+      box(0, JUDGE_STEP, 0.02, 0.62, 0.36, Math.min(0.55, d - 0.06), dark),
+      box(0, seat - 0.06, 0.02, 0.56, 0.08, Math.min(0.5, d - 0.08), pal.accentColor),
+      box(0, seat, -Math.min(0.3, d / 2 - 0.04), 0.66, 0.98, 0.08, wood),
+      box(0, seat + 0.12, -Math.min(0.3, d / 2 - 0.04) + 0.045, 0.46, 0.7, 0.02, pal.accentColor),
+      ...[-0.31, 0.31].map((x) => box(x, seat, 0.02, 0.07, 0.22, Math.min(0.46, d - 0.1), wood)),
+    ];
+  }
   if (shape === 'pump-unit') {
     if (era === 'primitive' || era === 'medieval') {
       return [
@@ -2690,6 +2707,7 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
     'bookcase',
     'goods-shelf',
     'court-bench',
+    'judge-seat',
     'pallet-rack',
     'shower',
     'stove',
@@ -3094,6 +3112,16 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
     }
   }
 
+  /** Where the things of a room stand in the world, by name. */
+  const thingsIn = (roomId: string, named: string) => {
+    const turn = flip ? -1 : 1;
+    const [xs, zs] = [(x: number) => worldX + turn * x, (z: number) => worldZ + turn * z];
+    return placedAABBs.flatMap((b) => {
+      if (b.roomId !== roomId || !b.id.startsWith(named)) return [];
+      const [x0, x1, z0, z1] = [xs(b.minX), xs(b.maxX), zs(b.minZ), zs(b.maxZ)];
+      return [{ id: b.id, minX: Math.min(x0, x1), maxX: Math.max(x0, x1), minZ: Math.min(z0, z1), maxZ: Math.max(z0, z1) }];
+    });
+  };
   return {
     parts: turnParts(parts, flip),
     solids,
@@ -3103,15 +3131,10 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
     workProps,
     placedAABBs,
     doorsByRoom,
-    cells: bp.rooms.flatMap((rm) => {
-      const turn = flip ? -1 : 1;
-      const [xs, zs] = [(x: number) => worldX + turn * x, (z: number) => worldZ + turn * z];
-      const there = placedAABBs.flatMap((b) => {
-        if (b.roomId !== rm.id || !b.id.startsWith('cell-')) return [];
-        const [x0, x1, z0, z1] = [xs(b.minX), xs(b.maxX), zs(b.minZ), zs(b.maxZ)];
-        return [{ id: b.id, minX: Math.min(x0, x1), maxX: Math.max(x0, x1), minZ: Math.min(z0, z1), maxZ: Math.max(z0, z1) }];
-      });
-      return cellsAmong(there).map((c) => ({ ...c, roomId: rm.id }));
+    cells: bp.rooms.flatMap((rm) => cellsAmong(thingsIn(rm.id, 'cell-')).map((c) => ({ ...c, roomId: rm.id }))),
+    benches: bp.rooms.flatMap((rm) => {
+      const it = benchAmong(thingsIn(rm.id, ''));
+      return it ? [{ ...it, roomId: rm.id }] : [];
     }),
   };
 }
