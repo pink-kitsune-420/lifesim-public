@@ -24,7 +24,7 @@ The web build includes the project license in `licenses/lifesim.txt`. Vite colle
 
 The optional illustrated city pack, user-supplied reference images, and model weights are outside this source release. LifeSim comes with no picture model; the licences of those its setup suggests are listed in `docs/AI-SETUP.md`. Check the applicable permissions separately before distributing any of those materials or a native binary.
 
-The Studio's harbor backdrop (`apps/web/src/lib/scene2d/harbor.webp`) was made for LifeSim with an AI image tool; `docs/STUDIO.md` has the prompt. The other pictures in this repository are LifeSim's own icons and screenshots, and everything in the world is drawn by the game's own code.
+The Studio's harbor backdrop (`apps/web/src/lib/scene2d/harbor.webp`) was made for LifeSim with FLUX.2 [klein] 4B, an Apache-2.0 model by Black Forest Labs; `docs/STUDIO.md` says how. The other pictures in this repository are LifeSim's own icons and screenshots, and everything in the world is drawn by the game's own code.
 
 The café checkers rules implementation, board layout, checker styling and dialogue are original LifeSim contributions under the repository license (Apache-2.0). The board uses text symbols rendered by the player's installed fonts.
 
