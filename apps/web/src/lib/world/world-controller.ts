@@ -288,6 +288,8 @@ const outsideOf = new WeakMap<Game, OutsideState>();
 
 /** Street position for the map and other read-only observers. */
 export function streetPosition(game: Game): { x: number; z: number; yawRad: number; riding: string | null } | null {
+  // Nobody has walked about in this world yet: no reason to build its streets for an answer.
+  if (!outsideOf.has(game) && !worldPositionOf(game.world)) return null;
   const o = openOutside(game);
   return o.active && o.placeId === game.player.location ? { x: o.x, z: o.z, yawRad: o.yawRad, riding: o.ride?.spec.label ?? null } : null;
 }
@@ -516,7 +518,8 @@ export function recordWorldPosition(game: Game): void {
     const sunken = out.deep > 0.05 ? out.open.sunkenNear(out.x, out.z, SEARCH_M) : null;
     const boat = out.ride
       ? undefined
-      : publicBoats(game, out.open, out.x, out.z)
+      : // Only a few steps round: further off it would build streets nobody is looking at, at every save.
+        publicBoats(game, out.open, out.x, out.z, 6)
           .find((b) => Math.hypot(b.x - out.x, b.z - out.z) < 6)
           ?.id.slice(PUBLIC_BOAT.length);
     next = {

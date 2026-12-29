@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   BUNDLED_MODS,
   DEFAULT_MODS,
@@ -14,6 +14,7 @@ import {
 } from '@lifesim/bundled';
 import { Game, buildActionIndex, loadMods, type SaveFile } from '@lifesim/engine';
 import { interactablesNear } from '../src/lib/world/interactables';
+import { OpenWorld } from '../src/lib/world/open-world';
 import { PUBLIC_BOAT, rideSpecOf } from '../src/lib/world/street-things';
 import { RIDES } from '../src/lib/world/vehicles';
 import { createEphemeralGameMirror } from '../src/lib/world/world-clock';
@@ -430,5 +431,28 @@ describe('playing together', () => {
     // A position from your own streets could be inside a wall here.
     expect(worldPositionOf(ma!.world)).toBeNull();
     expect(JSON.stringify(a.world)).toBe(before);
+  });
+});
+
+describe('what saving and the page may cost', () => {
+  it('builds no streets for somebody who has never walked about', () => {
+    const g = newGame();
+    const built = vi.spyOn(OpenWorld.prototype, 'chunk');
+    expect(streetPosition(g)).toBeNull();
+    recordWorldPosition(g);
+    expect(built).not.toHaveBeenCalled();
+    built.mockRestore();
+    const ctrl = new WorldController(g);
+    ctrl.stepOutside();
+    expect(streetPosition(g)).not.toBeNull();
+  });
+  it('looks no further than a few steps when it saves where you are', () => {
+    const g = newGame();
+    const ctrl = new WorldController(g);
+    ctrl.stepOutside();
+    const near = vi.spyOn(ctrl.getOpenWorld(), 'near');
+    recordWorldPosition(g);
+    expect(near.mock.calls.length).toBeGreaterThan(0);
+    expect(Math.max(...near.mock.calls.map((c) => c[2]))).toBeLessThanOrEqual(10);
   });
 });

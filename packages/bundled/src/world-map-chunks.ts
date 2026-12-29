@@ -1058,6 +1058,14 @@ export class WorldMapChunkDb {
         (x, y) => towns.has(`${x}:${y}`) || !!layout.chunks.get(chunkKey(worldId, x, y))?.works,
         cities,
       );
+    // Every station asks about the same tiles, and each takes a whole countryside to answer.
+    const roads = new Map<string, number>();
+    const roadsAt = (cx: number, cy: number): number => {
+      const key = `${cx}:${cy}`;
+      const n = roads.get(key) ?? outer(cx, cy).roads.length;
+      roads.set(key, n);
+      return n;
+    };
     const sites: { at: Tile; s: Site }[] = [];
     const home = [...cities.keys()][0];
     const ground = world.districts[home ?? '']?.ground;
@@ -1083,7 +1091,7 @@ export class WorldMapChunkDb {
           return cy === 0 && (s.water.what === 'sewage' ? cx > last : cx < 0) ? 0 : null;
         if (biome === 'harbour-town' && s.water?.what === 'sewage') return cy === 0 ? 0 : null;
         if (cy === 0 && biome !== 'generic') return null;
-        return outer(cx, cy).roads.length === 1 ? 0 : 3;
+        return roadsAt(cx, cy) === 1 ? 0 : 3;
       },
       (s, at) => {
         layout.works.set(s.id, at);

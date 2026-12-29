@@ -218,13 +218,13 @@ const boatLook = (spec: RideSpec, paint: string) =>
 export const PUBLIC_BOAT = 'boat:';
 
 /** Boats at the jetties and aircraft on the airfields around a point, or wherever they were last left. */
-export function publicBoats(game: Game, open: OpenWorld, x: number, z: number): LooseThing[] {
+export function publicBoats(game: Game, open: OpenWorld, x: number, z: number, metres = 200): LooseThing[] {
   const away = boatsAway(game.world);
-  const near = open.near(x, z, 200);
+  const near = open.near(x, z, metres);
   const moored = near.flatMap((c) => c.moorings.map((m) => ({ m, c })));
   // And whatever was taken a long way from where it belongs, and left here.
   for (const [id, at] of Object.entries(away)) {
-    if (moored.some(({ m }) => m.id === id) || Math.hypot(at.x - x, at.z - z) > 200) continue;
+    if (moored.some(({ m }) => m.id === id) || Math.hypot(at.x - x, at.z - z) > metres) continue;
     const [cx, cy] = id.split(':').map(Number) as [number, number];
     const c = open.chunk(cx, cy);
     const m = c.moorings.find((q) => q.id === id);
