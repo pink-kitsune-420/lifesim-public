@@ -481,12 +481,15 @@ export function systemPreviewOf(game: Game, at = game.world.time) {
   return { star, planets, stations, here, voyage: null as null };
 }
 
+/** Coming down on an airless moon takes fuel of its own. */
+const landingBonus = (to: Ground): number =>
+  to.orbit && typeof to.orbit.around === 'string' && !to.adrift && (to.air ?? 'open') === 'none'
+    ? round1(Math.sqrt(2 * (to.pull ?? 0.17) * 9.80665e-3 * (to.size ?? 1737)) * 0.78)
+    : 0;
+
 /** Realistic delta-v, timing, and path between two grounds (powered descent added for airless moons). */
 export function missionDeltaV(world: World, from: Ground, to: Ground, at = world.time) {
-  const lunarLandingBonus =
-    to.orbit && typeof to.orbit.around === 'string' && !to.adrift && (to.air ?? 'open') === 'none'
-      ? round1(Math.sqrt(2 * (to.pull ?? 0.17) * 9.80665e-3 * (to.size ?? 1737)) * 0.78)
-      : 0;
+  const lunarLandingBonus = landingBonus(to);
   const choices = choicesBetween(world, from, to, at, 60);
   if (choices && (choices.now || choices.best)) {
     const picked = choices.now ?? choices.best!;
@@ -502,18 +505,39 @@ export function missionDeltaV(world: World, from: Ground, to: Ground, at = world
   return { dv, bestDv: dv, bestDepart: at, windowOptimal: true, minutes: 360, path: [] as { x: number; y: number }[] };
 }
 
-export function missionTargetsOf(game: Game, at = game.world.time): MissionTarget[] {
+/** Where a rocket could go from here, without any sums: menus ask all the time. */
+function placesToGo(game: Game): { origin: Ground; to: { port: PortDef; ground: Ground }[] } | null {
   const grounds = groundsOf(game.world);
-  if (Object.keys(grounds).length < 2) return [];
+  if (Object.keys(grounds).length < 2) return null;
   const origin = groundAt(game.world, game.player.location) ?? grounds.earth ?? Object.values(grounds)[0]!;
-  const surveys = surveysOf(game.world);
   const seen = new Set<Id>();
-  const out: MissionTarget[] = [];
+  const to: { port: PortDef; ground: Ground }[] = [];
   for (const p of portsOf(game)) {
     const g = groundOfPort(game.world, p);
     if (!g || g.id === origin.id || g.id === 'open-space' || seen.has(g.id)) continue;
     seen.add(g.id);
-    const calc = missionDeltaV(game.world, origin, g, at);
+    to.push({ port: p, ground: g });
+  }
+  return { origin, to };
+}
+
+/** What each of them takes, leaving now. */
+function fuelToGo(game: Game): { ground: Ground; dv: number }[] {
+  const go = placesToGo(game);
+  if (!go) return [];
+  return go.to.map(({ ground }) => {
+    const choices = choicesBetween(game.world, go.origin, ground, game.world.time, 60);
+    return { ground, dv: choices?.now ? round1(choices.now.dv + landingBonus(ground)) : missionDeltaV(game.world, go.origin, ground).dv };
+  });
+}
+
+export function missionTargetsOf(game: Game, at = game.world.time): MissionTarget[] {
+  const go = placesToGo(game);
+  if (!go) return [];
+  const surveys = surveysOf(game.world);
+  const out: MissionTarget[] = [];
+  for (const { port: p, ground: g } of go.to) {
+    const calc = missionDeltaV(game.world, go.origin, g, at);
     out.push({
       ground: g,
       portId: p.id,
@@ -696,10 +720,10 @@ export function registerRockets(api: ModApi): void {
     label: 'Prepare rocket mission',
     category: 'Travel',
     description: 'Stack a vehicle on the pad and verify its delta-v budget for a chosen world.',
-    visible: (ctx) => !!ctx.actor.isPlayer && missionControlAvailable(ctx.game) && !missionOf(ctx.world) && missionTargetsOf(ctx.game).length > 0,
+    visible: (ctx) => !!ctx.actor.isPlayer && missionControlAvailable(ctx.game) && !missionOf(ctx.world) && !!placesToGo(ctx.game)?.to.length,
     variants(ctx) {
       const vehicles = vehiclesFor(ctx.game);
-      const targets = missionTargetsOf(ctx.game);
+      const targets = fuelToGo(ctx.game);
       const discount = hasLocalLaunchpad(ctx.game, ctx.place.district) ? LAUNCHPAD_DISCOUNT : 1;
       const out: { key: string; label: string; description: string }[] = [];
       for (const v of vehicles) {
@@ -720,7 +744,7 @@ export function registerRockets(api: ModApi): void {
       if (!ctx.variant?.key) return 'Pick a vehicle and destination.';
       const [vid, tid] = ctx.variant.key.split('~');
       const v = vehiclesFor(ctx.game).find((x) => x.id === vid);
-      const t = missionTargetsOf(ctx.game).find((x) => x.ground.id === tid);
+      const t = fuelToGo(ctx.game).find((x) => x.ground.id === tid);
       if (!v || !t) return 'Vehicle or destination is not available.';
       if (totalDvOf(v) < t.dv) return `Needs ${t.dv.toFixed(1)} km/s Δv (${totalDvOf(v).toFixed(1)} available).`;
       return true;

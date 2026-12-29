@@ -89,6 +89,14 @@ describe('kerbal-lite rocket vehicles, delta-v & era/magic gating', () => {
     expect(luna.dv).toBeLessThanOrEqual(16.0);
     expect(ares.dv).toBeLessThanOrEqual(33.0);
 
+    // The menu does shorter sums than the chart, and says the same.
+    const offered = game.options('player', { action: 'spacecraft.launch-prep' });
+    expect(offered.length).toBeGreaterThan(0);
+    for (const o of offered) {
+      const to = targets.find((t) => t.ground.id === o.variant!.split('~')[1])!;
+      expect(o.description).toContain(`/ ${to.dv.toFixed(1)} km/s`);
+    }
+
     // Check sitesOf ordering remains strictly power -> water -> gas without built: entries.
     const sites = sitesOf(game.world);
     let phase = 0;

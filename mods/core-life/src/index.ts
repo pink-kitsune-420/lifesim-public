@@ -2014,15 +2014,31 @@ export const coreLife: ModDefinition = {
         const g = ctx.game;
         const out = [];
         const all = modes.all().sort((a, b) => (a.order ?? 50) - (b.order ?? 50));
+        // What a way there costs in strength goes by how long it takes (and by the load, which is the same all through
+        // this list), so it is worked out once for each.
+        const tiring = new Map<string, number>();
+        const energyOf = (mode: TravelMode, minutes: number) => {
+          const key = `${mode.id}:${minutes}`;
+          let n = tiring.get(key);
+          if (n === undefined) tiring.set(key, (n = Math.max(0, Math.round(mode.energyCost?.(g, ctx.actor.id, minutes) ?? 0))));
+          return n;
+        };
+        const lasting = new Map<string, number>();
+        const minutesOf = (mode: TravelMode, km: number) => {
+          const key = `${mode.id}:${km}`;
+          let n = lasting.get(key);
+          if (n === undefined) lasting.set(key, (n = mode.minutes(km, g, ctx.actor.id)));
+          return n;
+        };
         for (const p of Object.values(g.world.places)) {
           if (p.id === ctx.place.id || p.hidden || !canEnter(g, ctx.actor.id, p) || !joined(g.world, ctx.place, p)) continue;
           const km = distanceKm(g, ctx.place, p);
           for (const mode of all) {
             const ok = mode.available ? mode.available(g, ctx.actor.id, ctx.place, p, km) : true;
             if (ok === false) continue;
-            const minutes = mode.minutes(km, g, ctx.actor.id);
+            const minutes = minutesOf(mode, km);
             const cost = Math.round((mode.cost?.(g, ctx.actor.id, km, minutes) ?? 0) * 100) / 100;
-            const energy = Math.max(0, Math.round(mode.energyCost?.(g, ctx.actor.id, minutes) ?? 0));
+            const energy = energyOf(mode, minutes);
             const closed = p.hours && !g.isOpen(p, g.world.time + minutes);
             const opens = closed ? nextOpening(p.hours, g.world.time + minutes) : undefined;
             const data: TravelData = {

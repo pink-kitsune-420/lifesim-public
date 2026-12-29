@@ -107,3 +107,35 @@ describe('world options', () => {
     expect(game.option<number>('base.coins')).toBe(5);
   });
 });
+
+describe('picking something', () => {
+  it('works out only what was picked, and answers the same as the whole list would', () => {
+    const asked: string[] = [];
+    const mod: ModDefinition = {
+      id: 'count',
+      name: 'Count',
+      version: '1.0.0',
+      setup(api) {
+        for (const id of ['count.a', 'count.b'])
+          api.action({
+            id,
+            label: id,
+            category: 'Test',
+            variants: () => (asked.push(id), [{ key: 'one', label: 'One' }]),
+            minutes: 5,
+            perform: () => {},
+          });
+      },
+    };
+    const g = Game.create(loadMods([base, mod], ['base', 'count']).content, 'base.start', {
+      seed: 1,
+      player: { name: 'P', pronouns: 'they', age: 30 },
+    });
+    asked.length = 0;
+    expect(g.perform('count.a||one').ok).toBe(true);
+    expect(asked).toEqual(['count.a']);
+    // Neither something that isn't there nor something that isn't possible gets through.
+    for (const key of ['count.a||two', 'count.c||one', 'count.a', '', '|']) expect(g.perform(key)).toMatchObject({ ok: false, minutes: 0 });
+    expect(g.perform('base.text||')).toMatchObject({ ok: false, reason: 'Nobody to text.' });
+  });
+});

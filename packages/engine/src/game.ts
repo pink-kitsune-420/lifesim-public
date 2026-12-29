@@ -953,7 +953,7 @@ export class Game {
       if (f === undefined) timeFactors.set(category, (f = this.timeFactor(actorId, category)));
       return f;
     };
-    for (const def of only ? [this.content.actions.get(only)].filter((d): d is ActionDef => !!d) : this.content.actions.all()) {
+    for (const def of only !== undefined ? [this.content.actions.get(only)].filter((d): d is ActionDef => !!d) : this.content.actions.all()) {
       const romantic = isRomanticAction(def);
       if (romantic && actorMinor) continue;
       if (hiding.some((g) => g.hides!(this, actorId, { actionId: def.id, category: def.category }))) continue;
@@ -1177,7 +1177,8 @@ export class Game {
     const fail = (reason?: string): PerformResult => ({ ok: false, reason, minutes: 0, events: [] });
     const actor = this.char(actorId);
     if (actor.activity) return fail(`Busy: ${actor.activity.label}`);
-    const found = this.build(actorId).find((b) => b.option.key === key);
+    // Only what was picked is worked out again, not everything one could do.
+    const found = this.build(actorId, key.slice(0, Math.max(0, key.indexOf('|')))).find((b) => b.option.key === key);
     if (!found) return fail("That's no longer possible.");
     if (!found.option.enabled) return fail(found.option.reason);
     let input: string | undefined;

@@ -68,13 +68,11 @@ export function lambert(a: Vec, b: Vec, seconds: number, mu: number): { v1: Vec;
   // Straight across, or straight back, the formula has nothing to say about the way round.
   if (Math.abs(Math.sin(turn)) < 0.004) return null;
   const A = Math.sin(turn) * Math.sqrt((r1 * r2) / (1 - Math.cos(turn)));
-  const y = (z: number) => {
-    const [c, s] = stumpff(z);
-    return r1 + r2 + (A * (z * s - 1)) / Math.sqrt(c);
-  };
+  const high = (z: number, c: number, s: number) => r1 + r2 + (A * (z * s - 1)) / Math.sqrt(c);
+  const y = (z: number) => high(z, ...stumpff(z));
   const time = (z: number) => {
     const [c, s] = stumpff(z);
-    const h = y(z);
+    const h = high(z, c, s);
     return h < 0 ? -1 : ((h / c) ** 1.5 * s + A * Math.sqrt(h)) / Math.sqrt(mu);
   };
   // Time only grows with z, so halving always finds it.
@@ -142,8 +140,8 @@ export interface Choices {
   now: Flight | null;
   /** A good deal quicker, and dearer. */
   fast: Flight | null;
-  /** The cheapest before the planets come round to the same places again. */
-  best: Flight | null;
+  /** The cheapest before the planets come round to the same places again. Looked for when somebody asks. */
+  readonly best: Flight | null;
 }
 
 const HOUR = 60;
@@ -184,9 +182,19 @@ export function choicesBetween(world: World, from: Ground | null, to: Ground | n
   const quick = today.find((f) => f.dv <= limit) ?? null;
   // The same places come round again once the inner planet has lapped the outer one.
   const lap = 1 / Math.abs(1 / yearOf(a.planet, a.star) - 1 / yearOf(b.planet, b.star));
-  let best = now;
-  for (let i = 1; i <= 48; i++) best = cheapest([...(best ? [best] : []), ...flights(roundUp(depart + (lap * i) / 48, HOUR), 24)]);
-  const choices = { now, fast: now && quick && quick.minutes <= now.minutes * 0.75 ? quick : null, best };
+  const search = () => {
+    let best = now;
+    for (let i = 1; i <= 48; i++) best = cheapest([...(best ? [best] : []), ...flights(roundUp(depart + (lap * i) / 48, HOUR), 24)]);
+    return best;
+  };
+  let found: Flight | null | undefined;
+  const choices: Choices = {
+    now,
+    fast: now && quick && quick.minutes <= now.minutes * 0.75 ? quick : null,
+    get best() {
+      return found === undefined ? (found = search()) : found;
+    },
+  };
   if (known.size > 200) known.clear();
   known.set(key, choices);
   return choices;

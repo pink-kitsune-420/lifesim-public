@@ -52,6 +52,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Fixed
 
+- Houses can be built in Stone Hearth, Ironbridge, New Foundry, Brassworks and Sunreach: those worlds had no floors to build with, so starting one of the ready drawings failed without a word.
+- Choosing what to do is quicker everywhere, most of all in space, where every choice worked out all the ways to every planet again.
 - Rain and snow in the 2D views no longer fall across a room you are standing in.
 - When you look into a building of several wings, no roof is left hanging over walls that were taken away.
 - Smoke and steam are soft, thin out as they rise and no longer look like white balls.
