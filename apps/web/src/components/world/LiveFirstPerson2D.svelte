@@ -885,12 +885,12 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 0.4rem 1rem 4.6rem;
+    padding: 0.25rem 1rem 6.4rem;
   }
   .fpv2d-table {
     width: min(94vw, 44rem);
-    min-height: min(48vh, 21rem);
-    max-height: calc(100dvh - 15rem);
+    min-height: min(44vh, 19rem);
+    max-height: calc(100dvh - 15.8rem);
     overflow: auto;
     padding: 0.85rem 1.1rem 1rem;
     border-radius: 22px 22px 12px 12px;
@@ -919,7 +919,7 @@
   .fpv2d-board {
     display: grid;
     grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
-    width: min(74vw, 22.5rem);
+    width: min(68vw, 19rem);
     border: 6px solid #4d301d;
     border-radius: 4px;
     transform: perspective(900px) rotateX(22deg);
