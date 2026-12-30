@@ -4,7 +4,15 @@
 // Zero randomness — strictly deterministic.
 
 import { ADULT_AGE, Game, loadMods, type ModDefinition, type World } from '@lifesim/engine';
-import { regionChainForDistrict, resolveAtlas, resolveWorldProfile, worldVerbsFor, type WorldEraFamily } from '@lifesim/mod-core-life';
+import {
+  estimateRouteTrip,
+  jobRolesOf,
+  regionChainForDistrict,
+  resolveAtlas,
+  resolveWorldProfile,
+  worldVerbsFor,
+  type WorldEraFamily,
+} from '@lifesim/mod-core-life';
 import { wardrobeOf } from './garb';
 import { characterRigPaletteOf } from './pose-rig';
 import { carriageWidth, roadsOf, roadWidth } from './roads';
@@ -250,6 +258,32 @@ export function auditBuiltinPacks(mods: readonly ModDefinition[]): BuiltinPackAu
               severity: 'error',
               code: 'world-verbs-empty',
               message: `No WorldVerb entries resolved for mode "${mode}" in "${mod.id}".`,
+            });
+          }
+        }
+
+        // Composable modular jobRoles & inter-city travel route estimation checks
+        if (jobRolesOf(game).length === 0) {
+          issues.push({
+            packId: mod.id,
+            severity: 'error',
+            code: 'job-roles-empty',
+            message: `No modular job roles resolved in "${mod.id}".`,
+          });
+        }
+        const curDistrict = startPlace?.district;
+        const curSettlement = curDistrict ? regionChainForDistrict(game, curDistrict).at(-1) : undefined;
+        if (curSettlement) {
+          const trip = atlas.routes
+            .filter((r) => r.active !== false && (r.from === curSettlement.id || r.to === curSettlement.id))
+            .map((r) => estimateRouteTrip(game, curSettlement.id, r.from === curSettlement.id ? r.to : r.from))
+            .find((est) => est.ok);
+          if (!trip) {
+            issues.push({
+              packId: mod.id,
+              severity: 'error',
+              code: 'atlas-route-travel-unavailable',
+              message: `No active travelable route from "${curSettlement.id}" in "${mod.id}".`,
             });
           }
         }

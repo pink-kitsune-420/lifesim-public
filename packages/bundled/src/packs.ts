@@ -52,6 +52,9 @@ import {
   type CivicLawExtension,
   type ExternalScreenChannel,
   type Ground,
+  type JobEmploymentMode,
+  type JobRoleDef,
+  type JobTaskBlock,
   type MediaGenreSpec,
   type MovieReel,
   type RegionKind,
@@ -64,6 +67,7 @@ import {
   type TechTrack,
   type WorldPlaceBindings,
   type WorldProfileOverride,
+  type WorldVerbPlayMode,
 } from '@lifesim/mod-core-life';
 import { registerBusinessTemplate, type BusinessTemplateExtension } from '@lifesim/mod-industry';
 import type { MagicTheme } from '@lifesim/mod-magic';
@@ -234,6 +238,8 @@ export interface Pack {
   regions?: RegionNode[];
   /** Optional explicit inter-settlement routes (`region-routes` registry). */
   regionRoutes?: RegionRoute[];
+  /** Optional composable modular job roles (`job-roles` registry). */
+  jobRoles?: JobRoleDef[];
   /** Optional unified WorldProfile override persisted into the world flags. */
   worldProfile?: WorldProfileOverride;
   /** Optional explicit place-to-role semantic bindings. */
@@ -963,6 +969,61 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
       ...(typeof raw.active === 'boolean' ? { active: raw.active } : {}),
     };
   });
+  const VALID_EMP_MODES: readonly JobEmploymentMode[] = ['shift', 'freelance', 'owner'];
+  const VALID_PLAY_MODES: readonly WorldVerbPlayMode[] = ['hands-on', 'queued', 'managed'];
+  const jobRoles: JobRoleDef[] = list(json.jobRoles, 'jobRoles', err).map((raw, i): JobRoleDef => {
+    const where = `jobRoles[${i}]`;
+    const roleId = ownId(where, raw.id);
+    unique(where, roleId);
+    const title = str(raw.title) ?? '';
+    if (!title) err(`${where}.title`, 'is required');
+    const wagePerHour = num(raw.wagePerHour, 0, 1e6);
+    if (wagePerHour === undefined) err(`${where}.wagePerHour`, 'must be a number >= 0');
+    const empRaw = Array.isArray(raw.employmentModes) ? raw.employmentModes : [];
+    const employmentModes = empRaw.filter((m): m is JobEmploymentMode => typeof m === 'string' && VALID_EMP_MODES.includes(m as JobEmploymentMode));
+    if (!employmentModes.length) err(`${where}.employmentModes`, `must include at least one of ${VALID_EMP_MODES.join(', ')}`);
+    const playRaw = Array.isArray(raw.playModes) ? raw.playModes : ['hands-on', 'queued', 'managed'];
+    const playModes = playRaw.filter((m): m is WorldVerbPlayMode => typeof m === 'string' && VALID_PLAY_MODES.includes(m as WorldVerbPlayMode));
+    if (!playModes.length) err(`${where}.playModes`, `must include at least one of ${VALID_PLAY_MODES.join(', ')}`);
+    const tasks: JobTaskBlock[] = list(raw.tasks, `${where}.tasks`, err).map((t, j): JobTaskBlock => {
+      const tw = `${where}.tasks[${j}]`;
+      const tid = str(t.id) ?? `task-${j + 1}`;
+      const label = str(t.label) ?? '';
+      const verbId = str(t.verbId) ?? 'cat.work';
+      const minutes = num(t.minutes, 1, 1440);
+      if (!label) err(`${tw}.label`, 'is required');
+      if (minutes === undefined) err(`${tw}.minutes`, 'must be a positive number');
+      return {
+        id: tid,
+        label: label || tid,
+        verbId,
+        minutes: Math.round(minutes ?? 30),
+        ...(str(t.skillId) ? { skillId: str(t.skillId)! } : {}),
+        ...(typeof t.weight === 'number' && Number.isFinite(t.weight) ? { weight: t.weight } : {}),
+        ...(str(t.plantProcessId) ? { plantProcessId: str(t.plantProcessId)! } : {}),
+      };
+    });
+    if (!tasks.length) err(`${where}.tasks`, 'must contain at least one task block');
+    const freelancePay = raw.freelancePay !== undefined ? num(raw.freelancePay, 0, 1e6) : undefined;
+    const ownerMarginPct = raw.ownerMarginPct !== undefined ? num(raw.ownerMarginPct, 0, 2) : undefined;
+    const hireSlots = raw.hireSlots !== undefined ? num(raw.hireSlots, 1, 500) : undefined;
+    return {
+      id: roleId,
+      title,
+      ...(str(raw.description) ? { description: str(raw.description)! } : {}),
+      source: 'registry',
+      employmentModes: employmentModes.length ? employmentModes : ['shift'],
+      playModes: playModes.length ? playModes : ['hands-on', 'queued', 'managed'],
+      tasks,
+      wagePerHour: wagePerHour ?? 0,
+      ...(freelancePay !== undefined ? { freelancePay } : {}),
+      ...(ownerMarginPct !== undefined ? { ownerMarginPct } : {}),
+      ...(Array.isArray(raw.requiredTools) ? { requiredTools: raw.requiredTools.filter((x): x is string => typeof x === 'string') } : {}),
+      ...(str(raw.workplaceId) ? { workplaceId: str(raw.workplaceId)! } : {}),
+      ...(Array.isArray(raw.eraTags) ? { eraTags: raw.eraTags.filter((x): x is string => typeof x === 'string') } : {}),
+      ...(hireSlots !== undefined ? { hireSlots: Math.round(hireSlots) } : {}),
+    };
+  });
   if (json.outbreak !== undefined && typeof json.outbreak !== 'boolean') err('outbreak', 'must be true or false');
   const outbreak = json.outbreak === true;
   if (people.some((p) => p.lost !== undefined) && !outbreak) err('people', '"lost" needs "outbreak": true');
@@ -1339,6 +1400,7 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
     areas,
     ...(regions.length ? { regions } : {}),
     ...(regionRoutes.length ? { regionRoutes } : {}),
+    ...(jobRoles.length ? { jobRoles } : {}),
     ...(scaleTraditionSeeds ? { scaleTraditionSeeds } : {}),
     outbreak,
   };
@@ -1450,6 +1512,12 @@ function modOf(pack: Pack): ModDefinition {
         const reg = api.registry<RegionRoute>('region-routes');
         for (const rt of pack.regionRoutes) {
           if (!reg.get(rt.id)) reg.add(rt);
+        }
+      }
+      if (pack.jobRoles?.length) {
+        const reg = api.registry<JobRoleDef>('job-roles');
+        for (const role of pack.jobRoles) {
+          if (!reg.get(role.id)) reg.add(role);
         }
       }
       for (const b of pack.businesses ?? []) registerBusinessTemplate(b);

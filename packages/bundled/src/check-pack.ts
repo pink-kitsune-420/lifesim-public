@@ -266,6 +266,22 @@ export function checkPack(pack: Pack, content: Content, scenarioId: string): Pac
     });
   }
 
+  // ---- Composable modular jobRoles ----
+  if (pack.jobRoles?.length) {
+    const validEmp = new Set(['shift', 'freelance', 'owner']);
+    const seenRoles = new Set<string>();
+    pack.jobRoles.forEach((role, i) => {
+      const w = `jobRoles[${i}]`;
+      if (seenRoles.has(role.id)) error(`${w}.id`, `duplicate job role id "${role.id}"`);
+      seenRoles.add(role.id);
+      if (!role.tasks.length) error(`${w}.tasks`, 'must contain at least one task block');
+      if (!role.employmentModes.length || role.employmentModes.some((m) => !validEmp.has(m))) {
+        error(`${w}.employmentModes`, 'must only use shift, freelance, or owner');
+      }
+      if (!(role.wagePerHour >= 0)) error(`${w}.wagePerHour`, 'must be >= 0');
+    });
+  }
+
   for (const msg of auditJsonPackCoherence(pack)) {
     warn('worldProfile', msg);
   }

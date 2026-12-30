@@ -219,6 +219,7 @@ export interface CompiledUniverse {
     regions: number;
     settlements: number;
     routes: number;
+    jobRoles: number;
     regionPreview: { id: string; name: string; kind: RegionKind; parentId?: string; tariffRate: number; playable: boolean }[];
     routePreview: { id: string; fromName: string; toName: string; mode: RegionRouteMode; distanceKm: number; travelMinutes: number }[];
   };
@@ -1455,6 +1456,45 @@ export function compileUniversePack(bp: UniverseBlueprint): CompiledUniverse {
 
   const customTheme = bp.magicThemeId === 'arcane-guild' || bp.magicThemeId === 'astral' ? CUSTOM_MAGIC_THEMES[bp.magicThemeId] : undefined;
 
+  const jobRoles = [
+    {
+      id: `${packId}.role.local-wright`,
+      title: bp.worldKit === 'primitive' ? 'Toolmaker' : bp.worldKit === 'sci-fi' || bp.worldKit === 'station' ? 'Systems Tech' : 'Local Wright',
+      description: `Maintain tools, fittings, and workshops on ${startBody.name}.`,
+      employmentModes: ['shift', 'freelance', 'owner'],
+      playModes: ['hands-on', 'queued', 'managed'],
+      tasks: [
+        { id: 'prep', label: 'Prep stock', verbId: 'interact.workshop', minutes: 40, skillId: 'skill.making', weight: 1.0 },
+        { id: 'build', label: 'Build & mend', verbId: 'interact.station', minutes: 50, skillId: 'skill.making', weight: 1.2 },
+      ],
+      wagePerHour: 19,
+      freelancePay: 45,
+      ownerMarginPct: 0.25,
+      workplaceId: marketPlace,
+      hireSlots: 3,
+    },
+    {
+      id: `${packId}.role.route-courier`,
+      title:
+        bp.worldKit === 'sci-fi' || bp.worldKit === 'station'
+          ? 'Shuttle Courier'
+          : bp.worldKit === 'medieval' || bp.worldKit === 'primitive'
+            ? 'Trail Runner'
+            : 'Route Courier',
+      description: `Carry manifests and goods between settlements along ${defaultRouteMode} routes.`,
+      employmentModes: ['shift', 'freelance'],
+      playModes: ['hands-on', 'queued', 'managed'],
+      tasks: [
+        { id: 'pack', label: 'Load manifest', verbId: 'deck.hitch', minutes: 20, skillId: 'skill.fitness', weight: 0.9 },
+        { id: 'run', label: 'Travel route', verbId: 'atlas.travel-region', minutes: 55, weight: 1.25 },
+      ],
+      wagePerHour: 17,
+      freelancePay: 40,
+      workplaceId: tavernPlace,
+      hireSlots: 4,
+    },
+  ];
+
   const packJson: Record<string, unknown> = {
     format: 'lifesim-pack',
     id: packId,
@@ -1507,6 +1547,7 @@ export function compileUniversePack(bp: UniverseBlueprint): CompiledUniverse {
     areas,
     regions,
     regionRoutes,
+    jobRoles,
     lore,
     items: [
       {
@@ -1606,6 +1647,7 @@ export function compileUniversePack(bp: UniverseBlueprint): CompiledUniverse {
       regions: regions.length,
       settlements: settlements.length,
       routes: regionRoutes.length,
+      jobRoles: jobRoles.length,
       regionPreview,
       routePreview,
     },
