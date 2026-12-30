@@ -1218,4 +1218,27 @@
     color: #f8fafc;
     text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
   }
+  .poker-layout :is(button, select, input):focus-visible {
+    outline: 2px solid var(--sodium);
+    outline-offset: 2px;
+  }
+  @media (max-width: 640px) {
+    .felt {
+      padding: 0.58rem;
+      gap: 0.52rem;
+    }
+    .cards {
+      gap: 0.3rem;
+    }
+    .face.big {
+      width: clamp(2.85rem, 11vw, 3.6rem);
+      height: 4.35rem;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .poker-layout * {
+      transition: none;
+      animation: none;
+    }
+  }
 </style>

@@ -621,6 +621,7 @@
     color: var(--paper);
     border: 1px solid var(--line);
     padding: 0.35rem clamp(0.45rem, 1.5vw, 0.85rem);
+    cursor: pointer;
   }
   .tools button:disabled {
     opacity: 0.5;

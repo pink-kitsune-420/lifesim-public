@@ -337,8 +337,23 @@
     border: 3px dashed #543961;
   }
   .board .active,
-  .board button:focus-visible {
+  .board button:focus-visible,
+  .autoplay button:focus-visible {
     outline: 3px solid #093f4c;
     outline-offset: -3px;
+  }
+  @media (max-width: 640px) {
+    .board {
+      width: min(100%, 22rem);
+    }
+    .autoplay button {
+      min-height: 2.5rem;
+      font-size: var(--t-xs);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .board button {
+      transition: none;
+    }
   }
 </style>

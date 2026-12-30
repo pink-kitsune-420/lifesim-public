@@ -1601,11 +1601,18 @@
   .nutr-chip.gi-high {
     color: var(--warn);
   }
+  .kitchen-shell :is(button, select):focus-visible {
+    outline: 2px solid var(--sodium);
+    outline-offset: 2px;
+  }
   @media (max-width: 640px) {
     .ideas-grid,
     .pantry-grid,
     .recipe-grid {
       grid-template-columns: 1fr;
+    }
+    .kitchen-shell {
+      gap: 0.5rem;
     }
     button {
       max-width: 100%;
@@ -1621,6 +1628,12 @@
   @media (pointer: coarse) {
     button {
       min-height: var(--touch-min, 44px);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .kitchen-shell * {
+      scroll-behavior: auto;
+      transition: none;
     }
   }
 </style>

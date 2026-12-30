@@ -1138,4 +1138,26 @@
   .chef-rig-box :global(.pr-svg) {
     max-height: 128px;
   }
+  .counter-stage :is(button):focus-visible {
+    outline: 2px solid var(--sodium);
+    outline-offset: 2px;
+  }
+  @media (max-width: 640px) {
+    .counter-stage {
+      padding: 0.55rem;
+    }
+    .heat-controls {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .big-btn {
+      width: 100%;
+      min-width: 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ing-target {
+      transition: none;
+    }
+  }
 </style>

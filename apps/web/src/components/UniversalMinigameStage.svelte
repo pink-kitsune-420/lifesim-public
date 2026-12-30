@@ -203,7 +203,8 @@
   }
 
   function setupRound(idx: number) {
-    cue = spec.cues[idx % spec.cues.length] ?? spec.subtitle;
+    const cues = Array.isArray(spec.cues) && spec.cues.length ? spec.cues : null;
+    cue = cues ? (cues[idx % cues.length] ?? spec.subtitle) : spec.subtitle;
     if (spec.mechanic === 'sequence') {
       const toks = spec.sequenceTokens ?? [
         { id: 'a', label: 'Prep', icon: '✦', color: '#38bdf8' },
@@ -1214,5 +1215,35 @@
   .ums-always-btn:hover {
     border-color: var(--ums-accent);
     color: var(--paper);
+  }
+  .ums :is(button):focus-visible {
+    outline: 2px solid var(--ums-accent, #38bdf8);
+    outline-offset: 2px;
+  }
+  @media (max-width: 640px) {
+    .ums {
+      gap: 0.5rem;
+    }
+    .mem-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .seq-buttons,
+    .sort-bins,
+    .rhythm-lanes {
+      grid-template-columns: 1fr;
+    }
+    .ums-arena {
+      border-radius: 12px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .step-dot,
+    .breath-fill {
+      transition: none;
+    }
+    .ums-popup {
+      animation: none;
+      opacity: 1;
+    }
   }
 </style>

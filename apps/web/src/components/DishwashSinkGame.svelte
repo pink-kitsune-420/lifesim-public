@@ -209,7 +209,7 @@
       <button type="button" class="icon-btn" aria-pressed={muted} onclick={() => foley.toggleMute()}>
         {muted ? '🔇 Muted' : '🔊 Sound'}
       </button>
-      <span class="sink-pill" class:warn={remaining >= 4}>{remaining} / {MAX_SINK_DISHES} left</span>
+      <span class="sink-pill" class:warn={remaining >= 4}>{remaining} / {totalTarget} left</span>
     </div>
   </div>
 
@@ -375,9 +375,11 @@
     border: 1px solid color-mix(in srgb, var(--sodium) 45%, var(--line));
     background: var(--raised);
     border-radius: 14px;
-    padding: 0.85rem;
+    padding: 0.65rem 0.72rem;
     display: grid;
-    gap: 0.65rem;
+    gap: 0.5rem;
+    max-width: 100%;
+    overflow: hidden;
   }
   .sink-top {
     display: flex;
@@ -435,7 +437,8 @@
     height: auto;
     max-height: 225px;
     border-radius: 12px;
-    border: 1px solid var(--line);
+    border: 1px solid color-mix(in srgb, var(--line) 80%, #64748b);
+    background: #181e2c;
     touch-action: none;
     user-select: none;
     cursor: grab;
@@ -484,5 +487,26 @@
   }
   .sink-rig-banner :global(.pr-svg) {
     max-height: 126px;
+  }
+  .sink-card :is(button):focus-visible {
+    outline: 2px solid #38bdf8;
+    outline-offset: 2px;
+  }
+  @media (max-width: 640px) {
+    .sink-card {
+      padding: 0.5rem;
+    }
+    .sink-actions {
+      justify-content: stretch;
+    }
+    .sink-actions button {
+      flex: 1 1 100%;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .sink-card * {
+      transition: none;
+      animation: none;
+    }
   }
 </style>
