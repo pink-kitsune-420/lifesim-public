@@ -37,6 +37,7 @@
   } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
   import WorkshopPlantPanel from './WorkshopPlantPanel.svelte';
+  import StructuresFleetPanel from './StructuresFleetPanel.svelte';
   let LookStudioComp = $state<Component<{ onClose: () => void }> | null>(null);
   $effect(() => {
     if (lookStudioOpen && !LookStudioComp) {
@@ -752,6 +753,7 @@
           </div>
         </div>
       {/if}
+      <StructuresFleetPanel />
     </div>
   {:else if tab === 'businesses'}
     <div class="pane" data-testid="businesses-tab">
