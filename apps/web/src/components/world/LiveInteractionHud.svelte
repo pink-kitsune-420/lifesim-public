@@ -20,7 +20,7 @@
   import { poseForLiveClip } from '../../lib/world/acting';
   import { atmosphereAudio, foleyCaption } from '../../lib/world/atmosphere-audio';
   import { playerAct, type RigPropKind } from '../../lib/world/player-act';
-  import { ui } from '../../lib/ui.svelte';
+  import { ui, type WorldViewMode } from '../../lib/ui.svelte';
   import LiveFirstPerson2D from './LiveFirstPerson2D.svelte';
   import LiveKitchenOverlay from './LiveKitchenOverlay.svelte';
   import LiveTabletopOverlay from './LiveTabletopOverlay.svelte';
@@ -44,7 +44,25 @@
   });
 
   const isFpv = $derived(Boolean(active?.firstPerson));
-  const fpv2dActive = $derived(isFpv && (ui.worldViewMode === 'side-2d' || ui.worldViewMode === 'top-down'));
+  let zoomOverlayOpen = $state(false);
+  let prevViewBeforeFpv: WorldViewMode | null = null;
+
+  $effect(() => {
+    const fpvOn = Boolean(active?.firstPerson);
+    if (!active) {
+      zoomOverlayOpen = false;
+    }
+    if (fpvOn && !zoomOverlayOpen) {
+      if (ui.worldViewMode !== '3d' && ui.views.includes('3d')) {
+        prevViewBeforeFpv ??= ui.worldViewMode;
+        ui.setWorldViewMode('3d');
+      }
+    } else if (!fpvOn && prevViewBeforeFpv !== null) {
+      const restore = prevViewBeforeFpv;
+      prevViewBeforeFpv = null;
+      ui.setWorldViewMode(restore);
+    }
+  });
 
   const currentStep = $derived(active ? (active.steps[active.stepIndex] ?? active.steps[0] ?? null) : null);
   const progressPct = $derived(active ? Math.round(((active.stepIndex + 0.5) / Math.max(1, active.steps.length)) * 100) : 0);
@@ -215,7 +233,7 @@
 <svelte:window onkeydown={onKey} />
 
 {#if active && currentStep}
-  {#if fpv2dActive}
+  {#if zoomOverlayOpen}
     <LiveFirstPerson2D />
   {:else}
     <LiveKitchenOverlay />
@@ -249,6 +267,16 @@
         onclick={toggleFpv}
       >
         {isFpv ? 'Exit 1st Person' : '1st Person (V)'}
+      </button>
+      <button
+        type="button"
+        class:active-fpv={zoomOverlayOpen}
+        data-testid="live-zoom-overlay-btn"
+        aria-pressed={zoomOverlayOpen}
+        title="Optional zoomed 2D board / kitchen panel overlay"
+        onclick={() => (zoomOverlayOpen = !zoomOverlayOpen)}
+      >
+        {zoomOverlayOpen ? 'Close Zoom' : 'Zoom Overlay'}
       </button>
       <label class="live-auto-fpv" title="Automatically enter First-Person POV at live stations">
         <input type="checkbox" checked={autoFpv} onchange={toggleAutoFpv} />

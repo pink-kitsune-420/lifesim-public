@@ -135,7 +135,7 @@ export class LiveStation3DProps {
     } else if (tt) {
       this.buildCardTable(surfaceY, censorStyle);
     } else if (kState) {
-      this.buildKitchenProps(kState.stage, surfaceY);
+      this.buildKitchenProps(kState.stage, surfaceY, kState.chopsDone);
     }
   }
 
@@ -283,9 +283,33 @@ export class LiveStation3DProps {
   }
 
   private buildCardTable(surfaceY: number, censorStyle: CardCensorStyle): void {
-    const felt = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.022, 0.44), new THREE.MeshStandardMaterial({ color: 0x164a3e, roughness: 0.9 }));
-    felt.position.y = surfaceY;
-    this.group.add(felt);
+    // Framed wooden card table with emerald felt inlay, community card slots, chip stacks, opponent backs & local card fan
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.032, 0.52), new THREE.MeshStandardMaterial({ color: 0x5c3820, roughness: 0.7 }));
+    frame.position.y = surfaceY - 0.004;
+    const felt = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.018, 0.44), new THREE.MeshStandardMaterial({ color: 0x165142, roughness: 0.92 }));
+    felt.position.y = surfaceY + 0.012;
+    this.group.add(frame, felt);
+
+    // 5 subtle community card slot outlines in the center of the felt
+    const slotGeo = new THREE.BoxGeometry(0.068, 0.004, 0.098);
+    const slotMat = new THREE.MeshStandardMaterial({ color: 0x226856, roughness: 0.85 });
+    for (let i = 0; i < 5; i++) {
+      const slot = new THREE.Mesh(slotGeo, slotMat);
+      slot.position.set(-0.16 + i * 0.08, surfaceY + 0.022, -0.01);
+      this.group.add(slot);
+    }
+
+    // Pot chip stacks beside community slots
+    const chipGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.007, 12);
+    const chipColors = [0xdc2626, 0x2563eb, 0xf59e0b];
+    chipColors.forEach((hex, stack) => {
+      const cm = new THREE.MeshStandardMaterial({ color: hex, roughness: 0.35, metalness: 0.15 });
+      for (let h = 0; h < 4 - stack; h++) {
+        const chip = new THREE.Mesh(chipGeo, cm);
+        chip.position.set(-0.26 + stack * 0.052, surfaceY + 0.025 + h * 0.008, 0.09);
+        this.group.add(chip);
+      }
+    });
 
     const cardGeo = new THREE.BoxGeometry(0.085, 0.008, 0.12);
     const backMat = new THREE.MeshStandardMaterial({ color: CENSOR_BACK_HEX[censorStyle] ?? 0x244c72, roughness: 0.45 });
@@ -294,16 +318,16 @@ export class LiveStation3DProps {
     // Opponent hole-card stack (always face-down/censored in-world!)
     for (let i = 0; i < 2; i++) {
       const card = new THREE.Mesh(cardGeo, backMat);
-      card.position.set(-0.04 + i * 0.08, surfaceY + 0.022 + i * 0.003, -0.11);
+      card.position.set(-0.045 + i * 0.09, surfaceY + 0.025 + i * 0.003, -0.14);
       card.rotation.y = (i - 0.5) * 0.18;
       this.group.add(card);
     }
 
-    // Local clickable card fan for Hold-to-Peek
+    // Local clickable tilted card fan for Hold-to-Peek
     for (let i = 0; i < 2; i++) {
       const card = new THREE.Mesh(cardGeo, i === 0 ? faceMat : backMat);
-      card.position.set(-0.03 + i * 0.06, surfaceY + 0.08, 0.16);
-      card.rotation.x = -0.75;
+      card.position.set(-0.035 + i * 0.068, surfaceY + 0.082, 0.175);
+      card.rotation.x = -0.78;
       card.rotation.z = (i - 0.5) * -0.22;
       card.userData.livePick = { kind: 'card-peek', label: 'Peek held cards (Space)' } satisfies LivePickPayload;
       this.pickables.push(card);
@@ -311,38 +335,101 @@ export class LiveStation3DProps {
     }
   }
 
-  private buildKitchenProps(stage: string, surfaceY: number): void {
+  private buildKitchenProps(stage: string, surfaceY: number, chopsDone = 0): void {
     const addHotspot = (geo: THREE.BufferGeometry, color: number, x: number, y: number, z: number, payload: LivePickPayload) => {
-      const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.2, roughness: 0.5 }));
+      const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.14, roughness: 0.48 }));
       mesh.position.set(x, y, z);
       mesh.userData.livePick = payload;
       this.pickables.push(mesh);
       this.group.add(mesh);
     };
     if (stage === 'fridge') {
-      addHotspot(new THREE.BoxGeometry(0.18, 0.22, 0.12), 0x86efac, 0, surfaceY + 0.12, 0, {
+      // Glowing open fridge interior + 2 stocked shelves with clickable jars & cartons
+      const back = new THREE.Mesh(
+        new THREE.BoxGeometry(0.56, 0.52, 0.04),
+        new THREE.MeshStandardMaterial({ color: 0xfefce8, emissive: 0xfef9c3, emissiveIntensity: 0.25, roughness: 0.6 }),
+      );
+      back.position.set(0, surfaceY + 0.26, -0.14);
+      const shelfMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.4 });
+      const s1 = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.02, 0.24), shelfMat);
+      s1.position.set(0, surfaceY + 0.08, -0.02);
+      const s2 = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.02, 0.24), shelfMat);
+      s2.position.set(0, surfaceY + 0.3, -0.02);
+      this.group.add(back, s1, s2);
+      addHotspot(new THREE.CylinderGeometry(0.055, 0.055, 0.14, 12), 0x86efac, -0.14, surfaceY + 0.16, 0.01, {
         kind: 'fridge-pick',
-        label: 'Pick ingredient',
+        label: 'Pick veggies',
+      });
+      addHotspot(new THREE.BoxGeometry(0.11, 0.15, 0.09), 0x93c5fd, 0.04, surfaceY + 0.165, 0.01, {
+        kind: 'fridge-pick',
+        label: 'Pick carton',
+      });
+      addHotspot(new THREE.BoxGeometry(0.12, 0.11, 0.1), 0xfde68a, -0.06, surfaceY + 0.365, 0.01, {
+        kind: 'fridge-pick',
+        label: 'Pick eggs',
       });
     } else if (stage === 'prep') {
-      addHotspot(new THREE.BoxGeometry(0.36, 0.03, 0.24), 0xc08a52, 0, surfaceY + 0.02, 0, {
+      // Wooden cutting board + ingredient slices + 4 colorful Spice Shakers (Salt, Pepper, Herbs, Garlic)
+      addHotspot(new THREE.BoxGeometry(0.42, 0.03, 0.28), 0xc59259, -0.04, surfaceY + 0.02, 0, {
         kind: 'kitchen-chop',
-        label: 'Chop on board',
+        label: 'Click board to chop',
+      });
+      const sliceColors = [0xef4444, 0x22c55e, 0xf59e0b];
+      const count = Math.min(5, Math.max(2, chopsDone + 1));
+      for (let i = 0; i < count; i++) {
+        const piece = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.032, 0.032, 0.018, 10),
+          new THREE.MeshStandardMaterial({ color: sliceColors[i % sliceColors.length], roughness: 0.45 }),
+        );
+        piece.position.set(-0.14 + i * 0.058, surfaceY + 0.045, i % 2 === 0 ? -0.03 : 0.04);
+        this.group.add(piece);
+      }
+      const shakers: [number, string][] = [
+        [0xf8fafc, 'Salt'],
+        [0x334155, 'Pepper'],
+        [0x22c55e, 'Herbs'],
+        [0xfde68a, 'Garlic'],
+      ];
+      shakers.forEach(([hex, label], i) => {
+        const sx = 0.24;
+        const sz = -0.1 + i * 0.072;
+        addHotspot(new THREE.CylinderGeometry(0.022, 0.026, 0.078, 10), hex, sx, surfaceY + 0.045, sz, {
+          kind: 'kitchen-chop',
+          label: `Season: ${label}`,
+        });
       });
     } else if (stage === 'stove') {
-      addHotspot(new THREE.CylinderGeometry(0.15, 0.13, 0.07, 16), 0x334155, -0.06, surfaceY + 0.04, 0, {
+      const burner = new THREE.Mesh(
+        new THREE.TorusGeometry(0.14, 0.015, 8, 20),
+        new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0xea580c, emissiveIntensity: 0.65 }),
+      );
+      burner.rotation.x = Math.PI / 2;
+      burner.position.set(-0.08, surfaceY + 0.008, 0);
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.024, 0.032), new THREE.MeshStandardMaterial({ color: 0x5c3820, roughness: 0.7 }));
+      handle.position.set(0.11, surfaceY + 0.055, 0);
+      this.group.add(burner, handle);
+      addHotspot(new THREE.CylinderGeometry(0.16, 0.135, 0.07, 18), 0x334155, -0.08, surfaceY + 0.042, 0, {
         kind: 'kitchen-stir',
         label: 'Stir skillet',
       });
-      addHotspot(new THREE.CylinderGeometry(0.12, 0.12, 0.02, 16), 0xf8fafc, 0.22, surfaceY + 0.02, 0, {
+      addHotspot(new THREE.CylinderGeometry(0.125, 0.11, 0.02, 16), 0xf8fafc, 0.28, surfaceY + 0.018, 0, {
         kind: 'kitchen-plate',
         label: 'Plate meal',
       });
-    } else if (stage === 'eat') {
-      addHotspot(new THREE.CylinderGeometry(0.14, 0.12, 0.03, 16), 0xfde68a, 0, surfaceY + 0.02, 0, {
+    } else if (stage === 'eat' || stage === 'plate') {
+      addHotspot(new THREE.CylinderGeometry(0.15, 0.125, 0.024, 18), 0xf8fafc, 0, surfaceY + 0.02, 0, {
         kind: 'kitchen-bite',
         label: 'Take a bite',
       });
+      const food = new THREE.Mesh(new THREE.SphereGeometry(0.068, 12, 8), new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.6 }));
+      food.scale.set(1.2, 0.55, 1.0);
+      food.position.set(0, surfaceY + 0.045, 0);
+      const fork = new THREE.Mesh(
+        new THREE.BoxGeometry(0.014, 0.01, 0.18),
+        new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.6, roughness: 0.25 }),
+      );
+      fork.position.set(0.19, surfaceY + 0.016, 0);
+      this.group.add(food, fork);
     }
   }
 

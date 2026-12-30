@@ -33,7 +33,7 @@
   } from '../../lib/presentation/motion-cadence';
   import { actPanelInsets } from '../../lib/world/act-panel';
   import { actProps } from '../../lib/world/act-props';
-  import { compute2DStationHotspots } from '../../lib/world/live-station-raycast';
+  import { compute2DStationHotspots, type StationHotspot2D } from '../../lib/world/live-station-raycast';
   import { atmosphereAudio } from '../../lib/world/atmosphere-audio';
   import { computeLiveFocusTarget } from '../../lib/world/live-focus-camera';
   import { actPlaceFor, playerAct } from '../../lib/world/player-act';
@@ -477,6 +477,7 @@
   let pendingStationId: string | null = null;
   let pendingPortalId: string | null = null;
   let hoveredStationId = $state<string | null>(null);
+  let hoveredLiveSpotId: string | null = null;
   let hoveredPortalId = $state<string | null>(null);
   let hoveredAny = $state(false);
   let rafId = 0;
@@ -559,14 +560,16 @@
       dirty = true;
       return;
     }
-    const overLive = (() => {
+    const overLiveSpot = (() => {
       const liveCur = session.game ? liveInteractionOf(session.game.world, session.game.player.id) : null;
       const pHit = actorHits.find((h) => h.kind === 'player');
-      if (!liveCur || !pHit) return false;
+      if (!liveCur || !pHit) return null;
       const spots = compute2DStationHotspots(session.game, liveCur, { x: pHit.x, y: pHit.y });
-      return spots.some((s) => px >= s.x && px <= s.x + s.w && py >= s.y && py <= s.y + s.h);
+      return spots.find((s) => px >= s.x && px <= s.x + s.w && py >= s.y && py <= s.y + s.h) ?? null;
     })();
-    const overNpc = overLive || hitTestWorldActor2D(px, py, actorHits)?.kind === 'npc';
+    if (hoveredLiveSpotId !== (overLiveSpot?.id ?? null)) dirty = true;
+    hoveredLiveSpotId = overLiveSpot?.id ?? null;
+    const overNpc = !!overLiveSpot || hitTestWorldActor2D(px, py, actorHits)?.kind === 'npc';
     const st = overNpc ? null : boxAt(stationHits, px, py);
     const portal = overNpc || st ? null : boxAt(portalHits, px, py);
     const thing = overNpc || st || portal ? null : boxAt(thingHits, px, py);
@@ -3420,6 +3423,22 @@
       if (act || partner) labels.length = 0;
       const active = !act && !partner && stationHits.find((h) => h.target.id === (hoveredStationId ?? nearestStation?.id));
       if (active) labels.push({ text: active.target.label, x: active.x + active.w / 2, y: Math.max(56, active.y - 12), accent: true });
+      const liveCurDraw = session.game ? liveInteractionOf(session.game.world, session.game.player.id) : null;
+      const pHitDraw = actorHits.find((h) => h.kind === 'player');
+      if (liveCurDraw && pHitDraw) {
+        const spots: StationHotspot2D[] = compute2DStationHotspots(session.game, liveCurDraw, { x: pHitDraw.x, y: pHitDraw.y });
+        for (const sp of spots) {
+          ctx.save();
+          ctx.strokeStyle = sp.id === hoveredLiveSpotId ? '#fde047' : 'rgba(240, 196, 106, 0.72)';
+          ctx.lineWidth = sp.id === hoveredLiveSpotId ? 2.5 : 1.6;
+          ctx.setLineDash([5, 4]);
+          ctx.beginPath();
+          ctx.roundRect(sp.x, sp.y, sp.w, sp.h, 8);
+          ctx.stroke();
+          ctx.restore();
+          labels.push({ text: sp.label, x: sp.x + sp.w / 2, y: Math.max(56, sp.y - 10), accent: sp.id === hoveredLiveSpotId });
+        }
+      }
       ctx.save();
       ctx.font = '700 11px system-ui, sans-serif';
       ctx.textAlign = 'center';
