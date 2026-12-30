@@ -4,6 +4,8 @@ This roadmap turns LifeSim's modular foundations from `v0.11.0-alpha` into a **s
 
 The subsequent release, **`v0.13.0-alpha` (`feat/living-character`)**, will apply the same standardization and depth to characters (universal body/anatomy, physiology, brain, routines, and autonomy).
 
+> **Phase 2 Roadmap (Slices 7–12):** Phase 1 (`Slices 1–6`) is complete on `feat/living-world`. For fully animated, controllable, diegetic in-world daily life (openable fridge/larder cooking, in-world chess/checkers/poker/solitaire, grooming/wardrobe/chores, live work stations, procedural pose clips & WebAudio, Text/VN minigame cleanup, and Phase 1 polish), see **[ROADMAP-V0.12-PHASE2.md](ROADMAP-V0.12-PHASE2.md)**.
+
 ---
 
 ## 1. Vision & Core Architectural Pillars
@@ -145,7 +147,9 @@ Additional registries introduced in Slices 3–6:
 | **Slice 3** | Unified Material, Integrity, Breakability, Salvage & Law/Repair Consequences | `materials`, break/salvage drops, utility faults, repair crews, `mp-policy`    | Break/repair tests, MP permission sync, accidental-hit guard  |
 | **Slice 4** | Unified Process Graph, Modular Factories & Era Logistics                     | `processes`, `workstations`, utility-wired plants, `Cozy/Living/Hardcore`      | Zero-RNG conservation tests, active vs macro parity           |
 | **Slice 5** | Unified Structures & Working Construction/Extraction/Cargo `Deck`s           | Merge `BuildingBlueprint` + `House`; unify 5 vehicle splits + working machines | Diggers, cranes, haulers, carts, bots on shared `Deck`        |
-| **Slice 6** | Composable Modular Jobs, Living NPC Workforce, Role Composer & City Travel   | `job-roles`, shared player/NPC runner, Role Creator UI, inter-city travel      | Custom job round-trip, full 13-pack sweep, release prep       |
+| **Slice 6** | Composable Modular Jobs, Living NPC Workforce, Role Composer & City Travel   | `job-roles`, shared player/NPC runner, Role Creator UI, inter-city travel      | Custom job round-trip, full 13-pack sweep, Phase 1 complete   |
+
+Phase 2 continues directly on `feat/living-world` with **Slices 7–12** — see [ROADMAP-V0.12-PHASE2.md](ROADMAP-V0.12-PHASE2.md).
 
 ---
 
