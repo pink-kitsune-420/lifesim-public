@@ -42,6 +42,17 @@
   let dockCollapsed = $state(false);
   let lastAutoCollapse3d = false;
   let autoUnpackedOnce = false;
+  let lastStage = '';
+
+  $effect(() => {
+    session.version;
+    const g = session.game;
+    const st = g ? kitchenLiveOf(g.world, g.player.id) : null;
+    if (st && st.stage !== lastStage) {
+      if (lastStage) notice = '';
+      lastStage = st.stage;
+    }
+  });
 
   $effect(() => {
     session.version;

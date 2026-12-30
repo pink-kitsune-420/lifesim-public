@@ -2691,9 +2691,13 @@ const MODULAR_SURFACE_TOPS: Partial<Record<FurnSpec['shape'], [label: string, y:
 };
 
 const MODULAR_WORK_KINDS = new Set<string>([
+  'fridge',
   'stove',
   'kitchen-unit',
   'sink',
+  'wardrobe',
+  'shower',
+  'vanity',
   'chair',
   'stool',
   'sofa',
