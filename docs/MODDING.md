@@ -887,6 +887,12 @@ place for, such as `["transport", "firearms"]`.
 - **Unified structures:** `structuresOf(game, opts?)`, `structureById`, `damageUnifiedStructure`, and `repairUnifiedStructure` present town `Place`/`BuildingBlueprint` buildings, player-built `House`s, and modular plants on one shared record with integrity %, power/water/gas/HVAC status, active hazards, and workstation counts.
 - **`deck-vehicles` registry & trailer hitching:** Consolidates `vehicles`, `cargo-vehicles`, `building-machines`, `boats`, and `aircraft` via automatic non-duplicating legacy shims. Adds working attachments (`excavator-bucket`, `crane-jib`, `concrete-mixer`, `logging-grapple`, `mining-cart`, `builder-arm`, `tow-hitch`, `cargo-bed`), `operateDeckMachine`, `combinedCargoCapacity`, and permanent `world.deck.hitch` events (`hitchDeckTrailer` / `unhitchDeckTrailer`, pruned when empty).
 
+### Composable Modular Jobs (`job-roles`), Living NPC Workforce & Inter-City Travel
+
+- **`job-roles` registry & shared runner:** `CORE_JOB_ROLES` defines 8 setting-free modular vocations assembled from `WorldVerb` task blocks (`shift | freelance | owner` and `hands-on | queued | managed`). Automatic non-duplicating shims adapt legacy `jobs` (`mods/work`), `businesses` (`mods/industry`), and active construction `houses` (`mods/building`) without renaming legacy contracts.
+- **Living NPC workforce & Role Composer:** `assignJobRole`, `unassignJobRole`, `runJobRoleShift`, `createCustomJobRole`, `deleteCustomJobRole`, and `exportJobRolePack` support both solo players and hired adult NPCs (`stepLivingWorkforce` emits zero events when no NPCs are assigned and uses `diceFor` for zero `game.rng` drift). Data packs (`lifesim-pack`) accept optional `jobRoles` validated by `packToMod` and `check-pack.ts`, and `compileUniversePack` emits era-matched roles.
+- **Inter-city travel & relocation (`world-atlas`):** `atlasTravelStateOf`, `currentRegionOf`, `estimateRouteTrip`, and `travelBetweenRegions` move actors across playable settlements (`move`) or log deterministic regional excursions and trade ripples for off-screen neighbors. Persistent travel/relocation state lives on `world.flags.worldAtlasTravel` (`world.region.travel`) so `noise: true` macro ticks and `Game.compact()` never clobber it.
+
 ### Testing
 
 `npm test` runs vitest over `packages/*/test`, `mods/*/test` and `templates/*/test`. A good mod test:

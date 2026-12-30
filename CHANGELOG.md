@@ -20,6 +20,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Added a unified **Process Graph** (`extract → refine → fabricate → reclaim`), **Modular Workstations** (`Smelter`, `Kiln`, `Sawmill`, `Lathe`, `Loom`, `Refinery`, `Assembly Bench`, `Storage`), **Era Logistics** (`Hand & Basket` → `Handcart & Ox Wagon` → `Lorry & Rail Freight` → `Pipes, Conveyors & Automated Haulers`), and an **Economy Realism** option (`Cozy` / `Living` / `Hardcore`) in Settings → This World and the Ownership / Businesses hub.
 - Added a unified **Structures** layer merging town buildings, player-built houses, and modular workshops on shared integrity, power, water, gas, HVAC, and hazard status.
 - Added a unified **`Deck` Vehicles & Working Machines** contract (`Excavator / Digger`, `Mobile Crane`, `Concrete Lorry`, `Logging Lorry`, `Mining Cart`, `Builder Bot`, `Handcart`, `Ox Wagon`, `Flatbed Lorry`, `Cargo Trailer`) with working attachments (digging, concrete pouring, crane repair, hauling), trailer hitching, and a **Working Fleet & District Structures** panel under `Me → Rides`.
+- Added composable **Modular Jobs (`job-roles`)**, a shared player/NPC shift runner (`shift` / `freelance` / `owner` across `hands-on` / `queued` / `managed`), a **Living NPC Workforce**, and an in-game **Role & Business Composer** with one-click `lifesim-pack` JSON export under `Me → Businesses / Workshops`.
+- Added physical **Inter-City Travel & Relocation** (`Travel` / `Relocate` buttons, fares, route disruption guards, and `Deck` vehicle speedups) inside the collapsible **World Atlas** panel on the Map view.
 
 ## [0.11.0-alpha] - 2026-12-30
 
