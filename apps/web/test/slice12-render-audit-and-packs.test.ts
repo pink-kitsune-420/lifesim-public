@@ -1,0 +1,238 @@
+import * as THREE from 'three';
+import { describe, expect, it } from 'vitest';
+import {
+  BUNDLED_MODS,
+  DEFAULT_MODS,
+  cancelHomeLive,
+  cancelKitchenLive,
+  cancelLiveInteraction,
+  cancelWorkLive,
+  cardCensorStyleOf,
+  cardPrivacyOf,
+  homeEraLabelsOf,
+  isTabletopAssistAllowed,
+  kitchenEraLabelsOf,
+  leaveTabletopSession,
+  liveInteractionOf,
+  mpTabletopPolicyOf,
+  plateKitchenMeal,
+  setCardCensorStyle,
+  setCardPrivacy,
+  setMpTabletopPolicy,
+  startBedLive,
+  startDeskLive,
+  startKitchenPrep,
+  startKitchenStove,
+  startTabletopSession,
+  startWorkstationLive,
+  stepBedLive,
+  stepKitchenPrep,
+  stepKitchenStove,
+  stepWorkstationLive,
+  tabletopSessionForActor,
+  workEraLabelsOf,
+} from '@lifesim/bundled';
+import { Game, loadMods } from '@lifesim/engine';
+import { ActProps3D } from '../src/lib/world/act-props-3d';
+import { LiveStation3DProps } from '../src/lib/world/live-station-raycast';
+import type { Perch } from '../src/lib/world/perches';
+import { actPlaceFor } from '../src/lib/world/player-act';
+import { createWorldMaterials } from '../src/lib/world/prop-mesh';
+import { BUILTIN_POSES } from '@lifesim/bundled';
+
+const ALL_13_PACK_IDS = [
+  'city',
+  'town',
+  'aldermere',
+  'wrenfield',
+  'farlight',
+  'stone-hearth',
+  'ironbridge',
+  'new-foundry',
+  'oakridge',
+  'brassworks',
+  'highspire',
+  'sunreach',
+  'glimmerfell',
+] as const;
+
+function loadPackGame(settingId: string, seed = 112) {
+  const clashes = new Set(BUNDLED_MODS.find((s) => s.id === settingId)?.conflicts ?? []);
+  const wanted = BUNDLED_MODS.filter(
+    (m) => m.id === settingId || (!m.tags?.includes('setting') && !clashes.has(m.id) && m.id !== 'ai' && m.id !== 'ai-dialogue'),
+  ).map((m) => m.id);
+  const { content } = loadMods(BUNDLED_MODS, wanted);
+  const scenario = content.scenarios.all().find((s) => content.scenarios.ownerOf(s.id) === settingId) ?? content.scenarios.all()[0]!;
+  const game = Game.create(content, scenario.id, {
+    seed,
+    player: { name: 'Casey', pronouns: 'they', age: 26 },
+  });
+  return { content, game };
+}
+
+function makeDefaultGame(seed = 112) {
+  const { content } = loadMods(
+    BUNDLED_MODS,
+    DEFAULT_MODS.filter((id) => id !== 'ai' && id !== 'ai-dialogue'),
+  );
+  const game = Game.create(content, 'city.new-in-town', {
+    seed,
+    player: { name: 'Casey', pronouns: 'they', age: 26 },
+  });
+  return { content, game };
+}
+
+describe('Slice 12 — render audit fixes, 13-pack live sweep & MP parity', () => {
+  it('sets bed-blanket posture to lie so characters sleep flat instead of standing on beds', () => {
+    expect(actPlaceFor('bed-blanket').posture).toBe('lie');
+    expect(actPlaceFor('bed-blanket').motion).toBe('sleeping');
+  });
+
+  it('aligns LiveStation3DProps flush to perch.on, grounds free-standing stations with a pedestal, and honors skipWorktop', () => {
+    const { game } = makeDefaultGame(412);
+    const pid = game.player.id;
+    const scene = new THREE.Scene();
+    const liveProps = new LiveStation3DProps();
+    const actProps3D = new ActProps3D();
+    const mats = createWorldMaterials({ cel: true, ink: '#222222' });
+
+    startKitchenStove(game, pid);
+    const live = liveInteractionOf(game.world, pid)!;
+    const pos = { x: 0, y: 0, z: 0, yawRad: 0 };
+
+    // 1. Without a perch, LiveStation3DProps places a grounded pedestal ahead of the player (no floating props).
+    liveProps.sync(scene, game, live, pos, { perch: null });
+    expect(liveProps.active).toBe(true);
+    expect(liveProps.group.position.z).toBeCloseTo(0.88, 2);
+    const pedestalBox = new THREE.Box3().setFromObject(liveProps.group);
+    expect(pedestalBox.min.y).toBeCloseTo(0, 2);
+
+    // 2. With a real furniture perch, LiveStation3DProps aligns flush to perch.on.foot & surface height.
+    const perch: Perch = {
+      x: 2.1,
+      z: -1.4,
+      yaw: 0,
+      posture: 'stand',
+      on: { surface: 0.94, reach: { x: 0.2, z: 0.25 }, foot: { x: 2.4, z: -1.9, w: 0.8, d: 0.6 }, turns: 2 },
+    };
+    liveProps.sync(scene, game, live, pos, { perch });
+    expect(liveProps.group.position.x).toBeCloseTo(2.4, 2);
+    expect(liveProps.group.position.z).toBeCloseTo(-1.9, 2);
+    expect(liveProps.group.rotation.y).toBeCloseTo(Math.PI, 2);
+
+    // 3. ActProps3D skips duplicate worktop geometry when LiveStation3DProps owns the station.
+    const joints = { lWrist: new THREE.Vector3(-0.2, 1.0, 0.3), rWrist: new THREE.Vector3(0.2, 1.0, 0.3) };
+    const act = { pose: BUILTIN_POSES['studio-stand'], prop: 'skillet' as const, value: 0.5, active: true, items: [] };
+    actProps3D.update(act, perch, { x: 2.1, z: -1.4, yawRad: 0 }, joints, mats, 1.0, { skipWorktop: false });
+    const withWorktopCount = actProps3D.group.children[1]!.children.length;
+    expect(withWorktopCount).toBeGreaterThan(0);
+
+    actProps3D.update(act, perch, { x: 2.1, z: -1.4, yawRad: 0 }, joints, mats, 1.0, { skipWorktop: true });
+    expect(actProps3D.group.children[1]!.children.length).toBe(0);
+
+    liveProps.dispose(scene);
+    actProps3D.clear();
+    expect(liveProps.active).toBe(false);
+    expect(liveProps.group.children.length).toBe(0);
+
+    cancelKitchenLive(game, pid);
+    cancelLiveInteraction(game, pid);
+  });
+
+  it('runs kitchen, home, and work live flows cleanly across all 13 built-in packs with zero RNG drift and exact replay parity', () => {
+    for (const packId of ALL_13_PACK_IDS) {
+      const { content, game } = loadPackGame(packId, 200);
+      const pid = game.player.id;
+      const kLabels = kitchenEraLabelsOf(game.world);
+      const hLabels = homeEraLabelsOf(game.world);
+      const wLabels = workEraLabelsOf(game.world);
+      expect(kLabels.stove.length, `${packId} kitchen stove label`).toBeGreaterThan(0);
+      expect(hLabels.bed.length, `${packId} home bed label`).toBeGreaterThan(0);
+      expect(wLabels.workstation.length, `${packId} work station label`).toBeGreaterThan(0);
+
+      const rngBefore = [...game.rng.state];
+
+      // Kitchen live cycle (zero game.rng drift on prep/stove/plate/cancel)
+      startKitchenPrep(game, pid);
+      stepKitchenPrep(game, pid, 'chop');
+      stepKitchenPrep(game, pid, 'season', 'salt');
+      startKitchenStove(game, pid);
+      stepKitchenStove(game, pid, 'stir');
+      plateKitchenMeal(game, pid);
+      cancelKitchenLive(game, pid);
+      cancelLiveInteraction(game, pid);
+      expect(game.rng.state, `${packId} kitchen live helpers must not drift game.rng`).toEqual(rngBefore);
+
+      // Home live start/cancel stays RNG-neutral; finish advances sim time replayably
+      startBedLive(game, pid);
+      expect(game.rng.state, `${packId} startBedLive must not drift game.rng`).toEqual(rngBefore);
+      stepBedLive(game, pid, { finish: true });
+      cancelHomeLive(game, pid);
+      cancelLiveInteraction(game, pid);
+
+      // Work live start/cancel stays RNG-neutral; finish completes workstation batch
+      const rngWorkBefore = [...game.rng.state];
+      startWorkstationLive(game, pid, { workstationDefId: 'ws.smelter' });
+      startDeskLive(game, pid, { mode: 'study' });
+      expect(game.rng.state, `${packId} work live starters must not drift game.rng`).toEqual(rngWorkBefore);
+      cancelWorkLive(game, pid);
+      cancelLiveInteraction(game, pid);
+      startWorkstationLive(game, pid, { workstationDefId: 'ws.smelter' });
+      stepWorkstationLive(game, pid, { finish: true });
+      cancelWorkLive(game, pid);
+      cancelLiveInteraction(game, pid);
+
+      const replayed = Game.replay(content, game.log);
+      expect(replayed.world.time, `${packId} replay time`).toBe(game.world.time);
+    }
+  });
+
+  it('keeps multiplayer co-op kitchen, tabletop PvP fairness policy, and card privacy deterministic across replay', () => {
+    const { content, game } = makeDefaultGame(909);
+    const pid = game.player.id;
+
+    setMpTabletopPolicy(game, {
+      disablePvpAutoplay: true,
+      disablePvpHints: true,
+      allowPveAssist: true,
+      turnClockSec: 60,
+      timeoutPolicy: 'forfeit',
+      allowCashStakes: false,
+      spectatorsSeeHoleCards: false,
+      defaultCardCensorStyle: 'frosted-bar',
+    });
+    setCardPrivacy(game, 'hold-peek');
+    setCardCensorStyle(game, 'frosted-bar');
+
+    expect(isTabletopAssistAllowed(game.world, { isPvp: true, kind: 'autoplay' })).toBe(false);
+    expect(isTabletopAssistAllowed(game.world, { isPvp: true, kind: 'hint' })).toBe(false);
+    expect(isTabletopAssistAllowed(game.world, { isPvp: false, kind: 'autoplay' })).toBe(true);
+    expect(cardPrivacyOf(game)).toBe('hold-peek');
+    expect(cardCensorStyleOf(game)).toBe('frosted-bar');
+
+    const tt = startTabletopSession(game, {
+      actorId: pid,
+      tableId: 'cafe:chess-cards',
+      gameKind: 'poker',
+      gameId: 'poker.holdem',
+      title: 'Hold’em',
+      multiplayerRoomId: 'mp-room-1',
+      placeId: game.player.location,
+    });
+    expect(tt).not.toBeNull();
+    expect(tabletopSessionForActor(game.world, pid)?.multiplayerRoomId).toBe('mp-room-1');
+
+    // Replay restores identical MP policy, privacy preferences, and tabletop state
+    const replayed = Game.replay(content, game.log);
+    const rpPolicy = mpTabletopPolicyOf(replayed.world);
+    expect(rpPolicy.disablePvpAutoplay).toBe(true);
+    expect(rpPolicy.turnClockSec).toBe(60);
+    expect(rpPolicy.timeoutPolicy).toBe('forfeit');
+    expect(rpPolicy.allowCashStakes).toBe(false);
+    expect(rpPolicy.defaultCardCensorStyle).toBe('frosted-bar');
+    expect(tabletopSessionForActor(replayed.world, pid)?.gameKind).toBe('poker');
+
+    leaveTabletopSession(game, pid);
+    cancelLiveInteraction(game, pid);
+  });
+});

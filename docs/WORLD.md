@@ -464,6 +464,15 @@ Both player-built houses and town buildings (shops, taverns, halls) react to wea
 - **Tools & in-world prompts:** Carry a **Fire extinguisher**, **Water bucket** (reusable), **Arcane frost-ward vial** (consumable), or **Halon foam suppressor** (`fire:douse`), and use `[E]` outside affected buildings to **Douse fire**, **Call brigade**, **Clear clogged gutter**, or **Repair damage**.
 - **Era-matched, utility-coupled brigades:** Dispatch sends a visible rig matching the setting — **Fire Engine** (modern), **Steam Pumper** (industrial), **Bucket Brigade** (medieval), **Arcane Ward-Cart** (arcane/fey), or **Foam Suppression Rig** (sci-fi/space). In modern cities, live water mains/hydrants and well-kept streets (`works = 'well'`) cut arrival time and fees; dry mains force an onboard water-tank fallback with a slower response. Major rescues are logged in the **Lore Codex**.
 
+## Live In-World Daily Life (v0.12 Phase 2)
+
+Spatial views (`2D Side`, `2.5D`, and `3D`) default to **Live In-World** interactions driven by a single replayable state machine (`live-interactions`), keeping classic modal minigames available in `Text` / `VN` modes or via **`Open Panel`** (`interaction.mode`: `live | classic | quick`):
+
+- **Kitchen & Food Loop:** openable fridge/larder shelves, recipe-guided highlighting or free-form improv, prep chopping & seasoning, live stove heat/doneness with `Cozy`/`Living` forgiveness, solo/shared batch plating (`×1` / `×2` / `×4`), animated table eating, raw/burnt mood & illness rules, and sink washing.
+- **Tabletop & Card Games + First-Person POV (`[V]`):** Chess, Checkers, Poker, Solitaire, and custom JSON `board-rules` playable directly in-world with raycastable 3D props, 2D canvas hotspots, optional illustrated 2D **`Zoom Overlay`**, collapsible right-side mini-docks, multiplayer PvP fairness rules (`mp-policy`), and per-peer held-card privacy / Streamer Blur / Hold-to-Peek.
+- **Home Living, Grooming, Wardrobe & Chores:** beds (nap/sleep/wind-down with lying posture & bedside alarm), mirror/shower/bath/toilet, openable wardrobe doors with hanging garment picks, laundry (`hamper → wash → fold`), clutter sweeping, and couch lounging (`TV`, `mug`, `book`, `phone`).
+- **Work, Crafting, Café & Hobby Stations:** modular `workstations`, barista/shop counters, desk computer/study/ledger, and gym/yoga/sparring wired into `world-verbs` (`hands-on | queued | managed`) and `job-roles` shift payouts.
+
 ## With other people
 
 Friends can live in the same world as you, each in the view they like. See [hosting a world](HOSTING.md).

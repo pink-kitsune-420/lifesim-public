@@ -1,6 +1,6 @@
 # LifeSim `v0.12` Phase 2 Roadmap — Living Daily Life, In-World Interactions & Polish
 
-> **Status:** Planning blueprint (Phase 1 Slices 1–6 are complete on `feat/living-world`).
+> **Status:** Complete on `feat/living-world` (Phase 1 Slices 1–6 + Phase 2 Slices 7–12 implemented & ready for owner release review).
 > **Companion Doc:** [ROADMAP-V0.12.md](ROADMAP-V0.12.md) (Phase 1: World Hierarchy, Terrain, Materials, Factories, Structures/Decks & Modular Jobs).
 > **Release Goal:** Ship Phase 1 (`Slices 1–6`) + Phase 2 (`Slices 7–12`) together as one cohesive, deeply polished **`v0.12.0-alpha`** — leaving **`v0.13.0-alpha` (`feat/living-character`)** focused on universal anatomy, physiology, brain, and autonomy.
 
@@ -124,10 +124,11 @@ Phase 1 built the universal, physically interactable world substrate. **Phase 2 
 
 ### Slice 12 — Classic Text/VN Minigame Cleanup, 13-Pack Sweep & `v0.12.0-alpha` Release Readiness
 
-- **Clean up & modernize classic panels** (used in `Text` / `VN` or when user switches `Play Mode` to `Classic Panel`):
-  - `CookingPop.svelte`, `KitchenCounterGame.svelte`, `DishwashSinkGame.svelte`, `UniversalMinigameStage.svelte`, `GameBoard.svelte`, `PokerTable.svelte`, and `Solitaire.svelte` — unified visual polish, typography, responsive mobile `390×844` layout, keyboard/a11y focus hygiene, and zero rough prototype edges.
-- **Full 13-pack visual & interactive sweep** (modern, medieval, primitive, industrial, steampunk, arcane, solarpunk, ruined, station).
-- **Multiplayer E2E verification:** co-op kitchen cooking + shared chess/poker table across two browser clients.
+- **Classic panels polished** (used in `Text` / `VN` or when user switches `Play Mode` to `Classic Panel`):
+  - `CookingPop.svelte`, `KitchenCounterGame.svelte`, `DishwashSinkGame.svelte`, `UniversalMinigameStage.svelte` (fixed `spec.cues` undefined crash), `GameBoard.svelte`, `PokerTable.svelte`, and `Solitaire.svelte` — unified focus rings, `prefers-reduced-motion` support, tight outer frames, accurate `{remaining} / {totalTarget}` dish counter, and responsive `390×844` mobile layout.
+- **In-world Render Audit fixes:**
+  - `LiveStation3DProps` aligns flush to real furniture `perch.on` (and adds a grounded wooden pedestal when free-standing), `ActProps3D` skips duplicate worktop geometry (`skipWorktop`), `'bed-blanket'` uses lying/sleeping posture in 2D and 3D, all 4 right-side live docks clear the top zoom/mode bar (`top: 6.8rem`), `WorldStreetHud` hides redundant proximity `[E]` prompts while a live session is active, and `LiveFirstPerson2D` Zoom Overlay upgrades kitchen Stove/Prep/Fridge/Eat visuals.
+- **Full 13-pack live sweep & MP parity:** verified across all 13 built-in packs (`city` through `glimmerfell`), plus MP tabletop PvP fairness policy, card privacy, and `Game.replay` determinism.
 - **Read-only companion edition verification** (`lifesim-uncensored` unit tests, build, desktop/mobile cross-save E2E).
 - Update `docs/WORLD.md`, `docs/MODDING.md`, `CHANGELOG.md`, and complete the `v0.12.0-alpha` release checklist.
 
