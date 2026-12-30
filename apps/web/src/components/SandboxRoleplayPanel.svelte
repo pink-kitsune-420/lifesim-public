@@ -6,15 +6,18 @@
     bringNpcHere,
     characterDesignsOf,
     chibiPresetsOf,
+    mpPolicyOf,
     resolveDistrictTradition,
     sandboxRulesOf,
     scaleTraditionsOf,
     setDistrictTradition,
+    setMpPolicy,
     setSandboxRules,
     setWorldCastStyle,
     snapshotCharacterCard,
     summonPassportVisitor,
     worldCastStyleOf,
+    type MpPolicyMode,
   } from '@lifesim/bundled';
   import { passports } from '../lib/passports.svelte';
   import { session } from '../lib/session.svelte';
@@ -47,6 +50,7 @@
       sandbox: !!g.player.flags.sandbox,
       showCheats: !!g.player.flags.sandbox || session.debugMode,
       rules: sandboxRulesOf(g),
+      policy: mpPolicyOf(g.world),
       placeName: place?.name ?? g.player.location,
       districtId,
       districtName: district?.name ?? districtId ?? 'Here',
@@ -137,6 +141,17 @@
   function toggleFreeShopping(checked: boolean) {
     session.mutate((g) => setSandboxRules(g, { freeShopping: checked }));
     say(checked ? 'Shops and deliveries are now free.' : 'Normal shop prices restored.');
+  }
+
+  function toggleFreeEdit(checked: boolean) {
+    session.mutate((g) => setSandboxRules(g, { freeEdit: checked }));
+    say(checked ? 'Free-edit enabled (no guards or fines).' : 'Standard edit guards and fines restored.');
+  }
+
+  function changeEditPolicy(mode: MpPolicyMode) {
+    session.mutate((g) => setMpPolicy(g, { mode, actorId: g.player.id }));
+    const label = mode === 'free-edit' ? 'Free Edit' : mode === 'coop-shared' ? 'Co-op Shared Plots' : 'Law & Plot Default';
+    say(`World edit policy set to ${label}.`);
   }
 
   function toggleSandbox() {
@@ -308,6 +323,28 @@
           />
           <span>Free shopping &amp; deliveries</span>
         </label>
+        <label class="rp-check">
+          <input
+            type="checkbox"
+            checked={v.rules.freeEdit}
+            data-testid="sandbox-free-edit"
+            onchange={(e) => toggleFreeEdit(e.currentTarget.checked)}
+          />
+          <span>Free-edit terrain &amp; structures (no guards or fines)</span>
+        </label>
+      </div>
+      <div class="rp-field" style="margin-top:0.5rem;">
+        <label class="rp-label" for="mp-policy-select">World Edit Policy</label>
+        <select
+          id="mp-policy-select"
+          data-testid="mp-policy-select"
+          value={v.policy.mode}
+          onchange={(e) => changeEditPolicy(e.currentTarget.value as MpPolicyMode)}
+        >
+          <option value="law-plot">Law &amp; Plot Default</option>
+          <option value="coop-shared">Co-op Shared Plots</option>
+          <option value="free-edit">Free Edit</option>
+        </select>
       </div>
       <div class="rp-btns">
         <button type="button" onclick={restoreNeeds}>Restore needs</button>

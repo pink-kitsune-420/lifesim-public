@@ -74,8 +74,10 @@ import {
   wreckSays,
   calledBy,
   canHarvestHydroponics,
+  canEditWorldTarget,
   colonyPantryOf,
   groundAt,
+  inferMaterialForKind,
   patchId,
   picked,
   plantToken,
@@ -83,14 +85,18 @@ import {
   externalInteractablesOf,
   furnitureInPlace,
   sanitationToken,
+  sandboxRulesOf,
   shoringStatusAt,
   strataAt,
+  structureDamageMapOf,
+  structureIntegrityAt,
   terrainDeltaAt,
   terrainDeltasOf,
   TREATMENT_STAGES,
   unsureOf,
   worldToTerrainCell,
   heldOf,
+  type DamageTargetKind,
 } from '@lifesim/bundled';
 import { heldReach } from './held-here';
 import { canShift } from './shove';
@@ -170,6 +176,7 @@ export interface Interactable {
     | 'manhole'
     | 'plumbing'
     | 'land'
+    | 'structure'
     | 'well'
     | 'adrift'
     | 'shove';
@@ -543,6 +550,100 @@ function terrainAbout(game: Game, ctrl: WorldController): Interactable[] {
       blocked: hasDigTool || sandbox ? null : 'You need a spade to dig.',
       target: `terrain:dig:0:${tx.toFixed(2)}:${tz.toFixed(2)}`,
       more: surfDelta ? 'Fill' : 'Grade',
+    },
+  ];
+}
+
+const BREAKABLE_KIND_MAP: Record<string, { targetKind: DamageTargetKind; label: string; isUtility?: boolean }> = {
+  'street-lamp': { targetKind: 'street-lamp', label: 'Street lamp', isUtility: true },
+  'power-pole': { targetKind: 'utility-pole', label: 'Power pole', isUtility: true },
+  'telegraph-pole': { targetKind: 'utility-pole', label: 'Telegraph pole', isUtility: true },
+  hydrant: { targetKind: 'utility-pipe', label: 'Water hydrant', isUtility: true },
+  'gas-meter': { targetKind: 'gas-valve', label: 'Gas meter', isUtility: true },
+  bench: { targetKind: 'prop', label: 'Bench' },
+  bin: { targetKind: 'prop', label: 'Bin' },
+  fence: { targetKind: 'prop', label: 'Fence' },
+  crate: { targetKind: 'prop', label: 'Crate' },
+  'bus-stop': { targetKind: 'prop', label: 'Bus shelter' },
+  boulder: { targetKind: 'boulder', label: 'Boulder' },
+  rock: { targetKind: 'boulder', label: 'Rock' },
+  car: { targetKind: 'vehicle', label: 'Parked car' },
+};
+
+/** Physical break/dismantle/salvage/repair prompt for the nearest outdoor breakable prop when equipped or in sandbox/free-edit. */
+function breakableAbout(game: Game, ctrl: WorldController): Interactable[] {
+  const me = ctrl.getPlayer();
+  if (me.posture !== 'stand' || hasTool(me.motion) || ctrl.swimming || ctrl.aloft || ctrl.getRide()) return [];
+  const hasBreakTool = Object.entries(game.player.inventory).some(([id, n]) => {
+    if (n <= 0) return false;
+    const tags = game.content.items.get(id)?.tags;
+    return !!tags?.some((t) => t === 'tool:hammer' || t === 'tool:axe' || t === 'tool:digging' || t === 'tool:saw' || t === 'tool:power');
+  });
+  const freeEdit = sandboxRulesOf(game).freeEdit || !!game.player.flags.sandbox;
+  const hasDamaged = Object.keys(structureDamageMapOf(game.world)).length > 0;
+  if (!hasBreakTool && !freeEdit && !hasDamaged) return [];
+
+  const open = ctrl.getOpenWorld();
+  let best: { obj: { id: string; kind: string; x: number; z: number }; meta: (typeof BREAKABLE_KIND_MAP)[string]; dist: number } | null = null;
+  for (const ch of open.near(me.x, me.z, 2.8)) {
+    for (const o of ch.objects) {
+      const meta = BREAKABLE_KIND_MAP[o.kind];
+      if (!meta) continue;
+      const dist = Math.hypot(o.x - me.x, o.z - me.z);
+      if (dist > 2.6) continue;
+      if (!best || dist < best.dist) best = { obj: o, meta, dist };
+    }
+  }
+  if (!best) return [];
+
+  const targetId = best.obj.id || spotId(best.obj.x, best.obj.z);
+  const rec = structureIntegrityAt(game.world, targetId);
+  if (!hasBreakTool && !freeEdit && !rec) return [];
+
+  const districtId = game.world.places[game.player.location]?.district ?? '';
+  const perm = canEditWorldTarget(game, game.player.id, {
+    kind: best.meta.targetKind,
+    isPublic: true,
+    isUtility: best.meta.isUtility,
+  });
+  const payload = JSON.stringify({
+    op: rec?.broken ? 'repair' : 'break',
+    targetKind: best.meta.targetKind,
+    targetId,
+    x: Math.round(best.obj.x * 100) / 100,
+    z: Math.round(best.obj.z * 100) / 100,
+    label: best.meta.label,
+    districtId,
+    isUtility: !!best.meta.isUtility,
+  });
+  if (rec?.broken) {
+    return [
+      {
+        id: `structure:${targetId}`,
+        kind: 'structure',
+        label: best.meta.label,
+        detail: 'Damaged — repair or wait for town crew',
+        verb: 'Repair',
+        x: best.obj.x,
+        z: best.obj.z,
+        blocked: null,
+        target: `structure:${payload}`,
+      },
+    ];
+  }
+  const matId = inferMaterialForKind(best.obj.kind);
+  return [
+    {
+      id: `structure:${targetId}`,
+      kind: 'structure',
+      label: best.meta.label,
+      detail: rec ? `${rec.integrity}/${rec.maxIntegrity} HP` : perm.requiresGuard ? 'Protected — press twice to confirm' : `Material: ${matId}`,
+      verb: perm.requiresGuard ? 'Break (guarded)' : 'Dismantle',
+      x: best.obj.x,
+      z: best.obj.z,
+      blocked: null,
+      target: `structure:${payload}`,
+      ...(rec ? { more: 'Repair' } : {}),
     },
   ];
 }
@@ -1544,6 +1645,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
       ...lampAbout(game, ctrl, reach(1.6)),
       ...housesAbout(game, ctrl, everything),
       ...(!everything ? terrainAbout(game, ctrl) : []),
+      ...(!everything ? breakableAbout(game, ctrl) : []),
       ...(!everything
         ? ctrl
             .getOpenWorld()
@@ -1873,6 +1975,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     station: 0,
     held: 0,
     shove: 5,
+    structure: 1.5,
     water: 4,
     sunken: 0,
     landmark: 0.5,

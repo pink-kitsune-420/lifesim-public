@@ -40,6 +40,7 @@
   let hostMaxPlayers = $state(12);
   let hostBindMode = $state<'local' | 'lan' | 'dedicated'>('lan');
   let hostEditionPolicy = $state<'adult-opt-in-clothed-fallback' | 'base-only'>('adult-opt-in-clothed-fallback');
+  let hostEditPolicy = $state<'law-plot' | 'coop-shared' | 'free-edit'>('law-plot');
   let hostAiCompanions = $state(2);
   let hostTimeSpeed = $state(1);
   let hostDayLengthMinutes = $state(120);
@@ -126,6 +127,7 @@
         bindMode: hostBindMode,
         port: 4182,
         editionPolicy: hostEditionPolicy,
+        editPolicy: hostEditPolicy,
         adultEnabled: hostEditionPolicy === 'adult-opt-in-clothed-fallback',
         enabledRooms: ['living', 'kitchen', 'bedroom', 'bathroom'],
         enabledMinigames: ['chess', 'checkers', 'poker', 'solitaire', 'cooking', 'dishwash', 'workout', 'minigames'],
@@ -144,7 +146,7 @@
 
   const quoted = (s: string) => `"${s.replace(/["$`\\]/g, '')}"`;
   const hostArgs = $derived(
-    `--bind ${hostBindMode} --port 4182 --name ${quoted(hostWorldName.trim() || 'Shared Neighborhood')}${hostInviteCode.trim() ? ` --invite ${quoted(hostInviteCode.trim())}` : ''}`,
+    `--bind ${hostBindMode} --port 4182 --edit-policy ${hostEditPolicy} --name ${quoted(hostWorldName.trim() || 'Shared Neighborhood')}${hostInviteCode.trim() ? ` --invite ${quoted(hostInviteCode.trim())}` : ''}`,
   );
   const hostCliCommand = $derived(
     hostWorld ? `npm run world:play -- --world ${hostWorld} --serve-web apps/web/dist ${hostArgs}` : `npm run world:server -- ${hostArgs}`,
@@ -354,6 +356,14 @@
             <select bind:value={hostEditionPolicy}>
               <option value="adult-opt-in-clothed-fallback">18+ Opt-In + Clothed Fallback</option>
               <option value="base-only">Clothed-Only (Base Edition)</option>
+            </select>
+          </label>
+          <label>
+            <span>World Edit Policy</span>
+            <select bind:value={hostEditPolicy} data-testid="mp-host-edit-policy">
+              <option value="law-plot">Law &amp; Plot Default</option>
+              <option value="coop-shared">Co-op Shared Plots</option>
+              <option value="free-edit">Free Edit</option>
             </select>
           </label>
           <label>

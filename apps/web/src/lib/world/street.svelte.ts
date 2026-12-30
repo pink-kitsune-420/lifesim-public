@@ -13,6 +13,7 @@ import {
   shutOffGas,
   toggleStopcock,
   ANIMAL_ACTIONS,
+  applyStructureDamage,
   animalCondition,
   animalFeeling,
   animalNeeds,
@@ -31,7 +32,9 @@ import {
   legsLeft,
   paveTerrainAt,
   putOnSurface,
+  repairStructure,
   shoreTerrainAt,
+  type DamageTargetKind,
   STREET,
   stopResident,
   takeBoat,
@@ -736,6 +739,7 @@ export class StreetState {
     else if (i.kind === 'bed') this.atBed(i.target!);
     else if (i.kind === 'tree') this.atTree(i);
     else if (i.kind === 'land' && i.target?.startsWith('terrain:')) this.editTerrain(i.target);
+    else if (i.kind === 'structure' && i.target?.startsWith('structure:')) this.handleStructureInteract(i.target);
     else if (i.kind === 'plant' || i.kind === 'plot' || i.kind === 'house' || i.kind === 'land') this.care(i.target!);
     else if (i.kind === 'ladder') {
       if (i.target === 'up') this.ctrl?.climbLadderBy(1.5);
@@ -777,6 +781,67 @@ export class StreetState {
     else if (i.kind === 'surface') this.choosePut(i.surface!);
     else if (i.kind === 'seat') this.ctrl?.sitAt(i.x, i.z);
     return true;
+  }
+
+  private armedBreak: { id: string; untilMs: number } | null = null;
+
+  private handleStructureInteract(raw: string, forceOp?: 'break' | 'repair'): void {
+    let payload: {
+      op: 'break' | 'repair';
+      targetKind: DamageTargetKind;
+      targetId: string;
+      x: number;
+      z: number;
+      label: string;
+      districtId?: string;
+      isUtility?: boolean;
+    };
+    try {
+      payload = JSON.parse(raw.slice('structure:'.length));
+    } catch {
+      return;
+    }
+    const op = forceOp ?? payload.op;
+    if (op === 'repair') {
+      session.mutate((g) => {
+        repairStructure(g, payload.targetId, { full: true, actorId: g.player.id });
+        this.armedBreak = null;
+        this.notice = `Repaired ${payload.label}.`;
+        recordWorldPosition(g);
+      });
+      return;
+    }
+    const confirmed = this.armedBreak?.id === payload.targetId && Date.now() <= this.armedBreak.untilMs;
+    session.mutate((g) => {
+      const res = applyStructureDamage(g, {
+        targetKind: payload.targetKind,
+        targetId: payload.targetId,
+        label: payload.label,
+        amount: 55,
+        cause: 'tool',
+        actorId: g.player.id,
+        x: payload.x,
+        z: payload.z,
+        ...(payload.districtId ? { districtId: payload.districtId } : {}),
+        isPublic: true,
+        isUtility: !!payload.isUtility,
+        confirmedGuard: confirmed,
+      });
+      if (res.guarded) {
+        this.armedBreak = { id: payload.targetId, untilMs: Date.now() + 4500 };
+        this.notice = `${res.guardWarning ?? 'Protected property.'} Press [E] again to confirm.`;
+        return;
+      }
+      this.armedBreak = null;
+      if (res.justBroke) {
+        const drops = res.salvaged.map((s) => `+${s.qty} ${g.content.items.get(s.itemId)?.label ?? s.itemId}`).join(', ');
+        const tail = res.consequence?.notice ?? `${payload.label} broken.`;
+        this.notice = drops ? `${tail} Salvaged: ${drops}.` : tail;
+      } else if (res.record) {
+        this.notice = `Damaged ${payload.label} (${res.record.integrity}/${res.record.maxIntegrity} HP).`;
+      }
+      recordWorldPosition(g);
+    });
   }
 
   private editTerrain(target: string): void {
@@ -1327,6 +1392,9 @@ export class StreetState {
       const tz = Number(parts[4] ?? 0);
       const op = i.more === 'Shore' ? 'shore' : i.more === 'Grade' ? 'grade' : i.more === 'Pave' ? 'pave' : 'fill';
       return this.editTerrain(`terrain:${op}:${layer}:${tx}:${tz}`);
+    }
+    if (i.kind === 'structure' && i.target?.startsWith('structure:')) {
+      return this.handleStructureInteract(i.target, i.more === 'Repair' ? 'repair' : undefined);
     }
     if (i.kind === 'animal' || i.kind === 'bed') return this.care(i.target!);
     if (i.kind === 'vehicle' && i.target?.startsWith(CARGO_PREFIX)) return this.care(i.target);
