@@ -12,7 +12,12 @@
     generateSingleAsset,
     groundAt,
     housesOf,
+    macroStateOf,
+    regionChainForDistrict,
+    resolveAtlas,
     resolveChunkMapAsset,
+    resolveWorldProfile,
+    routesFromRegion,
     worldMapChunkDb,
     type WorldMapChunk,
   } from '@lifesim/bundled';
@@ -40,6 +45,7 @@
   let expanded = $state(false);
   let pinFilter = $state<LivingPinCategory>('all');
   let ledgerOpen = $state(true);
+  let atlasOpen = $state(false);
 
   // Pannable / zoomable infinite-world camera state (in world units, where each chunk is 512×512)
   let vpEl = $state<HTMLDivElement | null>(null);
@@ -231,6 +237,33 @@
     return collectLivingMapPins(worldMeta.g);
   });
   const filteredLivingPins = $derived(pinFilter === 'all' ? livingPins : livingPins.filter((p) => p.category === pinFilter));
+
+  const atlasInfo = $derived.by(() => {
+    session.version;
+    const { g, currentPlace } = worldMeta;
+    const atlas = resolveAtlas(g);
+    const chain = regionChainForDistrict(g, currentPlace.district);
+    const settlement = chain.at(-1) ?? null;
+    const profile = resolveWorldProfile(g, currentPlace.district);
+    const currencyLabel =
+      g.content.customRegistry<{ id: string; label?: string; symbol?: string }>('currencies')?.all()[0]?.label ??
+      settlement?.currencyId ??
+      profile.vocabulary.currencyName;
+    const macro = settlement ? macroStateOf(g, settlement.id) : null;
+    const routes = settlement
+      ? routesFromRegion(g, settlement.id).map((rt) => {
+          const neighborId = rt.from === settlement.id ? rt.to : rt.from;
+          const neighbor = atlas.nodes[neighborId] ?? null;
+          const neighborMacro = neighbor ? macroStateOf(g, neighbor.id) : null;
+          const isActive = macro ? macro.activeRouteIds.includes(rt.id) : rt.active !== false;
+          const playableDistrictId = neighbor?.districtIds?.find((did) => !!g.world.districts[did]) ?? null;
+          return { rt, neighbor, neighborMacro, isActive, playableDistrictId };
+        })
+      : [];
+    const supplyIdx = macro?.supplyIndex ?? 60;
+    const supplyWord = supplyIdx >= 72 ? 'Surplus' : supplyIdx >= 48 ? 'Balanced' : supplyIdx >= 30 ? 'Tight' : 'Shortage';
+    return { chain, settlement, currencyLabel, macro, routes, supplyWord };
+  });
 
   function zoomBy(factor: number, focalX = camX, focalY = camY) {
     const next = clampZoom(zoom * factor);
@@ -466,6 +499,67 @@
 
     {#if mapError}
       <p class="ext-err" role="alert">{mapError}</p>
+    {/if}
+
+    {#if atlasInfo.chain.length > 0}
+      <div class="atlas-bar">
+        <nav class="atlas-crumb" aria-label="World hierarchy" data-testid="world-atlas-breadcrumb">
+          {#each atlasInfo.chain as node, idx (node.id)}
+            {#if idx > 0}<span class="atlas-sep" aria-hidden="true">›</span>{/if}
+            <span class="atlas-node" class:current={idx === atlasInfo.chain.length - 1} title={node.kind}>{node.name}</span>
+          {/each}
+        </nav>
+        <button
+          type="button"
+          class="map-chip atlas-toggle"
+          class:active={atlasOpen}
+          aria-expanded={atlasOpen}
+          data-testid="world-atlas-toggle"
+          onclick={() => (atlasOpen = !atlasOpen)}
+        >
+          {atlasOpen ? 'Hide Atlas' : `Atlas (${atlasInfo.routes.length})`}
+        </button>
+      </div>
+
+      {#if atlasOpen && atlasInfo.settlement && atlasInfo.macro}
+        <section class="atlas-panel" aria-label="World Atlas details" data-testid="world-atlas-panel">
+          <div class="atlas-stats">
+            <span class="atlas-stat"><small>Currency</small> <strong>{atlasInfo.currencyLabel}</strong></span>
+            <span class="atlas-stat"><small>Tariff</small> <strong>{Math.round(atlasInfo.macro.tariffRate * 100)}%</strong></span>
+            <span class="atlas-stat"><small>Supply</small> <strong>{atlasInfo.macro.supplyIndex} · {atlasInfo.supplyWord}</strong></span>
+            <span class="atlas-stat"><small>Prices</small> <strong>{atlasInfo.macro.priceIndex.toFixed(2)}×</strong></span>
+            <span class="atlas-stat">
+              <small>Routes</small> <strong>{atlasInfo.routes.filter((r) => r.isActive).length}/{atlasInfo.routes.length}</strong>
+            </span>
+          </div>
+          {#if atlasInfo.routes.length > 0}
+            <ul class="atlas-routes">
+              {#each atlasInfo.routes as entry (entry.rt.id)}
+                <li class="atlas-route" class:disrupted={!entry.isActive}>
+                  <div class="atlas-route-main">
+                    {#if entry.playableDistrictId}
+                      <button type="button" class="atlas-dest-btn" onclick={() => jumpToDistrict(entry.playableDistrictId!)}>
+                        {entry.neighbor?.name ?? entry.rt.to}
+                      </button>
+                    {:else}
+                      <strong class="atlas-dest-name">{entry.neighbor?.name ?? entry.rt.to}</strong>
+                      <span class="atlas-tag">Regional</span>
+                    {/if}
+                    <span class="atlas-mode">{entry.rt.mode}</span>
+                    <span class="atlas-status" class:open={entry.isActive}>{entry.isActive ? 'Open' : 'Disrupted'}</span>
+                  </div>
+                  <div class="atlas-route-meta">
+                    <span>{entry.rt.distanceKm} km · {fmtDuration(entry.rt.travelMinutes)}</span>
+                    {#if entry.neighborMacro}
+                      <span>Supply {entry.neighborMacro.supplyIndex} · Tariff {Math.round(entry.neighborMacro.tariffRate * 100)}%</span>
+                    {/if}
+                  </div>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        </section>
+      {/if}
     {/if}
 
     <div class="living-filter-bar" role="group" aria-label="Living world map filters">
@@ -818,6 +912,132 @@
     font-size: 0.72rem;
     color: var(--bad);
   }
+  .atlas-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+    padding: 0.22rem 0.45rem;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    font-size: 0.7rem;
+    min-width: 0;
+    flex: none;
+  }
+  .atlas-crumb {
+    display: flex;
+    align-items: center;
+    gap: 0.28rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+    white-space: nowrap;
+    min-width: 0;
+    color: var(--muted);
+  }
+  .atlas-crumb::-webkit-scrollbar {
+    display: none;
+  }
+  .atlas-sep {
+    opacity: 0.55;
+  }
+  .atlas-node.current {
+    color: var(--sodium);
+    font-weight: 700;
+  }
+  .atlas-toggle {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+  .atlas-panel {
+    display: grid;
+    gap: 0.35rem;
+    padding: 0.45rem 0.55rem;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--raised);
+    font-size: 0.72rem;
+    flex: none;
+  }
+  .atlas-stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.28rem 0.75rem;
+    color: var(--paper);
+  }
+  .atlas-stat small {
+    color: var(--muted);
+    font-size: 0.66rem;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  .atlas-routes {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12.5rem, 1fr));
+    gap: 0.3rem;
+  }
+  .atlas-route {
+    display: grid;
+    gap: 0.14rem;
+    padding: 0.32rem 0.45rem;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--sunken);
+  }
+  .atlas-route.disrupted {
+    border-color: rgba(248, 113, 113, 0.55);
+  }
+  .atlas-route-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.28rem;
+  }
+  .atlas-dest-btn {
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--sodium);
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .atlas-dest-name {
+    color: var(--paper);
+  }
+  .atlas-tag,
+  .atlas-mode,
+  .atlas-status {
+    padding: 0.06rem 0.34rem;
+    border-radius: 999px;
+    font-size: 0.62rem;
+    font-weight: 700;
+    border: 1px solid var(--line);
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+  }
+  .atlas-status.open {
+    color: #86efac;
+    border-color: rgba(134, 239, 172, 0.42);
+  }
+  .atlas-route.disrupted .atlas-status {
+    color: #fca5a5;
+    border-color: rgba(252, 165, 165, 0.42);
+  }
+  .atlas-route-meta {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.2rem 0.5rem;
+    color: var(--muted);
+    font-size: 0.66rem;
+  }
   .ext-viewport {
     position: relative;
     flex: 1 1 auto;
@@ -1103,6 +1323,11 @@
       width: 2.5rem;
       height: 2.5rem;
       font-size: 1rem;
+    }
+    .atlas-toggle,
+    .atlas-dest-btn {
+      min-height: 2.25rem;
+      padding-inline: 0.6rem;
     }
     .ext-viewport {
       min-height: 16rem;

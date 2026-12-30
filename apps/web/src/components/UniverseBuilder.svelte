@@ -537,11 +537,39 @@
           <div class="ub-snap-cards">
             <div><small>Worlds</small><strong>{compiled.summary.bodies}</strong></div>
             <div><small>Places</small><strong>{compiled.summary.places}</strong></div>
+            <div><small>Regions</small><strong>{compiled.summary.regions}</strong></div>
+            <div><small>Routes</small><strong>{compiled.summary.routes}</strong></div>
             <div><small>Factions</small><strong>{compiled.summary.factions}</strong></div>
             <div><small>Ruins</small><strong>{compiled.summary.ruins}</strong></div>
             <div><small>Chronicle entries</small><strong>{compiled.summary.loreCount}</strong></div>
             <div><small>Drop-in year</small><strong>{compiled.summary.dropInLabel}</strong></div>
           </div>
+
+          {#if compiled.summary.regionPreview.length > 0 || compiled.summary.routePreview.length > 0}
+            <div class="ub-atlas-preview" data-testid="ub-launch-atlas">
+              <h3>World Atlas &amp; routes</h3>
+              <ul class="ub-dist-list">
+                {#each compiled.summary.regionPreview as rg (rg.id)}
+                  <li>
+                    <strong>{rg.name}</strong>
+                    <span class="ub-pill">{rg.playable ? 'Playable' : 'Regional'}</span>
+                    <span class="ub-pill">{Math.round(rg.tariffRate * 100)}% tariff</span>
+                  </li>
+                {/each}
+              </ul>
+              {#if compiled.summary.routePreview.length > 0}
+                <ul class="ub-route-list">
+                  {#each compiled.summary.routePreview as rt (rt.id)}
+                    <li>
+                      <strong>{rt.fromName} → {rt.toName}</strong>
+                      <span class="ub-pill">{rt.mode}</span>
+                      <span class="ub-route-meta">{rt.distanceKm} km · {rt.travelMinutes} min</span>
+                    </li>
+                  {/each}
+                </ul>
+              {/if}
+            </div>
+          {/if}
 
           {#if compiled.summary.districtTraditions.length > 0}
             <h3>Districts &amp; architecture traditions</h3>
@@ -951,5 +979,31 @@
     border-radius: var(--r-sm);
     background: var(--raised);
     font-size: var(--t-xs);
+  }
+  .ub-atlas-preview {
+    margin-top: 0.45rem;
+  }
+  .ub-route-list {
+    list-style: none;
+    margin: 0 0 0.75rem;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+    gap: 0.35rem;
+  }
+  .ub-route-list li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.3rem 0.55rem;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    background: var(--raised);
+    font-size: var(--t-xs);
+  }
+  .ub-route-meta {
+    color: var(--muted);
+    margin-left: auto;
   }
 </style>
