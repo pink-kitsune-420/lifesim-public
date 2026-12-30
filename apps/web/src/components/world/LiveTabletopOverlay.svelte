@@ -422,13 +422,13 @@
   .tabletop-dock {
     position: fixed;
     right: 0.9rem;
-    top: 6.8rem;
+    top: 9rem;
     z-index: 25;
     pointer-events: auto;
     display: grid;
     gap: 0.36rem;
     width: min(94vw, 24.5rem);
-    max-height: calc(100dvh - 13rem);
+    max-height: calc(100dvh - 14.5rem);
     overflow-y: auto;
     padding: 0.56rem 0.72rem;
     border-radius: 12px;

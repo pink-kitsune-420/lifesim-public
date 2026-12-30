@@ -308,11 +308,11 @@
 <style>
   .work-dock {
     position: fixed;
-    top: 6.8rem;
+    top: 9rem;
     right: 0.9rem;
     z-index: 36;
     width: min(296px, calc(100vw - 1.5rem));
-    max-height: calc(100vh - 13rem);
+    max-height: calc(100vh - 14.5rem);
     overflow-y: auto;
     border-radius: 12px;
     border: 1px solid rgba(240, 196, 106, 0.55);
