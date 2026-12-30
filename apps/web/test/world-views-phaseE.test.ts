@@ -218,13 +218,15 @@ describe('Phase E — world-stage-state projection, safety & determinism', () =>
     if (cafe) {
       const cafeStations = buildRoomActivityStations(cafe, { id: 'main', name: 'Main', kind: 'cafe' } as typeof zone.room, zone);
       expect(cafeStations.some((s) => s.kind === 'shop')).toBe(true);
-      expect(cafeStations.some((s) => s.kind === 'checkers' || s.kind === 'chess')).toBe(false);
+      expect(cafeStations.some((s) => s.kind === 'checkers')).toBe(false);
+      expect(cafeStations.some((s) => s.kind === 'chess')).toBe(true);
+      expect(cafeStations.some((s) => s.kind === 'cafe-bar')).toBe(true);
     }
 
     const shop = Object.values(game.world.places).find((p) => p.kind === 'shop' && !p.tags.includes('cafe') && !p.tags.includes('bar'));
     if (shop) {
       const shopStations = buildRoomActivityStations(shop, { id: 'main', name: 'Shop', kind: 'shop' } as typeof zone.room, zone);
-      expect(shopStations.map((s) => s.kind)).toEqual(['shop']);
+      expect(shopStations.map((s) => s.kind)).toEqual(['shop', 'cafe-bar']);
     }
 
     const park = Object.values(game.world.places).find((p) => p.kind === 'park' || p.tags.includes('outdoors'));
