@@ -65,6 +65,7 @@ describe('Universal in-world tabletop & card games engine (tabletop-live)', () =
     const minorId = 'npc.test-minor';
     // Bypass character.add (which already enforces 18+) solely to verify tabletop-live's own defense-in-depth guard.
     (game.world.characters as Record<string, typeof game.player>)[minorId] = {
+      ...structuredClone(game.player),
       id: minorId,
       name: 'Invalid Age Fixture',
       pronouns: 'they',
@@ -72,13 +73,6 @@ describe('Universal in-world tabletop & card games engine (tabletop-live)', () =
       isPlayer: false,
       descriptor: 'fixture',
       location: game.player.location,
-      stats: {},
-      traits: [],
-      conditions: {},
-      inventory: {},
-      flags: {},
-      memories: [],
-      routine: [],
     };
 
     const adultId = 'npc.test-adult';

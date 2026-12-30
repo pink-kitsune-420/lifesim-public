@@ -5,7 +5,7 @@
   import { SLOTS } from '@lifesim/engine';
   import { actionView } from '../lib/shortcuts';
   import { workspace } from '../lib/workspace.svelte';
-  import { boutOf, tenseHere, isDead } from '@lifesim/bundled';
+  import { boutOf, interactionModeOf, isDead, tabletopSessionForActor, tenseHere } from '@lifesim/bundled';
   import { commandFor } from '../lib/keys';
   import { isWalkableWorldMode, ui } from '../lib/ui.svelte';
   import KeysPop from './KeysPop.svelte';
@@ -63,10 +63,15 @@
   const sceneActivities = $derived(
     workspace.activities === 'scene' ? view.activities.filter((a) => !dock.some((s) => 'activity' in s && s.activity.id === a.id)) : [],
   );
+  const LIVE_TABLETOP_PANEL_IDS = new Set(['activities.board', 'activities.poker-table', 'activities.solitaire-table']);
   const dialogPanels = $derived.by(() => {
     session.version;
     const g = session.game!;
-    return g.panels(SLOTS.dialog, { viewer: g.world.playerId });
+    const all = g.panels(SLOTS.dialog, { viewer: g.world.playerId });
+    if (isWalkableWorldMode(ui.worldViewMode) && interactionModeOf(g) === 'live' && tabletopSessionForActor(g.world, g.player.id)) {
+      return all.filter((p) => !LIVE_TABLETOP_PANEL_IDS.has(p.id ?? ''));
+    }
+    return all;
   });
   const dialogOpen = $derived(dialogPanels.length > 0 || !!session.dialogWrites || !!session.dialogSaveFailed);
   const dialogCardOnly = $derived(dialogPanels.length > 0 && dialogPanels.every((p) => p.card) && !session.dialogWrites && !session.dialogSaveFailed);

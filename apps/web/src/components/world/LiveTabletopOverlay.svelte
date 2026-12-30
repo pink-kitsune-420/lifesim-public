@@ -297,14 +297,14 @@
     border-radius: 0 6px 6px 0;
   }
   .tt-surface {
-    max-height: 46vh;
+    max-height: 52vh;
     overflow: auto;
     border-radius: 9px;
     padding: 0.25rem;
     background: rgba(0, 0, 0, 0.2);
   }
   .tt-surface :global(.board) {
-    width: min(100%, 19.5rem);
+    width: min(100%, 17.5rem);
   }
   .tt-surface :global(.felt) {
     padding: 0.55rem 0.65rem;
