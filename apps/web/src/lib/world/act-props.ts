@@ -160,6 +160,39 @@ export function actProps(act: PlayerAct, hands: { l: V; r: V }, perch: Perch | n
       held.push(box(-0.08, 1.05, 0.738, 0.28, 0.08, 0.01, '#d9705f'), box(0.08, 1.22, 0.738, 0.24, 0.08, 0.01, '#5a9bd0'));
       held.push(box(r.x, r.y, r.z + 0.09, 0.015, 0.015, 0.18, '#c08a52'));
       break;
+    case 'fridge-door': {
+      // Illuminated interior box + swinging door + stocked shelf jars/cartons.
+      const swing = Math.min(1, Math.max(0.15, act.value));
+      worktop.push(
+        box(wx, 0.05, wz + 0.15, 0.72, 1.72, 0.42, '#dce4ec'),
+        box(wx, 0.12, wz + 0.02, 0.62, 1.56, 0.12, '#fff9db', true),
+        box(wx, 0.58, wz + 0.05, 0.58, 0.03, 0.24, '#cbd5e1'),
+        box(wx, 1.02, wz + 0.05, 0.58, 0.03, 0.24, '#cbd5e1'),
+        cyl(wx - 0.16, 1.04, wz + 0.04, 0.08, 0.2, '#86efac'),
+        box(wx + 0.08, 1.04, wz + 0.04, 0.14, 0.22, 0.12, '#93c5fd'),
+        box(wx - 0.1, 0.6, wz + 0.04, 0.18, 0.14, 0.14, '#fde68a'),
+        box(wx - 0.34 - swing * 0.28, 0.05, wz - 0.12 - swing * 0.28, 0.06, 1.7, 0.56, '#eef2f6'),
+      );
+      break;
+    }
+    case 'tabletop-board': {
+      // Lightweight checkered board with standing piece tokens and a card fan.
+      worktop.push(box(wx, top, wz, 0.44, 0.02, 0.44, '#d9c5a0'), box(wx, top + 0.015, wz, 0.38, 0.01, 0.38, '#5a3e2b'));
+      for (let i = 0; i < 4; i++) {
+        const px = wx - 0.12 + i * 0.08;
+        const hop = Math.sin(seconds * 2.5 + i) * 0.015 * (act.active ? 1 : 0);
+        worktop.push(cyl(px, top + 0.025 + Math.max(0, hop), wz + (i % 2 === 0 ? -0.1 : 0.1), 0.036, 0.065, i % 2 === 0 ? '#f8fafc' : '#1e293b'));
+      }
+      held.push(box(r.x, r.y, r.z + 0.04, 0.055, 0.08, 0.008, '#f8fafc'));
+      break;
+    }
+    case 'plate-utensil':
+      held.push(
+        cyl(mid.x, mid.y - 0.01, mid.z + 0.07, 0.24, 0.02, '#f7f4ec'),
+        ball(mid.x, mid.y + 0.02, mid.z + 0.07, 0.09, '#d98a4a'),
+        box(r.x, r.y + 0.01, r.z + 0.08, 0.014, 0.014, 0.16, STEEL),
+      );
+      break;
   }
   return { held, worktop };
 }

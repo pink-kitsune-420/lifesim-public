@@ -1,4 +1,4 @@
-import { dirtyDishesAt, washKitchenDishes } from '@lifesim/bundled';
+import { dirtyDishesAt, interactionModeOf, startLiveInteraction, washKitchenDishes, type LiveStationKind } from '@lifesim/bundled';
 import { session } from '../../lib/session.svelte';
 import { ui } from '../../lib/ui.svelte';
 import { completeActivityStation, launchActivityStation, seatActorAtStation, type ActivityStation } from '../../lib/world/activity-stations';
@@ -11,6 +11,23 @@ export interface DispatchWorldStationOptions {
   onHairStation?: (kind: 'grooming' | 'clinic-hair') => void;
 }
 
+interface LiveSessionHooks {
+  onFinish?: () => void;
+  onOpenClassic?: () => void;
+}
+
+const sessionHooks = new Map<string, LiveSessionHooks>();
+
+export function takeLiveSessionHooks(sessionId: string): LiveSessionHooks | undefined {
+  const h = sessionHooks.get(sessionId);
+  if (h) sessionHooks.delete(sessionId);
+  return h;
+}
+
+export function peekLiveSessionHooks(sessionId: string): LiveSessionHooks | undefined {
+  return sessionHooks.get(sessionId);
+}
+
 function tryPerformStationAction(pattern: RegExp): boolean {
   const g = session.game;
   if (!g) return false;
@@ -20,40 +37,11 @@ function tryPerformStationAction(pattern: RegExp): boolean {
   return true;
 }
 
-/**
- * Shared station dispatcher used by 3D, 2.5D, 2D Side, and Top-Down stages so every
- * walkable view invokes the exact same simulation actions and stages.
- */
-export function dispatchWorldStation(worldCtrl: WorldController | null, station: ActivityStation, opts: DispatchWorldStationOptions = {}): void {
+function openClassicStation(station: ActivityStation, opts: DispatchWorldStationOptions): void {
   const g = session.game;
-  if (!g || !worldCtrl) return;
-  // At a table: take the chair, facing it.
-  if (station.yaw !== undefined && station.posture === 'sit') worldCtrl.sitAt(station.x, station.z, station.yaw);
-  else seatActorAtStation(worldCtrl, station);
-  opts.onPosture?.(station.posture);
-
+  if (!g) return;
   if (station.kind === 'cooking') {
     ui.open('kitchen', null);
-    return;
-  }
-  if (station.kind === 'sleep') {
-    if (!tryPerformStationAction(/\b(sleep|nap|bed|rest)\b/i)) ui.open('act', null);
-    return;
-  }
-  if (station.kind === 'wash') {
-    if (!tryPerformStationAction(/\b(shower|wash|bath|hygiene|freshen)\b/i)) ui.open('act', null);
-    return;
-  }
-  if (station.kind === 'toilet') {
-    if (!tryPerformStationAction(/\b(toilet|bathroom|relief|latrine|privy)\b/i)) ui.open('act', null);
-    return;
-  }
-  if (station.kind === 'course') {
-    if (!tryPerformStationAction(/\b(study|read|write|course|learn|research)\b/i)) ui.open('act', null);
-    return;
-  }
-  if (station.kind === 'shop') {
-    ui.open('shop', null);
     return;
   }
   if (station.kind === 'dishwash') {
@@ -76,15 +64,6 @@ export function dispatchWorldStation(worldCtrl: WorldController | null, station:
     });
     return;
   }
-  if (station.kind === 'workout') {
-    ui.open('train', null);
-    return;
-  }
-  if (station.kind === 'grooming' || station.kind === 'clinic-hair') {
-    if (opts.onHairStation) opts.onHairStation(station.kind);
-    else ui.open('health', null);
-    return;
-  }
   if (station.kind === 'minigame' && station.minigameSpec) {
     ui.openStage({
       kind: 'minigame',
@@ -99,8 +78,142 @@ export function dispatchWorldStation(worldCtrl: WorldController | null, station:
     });
     return;
   }
+  if (station.kind === 'workout') {
+    ui.open('train', null);
+    return;
+  }
+  if (station.kind === 'sleep') {
+    if (!tryPerformStationAction(/\b(sleep|nap|bed|rest)\b/i)) ui.open('act', null);
+    return;
+  }
+  if (station.kind === 'wash') {
+    if (!tryPerformStationAction(/\b(shower|wash|bath|hygiene|freshen)\b/i)) ui.open('act', null);
+    return;
+  }
+  if (station.kind === 'toilet') {
+    if (!tryPerformStationAction(/\b(toilet|bathroom|relief|latrine|privy)\b/i)) ui.open('act', null);
+    return;
+  }
+  if (station.kind === 'course') {
+    if (!tryPerformStationAction(/\b(study|read|write|course|learn|research)\b/i)) ui.open('act', null);
+  }
+}
 
-  // Board & card tables (Chess, Checkers, Poker, Solitaire)
+function liveKindFor(kind: ActivityStation['kind']): LiveStationKind | null {
+  switch (kind) {
+    case 'cooking':
+      return 'kitchen-stove';
+    case 'dishwash':
+      return 'kitchen-sink';
+    case 'sleep':
+      return 'bed';
+    case 'wash':
+    case 'toilet':
+      return 'grooming';
+    case 'course':
+      return 'desk';
+    case 'workout':
+      return 'workout';
+    case 'minigame':
+      return 'minigame';
+    default:
+      return null;
+  }
+}
+
+/**
+ * Shared station dispatcher used by 3D, 2.5D, 2D Side, and Top-Down stages so every
+ * walkable view respects `interaction.mode` (`live` | `classic` | `quick`) and invokes
+ * the exact same simulation actions without hijacking spatial views with text-mode modals.
+ */
+export function dispatchWorldStation(worldCtrl: WorldController | null, station: ActivityStation, opts: DispatchWorldStationOptions = {}): void {
+  const g = session.game;
+  if (!g || !worldCtrl) return;
+  if (station.yaw !== undefined && station.posture === 'sit') worldCtrl.sitAt(station.x, station.z, station.yaw);
+  else seatActorAtStation(worldCtrl, station);
+  opts.onPosture?.(station.posture);
+
+  if (station.kind === 'shop') {
+    ui.open('shop', null);
+    return;
+  }
+  if (station.kind === 'grooming' || station.kind === 'clinic-hair') {
+    if (opts.onHairStation) opts.onHairStation(station.kind);
+    else ui.open('health', null);
+    return;
+  }
+
+  const mode = interactionModeOf(g);
+  const liveKind = liveKindFor(station.kind);
+
+  const finishStation = () => {
+    if (station.kind === 'dishwash') {
+      session.mutate((game) => {
+        washKitchenDishes(game, game.player.id, game.player.location, { scrubbed: true });
+      });
+      opts.onNotice?.('Dishes washed cleanly.');
+      return;
+    }
+    if (station.kind === 'minigame' && station.minigameSpec) {
+      session.mutate((game) => {
+        completeActivityStation(game, station, 85, mode === 'quick');
+      });
+      opts.onNotice?.(`Completed ${station.label}.`);
+      return;
+    }
+    if (station.kind === 'cooking') {
+      if (!tryPerformStationAction(/\b(cook|meal|snack|eat)\b/i)) ui.open('kitchen', null);
+      else opts.onNotice?.(`Finished cooking at ${station.label}.`);
+      return;
+    }
+    if (station.kind === 'workout') {
+      if (!tryPerformStationAction(/\b(workout|exercise|train|run|stretch)\b/i)) ui.open('train', null);
+      else opts.onNotice?.(`Finished workout at ${station.label}.`);
+      return;
+    }
+    openClassicStation(station, opts);
+  };
+
+  if (liveKind && mode === 'live') {
+    const player = worldCtrl.getPlayer();
+    const roomId = player.roomId;
+    let startedId = '';
+    session.mutate((game) => {
+      const s = startLiveInteraction(game, {
+        actorId: game.player.id,
+        stationKind: liveKind,
+        stationId: station.id ?? `${station.kind}:${Math.round(station.x * 10)}:${Math.round(station.z * 10)}`,
+        label: station.label,
+        placeId: game.player.location,
+        ...(roomId ? { roomId } : {}),
+        x: station.x,
+        y: player.y,
+        z: station.z,
+        ...(station.yaw !== undefined ? { yaw: station.yaw } : {}),
+      });
+      startedId = s.id;
+    });
+    if (startedId) {
+      sessionHooks.set(startedId, {
+        onFinish: finishStation,
+        onOpenClassic: () => openClassicStation(station, opts),
+      });
+    }
+    opts.onNotice?.(`${station.label} — Live mode (Esc to exit).`);
+    return;
+  }
+
+  if (liveKind && mode === 'quick') {
+    finishStation();
+    return;
+  }
+
+  if (liveKind && mode === 'classic') {
+    openClassicStation(station, opts);
+    return;
+  }
+
+  // Board & card tables (Chess, Checkers, Poker, Solitaire) — Slice 9 brings full live tabletops.
   session.mutate((game) => {
     launchActivityStation(game, station, {
       companionId: null,

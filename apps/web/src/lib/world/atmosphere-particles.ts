@@ -1,7 +1,7 @@
 // Lightweight pooled THREE.Points ambient atmosphere driven by WorldProfile.eraFamily.
 // Zero external textures, zero per-frame allocations, clean disposal.
 import * as THREE from 'three';
-import type { WorldEraFamily } from '@lifesim/bundled';
+import type { LiveVfxCue, WorldEraFamily } from '@lifesim/bundled';
 
 export interface EraParticlesHandle {
   points: THREE.Points;
@@ -70,6 +70,66 @@ export function createEraAtmosphereParticles(
   return {
     points,
     update,
+    dispose: () => {
+      geom.dispose();
+      mat.dispose();
+      points.removeFromParent();
+    },
+  };
+}
+
+const VFX_PALETTE: Readonly<Record<LiveVfxCue, { color: string; size: number; speedY: number; count: number; opacity: number } | null>> = {
+  none: null,
+  'fridge-light': { color: '#fef9c3', size: 0.09, speedY: 0.05, count: 8, opacity: 0.55 },
+  steam: { color: '#e2e8f0', size: 0.085, speedY: 0.45, count: 14, opacity: 0.45 },
+  sizzle: { color: '#fdba74', size: 0.05, speedY: 0.55, count: 12, opacity: 0.72 },
+  suds: { color: '#e0f2fe', size: 0.065, speedY: 0.22, count: 12, opacity: 0.68 },
+  droplets: { color: '#7dd3fc', size: 0.045, speedY: -0.35, count: 10, opacity: 0.72 },
+  sparks: { color: '#fbbf24', size: 0.04, speedY: 0.75, count: 14, opacity: 0.85 },
+  shimmer: { color: '#a7f3d0', size: 0.06, speedY: 0.3, count: 10, opacity: 0.75 },
+};
+
+/** Lightweight pooled burst handle for station VFX (steam, sizzle, suds, droplets, sparks). */
+export function createStationVfxBurst(
+  cue: LiveVfxCue,
+  origin: { x: number; y: number; z: number },
+  reducedMotion = false,
+): EraParticlesHandle | null {
+  const cfg = VFX_PALETTE[cue];
+  if (!cfg || reducedMotion) return null;
+  const positions = new Float32Array(cfg.count * 3);
+  for (let i = 0; i < cfg.count; i++) {
+    const a = (i / cfg.count) * Math.PI * 2;
+    const r = 0.08 + ((i * 7) % 5) * 0.03;
+    positions[i * 3] = origin.x + Math.cos(a) * r;
+    positions[i * 3 + 1] = origin.y + 0.08 + (i % 3) * 0.05;
+    positions[i * 3 + 2] = origin.z + Math.sin(a) * r;
+  }
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const mat = new THREE.PointsMaterial({
+    color: cfg.color,
+    size: cfg.size,
+    transparent: true,
+    opacity: cfg.opacity,
+    depthWrite: false,
+  });
+  const points = new THREE.Points(geom, mat);
+  points.name = `live_vfx_${cue}`;
+  points.userData.isNonStructural = true;
+  return {
+    points,
+    update: (dt: number) => {
+      const attr = geom.getAttribute('position') as THREE.BufferAttribute;
+      const arr = attr.array as Float32Array;
+      for (let i = 0; i < cfg.count; i++) {
+        let y = arr[i * 3 + 1]! + cfg.speedY * dt;
+        if (cfg.speedY >= 0 && y > origin.y + 0.75) y = origin.y + 0.06;
+        if (cfg.speedY < 0 && y < origin.y - 0.15) y = origin.y + 0.28;
+        arr[i * 3 + 1] = y;
+      }
+      attr.needsUpdate = true;
+    },
     dispose: () => {
       geom.dispose();
       mat.dispose();

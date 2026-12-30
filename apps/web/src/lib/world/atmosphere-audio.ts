@@ -1,6 +1,25 @@
 // Zero-asset procedural WebAudio ambient soundscapes driven by WorldProfile.atmosphere.soundscape.
 // Muted/OFF by default so nothing auto-plays unexpectedly or breaks headless environments.
-import type { WorldSoundscapeId } from '@lifesim/bundled';
+import type { LiveFoleyCue, WorldSoundscapeId } from '@lifesim/bundled';
+
+const FOLEY_CAPTIONS: Readonly<Record<LiveFoleyCue, string>> = {
+  'fridge-open': 'Fridge door unlatches with a soft hum',
+  'fridge-close': 'Door clicks shut',
+  chop: 'Rhythmic chopping on the board',
+  sizzle: 'Gentle sizzle in the pan',
+  boil: 'Soft bubbling and steam',
+  splash: 'Running water and splashes',
+  clink: 'Ceramic clink',
+  'piece-clack': 'Wooden piece clacks on the board',
+  'card-riffle': 'Cards riffle softly',
+  'craft-tap': 'Steady work taps',
+  complete: 'Step complete',
+};
+
+/** Pure accessibility caption for any procedural interaction foley cue. */
+export function foleyCaption(cue: LiveFoleyCue): string {
+  return FOLEY_CAPTIONS[cue] ?? 'Working…';
+}
 
 export class WorldAtmosphereAudio {
   private ctx: AudioContext | null = null;
@@ -222,6 +241,97 @@ export class WorldAtmosphereAudio {
       nGain.connect(ctx.destination);
       noise.start(now);
       noise.stop(now + 0.13);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Synthesize lightweight zero-binary procedural foley cues for live interactions. Strictly gated by `this.enabled`. */
+  playFoley(cue: LiveFoleyCue): boolean {
+    if (!this.enabled || this.volume <= 0.001) return false;
+    this.ensureContext();
+    if (!this.ctx || !this.masterGain) return false;
+    try {
+      const ctx = this.ctx;
+      if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
+      const now = ctx.currentTime;
+      const amp = Math.max(0.002, this.volume * 0.22);
+
+      const tone = (freq0: number, freq1: number, dur: number, type: OscillatorType = 'sine', scale = 1) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq0, now);
+        if (freq1 !== freq0) osc.frequency.exponentialRampToValueAtTime(Math.max(20, freq1), now + dur);
+        g.gain.setValueAtTime(amp * scale, now);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + dur + 0.01);
+      };
+
+      const burst = (cutoffHz: number, dur: number, scale = 0.7) => {
+        const samples = Math.max(128, Math.floor(ctx.sampleRate * dur));
+        const buf = ctx.createBuffer(1, samples, ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < samples; i++) {
+          const s = Math.sin(i * 15.731 + now * 17) * 43758.5453;
+          data[i] = (s - Math.floor(s) - 0.5) * 2;
+        }
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.value = cutoffHz;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(amp * scale, now);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+        src.connect(filter);
+        filter.connect(g);
+        g.connect(ctx.destination);
+        src.start(now);
+        src.stop(now + dur + 0.01);
+      };
+
+      switch (cue) {
+        case 'fridge-open':
+          tone(110, 145, 0.14, 'triangle', 0.55);
+          break;
+        case 'fridge-close':
+          tone(135, 68, 0.1, 'triangle', 0.6);
+          break;
+        case 'chop':
+          tone(220, 95, 0.06, 'triangle', 0.75);
+          burst(1200, 0.04, 0.35);
+          break;
+        case 'sizzle':
+          burst(3400, 0.24, 0.45);
+          break;
+        case 'boil':
+          burst(780, 0.2, 0.4);
+          tone(340, 480, 0.09, 'sine', 0.22);
+          break;
+        case 'splash':
+          burst(1650, 0.18, 0.5);
+          break;
+        case 'clink':
+          tone(1520, 1180, 0.12, 'sine', 0.35);
+          break;
+        case 'piece-clack':
+          tone(480, 190, 0.065, 'square', 0.25);
+          break;
+        case 'card-riffle':
+          burst(2600, 0.13, 0.4);
+          break;
+        case 'craft-tap':
+          tone(310, 140, 0.075, 'triangle', 0.6);
+          break;
+        case 'complete':
+          tone(523.25, 659.25, 0.18, 'sine', 0.45);
+          break;
+      }
       return true;
     } catch {
       return false;

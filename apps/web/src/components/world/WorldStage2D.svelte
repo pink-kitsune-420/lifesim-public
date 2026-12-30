@@ -9,8 +9,10 @@
   import {
     artStyleForCharacter,
     asWorn,
+    cancelLiveInteraction,
     figureKeyOf,
     isAdultHooksAllowed,
+    liveInteractionOf,
     resolveCharacterStyle,
     roomsOfPlace,
     treeId,
@@ -26,6 +28,7 @@
   } from '../../lib/presentation/motion-cadence';
   import { actPanelInsets } from '../../lib/world/act-panel';
   import { actProps } from '../../lib/world/act-props';
+  import { computeLiveFocusTarget } from '../../lib/world/live-focus-camera';
   import { actPlaceFor, playerAct } from '../../lib/world/player-act';
   import { jointsFromPose } from '../../lib/world/pose-joints';
   import { chibiRig, chibiPose, fitChibi, supportsChibi } from '../../lib/rig2d/chibi-rig';
@@ -692,6 +695,10 @@
       return;
     if (street.fight.press(e) || street.press(e)) return;
     const k = e.key.toLowerCase();
+    const isMove = k === 'w' || k === 's' || k === 'a' || k === 'd' || e.key.startsWith('Arrow');
+    if (isMove && session.game && liveInteractionOf(session.game.world, session.game.player.id)) {
+      session.mutate((g) => cancelLiveInteraction(g, g.player.id));
+    }
     if (k === 'w' || e.key === 'ArrowUp') keysHeld.forward = true;
     else if (k === 's' || e.key === 'ArrowDown') keysHeld.backward = true;
     else if (k === 'a' || e.key === 'ArrowLeft') keysHeld.left = true;
@@ -1193,6 +1200,9 @@
       let s = outside
         ? stepBack(frameScale(cw, ch, cfg.streetM, cfg.streetWideM, zoom, wide), tilted, airborne, ch)
         : frameScale(cw, ch, cfg.roomM, cfg.roomWideM, zoom, wide);
+      const liveCur = session.game ? liveInteractionOf(session.game.world, session.game.player.id) : null;
+      const focusTarget = computeLiveFocusTarget(liveCur, tilted ? '2.5d' : '2d', reducedMotionNow());
+      if (focusTarget.active) s *= focusTarget.zoomScale;
       // The room up or down the nearest stairs, and how much of it shows.
       const beyond = worldCtrl
         .getBeyond()

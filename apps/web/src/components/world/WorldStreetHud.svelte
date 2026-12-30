@@ -6,6 +6,7 @@
   import FishingHud from './FishingHud.svelte';
   import HoldButton from './HoldButton.svelte';
   import HeldPanel from './HeldPanel.svelte';
+  import LiveInteractionHud from './LiveInteractionHud.svelte';
   import TensePanel from './TensePanel.svelte';
   import PutPicker from './PutPicker.svelte';
   import SpellBook from './SpellBook.svelte';
@@ -56,6 +57,7 @@
 
 {#if street.wall.at}<DrawingHud wall={street.wall} />{/if}
 <div class="reach">
+  <LiveInteractionHud />
   {#if !street.fight.view}
     <div class="street-bar" data-over-stage class:above={street.craft || street.drone} role="group" aria-label="Getting around">
       {#if street.under && street.under.breath !== null}

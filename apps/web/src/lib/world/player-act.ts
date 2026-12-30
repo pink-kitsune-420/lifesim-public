@@ -27,7 +27,10 @@ export type RigPropKind =
   | 'broom'
   | 'selfcare-aura'
   | 'creative-stage'
-  | 'creative-easel';
+  | 'creative-easel'
+  | 'fridge-door'
+  | 'tabletop-board'
+  | 'plate-utensil';
 
 /** Something being prepared: its colours, and whether it's done. */
 export interface ActItem {
@@ -84,6 +87,9 @@ const PLACES: Partial<Record<RigPropKind, ActPlace>> = {
   'couch-lounge': { tags: ['sofa', 'sit'], kinds: ['sofa', 'armchair', 'bench', 'chair'], side: 'on', posture: 'sit', motion: 'lounging' },
   'laundry-station': { tags: ['laundry'], kinds: ['washer'], side: 'front', posture: 'stand', motion: 'folding' },
   'shower-booth': { tags: ['shower'], kinds: ['shower'], side: 'on', posture: 'stand', motion: 'reaching' },
+  'fridge-door': { tags: ['cook', 'fridge'], kinds: ['kitchen-unit'], side: 'front', posture: 'stand', motion: 'reaching' },
+  'tabletop-board': { ...DESK, tags: ['sit', 'table'], motion: 'working' },
+  'plate-utensil': { ...DESK, tags: ['sit', 'cook'], motion: 'eating-drinking' },
 };
 
 export const actPlaceFor = (prop: RigPropKind): ActPlace => PLACES[prop] ?? ANYWHERE;

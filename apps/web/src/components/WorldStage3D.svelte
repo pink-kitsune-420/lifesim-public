@@ -14,11 +14,13 @@
     applyLaserHairReduction,
     artStyleForCharacter,
     bodyHairOf,
+    cancelLiveInteraction,
     externalFurnitureById,
     furnitureInPlace,
     hairVisualStage,
     hairZoneLabel,
     isAdultHooksAllowed,
+    liveInteractionOf,
     npcImmersionOf,
     resolveCharacterStyle,
     resolveWorldProfile,
@@ -1616,6 +1618,10 @@
     }
     if (street.fight.press(e) || street.press(e)) return;
     const k = e.key.toLowerCase();
+    const isMove = k === 'w' || k === 's' || k === 'a' || k === 'd' || e.key.startsWith('Arrow');
+    if (isMove && session.game && liveInteractionOf(session.game.world, session.game.player.id)) {
+      session.mutate((g) => cancelLiveInteraction(g, g.player.id));
+    }
     if (k === 'w' || e.key === 'ArrowUp') keysHeld.forward = true;
     else if (k === 's' || e.key === 'ArrowDown') keysHeld.backward = true;
     else if (k === 'a' || e.key === 'ArrowLeft') keysHeld.left = true;

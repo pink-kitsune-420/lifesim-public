@@ -1,5 +1,5 @@
 import { STROKE } from './hand-tools';
-import { BUILTIN_POSES, interpolatePose, type PoseId, type SkeletonPose } from '@lifesim/bundled';
+import { BUILTIN_POSES, interpolatePose, type LivePoseClipId, type PoseId, type SkeletonPose } from '@lifesim/bundled';
 import type { BodyAnimationId } from '../rig3d/rig3d-types';
 import type { WorldPosture } from './world-controller';
 
@@ -334,4 +334,31 @@ export function actingFor(motion: string, posture: WorldPosture, t: number, offs
   if (typeof look === 'string') return { bodyLoop: look };
   const [from, to, seconds, rest] = look;
   return { bodyLoop: 'pose-static', pose: interpolatePose(BUILTIN_POSES[from], BUILTIN_POSES[to], swing(t + offset, seconds, rest)) };
+}
+
+/** Procedural pose clip map for shared live in-world interactions across 2D Side, 2.5D, and 3D. Zero RNG. */
+const LIVE_CLIPS: Readonly<Record<LivePoseClipId, readonly [from: PoseId, to: PoseId, seconds: number, rest: number]>> = {
+  'open-door': ['studio-stand', 'stand-barista-pour', 1.8, 0.15],
+  'reach-shelf': ['studio-stand', 'cook-prep', 1.6, 0.1],
+  'carry-tray': ['cook-prep', 'stand-fold-laundry', 2.2, 0.2],
+  chop: ['cook-prep', 'stand-barista-pour', 0.65, 0.05],
+  stir: ['cook-prep', 'stand-barista-pour', 1.15, 0.1],
+  'flip-pan': ['cook-prep', 'stand-barista-pour', 1.4, 0.2],
+  'eat-utensil': ['sit-cafe-idle', 'sit-cafe-sip', 2.2, 0.25],
+  'wash-scrub': ['cook-prep', 'stand-barista-pour', 0.85, 0.05],
+  'move-piece': ['sit-cafe-idle', 'sit-desk-write', 1.9, 0.2],
+  'deal-card': ['sit-desk-write', 'sit-cafe-idle', 1.35, 0.15],
+  'pour-drink': ['cook-prep', 'stand-barista-pour', 2.4, 0.2],
+  'sit-lean': ['sit-couch-relax', 'sit-couch-lean', 4.5, 0.35],
+  'lie-down': ['sit-couch-relax', 'sit-couch-relax', 4.0, 1.0],
+  'shower-wash': ['studio-stand', 'stand-barista-pour', 1.3, 0.1],
+  'fold-laundry': ['studio-stand', 'stand-fold-laundry', 1.9, 0.15],
+  'craft-hammer': ['cook-prep', 'stand-barista-pour', 0.9, 0.1],
+  'type-desk': ['sit-desk-write', 'sit-desk-type', 1.6, 0.1],
+};
+
+/** Resolve a smooth procedural `SkeletonPose` for any `LivePoseClipId` at time `t` seconds. */
+export function poseForLiveClip(clip: LivePoseClipId, t: number): SkeletonPose {
+  const [from, to, seconds, rest] = LIVE_CLIPS[clip] ?? LIVE_CLIPS['craft-hammer'];
+  return interpolatePose(BUILTIN_POSES[from], BUILTIN_POSES[to], swing(t, seconds, rest));
 }

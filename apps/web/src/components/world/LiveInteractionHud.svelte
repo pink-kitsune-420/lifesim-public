@@ -1,0 +1,256 @@
+<script lang="ts">
+  import { onDestroy } from 'svelte';
+  import {
+    advanceLiveInteraction,
+    cancelLiveInteraction,
+    interactionModeOf,
+    liveInteractionOf,
+    setInteractionMode,
+    type InteractionPlayMode,
+  } from '@lifesim/bundled';
+  import { session } from '../../lib/session.svelte';
+  import { poseForLiveClip } from '../../lib/world/acting';
+  import { atmosphereAudio, foleyCaption } from '../../lib/world/atmosphere-audio';
+  import { playerAct, type RigPropKind } from '../../lib/world/player-act';
+  import { peekLiveSessionHooks, takeLiveSessionHooks } from './world-station-dispatch';
+
+  const active = $derived.by(() => {
+    session.version;
+    const g = session.game;
+    if (!g) return null;
+    return liveInteractionOf(g.world, g.player.id);
+  });
+
+  const playMode = $derived.by(() => {
+    session.version;
+    return interactionModeOf(session.game);
+  });
+
+  const currentStep = $derived(active ? (active.steps[active.stepIndex] ?? active.steps[0] ?? null) : null);
+  const progressPct = $derived(active ? Math.round(((active.stepIndex + 0.5) / Math.max(1, active.steps.length)) * 100) : 0);
+  const caption = $derived(currentStep?.foley ? foleyCaption(currentStep.foley) : 'Ready');
+
+  let lastFoleyKey = '';
+  let rafId = 0;
+
+  $effect(() => {
+    const cur = active;
+    const step = currentStep;
+    if (!cur || !step) {
+      playerAct.end();
+      lastFoleyKey = '';
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      return;
+    }
+
+    const foleyKey = `${cur.id}:${cur.stepIndex}`;
+    if (foleyKey !== lastFoleyKey) {
+      lastFoleyKey = foleyKey;
+      if (step.foley) atmosphereAudio.playFoley(step.foley);
+    }
+
+    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const propKind = (step.propKind ?? 'none') as RigPropKind;
+    const startMs = performance.now();
+
+    const frame = () => {
+      const elapsed = reduced ? 0 : (performance.now() - startMs) / 1000;
+      const val = (Math.sin(elapsed * 2.2) + 1) / 2;
+      playerAct.show({
+        pose: poseForLiveClip(step.clip, elapsed),
+        prop: propKind,
+        value: val,
+        active: true,
+        items: [],
+      });
+      if (!reduced) rafId = requestAnimationFrame(frame);
+    };
+    frame();
+
+    return () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+  });
+
+  onDestroy(() => {
+    if (rafId) cancelAnimationFrame(rafId);
+    playerAct.end();
+  });
+
+  function nextStep() {
+    if (!active) return;
+    const sid = active.id;
+    let finished = false;
+    session.mutate((g) => {
+      const res = advanceLiveInteraction(g, g.player.id);
+      finished = res.done;
+    });
+    if (finished) {
+      atmosphereAudio.playFoley('complete');
+      playerAct.end();
+      takeLiveSessionHooks(sid)?.onFinish?.();
+    }
+  }
+
+  function finishAll() {
+    if (!active) return;
+    const sid = active.id;
+    session.mutate((g) => {
+      advanceLiveInteraction(g, g.player.id, { finishAll: true });
+    });
+    atmosphereAudio.playFoley('complete');
+    playerAct.end();
+    takeLiveSessionHooks(sid)?.onFinish?.();
+  }
+
+  function openPanel() {
+    if (!active) return;
+    const sid = active.id;
+    const open = peekLiveSessionHooks(sid)?.onOpenClassic;
+    session.mutate((g) => {
+      cancelLiveInteraction(g, g.player.id);
+    });
+    playerAct.end();
+    takeLiveSessionHooks(sid);
+    open?.();
+  }
+
+  function cancel() {
+    if (!active) return;
+    const sid = active.id;
+    session.mutate((g) => {
+      cancelLiveInteraction(g, g.player.id);
+    });
+    playerAct.end();
+    takeLiveSessionHooks(sid);
+  }
+
+  function changeMode(e: Event) {
+    const mode = (e.currentTarget as HTMLSelectElement).value as InteractionPlayMode;
+    session.mutate((g) => {
+      setInteractionMode(g, mode);
+    });
+    if (mode === 'classic') openPanel();
+    else if (mode === 'quick') finishAll();
+  }
+
+  function onKey(e: KeyboardEvent) {
+    if (!active) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      cancel();
+    }
+  }
+</script>
+
+<svelte:window onkeydown={onKey} />
+
+{#if active && currentStep}
+  <div class="live-hud" role="region" aria-label="Active station interaction" data-testid="live-interaction-hud">
+    <div class="live-top">
+      <div class="live-title">
+        <strong>{active.label}</strong>
+        <span>Step {active.stepIndex + 1}/{active.steps.length} · {currentStep.label}</span>
+      </div>
+      <span class="live-caption" data-testid="live-foley-caption" aria-live="polite">{caption}</span>
+    </div>
+
+    <div class="live-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={progressPct}>
+      <i style="width:{progressPct}%"></i>
+    </div>
+
+    <div class="live-controls">
+      <button type="button" class="primary" data-testid="live-next-step-btn" onclick={nextStep}>
+        {active.stepIndex + 1 >= active.steps.length ? 'Complete' : 'Next Step'}
+      </button>
+      <button type="button" data-testid="live-finish-btn" onclick={finishAll}>Finish</button>
+      <button type="button" data-testid="live-open-panel-btn" onclick={openPanel}>Open Panel</button>
+      <select value={playMode} onchange={changeMode} aria-label="Interaction mode" data-testid="live-mode-select">
+        <option value="live">Live</option>
+        <option value="classic">Panel</option>
+        <option value="quick">Quick</option>
+      </select>
+      <button type="button" data-testid="live-cancel-btn" onclick={cancel}>Esc</button>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .live-hud {
+    pointer-events: auto;
+    display: grid;
+    gap: 0.38rem;
+    min-width: min(94vw, 24rem);
+    max-width: min(96vw, 42rem);
+    padding: 0.55rem 0.78rem;
+    border-radius: 11px;
+    border: 1px solid var(--sodium, #f0c46a);
+    background: color-mix(in srgb, var(--sunken, #0f172a) 94%, transparent);
+    color: var(--paper, #f1f5f9);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+  }
+  .live-top {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.35rem 0.75rem;
+  }
+  .live-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.45rem;
+    font-size: 0.82rem;
+  }
+  .live-title span,
+  .live-caption {
+    font-size: 0.72rem;
+    color: var(--muted, #9aa4b2);
+  }
+  .live-bar {
+    height: 5px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+    overflow: hidden;
+  }
+  .live-bar i {
+    display: block;
+    height: 100%;
+    background: var(--sodium, #f0c46a);
+    transition: width 180ms ease;
+  }
+  .live-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  .live-controls button,
+  .live-controls select {
+    padding: 0.24rem 0.56rem;
+    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    background: rgba(255, 255, 255, 0.08);
+    color: #f1f5f9;
+    font-size: 0.74rem;
+    cursor: pointer;
+  }
+  .live-controls button.primary {
+    border-color: transparent;
+    background: var(--sodium, #f0c46a);
+    color: var(--ink-on-accent, #111827);
+    font-weight: 700;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .live-bar i {
+      transition: none;
+    }
+  }
+</style>
