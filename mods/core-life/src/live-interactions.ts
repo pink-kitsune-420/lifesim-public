@@ -4,11 +4,16 @@
 // Setting-free, zero cross-mod imports, sparse/pruned flags, and zero `game.rng` mutation.
 
 import type { Game, Id, Json, ModApi, World } from '@lifesim/engine';
+import type { CardCensorStyle } from './mp-policy';
 
 export const INTERACTION_MODE_OPTION = 'interaction.mode';
+export const INTERACTION_AUTO_FPV_OPTION = 'interaction.autoFpv';
+export const CARD_PRIVACY_OPTION = 'interaction.cardPrivacy';
+export const CARD_CENSOR_STYLE_OPTION = 'interaction.cardCensorStyle';
 export const LIVE_INTERACTIONS_FLAG = 'liveInteractions';
 
 export type InteractionPlayMode = 'live' | 'classic' | 'quick';
+export type CardPrivacyMode = 'off' | 'streamer-blur' | 'hold-peek';
 
 export type LiveStationKind =
   | 'kitchen-prep'
@@ -72,6 +77,7 @@ export interface LiveInteractionSession {
   placeId: Id;
   roomId?: Id;
   focusCamera: boolean;
+  firstPerson?: boolean;
   x: number;
   y: number;
   z: number;
@@ -92,6 +98,7 @@ export interface StartLiveInteractionOpts {
   placeId?: Id;
   roomId?: Id;
   focusCamera?: boolean;
+  firstPerson?: boolean;
   x?: number;
   y?: number;
   z?: number;
@@ -109,6 +116,8 @@ export interface AdvanceLiveInteractionResult {
 }
 
 const VALID_MODES: readonly InteractionPlayMode[] = ['live', 'classic', 'quick'];
+const VALID_PRIVACY_MODES: readonly CardPrivacyMode[] = ['off', 'streamer-blur', 'hold-peek'];
+const VALID_CENSOR_STYLES: readonly CardCensorStyle[] = ['classic-back', 'pixel-blur', 'frosted-bar', 'custom-pack'];
 
 function sessionsMapOf(world: World): Record<Id, LiveInteractionSession> {
   const raw = world.flags[LIVE_INTERACTIONS_FLAG];
@@ -126,6 +135,48 @@ export function interactionModeOf(game: Game | null | undefined): InteractionPla
 /** Update world interaction play mode (anytime world option). */
 export function setInteractionMode(game: Game, mode: InteractionPlayMode): string | null {
   return game.setOption(INTERACTION_MODE_OPTION, mode);
+}
+
+/** Whether live stations auto-enter First-Person POV when started. */
+export function autoFpvOf(game: Game | null | undefined): boolean {
+  if (!game) return false;
+  return game.content.worldOptions.get(INTERACTION_AUTO_FPV_OPTION) ? Boolean(game.option(INTERACTION_AUTO_FPV_OPTION)) : false;
+}
+
+/** Toggle automatic First-Person POV entry at live stations. */
+export function setAutoFpv(game: Game, enabled: boolean): string | null {
+  return game.setOption(INTERACTION_AUTO_FPV_OPTION, enabled);
+}
+
+/** Read local held-card privacy mode (`'off' | 'streamer-blur' | 'hold-peek'`). */
+export function cardPrivacyOf(game: Game | null | undefined): CardPrivacyMode {
+  if (!game) return 'off';
+  const raw = game.content.worldOptions.get(CARD_PRIVACY_OPTION) ? game.option(CARD_PRIVACY_OPTION) : 'off';
+  return VALID_PRIVACY_MODES.includes(raw as CardPrivacyMode) ? (raw as CardPrivacyMode) : 'off';
+}
+
+/** Update local held-card privacy mode. */
+export function setCardPrivacy(game: Game, mode: CardPrivacyMode): string | null {
+  return game.setOption(CARD_PRIVACY_OPTION, mode);
+}
+
+/** Read local held-card censor style (`'classic-back' | 'pixel-blur' | 'frosted-bar' | 'custom-pack'`). */
+export function cardCensorStyleOf(game: Game | null | undefined): CardCensorStyle {
+  if (!game) return 'classic-back';
+  const raw = game.content.worldOptions.get(CARD_CENSOR_STYLE_OPTION) ? game.option(CARD_CENSOR_STYLE_OPTION) : 'classic-back';
+  return VALID_CENSOR_STYLES.includes(raw as CardCensorStyle) ? (raw as CardCensorStyle) : 'classic-back';
+}
+
+/** Update local held-card censor style. */
+export function setCardCensorStyle(game: Game, style: CardCensorStyle): string | null {
+  return game.setOption(CARD_CENSOR_STYLE_OPTION, style);
+}
+
+/** Toggle First-Person POV on an active live interaction session via replayable `world.interact.pov`. */
+export function setLiveInteractionPov(game: Game, firstPerson: boolean, actorId: Id = game.player.id): void {
+  const cur = liveInteractionOf(game.world, actorId);
+  if (!cur || Boolean(cur.firstPerson) === firstPerson) return;
+  game.emit('world.interact.pov', { actorId, firstPerson });
 }
 
 /** Read the active live interaction session for `actorId`, or `null` when idle. */
@@ -263,6 +314,7 @@ export function startLiveInteraction(game: Game, opts: StartLiveInteractionOpts)
     placeId,
     ...(opts.roomId ? { roomId: opts.roomId } : {}),
     focusCamera: opts.focusCamera ?? shouldFocusCameraForStation(opts.stationKind),
+    ...(opts.firstPerson !== undefined ? { firstPerson: opts.firstPerson } : autoFpvOf(game) ? { firstPerson: true } : {}),
     x: Number(opts.x ?? 0),
     y: Number(opts.y ?? 0),
     z: Number(opts.z ?? 0),
@@ -325,6 +377,44 @@ export function registerLiveInteractions(api: ModApi): void {
     ],
   });
 
+  api.worldOption({
+    id: INTERACTION_AUTO_FPV_OPTION,
+    anytime: true,
+    label: 'Auto First-Person POV at stations',
+    type: 'boolean',
+    default: false,
+    description: 'Automatically shift into First-Person POV (hiding only the head so arms and hands stay visible) when starting a live station.',
+  });
+
+  api.worldOption({
+    id: CARD_PRIVACY_OPTION,
+    anytime: true,
+    label: 'Held-card privacy',
+    type: 'select',
+    default: 'off',
+    description: 'Protect held cards while streaming, screen-sharing, or playing locally. Hold Space or Peek to reveal temporarily.',
+    options: [
+      { value: 'off', label: 'Off (show my hand)' },
+      { value: 'streamer-blur', label: 'Streamer blur (Hold-to-Peek)' },
+      { value: 'hold-peek', label: 'Strict Hold-to-Peek' },
+    ],
+  });
+
+  api.worldOption({
+    id: CARD_CENSOR_STYLE_OPTION,
+    anytime: true,
+    label: 'Card censor style',
+    type: 'select',
+    default: 'classic-back',
+    description: 'Visual cover used on censored/face-down held cards.',
+    options: [
+      { value: 'classic-back', label: 'Classic patterned back' },
+      { value: 'pixel-blur', label: 'Pixel blur' },
+      { value: 'frosted-bar', label: 'Frosted privacy bar' },
+      { value: 'custom-pack', label: 'Custom pack texture' },
+    ],
+  });
+
   api.event<{ session: LiveInteractionSession }>({
     id: 'world.interact.session',
     reduce(world, d) {
@@ -344,6 +434,19 @@ export function registerLiveInteractions(api: ModApi): void {
         [d.actorId]: { ...cur, stepIndex: Math.max(0, Math.min(cur.steps.length - 1, d.stepIndex)), progress: Math.max(0, Math.min(1, d.progress)) },
       };
       world.flags[LIVE_INTERACTIONS_FLAG] = next as unknown as Json;
+    },
+  });
+
+  api.event<{ actorId: Id; firstPerson: boolean }>({
+    id: 'world.interact.pov',
+    reduce(world, d) {
+      const prev = sessionsMapOf(world);
+      const cur = prev[d.actorId];
+      if (!cur) return;
+      const updated = { ...cur };
+      if (d.firstPerson) updated.firstPerson = true;
+      else delete updated.firstPerson;
+      world.flags[LIVE_INTERACTIONS_FLAG] = { ...prev, [d.actorId]: updated } as unknown as Json;
     },
   });
 

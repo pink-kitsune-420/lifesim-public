@@ -1,7 +1,7 @@
 import { SLOTS, fmtClock, money, type Game, type ModApi, type World, type PanelBlock } from '@lifesim/engine';
 import { cardProgress, rewardPlay } from './play-rewards';
 import { atHome, deckItem, needsEquipment } from './game-equipment';
-import { MONEY, pay } from '@lifesim/mod-core-life';
+import { MONEY, mpTabletopPolicyOf, pay } from '@lifesim/mod-core-life';
 import { playsBoldly } from './table-talk';
 import { pokerAnswer, pokerVoice, pokerRecall, type PokerExchange } from './poker-conversation';
 import {
@@ -192,7 +192,9 @@ function options(g: Game, t: Table) {
     t.seats.forEach((s, i) => {
       if (i) add('remove:' + i, 'Remove ' + seatName(g, s));
     });
-    add(t.cash ? 'fun' : 'cash', t.cash ? 'Play for fun' : 'Play for cash');
+    if (t.cash || mpTabletopPolicyOf(g.world).allowCashStakes) {
+      add(t.cash ? 'fun' : 'cash', t.cash ? 'Play for fun' : 'Play for cash');
+    }
     add('deal', t.cash ? 'Deal hand · ' + money(-walletAmounts(g, t, false)[0]!.amount) : 'Deal hand');
   } else if (h.result) {
     add('deal', t.cash ? 'Deal another hand · ' + money(-walletAmounts(g, t, false)[0]!.amount) : 'Deal another hand');
@@ -494,6 +496,7 @@ export function registerPoker(api: ModApi) {
         t.paused = command === 'pause';
         t.sequence++;
       } else if (command === 'cash' || command === 'fun') {
+        if (command === 'cash' && !mpTabletopPolicyOf(g.world).allowCashStakes) return;
         t.cash = command === 'cash';
         t.net = {};
         delete t.lastHand;

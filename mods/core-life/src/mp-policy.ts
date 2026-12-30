@@ -9,9 +9,35 @@ export const MP_POLICY_FLAG = 'mpPolicy';
 
 export type MpPolicyMode = 'law-plot' | 'coop-shared' | 'free-edit';
 
+export type TabletopTimeoutPolicy = 'auto-play' | 'forfeit';
+export type CardCensorStyle = 'classic-back' | 'pixel-blur' | 'frosted-bar' | 'custom-pack';
+
+export interface MpTabletopPolicy {
+  disablePvpAutoplay: boolean;
+  disablePvpHints: boolean;
+  allowPveAssist: boolean;
+  turnClockSec: 0 | 30 | 60 | 120;
+  timeoutPolicy: TabletopTimeoutPolicy;
+  allowCashStakes: boolean;
+  spectatorsSeeHoleCards: boolean;
+  defaultCardCensorStyle: CardCensorStyle;
+}
+
+export const DEFAULT_MP_TABLETOP_POLICY: MpTabletopPolicy = {
+  disablePvpAutoplay: true,
+  disablePvpHints: true,
+  allowPveAssist: true,
+  turnClockSec: 0,
+  timeoutPolicy: 'auto-play',
+  allowCashStakes: true,
+  spectatorsSeeHoleCards: false,
+  defaultCardCensorStyle: 'classic-back',
+};
+
 export interface MpPolicyState {
   mode: MpPolicyMode;
   coOwners?: Record<string, Id[]>;
+  tabletop?: Partial<MpTabletopPolicy>;
   updatedBy?: Id;
   updatedAt?: number;
 }
@@ -44,9 +70,71 @@ export function mpPolicyOf(world: World): MpPolicyState {
   return {
     mode,
     ...(obj.coOwners ? { coOwners: obj.coOwners } : {}),
+    ...(obj.tabletop ? { tabletop: obj.tabletop } : {}),
     ...(obj.updatedBy ? { updatedBy: obj.updatedBy } : {}),
     ...(obj.updatedAt !== undefined ? { updatedAt: obj.updatedAt } : {}),
   };
+}
+
+const VALID_CLOCKS = new Set<number>([0, 30, 60, 120]);
+const VALID_CENSOR_STYLES = new Set<CardCensorStyle>(['classic-back', 'pixel-blur', 'frosted-bar', 'custom-pack']);
+
+function normalizeTabletopPolicy(raw: Partial<MpTabletopPolicy> | undefined): MpTabletopPolicy {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_MP_TABLETOP_POLICY };
+  const turnClockSec =
+    typeof raw.turnClockSec === 'number' && VALID_CLOCKS.has(raw.turnClockSec)
+      ? (raw.turnClockSec as 0 | 30 | 60 | 120)
+      : DEFAULT_MP_TABLETOP_POLICY.turnClockSec;
+  const timeoutPolicy: TabletopTimeoutPolicy = raw.timeoutPolicy === 'forfeit' ? 'forfeit' : 'auto-play';
+  const defaultCardCensorStyle: CardCensorStyle =
+    raw.defaultCardCensorStyle && VALID_CENSOR_STYLES.has(raw.defaultCardCensorStyle)
+      ? raw.defaultCardCensorStyle
+      : DEFAULT_MP_TABLETOP_POLICY.defaultCardCensorStyle;
+  return {
+    disablePvpAutoplay: typeof raw.disablePvpAutoplay === 'boolean' ? raw.disablePvpAutoplay : DEFAULT_MP_TABLETOP_POLICY.disablePvpAutoplay,
+    disablePvpHints: typeof raw.disablePvpHints === 'boolean' ? raw.disablePvpHints : DEFAULT_MP_TABLETOP_POLICY.disablePvpHints,
+    allowPveAssist: typeof raw.allowPveAssist === 'boolean' ? raw.allowPveAssist : DEFAULT_MP_TABLETOP_POLICY.allowPveAssist,
+    turnClockSec,
+    timeoutPolicy,
+    allowCashStakes: typeof raw.allowCashStakes === 'boolean' ? raw.allowCashStakes : DEFAULT_MP_TABLETOP_POLICY.allowCashStakes,
+    spectatorsSeeHoleCards:
+      typeof raw.spectatorsSeeHoleCards === 'boolean' ? raw.spectatorsSeeHoleCards : DEFAULT_MP_TABLETOP_POLICY.spectatorsSeeHoleCards,
+    defaultCardCensorStyle,
+  };
+}
+
+function isDefaultTabletopPolicy(p: MpTabletopPolicy): boolean {
+  return (
+    p.disablePvpAutoplay === DEFAULT_MP_TABLETOP_POLICY.disablePvpAutoplay &&
+    p.disablePvpHints === DEFAULT_MP_TABLETOP_POLICY.disablePvpHints &&
+    p.allowPveAssist === DEFAULT_MP_TABLETOP_POLICY.allowPveAssist &&
+    p.turnClockSec === DEFAULT_MP_TABLETOP_POLICY.turnClockSec &&
+    p.timeoutPolicy === DEFAULT_MP_TABLETOP_POLICY.timeoutPolicy &&
+    p.allowCashStakes === DEFAULT_MP_TABLETOP_POLICY.allowCashStakes &&
+    p.spectatorsSeeHoleCards === DEFAULT_MP_TABLETOP_POLICY.spectatorsSeeHoleCards &&
+    p.defaultCardCensorStyle === DEFAULT_MP_TABLETOP_POLICY.defaultCardCensorStyle
+  );
+}
+
+/** Read effective tabletop PvP fairness & card privacy rules (defaults when absent). */
+export function mpTabletopPolicyOf(world: World): MpTabletopPolicy {
+  return normalizeTabletopPolicy(mpPolicyOf(world).tabletop);
+}
+
+/** Update tabletop PvP fairness & card privacy rules via replayable `world.mp-policy`. */
+export function setMpTabletopPolicy(game: Game, patch: Partial<MpTabletopPolicy>, actorId?: Id): void {
+  const next = normalizeTabletopPolicy({ ...mpTabletopPolicyOf(game.world), ...patch });
+  game.emit('world.mp-policy', {
+    tabletop: next,
+    ...(actorId !== undefined ? { updatedBy: actorId } : {}),
+  });
+}
+
+/** Check whether Autoplay or Move Hints/Lessons are permitted under current `mp-policy` rules. */
+export function isTabletopAssistAllowed(world: World, opts: { isPvp: boolean; kind: 'autoplay' | 'hint' }): boolean {
+  const p = mpTabletopPolicyOf(world);
+  if (opts.isPvp) return opts.kind === 'autoplay' ? !p.disablePvpAutoplay : !p.disablePvpHints;
+  return p.allowPveAssist;
 }
 
 export function isCoOwnerOf(world: World, targetId: string, actorId: Id): boolean {
@@ -134,7 +222,7 @@ export function canEditWorldTarget(game: Game, actorId: Id, target: WorldEditTar
 }
 
 export function registerMpPolicy(api: ModApi): void {
-  api.event<{ mode?: MpPolicyMode; coOwners?: Record<string, Id[]>; updatedBy?: Id }>({
+  api.event<{ mode?: MpPolicyMode; coOwners?: Record<string, Id[]>; tabletop?: Partial<MpTabletopPolicy>; updatedBy?: Id }>({
     id: 'world.mp-policy',
     reduce(world, d) {
       const prev = mpPolicyOf(world);
@@ -147,13 +235,16 @@ export function registerMpPolicy(api: ModApi): void {
         }
       }
       const hasCo = Object.keys(cleanCo).length > 0;
-      if (mode === 'law-plot' && !hasCo) {
+      const mergedTabletop = normalizeTabletopPolicy({ ...normalizeTabletopPolicy(prev.tabletop), ...(d.tabletop ?? {}) });
+      const hasCustomTabletop = !isDefaultTabletopPolicy(mergedTabletop);
+      if (mode === 'law-plot' && !hasCo && !hasCustomTabletop) {
         delete world.flags[MP_POLICY_FLAG];
         return;
       }
       world.flags[MP_POLICY_FLAG] = {
         mode,
         ...(hasCo ? { coOwners: cleanCo } : {}),
+        ...(hasCustomTabletop ? { tabletop: mergedTabletop } : {}),
         ...(d.updatedBy !== undefined ? { updatedBy: d.updatedBy } : prev.updatedBy !== undefined ? { updatedBy: prev.updatedBy } : {}),
         updatedAt: world.time,
       } as never;

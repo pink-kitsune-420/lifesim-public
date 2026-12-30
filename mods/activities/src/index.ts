@@ -10,7 +10,7 @@ import {
   type Panel,
   type PanelBlock,
 } from '@lifesim/engine';
-import { rematchGreeting, learnResidentName, rememberEncounter } from '@lifesim/mod-core-life';
+import { isTabletopAssistAllowed, rematchGreeting, learnResidentName, rememberEncounter } from '@lifesim/mod-core-life';
 import { registerEquipment, atHome, boardItem, needsEquipment } from './game-equipment';
 import { closeSolitaire, registerSolitaire, solitaireResume, startSolitaire } from './solitaire';
 export { startSolitaire, closeSolitaire };
@@ -404,7 +404,7 @@ function boardPanel(g: Game): Panel | null {
           m.position,
           moves,
           status + (m.position.reason ? ' ' + m.position.reason + '.' : ''),
-          solo && m.hint && !m.outcome
+          solo && m.hint && !m.outcome && isTabletopAssistAllowed(g.world, { isPvp: !!(m.local || m.room), kind: 'hint' })
             ? {
                 ...m.hint,
                 lesson: rules.lesson?.(m.position, m.hint),
@@ -422,7 +422,7 @@ function boardPanel(g: Game): Panel | null {
         residentId: m.resident ?? undefined,
         opponentKey: opponent?.key,
         autoplay:
-          skill && !m.local && !m.room && !m.outcome
+          skill && !m.local && !m.room && !m.outcome && isTabletopAssistAllowed(g.world, { isPvp: !!(m.local || m.room), kind: 'autoplay' })
             ? {
                 match: m.id,
                 key: auto?.enabled ? auto.key : undefined,
@@ -540,7 +540,14 @@ function registerBoard(api: ModApi) {
       if (boardSkill(m) && !m.local && !m.room && m.resident && !c.game.rel(m.player, m.resident).flags.knowsName && (!last || last.reply))
         extras.push({ key: 'introduce' + suffix, label: 'Introduce yourself' });
       if (opponentTurn(m)) return [{ key: 'reply' + suffix, label: 'Play opponent’s turn' }, ...extras, exit];
-      if (boardSkill(m) && rules.opponent && !m.local && !m.room && m.position.turn === 'red')
+      if (
+        boardSkill(m) &&
+        rules.opponent &&
+        !m.local &&
+        !m.room &&
+        m.position.turn === 'red' &&
+        isTabletopAssistAllowed(c.game.world, { isPvp: !!(m.local || m.room), kind: 'autoplay' })
+      )
         extras.push({ key: 'auto' + suffix, label: 'Play my turn automatically' });
       if (
         boardSkill(m) &&
@@ -554,7 +561,8 @@ function registerBoard(api: ModApi) {
         m.position.continuation === null
       )
         extras.push({ key: 'ask' + suffix, label: 'Why that move?' });
-      if (solo && !m.hint) extras.push({ key: 'hint' + suffix, label: 'Show a hint' });
+      if (solo && !m.hint && isTabletopAssistAllowed(c.game.world, { isPvp: !!(m.local || m.room), kind: 'hint' }))
+        extras.push({ key: 'hint' + suffix, label: 'Show a hint' });
       if (m.definition === chessRules.id) {
         const current = chessClaims(m.position);
         if (current.length) extras.push({ key: 'claim' + suffix, label: 'Claim draw · ' + current.join(' or ') });

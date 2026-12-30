@@ -6,6 +6,7 @@
 import { ADULT_AGE, type Game, type Id, type Json, type ModApi, type World } from '@lifesim/engine';
 import { diceFor } from './lines';
 import { cancelLiveInteraction, startLiveInteraction, type LiveInteractionStep } from './live-interactions';
+import { mpTabletopPolicyOf, type TabletopTimeoutPolicy } from './mp-policy';
 
 export const TABLETOP_LIVE_FLAG = 'tabletopLive';
 
@@ -48,6 +49,10 @@ export interface TabletopLiveSession {
   moveCount: number;
   turnIndex: number;
   multiplayerRoomId?: string;
+  isPvp?: boolean;
+  turnClockSec?: number;
+  timeoutPolicy?: TabletopTimeoutPolicy;
+  allowCashStakes?: boolean;
   banter?: TabletopBanter;
   startedAt: number;
 }
@@ -211,6 +216,9 @@ export function startTabletopSession(game: Game, opts: StartTabletopSessionOpts)
     }
   }
 
+  const policy = mpTabletopPolicyOf(game.world);
+  const humanSeats = seats.filter((s) => !s.isBot).length;
+  const isPvp = Boolean(opts.multiplayerRoomId) || humanSeats > 1;
   const session: TabletopLiveSession = {
     id: `tt:${opts.tableId}:${game.world.time}`,
     placeId,
@@ -224,6 +232,10 @@ export function startTabletopSession(game: Game, opts: StartTabletopSessionOpts)
     moveCount: 0,
     turnIndex: 0,
     ...(opts.multiplayerRoomId ? { multiplayerRoomId: opts.multiplayerRoomId } : {}),
+    ...(isPvp ? { isPvp: true } : {}),
+    ...(policy.turnClockSec > 0 ? { turnClockSec: policy.turnClockSec } : {}),
+    timeoutPolicy: policy.timeoutPolicy,
+    allowCashStakes: policy.allowCashStakes,
     startedAt: game.world.time,
   };
 
