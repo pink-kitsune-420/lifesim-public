@@ -980,6 +980,7 @@ export class StreetScene {
         });
         const applianceDoors: ApplianceDoorEntry[] = (intBuilt?.applianceDoors ?? []).map((spec) => {
           const root = new THREE.Group();
+          root.name = `appliance-door:${spec.kind}`;
           root.position.set(spec.hingeX, spec.hingeY, spec.hingeZ);
           root.rotation.y = spec.closedYaw;
           const pivot = new THREE.Group();
@@ -1456,6 +1457,10 @@ export class StreetScene {
             this.group.remove(dl.pivot);
             disposeParts(dl.pivot);
           }
+          for (const ad of near.applianceDoors) {
+            this.group.remove(ad.root);
+            disposeParts(ad.root);
+          }
           this.nearMeshes.delete(o.id);
         }
         const cut = this.cutMeshes.get(o.id);
@@ -1479,6 +1484,10 @@ export class StreetScene {
       for (const dl of near.doors) {
         this.group.remove(dl.pivot);
         disposeParts(dl.pivot);
+      }
+      for (const ad of near.applianceDoors) {
+        this.group.remove(ad.root);
+        disposeParts(ad.root);
       }
     }
     this.nearMeshes.clear();

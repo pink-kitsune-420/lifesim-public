@@ -45,6 +45,8 @@ import { poseForLiveClip } from '../src/lib/world/acting';
 import { actPlaceFor } from '../src/lib/world/player-act';
 import { buildApplianceDoorParts, buildProp } from '../src/lib/world/prop-parts';
 import { createWorldMaterials } from '../src/lib/world/prop-mesh';
+import { StreetScene } from '../src/lib/world/street-scene';
+import { WorldController } from '../src/lib/world/world-controller';
 import { BUILTIN_POSES } from '@lifesim/bundled';
 
 const ALL_13_PACK_IDS = [
@@ -162,6 +164,29 @@ describe('Slice 12 — render audit fixes, 13-pack live sweep & MP parity', () =
 
     liveProps.dispose(scene);
     expect(liveProps.stepStoolGroup.children.length).toBe(0);
+
+    // StreetScene must remove & dispose applianceDoors on drop() and dispose() (zero orphaned frozen closed doors!)
+    const ctrl = new WorldController(game);
+    const ow = ctrl.getOpenWorld();
+    const home = ow.buildingOf(game.player.homeId!)!;
+    const mats = createWorldMaterials({ cel: true, ink: '#24242c' });
+    const streetScene = new StreetScene(mats);
+    const cam = new THREE.Vector3(home.x - 4, 3.2, home.z + 4);
+    const tgt = new THREE.Vector3(home.x, 1.0, home.z);
+    streetScene.update(ow, home.x, home.z);
+    streetScene.revealPlayer(cam, tgt);
+    const countDoors = () => streetScene.group.children.filter((c) => c.name.startsWith('appliance-door:')).length;
+    const initialDoors = countDoors();
+    expect(initialDoors).toBeGreaterThan(0);
+    // Changing meshDetail forces drop() + rebuild across chunks — door count must NOT double!
+    expect(streetScene.setRenderProfile({ meshDetail: 'low' })).toBe(true);
+    streetScene.update(ow, home.x, home.z);
+    streetScene.revealPlayer(cam, tgt);
+    expect(countDoors()).toBe(initialDoors);
+    streetScene.dispose();
+    expect(countDoors()).toBe(0);
+    mats.dispose();
+
     cancelKitchenLive(game, pid);
     cancelLiveInteraction(game, pid);
   });
