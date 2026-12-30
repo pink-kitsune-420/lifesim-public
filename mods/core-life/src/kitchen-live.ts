@@ -9,7 +9,7 @@ import { containerContents, homeContainerId, syncEncumbrance } from './carry';
 import { buildSingleItemRecipe, executeCookRecipe, isReadyToEatItem, matchRecipeForIngredients, recipesOf } from './cooking';
 import { freshnessOf, triggerSpoiledFoodReaction } from './food-health';
 import { diceFor } from './lines';
-import { cancelLiveInteraction, startLiveInteraction } from './live-interactions';
+import { cancelLiveInteraction, liveInteractionOf, startLiveInteraction } from './live-interactions';
 import { economyRealismOf } from './processes';
 import { resolveWorldProfile } from './world-profile';
 
@@ -353,6 +353,7 @@ export function startKitchenPrep(game: Game, actorId: Id = game.player.id): Kitc
   const next: KitchenLiveState = { ...cur, stage: 'prep' };
   writeState(game, next);
   if (actorId === game.player.id) {
+    const keepFpv = Boolean(liveInteractionOf(game.world, actorId)?.firstPerson);
     startLiveInteraction(game, {
       actorId,
       stationKind: 'kitchen-prep',
@@ -360,6 +361,7 @@ export function startKitchenPrep(game: Game, actorId: Id = game.player.id): Kitc
       label: labels.prep,
       placeId: cur.placeId,
       focusCamera: true,
+      ...(keepFpv ? { firstPerson: true } : {}),
     });
   }
   return next;
@@ -396,6 +398,7 @@ export function startKitchenStove(game: Game, actorId: Id = game.player.id): Kit
   };
   writeState(game, next);
   if (actorId === game.player.id) {
+    const keepFpv = Boolean(liveInteractionOf(game.world, actorId)?.firstPerson);
     startLiveInteraction(game, {
       actorId,
       stationKind: 'kitchen-stove',
@@ -403,6 +406,7 @@ export function startKitchenStove(game: Game, actorId: Id = game.player.id): Kit
       label: labels.stove,
       placeId: cur.placeId,
       focusCamera: true,
+      ...(keepFpv ? { firstPerson: true } : {}),
     });
   }
   return next;
@@ -580,6 +584,7 @@ export function carryPlateToTable(game: Game, actorId: Id = game.player.id): Kit
   };
   writeState(game, next);
   if (actorId === game.player.id) {
+    const keepFpv = Boolean(liveInteractionOf(game.world, actorId)?.firstPerson);
     startLiveInteraction(game, {
       actorId,
       stationKind: 'couch',
@@ -587,6 +592,7 @@ export function carryPlateToTable(game: Game, actorId: Id = game.player.id): Kit
       label: labels.table,
       placeId: cur.placeId,
       focusCamera: true,
+      ...(keepFpv ? { firstPerson: true } : {}),
       steps: [
         { id: 'sit', label: `Carry to ${labels.table}`, clip: 'carry-tray', propKind: 'plate-utensil', foley: 'clink', vfx: 'steam', minutes: 1 },
         { id: 'eat', label: `Eat ${cur.platedMeal.title}`, clip: 'eat-utensil', propKind: 'plate-utensil', foley: 'clink', vfx: 'none', minutes: 8 },
