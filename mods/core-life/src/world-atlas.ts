@@ -3,13 +3,58 @@
 // Runs deterministic macro settlement ticks via `diceFor` / FNV-1a hashing — NEVER mutates `game.rng`.
 
 import type { Game, Id, Json, ModApi, World } from '@lifesim/engine';
+import { deckVehiclesOf, type VehicleDomain } from './deck-vehicles';
 import { groundsOf, isStormy } from './grounds';
+import { MONEY, pay } from './ledger';
 import { diceFor } from './lines';
+import { sandboxRulesOf } from './sandbox-rules';
 import { resolveWorldProfile, type WorldEraFamily } from './world-profile';
+import { WORLD_VERBS_REGISTRY, type WorldVerbDef } from './world-verbs';
 
 export const WORLD_ATLAS_FLAG = 'worldAtlas';
+export const WORLD_ATLAS_TRAVEL_FLAG = 'worldAtlasTravel';
 export const REGIONS_REGISTRY = 'regions';
 export const REGION_ROUTES_REGISTRY = 'region-routes';
+
+export interface RegionVisitRecord {
+  fromRegionId: Id;
+  toRegionId: Id;
+  routeId: Id;
+  mode: RegionRouteMode;
+  vehicleLabel: string;
+  fare: number;
+  travelMinutes: number;
+  relocated: boolean;
+  at: number;
+}
+
+export interface WorldAtlasTravelState {
+  currentRegionId?: Id;
+  homeRegionId?: Id;
+  visits: RegionVisitRecord[];
+}
+
+export interface RouteTripEstimate {
+  ok: boolean;
+  fromRegionId: Id;
+  toRegionId: Id;
+  route?: RegionRoute;
+  mode?: RegionRouteMode;
+  travelMinutes: number;
+  fare: number;
+  vehicleLabel: string;
+  playableTargetDistrictId?: Id;
+  playableTargetPlaceId?: Id;
+  reason?: string;
+}
+
+export interface RegionTravelResult {
+  ok: boolean;
+  estimate: RouteTripEstimate;
+  relocated: boolean;
+  arrivedPlaceId?: Id;
+  notice: string;
+}
 
 export type RegionKind = 'planet' | 'country' | 'region' | 'settlement';
 export type RegionRouteMode = 'road' | 'rail' | 'water' | 'air' | 'trail' | 'portal' | 'space';
@@ -827,9 +872,287 @@ export function updateRegionMacro(game: Game, regionId: Id, patch: Partial<Settl
   game.emit('world.region.update', { regionId, patch });
 }
 
+const EMPTY_ATLAS_TRAVEL: WorldAtlasTravelState = { visits: [] };
+
+const ROUTE_MODE_BASE_FARE_PER_KM: Record<RegionRouteMode, number> = {
+  trail: 0.15,
+  road: 0.35,
+  rail: 0.45,
+  water: 0.55,
+  air: 1.4,
+  portal: 0.9,
+  space: 2.2,
+};
+
+const ROUTE_MODE_TRANSIT_LABEL: Record<RegionRouteMode, string> = {
+  trail: 'Foot / Pack Caravan',
+  road: 'Regional Coach / Road Transit',
+  rail: 'Passenger Rail',
+  water: 'Ferry / Packet Vessel',
+  air: 'Air Charter',
+  portal: 'Ley Portal Transit',
+  space: 'Orbital Shuttle',
+};
+
+function routeCompatibleWithDomain(mode: RegionRouteMode, domain: VehicleDomain): boolean {
+  if (mode === 'road' || mode === 'trail') return domain === 'land';
+  if (mode === 'rail') return domain === 'rail';
+  if (mode === 'water') return domain === 'water';
+  if (mode === 'air') return domain === 'air';
+  if (mode === 'space') return domain === 'offworld';
+  return false;
+}
+
+/** Read persistent regional travel/relocation state (stored separately from `noise: true` macro state). */
+export function atlasTravelStateOf(world: World): WorldAtlasTravelState {
+  const raw = world.flags[WORLD_ATLAS_TRAVEL_FLAG];
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return EMPTY_ATLAS_TRAVEL;
+  const st = raw as unknown as WorldAtlasTravelState;
+  return {
+    ...(st.currentRegionId ? { currentRegionId: st.currentRegionId } : {}),
+    ...(st.homeRegionId ? { homeRegionId: st.homeRegionId } : {}),
+    visits: Array.isArray(st.visits) ? st.visits : [],
+  };
+}
+
+/** Resolve the character's current atlas settlement node (respects off-screen regional excursions). */
+export function currentRegionOf(game: Game, actorId: Id = game.player.id): RegionNode | undefined {
+  const atlas = resolveAtlas(game);
+  if (actorId === game.player.id) {
+    const travel = atlasTravelStateOf(game.world);
+    if (travel.currentRegionId && atlas.nodes[travel.currentRegionId]) {
+      return atlas.nodes[travel.currentRegionId];
+    }
+  }
+  const actor = game.world.characters[actorId];
+  const place = actor ? game.world.places[actor.location] : undefined;
+  if (!place) return undefined;
+  const chain = regionChainForDistrict(game, place.district);
+  return chain.at(-1);
+}
+
+/** Estimate travel duration, fare, vehicle option, and playable target place between two atlas regions. */
+export function estimateRouteTrip(game: Game, fromRegionId: Id, toRegionId: Id, opts?: { vehicleSpecId?: Id }): RouteTripEstimate {
+  const atlas = resolveAtlas(game);
+  const fromNode = atlas.nodes[fromRegionId];
+  const toNode = atlas.nodes[toRegionId];
+  if (!fromNode || !toNode) {
+    return {
+      ok: false,
+      fromRegionId,
+      toRegionId,
+      travelMinutes: 0,
+      fare: 0,
+      vehicleLabel: 'Unavailable',
+      reason: 'Unknown origin or destination settlement.',
+    };
+  }
+  if (fromRegionId === toRegionId) {
+    return {
+      ok: false,
+      fromRegionId,
+      toRegionId,
+      travelMinutes: 0,
+      fare: 0,
+      vehicleLabel: 'Already here',
+      reason: `You are already in ${toNode.name}.`,
+    };
+  }
+
+  const route = atlas.routes.find((r) => (r.from === fromRegionId && r.to === toRegionId) || (r.from === toRegionId && r.to === fromRegionId));
+  if (!route) {
+    return {
+      ok: false,
+      fromRegionId,
+      toRegionId,
+      travelMinutes: 0,
+      fare: 0,
+      vehicleLabel: 'No route',
+      reason: `No direct route connects ${fromNode.name} and ${toNode.name}.`,
+    };
+  }
+
+  const fromMacro = macroStateOf(game, fromRegionId);
+  const routeActive = route.active !== false && (fromMacro.activeRouteIds.length === 0 || fromMacro.activeRouteIds.includes(route.id));
+  if (!routeActive) {
+    return {
+      ok: false,
+      fromRegionId,
+      toRegionId,
+      route,
+      mode: route.mode,
+      travelMinutes: route.travelMinutes,
+      fare: 0,
+      vehicleLabel: ROUTE_MODE_TRANSIT_LABEL[route.mode],
+      reason: `Route to ${toNode.name} is temporarily disrupted.`,
+    };
+  }
+
+  let vehicleLabel = ROUTE_MODE_TRANSIT_LABEL[route.mode];
+  let speedFactor = 1;
+  let fareFactor = 1;
+
+  if (opts?.vehicleSpecId) {
+    const chosen = deckVehiclesOf(game).find((v) => v.id === opts.vehicleSpecId);
+    if (chosen && routeCompatibleWithDomain(route.mode, chosen.domain)) {
+      vehicleLabel = chosen.label;
+      const baseSpeed = route.mode === 'trail' ? 5 : route.mode === 'road' ? 55 : route.mode === 'rail' ? 85 : route.mode === 'water' ? 18 : 420;
+      speedFactor = clamp(baseSpeed / Math.max(5, chosen.speedKmh), 0.45, 1.35);
+      fareFactor = 0.55;
+    }
+  }
+
+  const destMacro = macroStateOf(game, toRegionId);
+  const travelMinutes = Math.max(5, Math.round(route.travelMinutes * speedFactor));
+  const rawFare = Math.max(2, route.distanceKm * ROUTE_MODE_BASE_FARE_PER_KM[route.mode] * fareFactor * (1 + destMacro.tariffRate));
+  const fare = round2(rawFare);
+
+  let playableTargetDistrictId: Id | undefined;
+  let playableTargetPlaceId: Id | undefined;
+  for (const did of toNode.districtIds ?? []) {
+    if (!game.world.districts[did]) continue;
+    const place = Object.values(game.world.places).find((p) => p.district === did);
+    if (place) {
+      playableTargetDistrictId = did;
+      playableTargetPlaceId = place.id;
+      break;
+    }
+    playableTargetDistrictId ??= did;
+  }
+
+  return {
+    ok: true,
+    fromRegionId,
+    toRegionId,
+    route,
+    mode: route.mode,
+    travelMinutes,
+    fare,
+    vehicleLabel,
+    ...(playableTargetDistrictId ? { playableTargetDistrictId } : {}),
+    ...(playableTargetPlaceId ? { playableTargetPlaceId } : {}),
+  };
+}
+
+/**
+ * Execute physical inter-city travel (and optional relocation) along an atlas route.
+ * Moves the actor directly when the destination has playable districts, or logs a regional
+ * excursion and applies a deterministic macro supply update for off-screen neighbor cities.
+ */
+export function travelBetweenRegions(
+  game: Game,
+  actorId: Id,
+  targetRegionId: Id,
+  opts?: { relocate?: boolean; vehicleSpecId?: Id; advanceTime?: boolean },
+): RegionTravelResult {
+  const origin = currentRegionOf(game, actorId);
+  const atlas = resolveAtlas(game);
+  const target = atlas.nodes[targetRegionId];
+  const fromRegionId = origin?.id ?? '';
+
+  const est = estimateRouteTrip(game, fromRegionId, targetRegionId, { vehicleSpecId: opts?.vehicleSpecId });
+  if (!est.ok || !est.route || !est.mode || !target) {
+    return {
+      ok: false,
+      estimate: est,
+      relocated: false,
+      notice: est.reason ?? 'Route unavailable.',
+    };
+  }
+
+  const sandbox = sandboxRulesOf(game);
+  const freeTravel = sandbox.freeShopping || sandbox.freeEdit;
+  if (!freeTravel && est.fare > 0 && game.stat(actorId, MONEY) < est.fare) {
+    const reason = `Need ${est.fare.toFixed(2)} for ${est.vehicleLabel} fare to ${target.name}.`;
+    return {
+      ok: false,
+      estimate: { ...est, ok: false, reason },
+      relocated: false,
+      notice: reason,
+    };
+  }
+
+  const paidFare = freeTravel ? 0 : est.fare;
+  if (paidFare > 0) {
+    pay(game, actorId, -paidFare, {
+      with: target.name,
+      category: 'transport',
+      note: `${est.mode} route from ${origin?.name ?? fromRegionId}`,
+    });
+  }
+
+  const relocated = opts?.relocate === true;
+  const visit: RegionVisitRecord = {
+    fromRegionId,
+    toRegionId: targetRegionId,
+    routeId: est.route.id,
+    mode: est.mode,
+    vehicleLabel: est.vehicleLabel,
+    fare: paidFare,
+    travelMinutes: est.travelMinutes,
+    relocated,
+    at: game.world.time,
+  };
+  game.emit('world.region.travel', { visit });
+
+  if (est.playableTargetPlaceId) {
+    game.emit('move', { who: actorId, to: est.playableTargetPlaceId });
+  } else {
+    // Deterministic trade ripple on visiting an off-screen regional settlement (zero `game.rng` mutation).
+    const m = macroStateOf(game, targetRegionId);
+    const nextGoods = Math.round(clamp(m.stockpiles.goods + 1, 10, 100));
+    const nextSupply = Math.round(clamp((m.stockpiles.food + m.stockpiles.materials + m.stockpiles.fuel + nextGoods) / 4, 15, 95));
+    updateRegionMacro(game, targetRegionId, {
+      stockpiles: { ...m.stockpiles, goods: nextGoods },
+      supplyIndex: nextSupply,
+    });
+  }
+
+  if (opts?.advanceTime !== false && est.travelMinutes > 0) {
+    game.advance(est.travelMinutes);
+  }
+
+  const actionWord = relocated ? 'Relocated to' : 'Traveled to';
+  const fareWord = paidFare > 0 ? ` (${paidFare.toFixed(2)} fare)` : ' (free)';
+  return {
+    ok: true,
+    estimate: est,
+    relocated,
+    ...(est.playableTargetPlaceId ? { arrivedPlaceId: est.playableTargetPlaceId } : {}),
+    notice: `${actionWord} ${target.name} via ${est.vehicleLabel} · ${est.travelMinutes}m${fareWord}.`,
+  };
+}
+
 export function registerWorldAtlas(api: ModApi): void {
   api.defineRegistry<RegionNode>(REGIONS_REGISTRY);
   api.defineRegistry<RegionRoute>(REGION_ROUTES_REGISTRY);
+
+  const verbs = api.registry<WorldVerbDef>(WORLD_VERBS_REGISTRY);
+  if (!verbs.get('atlas.travel-region')) {
+    verbs.add({
+      id: 'atlas.travel-region',
+      label: 'Travel regional route',
+      category: 'Go',
+      modes: ['hands-on', 'queued'],
+      targetKinds: ['place', 'vehicle', 'rail', 'caravan'],
+      minutes: 45,
+      interruptible: true,
+    });
+  }
+
+  api.event<{ visit: RegionVisitRecord }>({
+    id: 'world.region.travel',
+    reduce(world, d) {
+      const prev = atlasTravelStateOf(world);
+      const visits = [...prev.visits, d.visit].slice(-20);
+      const next: WorldAtlasTravelState = {
+        currentRegionId: d.visit.toRegionId,
+        ...(d.visit.relocated ? { homeRegionId: d.visit.toRegionId } : prev.homeRegionId ? { homeRegionId: prev.homeRegionId } : {}),
+        visits,
+      };
+      world.flags[WORLD_ATLAS_TRAVEL_FLAG] = next as unknown as Json;
+    },
+  });
 
   api.event<{ state: WorldAtlasState }>({
     id: 'world.region.tick',
