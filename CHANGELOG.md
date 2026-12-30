@@ -18,6 +18,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Added **World Edit Policy** (`Law & Plot Default`, `Co-op Shared Plots`, `Free Edit`) and a **Sandbox Free-Edit** toggle in Settings → Roleplay Sandbox and Multiplayer Host Server Config so solo players and hosts control edit guards, co-ownership, and fines cleanly.
 - Added realistic **repair prerequisites & technician service**: repairing damaged props or utilities now checks tools, Making skill, and materials (granting Making XP and consuming parts), or offers **Call help** to hire a technician when you lack gear or skill.
 - Added a unified **Process Graph** (`extract → refine → fabricate → reclaim`), **Modular Workstations** (`Smelter`, `Kiln`, `Sawmill`, `Lathe`, `Loom`, `Refinery`, `Assembly Bench`, `Storage`), **Era Logistics** (`Hand & Basket` → `Handcart & Ox Wagon` → `Lorry & Rail Freight` → `Pipes, Conveyors & Automated Haulers`), and an **Economy Realism** option (`Cozy` / `Living` / `Hardcore`) in Settings → This World and the Ownership / Businesses hub.
+- Added a unified **Structures** layer merging town buildings, player-built houses, and modular workshops on shared integrity, power, water, gas, HVAC, and hazard status.
+- Added a unified **`Deck` Vehicles & Working Machines** contract (`Excavator / Digger`, `Mobile Crane`, `Concrete Lorry`, `Logging Lorry`, `Mining Cart`, `Builder Bot`, `Handcart`, `Ox Wagon`, `Flatbed Lorry`, `Cargo Trailer`) with working attachments (digging, concrete pouring, crane repair, hauling), trailer hitching, and a **Working Fleet & District Structures** panel under `Me → Rides`.
 
 ## [0.11.0-alpha] - 2026-12-30
 

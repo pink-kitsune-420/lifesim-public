@@ -880,6 +880,13 @@ place for, such as `["transport", "firearms"]`.
 - **`processes` registry & `economy.realism` option:** Defines typed multi-input/multi-output recipes (`inputs`, `outputs`, `byproducts`, `workstationTag`, `requiredTools`, `requiredSkill`, `utilities`) plus automatic non-duplicating legacy shims from `crafting-recipes` and `salvage`. `economy.realism` (`'cozy' | 'living' | 'hardcore'`, default `'living'`, anytime) toggles utility/skill strictness while preserving exact stock conservation.
 - **`workstations` registry & modular plants:** `installWorkstation`, `queuePlantProcess`, `transferPlantStock`, `dispatchPlantFreight`, and deterministic `tickPlantProduction` store sparse state under `world.flags.plants` / `world.flags.logistics` (zero bytes on untouched saves) and share the same batch logic across active-bubble and macro ticks. `logisticsForWorld(world, districtId)` scales automatically from `hand-basket` → `cart-wagon` → `lorry-rail` → `pipe-conveyor-bot`.
 
+### Unified Structures & Working `Deck` Vehicles (`structures`, `deck-vehicles`, `world.deck.hitch`)
+
+`core-life` unifies buildings and vehicles/machines without renaming legacy mod registries:
+
+- **Unified structures:** `structuresOf(game, opts?)`, `structureById`, `damageUnifiedStructure`, and `repairUnifiedStructure` present town `Place`/`BuildingBlueprint` buildings, player-built `House`s, and modular plants on one shared record with integrity %, power/water/gas/HVAC status, active hazards, and workstation counts.
+- **`deck-vehicles` registry & trailer hitching:** Consolidates `vehicles`, `cargo-vehicles`, `building-machines`, `boats`, and `aircraft` via automatic non-duplicating legacy shims. Adds working attachments (`excavator-bucket`, `crane-jib`, `concrete-mixer`, `logging-grapple`, `mining-cart`, `builder-arm`, `tow-hitch`, `cargo-bed`), `operateDeckMachine`, `combinedCargoCapacity`, and permanent `world.deck.hitch` events (`hitchDeckTrailer` / `unhitchDeckTrailer`, pruned when empty).
+
 ### Testing
 
 `npm test` runs vitest over `packages/*/test`, `mods/*/test` and `templates/*/test`. A good mod test:
