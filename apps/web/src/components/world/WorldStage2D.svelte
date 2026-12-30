@@ -10,8 +10,10 @@
     artStyleForCharacter,
     asWorn,
     cancelKitchenLive,
+    clearActiveTabletopGame,
     figureKeyOf,
     isAdultHooksAllowed,
+    leaveTabletopSession,
     liveInteractionOf,
     resolveCharacterStyle,
     roomsOfPlace,
@@ -696,8 +698,13 @@
     if (street.fight.press(e) || street.press(e)) return;
     const k = e.key.toLowerCase();
     const isMove = k === 'w' || k === 's' || k === 'a' || k === 'd' || e.key.startsWith('Arrow');
-    if (isMove && session.game && liveInteractionOf(session.game.world, session.game.player.id)) {
-      session.mutate((g) => cancelKitchenLive(g, g.player.id));
+    const live = session.game ? liveInteractionOf(session.game.world, session.game.player.id) : null;
+    if (isMove && live) {
+      session.mutate((g) => {
+        cancelKitchenLive(g, g.player.id);
+        if (live.stationKind === 'tabletop-game') clearActiveTabletopGame(g);
+        leaveTabletopSession(g, g.player.id);
+      });
     }
     if (k === 'w' || e.key === 'ArrowUp') keysHeld.forward = true;
     else if (k === 's' || e.key === 'ArrowDown') keysHeld.backward = true;

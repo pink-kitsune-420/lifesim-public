@@ -176,14 +176,27 @@ export function actProps(act: PlayerAct, hands: { l: V; r: V }, perch: Perch | n
       break;
     }
     case 'tabletop-board': {
-      // Lightweight checkered board with standing piece tokens and a card fan.
-      worktop.push(box(wx, top, wz, 0.44, 0.02, 0.44, '#d9c5a0'), box(wx, top + 0.015, wz, 0.38, 0.01, 0.38, '#5a3e2b'));
-      for (let i = 0; i < 4; i++) {
-        const px = wx - 0.12 + i * 0.08;
-        const hop = Math.sin(seconds * 2.5 + i) * 0.015 * (act.active ? 1 : 0);
-        worktop.push(cyl(px, top + 0.025 + Math.max(0, hop), wz + (i % 2 === 0 ? -0.1 : 0.1), 0.036, 0.065, i % 2 === 0 ? '#f8fafc' : '#1e293b'));
+      // Framed wood/felt tabletop board with alternating squares, standing piece tokens, and fanned cards.
+      worktop.push(box(wx, top, wz, 0.52, 0.022, 0.52, '#6b472d'), box(wx, top + 0.016, wz, 0.44, 0.012, 0.44, '#1f4e41'));
+      for (let row = 0; row < 4; row++) {
+        for (let col = 0; col < 4; col++) {
+          const light = (row + col) % 2 === 0;
+          worktop.push(box(wx - 0.145 + col * 0.097, top + 0.024, wz - 0.145 + row * 0.097, 0.09, 0.008, 0.09, light ? '#e8d5b5' : '#4a3525'));
+        }
       }
-      held.push(box(r.x, r.y, r.z + 0.04, 0.055, 0.08, 0.008, '#f8fafc'));
+      for (let i = 0; i < 6; i++) {
+        const px = wx - 0.15 + (i % 3) * 0.15;
+        const pz = wz + (i < 3 ? -0.14 : 0.14);
+        const hop = Math.sin(seconds * 2.8 + i) * 0.018 * (act.active && i === 1 ? 1 : 0);
+        worktop.push(cyl(px, top + 0.032 + Math.max(0, hop), pz, 0.042, 0.072, i < 3 ? '#f8fafc' : '#1e293b', 0.78));
+        worktop.push(ball(px, top + 0.112 + Math.max(0, hop), pz, 0.032, i < 3 ? '#f1f5f9' : '#334155'));
+      }
+      // Small fanned hand held by the seated actor
+      held.push(
+        box(r.x - 0.022, r.y, r.z + 0.04, 0.052, 0.076, 0.006, '#fffdf7'),
+        box(r.x + 0.016, r.y + 0.006, r.z + 0.046, 0.052, 0.076, 0.006, '#f8fafc'),
+        box(r.x + 0.016, r.y + 0.01, r.z + 0.05, 0.022, 0.022, 0.002, '#b91c1c'),
+      );
       break;
     }
     case 'plate-utensil': {

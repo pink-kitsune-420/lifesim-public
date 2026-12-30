@@ -1,13 +1,17 @@
 import {
+  clearActiveTabletopGame,
   dirtyDishesAt,
   interactionModeOf,
   kitchenLiveOf,
   openFridgeLive,
   startKitchenStove,
   startLiveInteraction,
+  startTabletopSession,
   washKitchenDishes,
   type LiveStationKind,
+  type TabletopGameKind,
 } from '@lifesim/bundled';
+import { ADULT_AGE } from '@lifesim/engine';
 import { session } from '../../lib/session.svelte';
 import { ui } from '../../lib/ui.svelte';
 import { completeActivityStation, launchActivityStation, seatActorAtStation, type ActivityStation } from '../../lib/world/activity-stations';
@@ -245,13 +249,41 @@ export function dispatchWorldStation(worldCtrl: WorldController | null, station:
     return;
   }
 
-  // Board & card tables (Chess, Checkers, Poker, Solitaire) — Slice 9 brings full live tabletops.
+  // Board & card tables (Chess, Checkers, Poker, Solitaire, and custom JSON board-rules).
+  const isTabletop = station.kind === 'chess' || station.kind === 'checkers' || station.kind === 'poker' || station.kind === 'solitaire';
+  const mpRoomId = worldMultiplayer.connected && station.tableId ? station.tableId : null;
+  const adultCompanion = isTabletop
+    ? (g.presentAt(g.player.location, g.player.id).find((c) => !c.isPlayer && (typeof c.age !== 'number' || c.age >= ADULT_AGE))?.id ?? null)
+    : null;
+
   session.mutate((game) => {
+    if (isTabletop) clearActiveTabletopGame(game);
     launchActivityStation(game, station, {
-      companionId: null,
-      multiplayerRoomId: worldMultiplayer.connected ? station.tableId : null,
+      companionId: adultCompanion,
+      multiplayerRoomId: mpRoomId,
     });
+    if (isTabletop && mode === 'live') {
+      const player = worldCtrl.getPlayer();
+      const ttKind = station.kind as TabletopGameKind;
+      startTabletopSession(game, {
+        actorId: game.player.id,
+        tableId: station.tableId ?? station.id ?? `${station.kind}:${Math.round(station.x * 10)}:${Math.round(station.z * 10)}`,
+        gameKind: ttKind,
+        title: ttKind === 'chess' ? 'Chess' : ttKind === 'checkers' ? 'Checkers' : ttKind === 'poker' ? 'Poker (Hold’em)' : 'Solitaire',
+        companionId: adultCompanion,
+        multiplayerRoomId: mpRoomId,
+        placeId: game.player.location,
+        ...(player.roomId ? { roomId: player.roomId } : {}),
+        x: station.x,
+        y: player.y,
+        z: station.z,
+        ...(station.yaw !== undefined ? { yaw: station.yaw } : {}),
+      });
+    }
   });
+  if (isTabletop && mode === 'live') {
+    opts.onNotice?.(`${station.label} — live tabletop (Esc to stand up).`);
+  }
   if (worldMultiplayer.connected && station.tableId && (station.kind === 'chess' || station.kind === 'checkers' || station.kind === 'poker')) {
     worldMultiplayer.joinTable(station.tableId, station.kind);
   }

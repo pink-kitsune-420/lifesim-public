@@ -5,6 +5,8 @@ import {
   chessRules,
   startBoard,
   startPoker,
+  startSolitaire,
+  type BoardRules,
   type FurnitureFitTag,
   type MinigameMechanic,
   type MinigameOutcome,
@@ -315,6 +317,18 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
       minigameSpec: minigameForMechanic('focus'),
       seats: 2,
     });
+    add({
+      id: `${room.id}:chess-table`,
+      label: 'Café Chess & Cards Table',
+      kind: 'chess',
+      furnitureType: 'game-table',
+      x: w * 0.24,
+      z: d * 0.04,
+      radiusM: 1.4,
+      posture: 'sit',
+      tableId: `${place.id}:${room.id}:board`,
+      seats: 2,
+    });
   } else if (isShop) {
     add({
       id: `${room.id}:shop-counter`,
@@ -463,18 +477,20 @@ export interface StationLaunchResult {
 export function launchActivityStation(
   game: Game,
   station: ActivityStation,
-  opts?: { companionId?: string | null; multiplayerRoomId?: string | null },
+  opts?: { companionId?: string | null; multiplayerRoomId?: string | null; boardRuleId?: string | null },
 ): StationLaunchResult {
   const resident = opts?.companionId ?? null;
-  if (station.kind === 'chess') {
+  if (opts?.boardRuleId) {
+    const customRules = game.content.customRegistry<BoardRules>('board-rules')?.get(opts.boardRuleId);
+    if (customRules) startBoard(game, resident, customRules, false, !!opts?.multiplayerRoomId);
+  } else if (station.kind === 'chess') {
     startBoard(game, resident, chessRules, false, !!opts?.multiplayerRoomId);
   } else if (station.kind === 'checkers') {
     startBoard(game, resident, checkersRules, false, !!opts?.multiplayerRoomId);
   } else if (station.kind === 'poker') {
     startPoker(game, resident, 'holdem');
   } else if (station.kind === 'solitaire') {
-    const solOpt = game.options(game.player.id, { action: 'activities.solitaire' }).find((o) => o.enabled);
-    if (solOpt) game.perform(solOpt.key);
+    startSolitaire(game);
   }
   return {
     kind: station.kind,

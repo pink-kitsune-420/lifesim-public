@@ -1,6 +1,7 @@
 <script lang="ts">
   import { cycleDialogTab } from '../lib/dialog-tab';
   import { ui } from '../lib/ui.svelte';
+  import { interactionModeOf, tabletopSessionForActor } from '@lifesim/bundled';
   import { SLOTS } from '@lifesim/engine';
   import { eventPicture } from '../lib/hosted-art';
   import { session } from '../lib/session.svelte';
@@ -14,8 +15,17 @@
     const g = session.game!;
     return g.panels(SLOTS.dialog, { viewer: g.world.playerId });
   });
-  // Out in the world a conversation goes on where you stand: see WorldChat.
-  const panels = $derived(worldTalk(all, ui.worldViewMode) ? [] : all);
+  const LIVE_TABLETOP_PANEL_IDS = new Set(['activities.board', 'activities.poker-table', 'activities.solitaire-table']);
+  // Out in the world a conversation goes on where you stand (WorldChat), and live tabletop games render inline (LiveTabletopOverlay).
+  const panels = $derived.by(() => {
+    session.version;
+    const g = session.game;
+    if (worldTalk(all, ui.worldViewMode)) return [];
+    if (g && isWalkableWorldMode(ui.worldViewMode) && interactionModeOf(g) === 'live' && tabletopSessionForActor(g.world, g.player.id)) {
+      return all.filter((p) => !LIVE_TABLETOP_PANEL_IDS.has(p.id ?? ''));
+    }
+    return all;
+  });
   const saving = $derived(!!session.dialogWrites && !isWalkableWorldMode(ui.worldViewMode));
 
   /** A scene or life event (T-1407): a card over the feed, the place still in view above it. */

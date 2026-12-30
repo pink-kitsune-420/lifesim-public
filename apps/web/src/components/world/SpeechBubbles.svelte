@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
-  import { activeTalk, ambientChatterOf, pastTalks } from '@lifesim/bundled';
+  import { activeTalk, ambientChatterOf, pastTalks, tabletopBanterOf } from '@lifesim/bundled';
   import { session } from '../../lib/session.svelte';
   import { worldMultiplayer } from '../../lib/world/multiplayer-client';
   import { talkPartnerOf } from '../../lib/world/world-talk';
@@ -58,6 +58,14 @@
         if (bubbles.some((b) => b.who === e.who && !b.ambient && b.left > 0)) continue;
         const rest = bubbles.filter((b) => b.who !== e.who);
         bubbles = [...rest, { key, who: e.who, parts: speechParts(e.text, false), left: Math.max(7500, readingMs(e.text)), ambient: true }];
+        seen.add(key);
+      }
+      for (const b of tabletopBanterOf(g.world)) {
+        const key = `tt:${b.id}`;
+        if (seen.has(key)) continue;
+        if (bubbles.some((x) => x.who === b.actorId && !x.ambient && x.left > 0)) continue;
+        const rest = bubbles.filter((x) => x.who !== b.actorId);
+        bubbles = [...rest, { key, who: b.actorId, parts: speechParts(b.text, false), left: Math.max(5500, readingMs(b.text)) }];
         seen.add(key);
       }
     });

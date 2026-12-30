@@ -4,9 +4,11 @@
     advanceLiveInteraction,
     cancelKitchenLive,
     cancelLiveInteraction,
+    clearActiveTabletopGame,
     interactionModeOf,
     kitchenItemColors,
     kitchenLiveOf,
+    leaveTabletopSession,
     liveInteractionOf,
     setInteractionMode,
     type InteractionPlayMode,
@@ -16,6 +18,7 @@
   import { atmosphereAudio, foleyCaption } from '../../lib/world/atmosphere-audio';
   import { playerAct, type RigPropKind } from '../../lib/world/player-act';
   import LiveKitchenOverlay from './LiveKitchenOverlay.svelte';
+  import LiveTabletopOverlay from './LiveTabletopOverlay.svelte';
   import { peekLiveSessionHooks, takeLiveSessionHooks } from './world-station-dispatch';
 
   const active = $derived.by(() => {
@@ -99,10 +102,15 @@
   function nextStep() {
     if (!active) return;
     const sid = active.id;
+    const isTabletop = active.stationKind === 'tabletop-game';
     let finished = false;
     session.mutate((g) => {
       const res = advanceLiveInteraction(g, g.player.id);
       finished = res.done;
+      if (finished && isTabletop) {
+        clearActiveTabletopGame(g);
+        leaveTabletopSession(g, g.player.id);
+      }
     });
     if (finished) {
       atmosphereAudio.playFoley('complete');
@@ -114,8 +122,13 @@
   function finishAll() {
     if (!active) return;
     const sid = active.id;
+    const isTabletop = active.stationKind === 'tabletop-game';
     session.mutate((g) => {
       advanceLiveInteraction(g, g.player.id, { finishAll: true });
+      if (isTabletop) {
+        clearActiveTabletopGame(g);
+        leaveTabletopSession(g, g.player.id);
+      }
     });
     atmosphereAudio.playFoley('complete');
     playerAct.end();
@@ -127,6 +140,7 @@
     const sid = active.id;
     const open = peekLiveSessionHooks(sid)?.onOpenClassic;
     session.mutate((g) => {
+      if (active.stationKind === 'tabletop-game') leaveTabletopSession(g, g.player.id);
       cancelLiveInteraction(g, g.player.id);
     });
     playerAct.end();
@@ -139,6 +153,8 @@
     const sid = active.id;
     session.mutate((g) => {
       cancelKitchenLive(g, g.player.id);
+      if (active.stationKind === 'tabletop-game') clearActiveTabletopGame(g);
+      leaveTabletopSession(g, g.player.id);
       cancelLiveInteraction(g, g.player.id);
     });
     playerAct.end();
@@ -167,6 +183,7 @@
 
 {#if active && currentStep}
   <LiveKitchenOverlay />
+  <LiveTabletopOverlay />
   <div class="live-hud" role="region" aria-label="Active station interaction" data-testid="live-interaction-hud">
     <div class="live-top">
       <div class="live-title">
