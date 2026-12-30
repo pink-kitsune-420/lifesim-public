@@ -372,7 +372,7 @@ export function applyStructureDamage(
     if (place) {
       const owner = Object.values(game.world.characters).find((c) => c.id !== actorId && !c.isPlayer && (owns(place, c.id) || c.homeId === place.id));
       if (owner) {
-        game.addRel(owner.id, actorId, { affection: -8 });
+        game.relate(owner.id, actorId, { affection: -8 });
         game.remember(owner.id, [actorId], `Saw ${label} damaged on their property.`, { kind: 'conflict', salience: 5 });
       }
     }
