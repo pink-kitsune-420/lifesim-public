@@ -159,6 +159,14 @@ function choices(s: Patience) {
 function deal(g: Game): Patience {
   return { id: 's' + g.log.length, revision: 0, open: true, plays: 0, board: dealSolitaire(g.rng.shuffle(pokerDeck)) };
 }
+export function startSolitaire(g: Game): void {
+  const old = gameOf(g.world);
+  g.setFlag(undefined, flag, old ? { ...old, open: true } : deal(g));
+}
+export function closeSolitaire(g: Game): void {
+  const old = gameOf(g.world);
+  if (old?.open) g.setFlag(undefined, flag, { ...old, open: false });
+}
 export function registerSolitaire(api: ModApi) {
   api.action({
     id: flag,

@@ -12,7 +12,8 @@ import {
 } from '@lifesim/engine';
 import { rematchGreeting, learnResidentName, rememberEncounter } from '@lifesim/mod-core-life';
 import { registerEquipment, atHome, boardItem, needsEquipment } from './game-equipment';
-import { registerSolitaire, solitaireResume } from './solitaire';
+import { closeSolitaire, registerSolitaire, solitaireResume, startSolitaire } from './solitaire';
+export { startSolitaire, closeSolitaire };
 import { pokerResume, registerPoker } from './poker-table';
 export { atHome, needsEquipment, hasEquipment, gameOfItem, boardItem, deckItem, pokerSetItem } from './game-equipment';
 export { startPoker } from './poker-table';
@@ -772,6 +773,11 @@ function changeSeats(g: Game, m: Match, local: boolean, room: string | null, con
   if (room) next.room = room;
   else delete next.room;
   g.setFlag(undefined, MATCH, next);
+}
+export function clearActiveTabletopGame(g: Game): void {
+  if (matchOf(g)) g.setFlag(undefined, MATCH, null);
+  if (g.world.flags['activities.poker']) g.setFlag(undefined, 'activities.poker', null);
+  closeSolitaire(g);
 }
 export function acceptSeatMove(g: Game, room: string, request: SeatMove): boolean {
   const m = matchOf(g);
