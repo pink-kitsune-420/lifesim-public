@@ -14,6 +14,8 @@ export const CHUNK = 1000;
 
 export interface KV {
   get<T>(key: string): Promise<T | undefined>;
+  /** Optional batched read in a single transaction (faster on long IndexedDB saves). */
+  getMany?<T>(keys: readonly string[]): Promise<(T | undefined)[]>;
   /** All writes in one call land together or not at all. */
   setMany(entries: [string, unknown][]): Promise<void>;
   delMany(keys: string[]): Promise<void>;
@@ -101,6 +103,24 @@ export class IndexedKV implements KV {
 
   get<T>(key: string): Promise<T | undefined> {
     return this.run('readonly', (s) => s.get(key) as IDBRequest<T>);
+  }
+  async getMany<T>(keys: readonly string[]): Promise<(T | undefined)[]> {
+    if (!keys.length) return [];
+    const db = await this.db;
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('kv', 'readonly');
+      const store = tx.objectStore('kv');
+      const out = new Array<T | undefined>(keys.length);
+      for (let i = 0; i < keys.length; i++) {
+        const req = store.get(keys[i]!) as IDBRequest<T | undefined>;
+        req.onsuccess = () => {
+          out[i] = req.result;
+        };
+      }
+      tx.oncomplete = () => resolve(out);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('save read aborted'));
+    });
   }
   async setMany(entries: [string, unknown][]): Promise<void> {
     await this.run('readwrite', (s) => {
@@ -208,7 +228,10 @@ export class SaveStore {
   async read(id: string): Promise<SaveFile> {
     const [meta, state] = await Promise.all([this.kv.get<SlotMeta>(`slot:${id}`), this.kv.get<SaveState>(`state:${id}`)]);
     if (!meta || !state) throw new Error('That save slot is empty or damaged.');
-    const parts = await Promise.all(Array.from({ length: meta.chunks }, (_, n) => this.kv.get<GameEvent[]>(chunkKey(id, n))));
+    const chunkKeys = Array.from({ length: meta.chunks }, (_, n) => chunkKey(id, n));
+    const parts = this.kv.getMany
+      ? await this.kv.getMany<GameEvent[]>(chunkKeys)
+      : await Promise.all(chunkKeys.map((k) => this.kv.get<GameEvent[]>(k)));
     if (parts.some((p) => !p)) throw new Error('Part of this save is missing; it cannot be loaded.');
     const log = new Array<GameEvent>(meta.events);
     let offset = 0;

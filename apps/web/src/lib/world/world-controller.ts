@@ -2134,8 +2134,7 @@ export class WorldController {
     const riding = this.outside.ride?.guestOf;
     const transitId = this.outside.ride?.transitId;
     const seconds = typeof document !== 'undefined' && reducedMotionNow() ? 0 : performance.now() / 1000;
-    const transitVehicles = this.getTransitVehicles(this.transitSeconds);
-    this.transitVehiclesNow = transitVehicles;
+    const transitVehicles = this.transitStepped ? this.transitVehiclesNow : (this.transitVehiclesNow = this.getTransitVehicles(this.transitSeconds));
     // Under a roof you see your room: smoke from the house or the mill in front would drift across it.
     const roofed = !!this.outside.open.houseAt(this.player.x, this.player.z, this.player.y);
     const overhead = roofed ? [] : [chimneyMovers];
@@ -2464,6 +2463,7 @@ export class WorldController {
   private transitSeconds = 0;
   private readonly transitClocks = new Map<string, number>();
   private transitVehiclesNow: TransitVehicle[] = [];
+  private transitStepped = false;
   private readonly lastBumpWearAt = new Map<string, number>();
   getTransitStops(rangeM = 120): TransitStop[] {
     return this.outside.active ? this.outside.open.transitStopsNear(this.player.x, this.player.z, rangeM) : [];
@@ -2531,6 +2531,11 @@ export class WorldController {
     const stepDt = Math.min(0.1, Math.max(0, dt));
     this.transitSeconds += stepDt;
     const stops = this.outside.open.transitStopsNear(this.player.x, this.player.z, 190);
+    if (!stops.length) {
+      if (this.transitVehiclesNow.length) this.transitVehiclesNow = [];
+      this.transitStepped = true;
+      return;
+    }
     for (const s of stops) {
       if (!this.transitClocks.has(s.id)) this.transitClocks.set(s.id, this.transitSeconds);
     }
@@ -2538,18 +2543,16 @@ export class WorldController {
     const px = this.player.x;
     const pz = this.player.z;
     const playerRadius = ride ? Math.max(ride.spec.w, ride.spec.d) * 0.45 : 0.42;
+    // Compute candidate positions once with stepped clocks; freeze only blocked stops.
+    const vehicles = transitVehiclesForStops(
+      stops,
+      this.transitSeconds,
+      (x, z) => this.outside.open.groundAt(x, z),
+      (id) => (this.transitClocks.get(id) ?? this.transitSeconds) + stepDt,
+    );
     const blockedStops = new Set<string>();
     if (!this.airborne) {
-      const preview = transitVehiclesForStops(
-        stops,
-        this.transitSeconds,
-        (x, z) => this.outside.open.groundAt(x, z),
-        (id) => {
-          const cur = this.transitClocks.get(id) ?? this.transitSeconds;
-          return cur + stepDt;
-        },
-      );
-      for (const v of preview) {
+      for (const v of vehicles) {
         if (v.id === ride?.transitId) continue;
         const [sin, cos] = [Math.sin(v.yawRad), Math.cos(v.yawRad)];
         const dx = px - v.x;
@@ -2559,27 +2562,29 @@ export class WorldController {
         const frontReach = v.d / 2 + (v.deck.team ? teamReach(v.deck.team) : 0) + 1.8 + playerRadius;
         const backReach = -(v.d / 2 + playerRadius * 0.8);
         if (across <= v.w / 2 + 0.55 + playerRadius && along >= backReach && along <= frontReach) {
-          const stopId = v.id.startsWith('transit:') ? v.id.slice('transit:'.length) : v.id;
-          blockedStops.add(stopId);
+          blockedStops.add(v.id.startsWith('transit:') ? v.id.slice('transit:'.length) : v.id);
         }
       }
     }
-    for (const s of stops) {
-      if (!blockedStops.has(s.id)) {
-        this.transitClocks.set(s.id, (this.transitClocks.get(s.id) ?? this.transitSeconds) + stepDt);
+    if (blockedStops.size === 0) {
+      for (const s of stops) this.transitClocks.set(s.id, (this.transitClocks.get(s.id) ?? this.transitSeconds) + stepDt);
+      this.transitVehiclesNow = vehicles;
+    } else {
+      for (const s of stops) {
+        if (!blockedStops.has(s.id)) this.transitClocks.set(s.id, (this.transitClocks.get(s.id) ?? this.transitSeconds) + stepDt);
       }
+      const next = transitVehiclesForStops(
+        stops,
+        this.transitSeconds,
+        (x, z) => this.outside.open.groundAt(x, z),
+        (id) => this.transitClocks.get(id) ?? this.transitSeconds,
+      );
+      for (const v of next) {
+        if (blockedStops.has(v.id.startsWith('transit:') ? v.id.slice('transit:'.length) : v.id)) v.speed = 0;
+      }
+      this.transitVehiclesNow = next;
     }
-    const vehicles = transitVehiclesForStops(
-      stops,
-      this.transitSeconds,
-      (x, z) => this.outside.open.groundAt(x, z),
-      (id) => this.transitClocks.get(id) ?? this.transitSeconds,
-    );
-    for (const v of vehicles) {
-      const stopId = v.id.startsWith('transit:') ? v.id.slice('transit:'.length) : v.id;
-      if (blockedStops.has(stopId)) v.speed = 0;
-    }
-    this.transitVehiclesNow = vehicles;
+    this.transitStepped = true;
     if (!ride?.transitId) return;
     const now = this.transitVehiclesNow.find((v) => v.id === ride.transitId);
     if (now) {
@@ -2646,15 +2651,15 @@ export class WorldController {
     }
     shoving.roadUsers(users);
     traffic.step(dt, { x, z }, users, (this.game.world.time / 60) % 24, shoving.hasRoom);
-    const transitBoxes = this.transitVehiclesNow
-      .filter((v) => v.id !== ride?.transitId && Math.hypot(v.x - x, v.z - z) < 20)
-      .flatMap((v) => {
-        const extra = v.deck.team ? teamReach(v.deck.team) : 0;
-        const [sin, cos] = [Math.sin(v.yawRad), Math.cos(v.yawRad)];
-        const shift = extra / 2;
-        return boxesFor({ x: v.x + sin * shift, z: v.z + cos * shift, yaw: v.yawRad, w: v.w * 0.92, d: v.d + extra }, 2.6);
-      });
-    open.traffic = [...carBoxes(traffic, x, z), ...transitBoxes];
+    const boxes = carBoxes(traffic, x, z);
+    for (const v of this.transitVehiclesNow) {
+      if (v.id === ride?.transitId || Math.hypot(v.x - x, v.z - z) >= 20) continue;
+      const extra = v.deck.team ? teamReach(v.deck.team) : 0;
+      const [sin, cos] = [Math.sin(v.yawRad), Math.cos(v.yawRad)];
+      const shift = extra / 2;
+      boxes.push(...boxesFor({ x: v.x + sin * shift, z: v.z + cos * shift, yaw: v.yawRad, w: v.w * 0.92, d: v.d + extra }, 2.6));
+    }
+    open.traffic = boxes;
     shoving.step(dt, ride || this.airborne ? null : { x, z });
     this.processVehicleBumps();
     if (shoving.stale) this.lyingAbout();
