@@ -864,6 +864,14 @@ place for, such as `["transport", "firearms"]`.
 - Helpers: `worldToTerrainCell`, `terrainCellToWorld`, `terrainSurfaceOffsetAt`, `undergroundFloorAt`, `shoringStatusAt`, `recommendedShoringForWorld`, `applyTerrainEdit`, `digTerrainAt`, `fillTerrainAt`, `gradeTerrainAt`, `shoreTerrainAt`, `paveTerrainAt`.
 - Action contract: registers 5 explicit `WorldVerb`s (`terrain.dig`, `terrain.fill`, `terrain.grade`, `terrain.shore`, `terrain.pave`) supporting `'hands-on'`, `'queued'`, and `'managed'`.
 
+### Materials, Breakability, Salvage & World Edit Policy (`materials`, `world.structure.damage`, `world.mp-policy`)
+
+`core-life` unifies physical material properties, structural durability, salvage drops, utility fault cascades, town repair crews, and multiplayer/sandbox edit permissions:
+
+- **`materials` registry:** Setting-free canonical definitions (`densityKgM3`, `hardness`, `maxIntegrity`, `flammability`, `conductivity`, `salvageYields`, optional `strataDepthRange`/`eraTags`) covering `topsoil`, `clay`, `sand`, `gravel`, `stone`, `limestone`, `brick`, `concrete`, `asphalt`, `wood`, `hardwood`, `steel`, `iron`, `copper`, `glass`, `fabric`, `plastic`, and `crystal`, with fallback `salvage.*` items when optional mods are unloaded. Helpers: `materialsOf`, `materialOf`, `inferMaterialForKind`, `resolveSalvageDrops`.
+- **Structural damage & repair events:** Permanent events `world.structure.damage` and `world.structure.repair` (**not** `noise: true`) stored sparsely under `world.flags.structureDamage` (deleted when empty). Breaking a structure drops resolved salvage, bridges to `world.broken` for rendering/debt, cascades utility faults (`power`, `water`, `gas`, `cable`, `telegraph`), and dispatches automated town repair crews (`core-life.repair-crews`, 6 h for utilities / 12 h for public props). Registers `WorldVerb`s `structure.break`, `structure.salvage`, and `structure.repair`.
+- **World edit policy (`world.mp-policy`):** Permanent event persisting `{ mode: 'law-plot' | 'coop-shared' | 'free-edit', coOwners? }` under `world.flags.mpPolicy` (deleted when reset to default). `canEditWorldTarget(game, actorId, target)` enforces accidental-hit double-press guards and fines on protected property/utilities unless bypassed by wild/owned/co-owned plots, `coop-shared`, `free-edit`, or `sandboxRules.freeEdit`.
+
 ### Testing
 
 `npm test` runs vitest over `packages/*/test`, `mods/*/test` and `templates/*/test`. A good mod test:

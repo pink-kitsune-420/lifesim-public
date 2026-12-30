@@ -14,6 +14,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Added a compact collapsible **World Atlas** breadcrumb and neighbor/route/tariff/currency panel to the Map view (desktop and mobile) and a regions/routes summary on Universe Builder's launch step.
 - Added sparse **terrain deltas**, deterministic **geological strata** (`topsoil → clay/sand/gravel → limestone/bedrock → iron-ore/coal-seam/crystal-seam`), and **multi-layer underground spaces** (pits, trenches, quarries, shafts, and shored tunnels down to layer `-3`), with era-matched shoring (`timber` / `masonry` / `steel`), stratum item yields, `[E]` digging/grading/shoring prompts, and compact `world.terrain.edit` saves that prune back to zero bytes when refilled.
 - Added 3D stratified excavation geometry and automatic **2D Side foreground earth cutaways** that slice away camera-facing pit walls and tunnel ceilings when digging or descending underground, keeping untouched worlds at zero extra triangles or overhead.
+- Added a unified **Materials, Breakability & Salvage** system across props, structures, vehicles, boulders, and utility fixtures: progressive integrity, salvage drops preferring loaded mod items, accidental-hit confirmation guards, utility outages (power, water, gas) when utility poles/pipes/valves break, and automated town repair crews.
+- Added **World Edit Policy** (`Law & Plot Default`, `Co-op Shared Plots`, `Free Edit`) and a **Sandbox Free-Edit** toggle in Settings → Roleplay Sandbox and Multiplayer Host Server Config so solo players and hosts control edit guards, co-ownership, and fines cleanly.
 
 ## [0.11.0-alpha] - 2026-12-30
 
