@@ -410,7 +410,8 @@
     display: grid;
     gap: 0.36rem;
     width: min(94vw, 24.5rem);
-    max-height: calc(100dvh - 10.5rem);
+    max-height: calc(100dvh - 11.8rem);
+    overflow-y: auto;
     padding: 0.56rem 0.72rem;
     border-radius: 12px;
     border: 1px solid var(--sodium, #f0c46a);

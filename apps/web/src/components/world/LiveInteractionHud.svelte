@@ -20,6 +20,8 @@
   import { poseForLiveClip } from '../../lib/world/acting';
   import { atmosphereAudio, foleyCaption } from '../../lib/world/atmosphere-audio';
   import { playerAct, type RigPropKind } from '../../lib/world/player-act';
+  import { ui } from '../../lib/ui.svelte';
+  import LiveFirstPerson2D from './LiveFirstPerson2D.svelte';
   import LiveKitchenOverlay from './LiveKitchenOverlay.svelte';
   import LiveTabletopOverlay from './LiveTabletopOverlay.svelte';
   import { peekLiveSessionHooks, takeLiveSessionHooks } from './world-station-dispatch';
@@ -42,6 +44,7 @@
   });
 
   const isFpv = $derived(Boolean(active?.firstPerson));
+  const fpv2dActive = $derived(isFpv && (ui.worldViewMode === 'side-2d' || ui.worldViewMode === 'top-down'));
 
   const currentStep = $derived(active ? (active.steps[active.stepIndex] ?? active.steps[0] ?? null) : null);
   const progressPct = $derived(active ? Math.round(((active.stepIndex + 0.5) / Math.max(1, active.steps.length)) * 100) : 0);
@@ -212,8 +215,12 @@
 <svelte:window onkeydown={onKey} />
 
 {#if active && currentStep}
-  <LiveKitchenOverlay />
-  <LiveTabletopOverlay />
+  {#if fpv2dActive}
+    <LiveFirstPerson2D />
+  {:else}
+    <LiveKitchenOverlay />
+    <LiveTabletopOverlay />
+  {/if}
   <div class="live-hud" role="region" aria-label="Active station interaction" data-testid="live-interaction-hud">
     <div class="live-top">
       <div class="live-title">
@@ -259,6 +266,8 @@
 
 <style>
   .live-hud {
+    position: relative;
+    z-index: 30;
     pointer-events: auto;
     display: grid;
     gap: 0.38rem;
