@@ -422,7 +422,7 @@ export function operateDeckMachine(
 
   if (att === 'concrete-mixer') {
     gradeTerrainAt(game, x, z, { targetDepthMm: 0, actorId });
-    paveTerrainAt(game, x, z, { material: 'asphalt', actorId });
+    paveTerrainAt(game, x, z, { material: 'concrete', actorId });
     return { ok: true, notice: `${spec.label} graded and poured a concrete slab.` };
   }
 

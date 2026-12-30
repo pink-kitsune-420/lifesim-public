@@ -103,7 +103,7 @@ describe('Unified structures & working Deck vehicles/machines', () => {
     expect(pourRes.ok).toBe(true);
     const cPour = worldToTerrainCell(24, 20);
     expect(terrainDeltaAt(game.world, cPour.cx, cPour.cy, cPour.gx, cPour.gz, 0)?.paved).toBe(true);
-    expect(terrainDeltaAt(game.world, cPour.cx, cPour.cy, cPour.gx, cPour.gz, 0)?.material).toBe('asphalt');
+    expect(terrainDeltaAt(game.world, cPour.cx, cPour.cy, cPour.gx, cPour.gz, 0)?.material).toBe('concrete');
 
     // Mobile crane repairs damaged structure
     applyStructureDamage(game, { targetKind: 'prop', targetId: 'crate:crane', isWild: true, amount: 200 });

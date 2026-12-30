@@ -65,6 +65,14 @@ export class MemoryKV implements KV {
     const v = this.map.get(key);
     return v === undefined ? undefined : (structuredClone(v) as T);
   }
+  async getMany<T>(keys: readonly string[]): Promise<(T | undefined)[]> {
+    const out = new Array<T | undefined>(keys.length);
+    for (let i = 0; i < keys.length; i++) {
+      const v = this.map.get(keys[i]!);
+      out[i] = v === undefined ? undefined : (structuredClone(v) as T);
+    }
+    return out;
+  }
   async setMany(entries: [string, unknown][]): Promise<void> {
     const cloned = entries.map(([k, v]) => [k, structuredClone(v)] as const);
     for (const [k, v] of cloned) this.map.set(k, v);

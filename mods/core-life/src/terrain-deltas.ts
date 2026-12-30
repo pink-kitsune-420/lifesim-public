@@ -31,6 +31,7 @@ export type TerrainMaterialId =
   | 'crystal-seam'
   | 'cobble'
   | 'asphalt'
+  | 'concrete'
   | 'timber-shoring'
   | 'masonry-shoring'
   | 'steel-shoring';
@@ -99,6 +100,7 @@ export const TERRAIN_MATERIAL_COLORS: Readonly<Record<TerrainMaterialId, string>
   'crystal-seam': '#68b7d4',
   cobble: '#8b867b',
   asphalt: '#45484f',
+  concrete: '#b8bcc2',
   'timber-shoring': '#7f5631',
   'masonry-shoring': '#9c9487',
   'steel-shoring': '#6f7b87',
@@ -116,6 +118,7 @@ export const TERRAIN_MATERIAL_HARDNESS: Readonly<Record<TerrainMaterialId, numbe
   'crystal-seam': 3.8,
   cobble: 2.4,
   asphalt: 2.6,
+  concrete: 3.2,
   'timber-shoring': 2.0,
   'masonry-shoring': 3.5,
   'steel-shoring': 4.8,
@@ -483,7 +486,7 @@ function applyTerrainEditToWorld(world: World, d: TerrainEditEvent): void {
       editedAt: world.time,
     };
   } else if (d.op === 'pave') {
-    const paveMat: TerrainMaterialId = d.material === 'cobble' || d.material === 'asphalt' ? d.material : 'cobble';
+    const paveMat: TerrainMaterialId = d.material === 'cobble' || d.material === 'asphalt' || d.material === 'concrete' ? d.material : 'cobble';
     chunk[kKey] = {
       depthMm: prev?.depthMm ?? 0,
       material: paveMat,
@@ -677,7 +680,12 @@ export function shoreTerrainAt(
   });
 }
 
-export function paveTerrainAt(game: Game, x: number, z: number, opts?: { material?: 'cobble' | 'asphalt'; actorId?: Id }): TerrainEditResult {
+export function paveTerrainAt(
+  game: Game,
+  x: number,
+  z: number,
+  opts?: { material?: 'cobble' | 'asphalt' | 'concrete'; actorId?: Id },
+): TerrainEditResult {
   const { cx, cy, gx, gz } = worldToTerrainCell(x, z);
   return applyTerrainEdit(game, {
     cx,
