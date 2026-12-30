@@ -2687,9 +2687,14 @@ export function buildOutdoorChunk(
               Math.abs(q.x - o.x) < q.w / 2 + 0.6 &&
               Math.abs(q.z - o.z) < q.d / 2 + 0.6,
           ))));
+  const prisons = objects.filter((o) => o.kind === 'building' && o.blueprint?.archetype === 'prison');
+  const inPrisonFront = (o: OutdoorObject): boolean =>
+    prisons.length > 0 &&
+    (o.kind === 'car' || o.kind === 'bush' || isTree(o)) &&
+    prisons.some((p) => Math.abs(o.x - p.x) <= p.w / 2 + 2 && o.z >= p.z + p.d / 2 - 0.5 && o.z <= p.z + p.d / 2 + 16);
   const squares = chunk.plots.filter((p) => OPEN_AIR.has(p.kind)).map((p) => at(p.x, p.y));
   const spare = lamps === undefined ? null : sparedLamps(objects, doors, squares, lamps);
-  const kept = objects.filter((o) => !inTheWay(o) && !(strung.length && cleared(o)) && !spare?.has(o));
+  const kept = objects.filter((o) => !inTheWay(o) && !(strung.length && cleared(o)) && !spare?.has(o) && !inPrisonFront(o));
   const aveName = chunk.roads.find((r) => r.y1 === 256 && r.y2 === 256)?.name;
   const piped =
     pipes?.net && chunk.curated && chunk.districtId

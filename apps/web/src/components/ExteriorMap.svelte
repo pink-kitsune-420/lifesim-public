@@ -578,7 +578,7 @@
           {#each item.pins as pin (pin.placeId)}
             {#if pin.place}
               {@const isSelected = viewportData.selectedPin?.placeId === pin.placeId}
-              {@const pillW = Math.min(180, Math.max(72, pin.shortName.length * 7.2 + 18))}
+              {@const pillW = Math.min(240, Math.max(72, pin.shortName.length * 7.2 + 18))}
               <g
                 class="place-pin"
                 class:here={pin.isHere}

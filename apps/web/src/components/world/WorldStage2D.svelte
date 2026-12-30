@@ -750,10 +750,17 @@
   }
 
   function drawActorLabel(ctx: CanvasRenderingContext2D, actor: WorldStageActor, px: number, y: number, selected: boolean) {
-    const lbl = actor.shortName.slice(0, 16);
+    const raw = (actor.shortName || '').trim();
+    const lbl =
+      raw.length <= 32
+        ? raw
+        : raw
+            .slice(0, 32)
+            .replace(/\s+\S*$/, '')
+            .trim() || raw.slice(0, 31) + '…';
     ctx.save();
     ctx.font = '700 10.5px system-ui, -apple-system, sans-serif';
-    const tw = Math.max(32, ctx.measureText(lbl).width + 10);
+    const tw = Math.max(32, ctx.measureText(lbl).width + 14);
     ctx.fillStyle = actor.isPlayer ? 'rgba(245, 158, 11, 0.94)' : selected ? 'rgba(251, 191, 36, 0.96)' : 'rgba(20, 22, 29, 0.88)';
     ctx.beginPath();
     ctx.roundRect?.(px - tw / 2, y - 9, tw, 17, 8);

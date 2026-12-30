@@ -1063,11 +1063,18 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
     const drawTag = (label: string | undefined, frame: Rig2DActorFrame) => {
       if (!label) return;
       ctx.save();
-      const tx = clamp(frame.joints.head.x, 42, width - 42);
-      const ty = Math.max(16, frame.joints.head.y - frame.headRadiusPx - 14);
-      const text = label.slice(0, 16);
+      const raw = label.trim();
+      const text =
+        raw.length <= 32
+          ? raw
+          : raw
+              .slice(0, 32)
+              .replace(/\s+\S*$/, '')
+              .trim() || raw.slice(0, 31) + '…';
       ctx.font = '700 10px system-ui, -apple-system, sans-serif';
       const tw = Math.max(46, ctx.measureText(text).width + 14);
+      const tx = clamp(frame.joints.head.x, tw / 2 + 4, width - tw / 2 - 4);
+      const ty = Math.max(16, frame.joints.head.y - frame.headRadiusPx - 14);
       ctx.fillStyle = 'rgba(14, 16, 24, 0.78)';
       ctx.strokeStyle = accent;
       ctx.lineWidth = 0.8;

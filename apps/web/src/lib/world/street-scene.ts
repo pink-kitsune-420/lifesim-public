@@ -167,6 +167,9 @@ interface BuiltChunk {
 /** How near an opened house a tree has to be before it is worth drawing on its own. */
 const TREE_NEAR_HOUSE_M = 22;
 
+/** Trees, bushes, and hedges that can stand in front of an opened building or prison in 2D Side. */
+export const isForegroundPlant = (o: { kind: string }): boolean => isTree(o) || o.kind === 'bush' || o.kind === 'hedge';
+
 /** Whether a tree outside stands in front of an opened house, seen along `cam` (from what is looked at toward the camera). */
 export function treeCoversHouse(
   tree: Pick<OutdoorObject, 'x' | 'z' | 'h'>,
@@ -177,7 +180,7 @@ export function treeCoversHouse(
   if (flat < 1e-3) return false;
   // Its crown hides whatever lies this far behind it at floor height.
   const reach = Math.min(TREE_NEAR_HOUSE_M, (tree.h * flat) / Math.max(0.05, cam.y));
-  const crown = Math.min(2, tree.h * 0.32);
+  const crown = Math.max(0.8, Math.min(2, tree.h * 0.32));
   const [dx, dz] = [(-cam.x / flat) * reach, (-cam.z / flat) * reach];
   let [from, to] = [0, 1];
   for (const [at, step, half] of [
@@ -678,7 +681,7 @@ export class StreetScene {
         group.add(mesh);
         const kept: PlantCell = { items: cell.shadowed, mesh, apart: null };
         loose.set(at, kept);
-        if (cell.shadowed.some(isTree)) plantCells.push(kept);
+        if (cell.shadowed.some(isForegroundPlant)) plantCells.push(kept);
       }
       if (cell.unshadowed.length) group.add(buildPartsMesh(cell.unshadowed, this.mats, { shadows: false, detail: this.meshDetail }));
     }
@@ -904,8 +907,28 @@ export class StreetScene {
       }
       return true;
     };
-    // The camera is far off, so the way to it is the same from everywhere on the vehicle.
-    const blocks = (o: OutdoorObject): boolean => hides(o, target) || along.some(({ x, z }) => hides(o, { x, y: target.y, z }));
+    // Check if the player is inside or standing at the front apron of a prison so its frontage stays clear of foreground houses.
+    const prisonFrontSamples: { x: number; z: number; id: string; frontZ: number }[] = [];
+    for (const { quads } of this.chunks.values()) {
+      for (const q of quads) {
+        if (q.maxX < target.x - 60 || q.minX > target.x + 60 || q.maxZ < target.z - 60 || q.minZ > target.z + 60) continue;
+        for (const o of q.items) {
+          if (o.blueprint?.archetype !== 'prison') continue;
+          const nearPrison = Math.abs(target.x - o.x) <= o.w / 2 + 4 && target.z >= o.z - o.d / 2 - 2 && target.z <= o.z + o.d / 2 + 18;
+          if (!nearPrison) continue;
+          const frontZ = o.z + o.d / 2;
+          for (const fx of [-0.42, -0.2, 0, 0.2, 0.42]) {
+            prisonFrontSamples.push({ x: o.x + o.w * fx, z: frontZ + 0.5, id: o.id, frontZ });
+          }
+          activeCutObjs.push(o);
+        }
+      }
+    }
+    // The camera is far off, so the way to it is the same from everywhere on the vehicle (and prison front).
+    const blocks = (o: OutdoorObject): boolean =>
+      hides(o, target) ||
+      along.some(({ x, z }) => hides(o, { x, y: target.y, z })) ||
+      prisonFrontSamples.some((p) => o.id !== p.id && o.z > p.frontZ - 0.5 && hides(o, { x: p.x, y: target.y, z: p.z }));
     let nearBuildsLeft = 2;
     let hasPendingNear = false;
     const ensureNearParts = (o: OutdoorObject, urgent: boolean): NearEntry | null => {
@@ -1298,10 +1321,11 @@ export class StreetScene {
       }
   }
 
-  /** Take away the trees that stand in front of an opened house, and put cells back together once no house near them is open. */
+  /** Take away trees, bushes, and hedges that stand in front of an opened house or prison, and restore cells cleanly afterward. */
   private clearTrees(open: readonly OutdoorObject[], cam: { x: number; y: number; z: number }): void {
     const close = (o: OutdoorObject) =>
-      isTree(o) && open.some((h) => Math.abs(o.x - h.x) < h.w / 2 + TREE_NEAR_HOUSE_M && Math.abs(o.z - h.z) < h.d / 2 + TREE_NEAR_HOUSE_M);
+      isForegroundPlant(o) &&
+      open.some((h) => Math.abs(o.x - h.x) < h.w / 2 + TREE_NEAR_HOUSE_M && Math.abs(o.z - h.z) < h.d / 2 + TREE_NEAR_HOUSE_M);
     for (const { plantCells, group } of this.chunks.values())
       for (const cell of plantCells) {
         if (!open.length || !cell.items.some(close)) {
@@ -1323,8 +1347,8 @@ export class StreetScene {
             return mesh;
           };
           cell.apart = {
-            rest: draw(cell.items.filter((o) => !isTree(o))),
-            trees: cell.items.filter(isTree).map((o) => ({ o, mesh: draw([o]) })),
+            rest: draw(cell.items.filter((o) => !isForegroundPlant(o))),
+            trees: cell.items.filter(isForegroundPlant).map((o) => ({ o, mesh: draw([o]) })),
           };
           cell.mesh.visible = false;
         }

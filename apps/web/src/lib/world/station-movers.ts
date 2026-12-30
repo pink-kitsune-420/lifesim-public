@@ -19,8 +19,8 @@ const PUFFS = 7;
 const LASTS = 26;
 const STILL = turbineBlades(0).map((p) => ({ ...p, y: p.y - TURBINE.hub }));
 const FROM: Partial<Record<string, { up: number; out: number; c: string; model: string }>> = {
-  chimney: { up: 40, out: 2.4, c: '#a9a7a4', model: 'smoke' },
-  'cooling-tower': { up: 30, out: 9, c: '#f1f4f5', model: 'steam' },
+  chimney: { up: 40.5, out: 2.4, c: '#a9a7a4', model: 'smoke' },
+  'cooling-tower': { up: 30.6, out: 9, c: '#f1f4f5', model: 'steam' },
 };
 const puff = (r: number, c: string): PropPart => ({ s: 'ball', x: 0, y: -r / 2, z: 0, w: r, h: r, d: r, c, smoke: true });
 /** One puff as it billows: a few round lumps in one another. */
