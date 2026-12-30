@@ -2312,6 +2312,7 @@ export {
   type WorldVerbDef,
   type WorldVerbQueryOpts,
   type WorldInteractableKind,
+  type LivingActDef,
 } from '@lifesim/mod-core-life';
 export {
   NPC_IMMERSION_FLAG,
