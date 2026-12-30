@@ -2299,6 +2299,21 @@ export {
   type DefaultAtlasOptions,
 } from '@lifesim/mod-core-life';
 export {
+  WORLD_VERBS_REGISTRY,
+  WORLD_VERB_PLAY_MODES,
+  WORLD_INTERACTABLE_KINDS,
+  deriveCategoryVerbs,
+  deriveInteractableVerbs,
+  deriveLivingActVerbs,
+  worldVerbsFor,
+  registerWorldVerbs,
+  type WorldVerbPlayMode,
+  type WorldVerbSource,
+  type WorldVerbDef,
+  type WorldVerbQueryOpts,
+  type WorldInteractableKind,
+} from '@lifesim/mod-core-life';
+export {
   NPC_IMMERSION_FLAG,
   npcImmersionOf,
   eligibleAdultTownGuests,

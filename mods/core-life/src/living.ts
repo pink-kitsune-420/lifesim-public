@@ -225,6 +225,7 @@ const ACTS: LivingActDef[] = [
   { id: 'relax', label: 'taking it easy', tags: ['relax', 'tv'], motion: 'lounging', weight: () => 2 },
   { id: 'hang-out', label: 'hanging out', tags: ['social', 'games'], motion: 'talking', weight: (c) => (c.home ? 0.5 : 2) },
 ];
+export const BUILTIN_LIVING_ACTS: readonly LivingActDef[] = ACTS;
 const WORK: Omit<LivingActDef, 'weight'> = { id: 'work', label: 'working', tags: ['work'], motion: 'working' };
 const SLEEP: Omit<LivingActDef, 'weight'> = { id: 'sleep', label: 'asleep', tags: ['bed'], motion: 'sleeping' };
 /** Someone who isn't themselves uses nothing they find. */
