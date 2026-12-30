@@ -52,7 +52,11 @@ export type LivePoseClipId =
   | 'craft-hammer'
   | 'type-desk'
   | 'sweep-floor'
-  | 'lounge-sip';
+  | 'lounge-sip'
+  | 'hammer-forge'
+  | 'barbell-lift'
+  | 'yoga-flow'
+  | 'spar-punch';
 
 export type LiveFoleyCue =
   | 'fridge-open'
@@ -69,6 +73,11 @@ export type LiveFoleyCue =
   | 'shower-water'
   | 'door-creak'
   | 'alarm-chime'
+  | 'anvil-strike'
+  | 'espresso-steam'
+  | 'register-chime'
+  | 'gym-rep'
+  | 'key-clack'
   | 'complete';
 
 export type LiveVfxCue = 'none' | 'fridge-light' | 'steam' | 'sizzle' | 'suds' | 'droplets' | 'sparks' | 'shimmer';
