@@ -82,6 +82,7 @@ import {
   picked,
   plantToken,
   recipesForFacility,
+  repairRequirementsFor,
   externalInteractablesOf,
   furnitureInPlace,
   sanitationToken,
@@ -617,17 +618,46 @@ function breakableAbout(game: Game, ctrl: WorldController): Interactable[] {
     isUtility: !!best.meta.isUtility,
   });
   if (rec?.broken) {
+    const req = repairRequirementsFor(game, rec);
+    if (req.canSelfRepair) {
+      const svcPayload = JSON.stringify({ ...JSON.parse(payload), op: 'service' });
+      void svcPayload;
+      return [
+        {
+          id: `structure:${targetId}`,
+          kind: 'structure',
+          label: best.meta.label,
+          detail: 'Damaged — you have the tools and skill to repair',
+          verb: 'Repair',
+          x: best.obj.x,
+          z: best.obj.z,
+          blocked: null,
+          target: `structure:${payload}`,
+          ...(req.serviceCost > 0 ? { more: `Call help (${formatMoney(req.serviceCost)})` } : {}),
+        },
+      ];
+    }
+    const svcPayload = JSON.stringify({
+      op: 'service',
+      targetKind: best.meta.targetKind,
+      targetId,
+      x: Math.round(best.obj.x * 100) / 100,
+      z: Math.round(best.obj.z * 100) / 100,
+      label: best.meta.label,
+      districtId,
+      isUtility: !!best.meta.isUtility,
+    });
     return [
       {
         id: `structure:${targetId}`,
         kind: 'structure',
         label: best.meta.label,
-        detail: 'Damaged — repair or wait for town crew',
-        verb: 'Repair',
+        detail: `${req.missingReasons[0] ?? 'Needs a technician'} — or wait for town crew`,
+        verb: req.serviceCost > 0 ? `Call help (${formatMoney(req.serviceCost)})` : 'Call help',
         x: best.obj.x,
         z: best.obj.z,
         blocked: null,
-        target: `structure:${payload}`,
+        target: `structure:${svcPayload}`,
       },
     ];
   }

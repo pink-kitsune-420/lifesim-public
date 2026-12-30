@@ -20,6 +20,7 @@ import {
   animalsOf,
   bondOf,
   brawlOf,
+  callRepairService,
   discoverPlace,
   digTerrainAt,
   enterRoom,
@@ -785,9 +786,9 @@ export class StreetState {
 
   private armedBreak: { id: string; untilMs: number } | null = null;
 
-  private handleStructureInteract(raw: string, forceOp?: 'break' | 'repair'): void {
+  private handleStructureInteract(raw: string, forceOp?: 'break' | 'repair' | 'service'): void {
     let payload: {
-      op: 'break' | 'repair';
+      op: 'break' | 'repair' | 'service';
       targetKind: DamageTargetKind;
       targetId: string;
       x: number;
@@ -802,11 +803,20 @@ export class StreetState {
       return;
     }
     const op = forceOp ?? payload.op;
+    if (op === 'service') {
+      session.mutate((g) => {
+        const res = callRepairService(g, payload.targetId, { actorId: g.player.id });
+        this.armedBreak = null;
+        this.notice = res.ok ? (res.notice ?? `Technician repaired ${payload.label}.`) : (res.reason ?? 'Could not call repair service.');
+        recordWorldPosition(g);
+      });
+      return;
+    }
     if (op === 'repair') {
       session.mutate((g) => {
-        repairStructure(g, payload.targetId, { full: true, actorId: g.player.id });
+        const ok = repairStructure(g, payload.targetId, { full: true, actorId: g.player.id, checkRequirements: true });
         this.armedBreak = null;
-        this.notice = `Repaired ${payload.label}.`;
+        this.notice = ok ? `Repaired ${payload.label} (+2 Making).` : `You lack the tools, skill, or materials to repair ${payload.label}.`;
         recordWorldPosition(g);
       });
       return;
@@ -1394,7 +1404,7 @@ export class StreetState {
       return this.editTerrain(`terrain:${op}:${layer}:${tx}:${tz}`);
     }
     if (i.kind === 'structure' && i.target?.startsWith('structure:')) {
-      return this.handleStructureInteract(i.target, i.more === 'Repair' ? 'repair' : undefined);
+      return this.handleStructureInteract(i.target, i.more?.startsWith('Call help') ? 'service' : i.more === 'Repair' ? 'repair' : undefined);
     }
     if (i.kind === 'animal' || i.kind === 'bed') return this.care(i.target!);
     if (i.kind === 'vehicle' && i.target?.startsWith(CARGO_PREFIX)) return this.care(i.target);

@@ -36,6 +36,7 @@
     type HouseholdChoreTask,
   } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
+  import WorkshopPlantPanel from './WorkshopPlantPanel.svelte';
   let LookStudioComp = $state<Component<{ onClose: () => void }> | null>(null);
   $effect(() => {
     if (lookStudioOpen && !LookStudioComp) {
@@ -756,6 +757,7 @@
     </div>
   {:else if tab === 'businesses'}
     <div class="pane" data-testid="businesses-tab">
+      <WorkshopPlantPanel />
       {#if data.ownedBusinesses.length}
         {#each data.ownedBusinesses as biz (biz.id)}
           {@const lastRow = biz.ledger[biz.ledger.length - 1]}
