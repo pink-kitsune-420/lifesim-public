@@ -835,7 +835,9 @@ export function registerWorldAtlas(api: ModApi): void {
     id: 'world.region.tick',
     noise: true,
     reduce(world, d) {
-      world.flags[WORLD_ATLAS_FLAG] = structuredClone(d.state) as unknown as Json;
+      const macro: Record<Id, SettlementMacroState> = {};
+      for (const [id, m] of Object.entries(d.state.macro)) macro[id] = cloneMacro(m);
+      world.flags[WORLD_ATLAS_FLAG] = { macro, lastTickAt: d.state.lastTickAt } as unknown as Json;
     },
   });
 
@@ -874,7 +876,7 @@ export function registerWorldAtlas(api: ModApi): void {
 
   api.system({
     id: 'core-life.world-atlas-tick',
-    every: 60,
+    every: 1440,
     run(game) {
       stepWorldAtlas(game);
     },

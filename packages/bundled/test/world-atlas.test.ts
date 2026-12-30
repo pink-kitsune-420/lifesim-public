@@ -132,7 +132,7 @@ describe('World Atlas hierarchy & deterministic macro ticks', () => {
 
     game.advance(3 * MINUTES_PER_DAY);
     const tickEventsBefore = game.log.filter((e) => e.type === 'world.region.tick').length;
-    expect(tickEventsBefore).toBeGreaterThan(20);
+    expect(tickEventsBefore).toBeGreaterThanOrEqual(3);
     expect(game.world.flags[WORLD_ATLAS_FLAG]).toBeDefined();
 
     // Exact replay parity.

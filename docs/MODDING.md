@@ -845,7 +845,7 @@ place for, such as `["transport", "firearms"]`.
 
 - Registries: `'regions'` (`RegionNode`) and `'region-routes'` (`RegionRoute`), re-exported through `@lifesim/bundled`.
 - Helpers: `buildDefaultAtlas(world, opts?)`, `resolveAtlas(worldOrGame)`, `regionChainForDistrict(worldOrGame, districtId)`, `routesFromRegion(worldOrGame, regionId, opts?)`, `macroStateOf(worldOrGame, regionId)`, `stepWorldAtlas(game)`, and `updateRegionMacro(game, regionId, patch)`.
-- Deterministic macro ticks: `core-life.world-atlas-tick` runs hourly using `diceFor` / FNV-1a hashing (never `game.rng`) and emits `world.region.tick` / `world.region.update` (`noise: true` so `Game.compact()` folds old snapshots cleanly).
+- Deterministic macro ticks: `core-life.world-atlas-tick` runs daily (and on demand via `stepWorldAtlas`) using `diceFor` / FNV-1a hashing (never `game.rng`) and emits `world.region.tick` / `world.region.update` (`noise: true` so `Game.compact()` folds old snapshots cleanly).
 - JSON packs (`lifesim-pack`): accept optional `regions` and `regionRoutes` arrays (validated by `packToMod` and `checkPack`); packs that omit them auto-derive cleanly via `buildDefaultAtlas`. `compileUniversePack` emits both arrays automatically.
 
 ### Unified Action Verbs (`world-verbs`)

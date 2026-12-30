@@ -8,7 +8,7 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
-- Added a setting-free **World Atlas** hierarchy (`Planet/Ground → Country/Polity → Region/Settlement → District → Place → Room`) with deterministic hourly settlement supply, pricing, tariff, and route-availability ticks that keep existing saves, district IDs, and place IDs completely unchanged.
+- Added a setting-free **World Atlas** hierarchy (`Planet/Ground → Country/Polity → Region/Settlement → District → Place → Room`) with deterministic daily settlement supply, pricing, tariff, and route-availability ticks that keep existing saves, district IDs, and place IDs completely unchanged.
 - Added a unified **WorldVerb** action contract (`world-verbs`) covering `hands-on`, `queued`, and `managed` play modes with automatic backward-compatible shims across canonical action categories, `[E]` interactables, and resident living activities.
 - Added optional `regions` and `regionRoutes` support to `lifesim-pack` data packs, pack validation, all 13 built-in pack audits, and **Universe Builder** generation.
 - Added a compact collapsible **World Atlas** breadcrumb and neighbor/route/tariff/currency panel to the Map view (desktop and mobile) and a regions/routes summary on Universe Builder's launch step.
