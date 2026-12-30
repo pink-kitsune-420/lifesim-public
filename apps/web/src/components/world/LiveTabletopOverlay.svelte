@@ -421,14 +421,14 @@
   /* Sleek right-side mini-dock: keeps seated actors, SpeechBubbles, and top camera zoom bar completely clear. */
   .tabletop-dock {
     position: fixed;
-    right: 0.75rem;
-    top: 5.4rem;
+    right: 0.9rem;
+    top: 6.8rem;
     z-index: 25;
     pointer-events: auto;
     display: grid;
     gap: 0.36rem;
     width: min(94vw, 24.5rem);
-    max-height: calc(100dvh - 11.8rem);
+    max-height: calc(100dvh - 13rem);
     overflow-y: auto;
     padding: 0.56rem 0.72rem;
     border-radius: 12px;

@@ -64,7 +64,7 @@ export interface ActPlace {
   tags: string[];
   kinds: PropKind[];
   side: Side;
-  posture: 'stand' | 'sit';
+  posture: 'stand' | 'sit' | 'lie';
   /** Without the furniture, face across the view instead of toward it, for movements that only read from the side. */
   sideways?: boolean;
   /** Shown as others see it. */
@@ -99,7 +99,7 @@ const PLACES: Partial<Record<RigPropKind, ActPlace>> = {
   'fridge-door': { tags: ['cook', 'fridge'], kinds: ['kitchen-unit'], side: 'front', posture: 'stand', motion: 'reaching' },
   'tabletop-board': { ...DESK, tags: ['sit', 'table'], motion: 'working' },
   'plate-utensil': { ...DESK, tags: ['sit', 'cook'], motion: 'eating-drinking' },
-  'bed-blanket': { tags: ['bed', 'sleep'], kinds: ['bed'], side: 'on', posture: 'stand', motion: 'sleeping' },
+  'bed-blanket': { tags: ['bed', 'sleep'], kinds: ['bed'], side: 'on', posture: 'lie', motion: 'sleeping' },
   'mirror-vanity': { tags: ['vanity', 'groom', 'hygiene', 'shower'], kinds: ['sink'], side: 'front', posture: 'stand', motion: 'reaching' },
   'wardrobe-doors': { tags: ['clothes', 'wardrobe'], kinds: ['wardrobe'], side: 'front', posture: 'stand', motion: 'reaching' },
   'lounge-mug': { tags: ['sofa', 'sit'], kinds: ['sofa', 'armchair', 'bench', 'chair'], side: 'on', posture: 'sit', motion: 'eating-drinking' },

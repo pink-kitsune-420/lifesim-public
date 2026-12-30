@@ -1687,7 +1687,8 @@
           // Nobody sees them, and not their shadow either.
           if (ax < -2 * figureH || ax > cw + 2 * figureH || feet < -figureH || feet > ch + 3 * figureH) continue;
           const seated = !!on?.motion && !on.deck;
-          const bodyLoop = on?.prop === 'bike' ? ('seated' as const) : stance;
+          const isLyingAct = Boolean(actor.isPlayer && act && perch?.posture === 'lie');
+          const bodyLoop = isLyingAct ? ('sleeping' as const) : on?.prop === 'bike' ? ('seated' as const) : stance;
           const shaped = (joints: JointWorldMap) =>
             custom ? chibiPose(joints, custom, !!gait) : regular ? regularPose(joints, regular.body, !!gait) : reshapeJoints(joints, body2D);
           const posed = actor.held
@@ -3082,7 +3083,8 @@
         if ((gaits.get(actor.id)?.gait.move ?? 0) > 0.01) settling = true;
         // Hips on the saddle, however long this figure's legs are.
         const seated = !!on?.motion && !on.deck;
-        const bodyLoop = on?.prop === 'bike' ? ('seated' as const) : stance;
+        const isLyingAct = Boolean(actor.isPlayer && act && perch?.posture === 'lie');
+        const bodyLoop = isLyingAct ? ('sleeping' as const) : on?.prop === 'bike' ? ('seated' as const) : stance;
         const shaped = (joints: JointWorldMap) =>
           custom ? chibiPose(joints, custom, !!gait) : regular ? regularPose(joints, regular.body, !!gait) : reshapeJoints(joints, body2D);
         const posed =
@@ -3357,7 +3359,7 @@
           // Held in front of the body, unless its back is to us.
           layers.push({
             ...solid({ x: actor.x, z: actor.z + (facing === 2 ? -0.2 : 0.2), w: 0.1, d: 0.1 }, 0.5, 1),
-            z: actor.z + (facing === 2 ? -0.005 : 0.005),
+            z: actor.z + (facing === 2 ? -0.02 : 0.04),
             draw: () => paintParts(ctx, turnParts(props.held, facing), at.x, 0, at.z, upright, look),
           });
           if (perch.on && props.worktop.length)
@@ -3365,6 +3367,12 @@
               ...solid(turnBox(perch.on.foot, turn), perch.on.surface, 0.3),
               z: worktop(perch.on.foot) + 0.002,
               draw: () => paintPartsAt(ctx, props.worktop, at.x, 0, at.z, (perch.on!.turns + turn) * (Math.PI / 2) + off, proj, look),
+            });
+          else if (props.worktop.length)
+            layers.push({
+              ...solid({ x: actor.x, z: actor.z + (facing === 2 ? -0.35 : 0.35), w: 0.5, d: 0.4 }, 0.85, 0.3),
+              z: actor.z + (facing === 2 ? -0.03 : 0.05),
+              draw: () => paintParts(ctx, turnParts(props.worktop, facing), at.x, 0, at.z, proj, look),
             });
         }
         const headY = frame.joints.head?.y ?? feet - tall * 0.8;

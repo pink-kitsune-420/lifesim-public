@@ -578,6 +578,7 @@
                     <i class="cb-slice" style:background={['#ef4444', '#22c55e', '#f59e0b', '#38bdf8'][idx % 4]}></i>
                   {/each}
                 </div>
+                <span class="cb-knife" aria-hidden="true"><i></i></span>
               </button>
               <div class="fpv2d-shakers">
                 {#each SEASONINGS as sp (sp.id)}
@@ -603,9 +604,20 @@
             </div>
           {:else if ks.stage === 'stove'}
             <div class="fpv2d-stove" data-testid="fpv2d-stove">
-              <div class="fpv-pan">
-                <div class="steam"><i></i><i></i><i></i></div>
-                <div class="pan-bowl"><span>{Math.round(ks.donenessPct)}% cooked</span></div>
+              <div class="stove-deck" class:hot={ks.heatPct > 85}>
+                <div class="burner-back" aria-hidden="true"></div>
+                <div class="burner-glow" style:opacity={Math.max(0.2, Math.min(1, ks.heatPct / 100))} aria-hidden="true"></div>
+                <div class="fpv-pan">
+                  <div class="steam" class:active={ks.heatPct > 25}><i></i><i></i><i></i></div>
+                  <div class="pan-wrap">
+                    <div class="pan-bowl">
+                      <span class="pan-food" style:opacity={Math.max(0.45, Math.min(1, ks.donenessPct / 95))}></span>
+                      <span class="pan-readout">{Math.round(ks.donenessPct)}% cooked</span>
+                    </div>
+                    <span class="pan-handle" aria-hidden="true"></span>
+                  </div>
+                </div>
+                <div class="stove-knobs" aria-hidden="true"><i></i><i></i><i></i></div>
               </div>
               <div class="fpv-meters">
                 <div><span>Heat {Math.round(ks.heatPct)}%</span><i style:width="{Math.min(100, ks.heatPct)}%"></i></div>
@@ -641,9 +653,14 @@
             </div>
           {:else if ks.stage === 'plate' || ks.stage === 'eat'}
             <div class="fpv2d-dining" data-testid="fpv2d-dining">
-              <div class="fpv-plate">
-                <strong>{ks.platedMeal?.title ?? 'Freshly Plated Meal'}</strong>
-                <small>{ks.platedMeal?.tierLabel ?? qualityTierOf(ks.qualityScore).label} · {ks.platedMeal?.bitesLeft ?? 0} bite(s)</small>
+              <div class="plate-setting">
+                <div class="fpv-plate">
+                  <div class="plate-rim">
+                    <strong>{ks.platedMeal?.title ?? 'Freshly Plated Meal'}</strong>
+                    <small>{ks.platedMeal?.tierLabel ?? qualityTierOf(ks.qualityScore).label} · {ks.platedMeal?.bitesLeft ?? 0} bite(s)</small>
+                  </div>
+                </div>
+                <span class="plate-fork" aria-hidden="true"></span>
               </div>
               <div class="fpv2d-row">
                 {#if ks.stage === 'plate'}
@@ -995,12 +1012,21 @@
   .fpv2d-shelves {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(5.8rem, 1fr));
-    gap: 0.45rem;
+    gap: 0.48rem;
     width: 100%;
-    padding: 0.65rem;
+    padding: 0.72rem;
     border-radius: 12px;
-    background: linear-gradient(180deg, rgba(254, 249, 195, 0.25), rgba(226, 232, 240, 0.16));
-    border: 2px solid rgba(255, 255, 255, 0.35);
+    background: linear-gradient(
+      180deg,
+      rgba(224, 242, 254, 0.24),
+      rgba(186, 230, 253, 0.14) 48%,
+      rgba(226, 232, 240, 0.16) 50%,
+      rgba(15, 23, 42, 0.22)
+    );
+    border: 2px solid rgba(224, 242, 254, 0.48);
+    box-shadow:
+      inset 0 12px 24px rgba(186, 230, 253, 0.18),
+      inset 0 -2px 0 rgba(255, 255, 255, 0.35);
   }
   .shelf-jar {
     display: flex;
@@ -1010,46 +1036,79 @@
     padding: 0.42rem 0.3rem;
     border-radius: 9px;
     border: 1px solid rgba(255, 255, 255, 0.3);
-    background: rgba(15, 23, 42, 0.6);
+    background: rgba(15, 23, 42, 0.68);
     color: #f8fafc;
     font-size: 0.7rem;
     cursor: pointer;
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.28);
   }
   .shelf-jar.picked {
     border-color: var(--sodium, #f0c46a);
-    box-shadow: 0 0 0 2px rgba(240, 196, 106, 0.45);
+    box-shadow: 0 0 0 2px rgba(240, 196, 106, 0.5);
   }
   .jar-cap {
-    width: 1.5rem;
-    height: 1.1rem;
+    width: 1.55rem;
+    height: 1.15rem;
     border-radius: 4px 4px 6px 6px;
-    background: var(--jar-col);
+    border-top: 3px solid rgba(255, 255, 255, 0.55);
+    background: linear-gradient(135deg, color-mix(in srgb, var(--jar-col) 92%, #fff), var(--jar-col));
   }
   .cutting-board {
-    width: min(84%, 22rem);
-    min-height: 6.4rem;
-    border-radius: 10px;
-    border: 4px solid #5a3921;
-    background: #c59560;
+    position: relative;
+    width: min(88%, 23rem);
+    min-height: 7rem;
+    padding: 0.75rem 1rem 0.85rem;
+    border-radius: 12px;
+    border: 4px solid #53311a;
+    background:
+      repeating-linear-gradient(90deg, rgba(83, 49, 26, 0.16) 0 2px, transparent 2px 34px),
+      linear-gradient(180deg, #d7ab76 0%, #c08a50 56%, #a9733d 100%);
     color: #2b1a0d;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 0.5rem;
+    gap: 0.52rem;
     font-weight: 700;
     cursor: pointer;
-    transform: perspective(700px) rotateX(18deg);
+    transform: perspective(700px) rotateX(15deg);
+    box-shadow:
+      0 12px 24px rgba(0, 0, 0, 0.42),
+      inset 0 2px 0 rgba(255, 244, 224, 0.45);
+  }
+  .cb-hint {
+    text-shadow: 0 1px 0 rgba(255, 247, 230, 0.55);
   }
   .cb-items {
     display: flex;
-    gap: 0.4rem;
+    gap: 0.45rem;
   }
   .cb-slice {
-    width: 1.4rem;
-    height: 1.4rem;
+    width: 1.45rem;
+    height: 1.45rem;
     border-radius: 50%;
     border: 2px solid #fff7e6;
+    box-shadow: 0 3px 6px rgba(0, 0, 0, 0.28);
+  }
+  .cb-knife {
+    position: absolute;
+    right: 0.9rem;
+    bottom: 0.65rem;
+    width: 4.1rem;
+    height: 0.45rem;
+    border-radius: 2px 8px 2px 2px;
+    background: linear-gradient(180deg, #f8fafc, #94a3b8);
+    transform: rotate(-18deg);
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.35);
+  }
+  .cb-knife i {
+    position: absolute;
+    left: -1.35rem;
+    top: -0.06rem;
+    width: 1.4rem;
+    height: 0.56rem;
+    border-radius: 4px;
+    background: #3b2213;
   }
   .fpv2d-shakers {
     display: flex;
@@ -1060,93 +1119,241 @@
   .shaker {
     display: inline-flex;
     align-items: center;
-    gap: 0.3rem;
-    padding: 0.28rem 0.58rem;
+    gap: 0.34rem;
+    padding: 0.3rem 0.62rem;
     border-radius: 999px;
-    border: 1px solid rgba(255, 255, 255, 0.28);
-    background: rgba(15, 23, 42, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    background: linear-gradient(180deg, rgba(51, 65, 85, 0.9), rgba(15, 23, 42, 0.92));
     color: #f8fafc;
     font-size: 0.72rem;
     cursor: pointer;
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.3);
   }
   .shaker i {
-    width: 0.7rem;
-    height: 0.7rem;
+    width: 0.78rem;
+    height: 0.78rem;
     border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.45);
     background: var(--shaker-col);
   }
   .shaker.picked {
     border-color: var(--sodium, #f0c46a);
     color: #fde68a;
   }
-  .fpv-pan {
+  .stove-deck {
+    position: relative;
+    width: min(94%, 25rem);
+    min-height: 8.8rem;
+    padding: 0.6rem 1.1rem 0.9rem;
+    border-radius: 14px;
+    border: 2px solid #475569;
+    background: linear-gradient(180deg, #1e293b 0%, #0f172a 68%, #020617 100%);
+    box-shadow:
+      inset 0 2px 0 rgba(148, 163, 184, 0.25),
+      0 12px 26px rgba(0, 0, 0, 0.52);
     display: flex;
     flex-direction: column;
     align-items: center;
+    justify-content: flex-end;
+    overflow: hidden;
+  }
+  .burner-back {
+    position: absolute;
+    top: 0.9rem;
+    right: 2.2rem;
+    width: 3.6rem;
+    height: 1.4rem;
+    border-radius: 50%;
+    border: 2px dashed rgba(148, 163, 184, 0.35);
+    background: radial-gradient(circle, rgba(30, 41, 59, 0.8), transparent 70%);
+  }
+  .burner-glow {
+    position: absolute;
+    bottom: 1.25rem;
+    width: 12.6rem;
+    height: 4.9rem;
+    border-radius: 50%;
+    background: radial-gradient(ellipse at center, rgba(251, 146, 60, 0.72) 0%, rgba(234, 88, 12, 0.45) 42%, transparent 72%);
+    box-shadow: 0 0 28px rgba(249, 115, 22, 0.55);
+    pointer-events: none;
+  }
+  .stove-deck.hot .burner-glow {
+    background: radial-gradient(ellipse at center, rgba(254, 215, 170, 0.85) 0%, rgba(239, 68, 68, 0.65) 46%, transparent 74%);
+  }
+  .fpv-pan {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    margin-bottom: 0.35rem;
+  }
+  .pan-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
   }
   .pan-bowl {
-    width: 11rem;
-    height: 4.2rem;
+    position: relative;
+    width: 11.4rem;
+    height: 4.3rem;
     border-radius: 50%;
-    border: 6px solid #1e293b;
-    background: radial-gradient(circle at 50% 45%, #7c3b20, #2a1810);
+    border: 6px solid #334155;
+    background: radial-gradient(circle at 46% 40%, #3b2217, #111827 82%);
     display: grid;
     place-items: center;
+    box-shadow:
+      0 10px 18px rgba(0, 0, 0, 0.62),
+      inset 0 -6px 12px rgba(0, 0, 0, 0.6),
+      inset 0 2px 6px rgba(148, 163, 184, 0.28);
+    overflow: hidden;
+  }
+  .pan-food {
+    position: absolute;
+    inset: 0.55rem 1.2rem;
+    border-radius: 50%;
+    background: radial-gradient(circle at 40% 42%, #f59e0b, #9a3412 68%, transparent 96%);
+    filter: blur(0.6px);
+  }
+  .pan-readout {
+    position: relative;
+    z-index: 1;
     font-size: 0.78rem;
-    font-weight: 700;
-    color: #fde68a;
+    font-weight: 800;
+    color: #fef3c7;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+  }
+  .pan-handle {
+    width: 4.2rem;
+    height: 0.65rem;
+    margin-left: -0.5rem;
+    border-radius: 2px 9px 9px 2px;
+    background: linear-gradient(180deg, #64748b, #1e293b);
+    transform: rotate(-8deg);
+    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.5);
+  }
+  .stove-knobs {
+    display: flex;
+    gap: 1.2rem;
+    margin-top: 0.15rem;
+  }
+  .stove-knobs i {
+    width: 0.85rem;
+    height: 0.85rem;
+    border-radius: 50%;
+    border: 2px solid #94a3b8;
+    background: radial-gradient(circle at 35% 35%, #64748b, #0f172a);
   }
   .steam {
     display: flex;
-    gap: 0.8rem;
-    margin-bottom: 0.2rem;
+    gap: 0.9rem;
+    margin-bottom: 0.18rem;
+    opacity: 0.22;
+  }
+  .steam.active {
+    opacity: 0.9;
   }
   .steam i {
-    width: 6px;
-    height: 18px;
+    width: 7px;
+    height: 22px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.38);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0), rgba(248, 250, 252, 0.62));
+    animation: fpv-steam 2.1s ease-in-out infinite;
+  }
+  .steam i:nth-child(2) {
+    animation-delay: 0.55s;
+    height: 28px;
+  }
+  .steam i:nth-child(3) {
+    animation-delay: 1.1s;
+  }
+  @keyframes fpv-steam {
+    0%,
+    100% {
+      transform: translateY(2px) scaleX(0.95);
+      opacity: 0.35;
+    }
+    50% {
+      transform: translateY(-7px) scaleX(1.2);
+      opacity: 0.85;
+    }
   }
   .fpv-meters {
-    width: min(82%, 19rem);
+    width: min(88%, 21rem);
     display: grid;
     gap: 0.35rem;
     font-size: 0.7rem;
   }
   .fpv-meters div {
     position: relative;
-    height: 1.1rem;
+    height: 1.18rem;
     border-radius: 999px;
-    background: rgba(15, 23, 42, 0.65);
+    background: rgba(15, 23, 42, 0.78);
+    border: 1px solid rgba(255, 255, 255, 0.14);
     overflow: hidden;
   }
   .fpv-meters i {
     position: absolute;
     inset: 0 auto 0 0;
-    background: #f97316;
+    background: linear-gradient(90deg, #ea580c, #fb923c);
+    transition: width 160ms ease;
   }
   .fpv-meters i.done {
-    background: #22c55e;
+    background: linear-gradient(90deg, #16a34a, #4ade80);
   }
   .fpv-meters span {
     position: relative;
     z-index: 1;
-    padding-left: 0.5rem;
+    padding-left: 0.55rem;
+    font-weight: 600;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+  }
+  .plate-setting {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
   }
   .fpv-plate {
-    width: 14rem;
-    height: 7.2rem;
+    width: 14.5rem;
+    height: 7.4rem;
     border-radius: 50%;
-    border: 6px solid #e2e8f0;
-    background: #fffdf7;
+    padding: 0.48rem;
+    background: radial-gradient(circle at 42% 35%, #ffffff, #cbd5e1);
+    box-shadow: 0 12px 26px rgba(0, 0, 0, 0.48);
+    display: grid;
+    place-items: center;
+  }
+  .plate-rim {
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    border: 2px solid #cbd5e1;
+    background: radial-gradient(circle at 48% 44%, #fffdf7 60%, #e2e8f0 100%);
     color: #1e293b;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     text-align: center;
-    padding: 0.6rem;
-    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+    padding: 0.5rem 0.9rem;
+  }
+  .plate-fork {
+    position: relative;
+    width: 0.34rem;
+    height: 5.2rem;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #e2e8f0, #94a3b8);
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.35);
+  }
+  .plate-fork::before {
+    content: '';
+    position: absolute;
+    top: -0.35rem;
+    left: -0.22rem;
+    width: 0.78rem;
+    height: 1.25rem;
+    border-radius: 3px 3px 8px 8px;
+    background: repeating-linear-gradient(90deg, #cbd5e1 0 2px, transparent 2px 4px);
   }
   .fpv2d-sol-wrap {
     width: 100%;
@@ -1160,5 +1367,32 @@
     margin: 0;
     font-size: 0.74rem;
     color: #fde68a;
+  }
+  .fpv2d-stage :is(button, select):focus-visible {
+    outline: 2px solid #38bdf8;
+    outline-offset: 2px;
+  }
+  @media (max-width: 640px) {
+    .fpv2d-table-wrap {
+      padding: 0.25rem 0.45rem 10.6rem;
+    }
+    .fpv2d-table {
+      width: calc(100vw - 0.9rem);
+      padding: 0.48rem 0.55rem 0.6rem;
+    }
+    .pan-handle {
+      width: 2.6rem;
+    }
+    .plate-fork {
+      display: none;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .steam i {
+      animation: none;
+    }
+    .fpv-meters i {
+      transition: none;
+    }
   }
 </style>

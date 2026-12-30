@@ -10,7 +10,7 @@
   import TensePanel from './TensePanel.svelte';
   import PutPicker from './PutPicker.svelte';
   import SpellBook from './SpellBook.svelte';
-  import { TETHER_M } from '@lifesim/bundled';
+  import { liveInteractionOf, TETHER_M } from '@lifesim/bundled';
   import { session } from '../../lib/session.svelte';
   import type { Interactable } from '../../lib/world/interactables';
   import type { StreetState } from '../../lib/world/street.svelte';
@@ -29,6 +29,7 @@
   /** The one X is for. */
   const holds = $derived(street.keyed('x') ? null : street.reach.find((i) => i.hold));
   const going = $derived(street.busy || !!session.timedActivity);
+  const hasLive = $derived(Boolean(session.version >= 0 && session.game && liveInteractionOf(session.game.world, session.game.player.id)));
   const keys = $derived(street.airKeys);
   /** Goes on for as long as it is held. */
   const held = (way: 1 | -1) => ({
@@ -225,7 +226,7 @@
     />{:else if street.held}<HeldPanel {street} />{/if}
   <div class="prompts" class:wide={!!street.held} data-over-stage>
     {#if notice}<div class="notice" role="status">{notice}</div>{/if}
-    {#each street.build.active || street.wall.at || street.putting || street.caring || street.magic || street.fight.view || street.tense || street.angling.view ? [] : prompts as thing (thing.id)}
+    {#each street.build.active || street.wall.at || street.putting || street.caring || street.magic || street.fight.view || street.tense || street.angling.view || hasLive ? [] : prompts as thing (thing.id)}
       <div class="prompt" data-testid={thing.kind === 'door' || thing.kind === 'station' ? `world-${thing.kind}-prompt` : 'world-prompt'}>
         <span>
           <strong>{thing.label}</strong>

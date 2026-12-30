@@ -31,6 +31,7 @@ import {
   type WorkLiveState,
 } from '@lifesim/bundled';
 import { SLOTS, type Game, type PanelBlock } from '@lifesim/engine';
+import type { Perch } from './perches';
 
 export interface LivePickPayload {
   kind:
@@ -127,7 +128,7 @@ export class LiveStation3DProps {
     game: Game | null,
     live: LiveInteractionSession | null,
     worldPos: { x: number; y: number; z: number; yawRad: number },
-    opts?: { censorStyle?: CardCensorStyle; censorActive?: boolean },
+    opts?: { censorStyle?: CardCensorStyle; censorActive?: boolean; perch?: Perch | null },
   ): void {
     if (!game || !live) {
       if (this.group.parent) scene.remove(this.group);
@@ -141,10 +142,16 @@ export class LiveStation3DProps {
     }
 
     if (!this.group.parent) scene.add(this.group);
-    const fx = Math.sin(worldPos.yawRad) * 0.62;
-    const fz = Math.cos(worldPos.yawRad) * 0.62;
-    this.group.position.set(live.x || worldPos.x + fx, worldPos.y, live.z || worldPos.z + fz);
-    this.group.rotation.y = live.yaw ?? worldPos.yawRad;
+    const perchOn = opts?.perch?.on ?? null;
+    if (perchOn) {
+      this.group.position.set(perchOn.foot.x, worldPos.y, perchOn.foot.z);
+      this.group.rotation.y = (perchOn.turns * Math.PI) / 2;
+    } else {
+      const fx = Math.sin(worldPos.yawRad) * 0.88;
+      const fz = Math.cos(worldPos.yawRad) * 0.88;
+      this.group.position.set(live.x || worldPos.x + fx, worldPos.y, live.z || worldPos.z + fz);
+      this.group.rotation.y = live.yaw ?? worldPos.yawRad;
+    }
 
     const tt = tabletopSessionForActor(game.world, game.player.id);
     const kState = kitchenLiveOf(game.world, game.player.id);
@@ -152,24 +159,35 @@ export class LiveStation3DProps {
     const wState = workLiveOf(game.world, game.player.id);
     const board = tt && (tt.gameKind === 'chess' || tt.gameKind === 'checkers' || tt.gameKind === 'custom-board') ? boardBlockOf(game) : null;
     const censorStyle = opts?.censorStyle ?? 'classic-back';
+    const hasPerch = perchOn ? 1 : 0;
     const nextSig = board
-      ? `b:${tt!.gameId}:${board.cells.map((c) => c.mark).join('')}:${this.selectedSquare ?? -1}:${board.forced ?? -1}`
+      ? `b:${hasPerch}:${tt!.gameId}:${board.cells.map((c) => c.mark).join('')}:${this.selectedSquare ?? -1}:${board.forced ?? -1}`
       : tt
-        ? `c:${tt.gameKind}:${tt.moveCount}:${censorStyle}:${opts?.censorActive ? 1 : 0}`
+        ? `c:${hasPerch}:${tt.gameKind}:${tt.moveCount}:${censorStyle}:${opts?.censorActive ? 1 : 0}`
         : kState
-          ? `k:${kState.stage}:${kState.chopsDone}:${kState.donenessPct}`
+          ? `k:${hasPerch}:${kState.stage}:${kState.chopsDone}:${kState.donenessPct}`
           : hState
-            ? `h:${hState.domain}:${hState.step}:${hState.doorOpen ? 1 : 0}:${hState.groomingActivity ?? ''}:${hState.laundryStage ?? ''}:${hState.couchProp ?? ''}:${hState.domain === 'tidy' ? roomClutterOf(game.world, hState.placeId, hState.roomId) : 0}:${hState.heldGarmentId ?? ''}`
+            ? `h:${hasPerch}:${hState.domain}:${hState.step}:${hState.doorOpen ? 1 : 0}:${hState.groomingActivity ?? ''}:${hState.laundryStage ?? ''}:${hState.couchProp ?? ''}:${hState.domain === 'tidy' ? roomClutterOf(game.world, hState.placeId, hState.roomId) : 0}:${hState.heldGarmentId ?? ''}`
             : wState
-              ? `w:${wState.domain}:${wState.step}:${wState.playMode}:${wState.workstationDefId ?? ''}:${wState.cafeMode ?? ''}:${wState.deskMode ?? ''}:${wState.workoutMode ?? ''}:${wState.stockStaged ? 1 : 0}`
-              : `s:${live.stationKind}:${live.stepIndex}`;
+              ? `w:${hasPerch}:${wState.domain}:${wState.step}:${wState.playMode}:${wState.workstationDefId ?? ''}:${wState.cafeMode ?? ''}:${wState.deskMode ?? ''}:${wState.workoutMode ?? ''}:${wState.stockStaged ? 1 : 0}`
+              : `s:${hasPerch}:${live.stationKind}:${live.stepIndex}`;
 
     if (nextSig === this.signature) return;
     this.signature = nextSig;
     disposeGroup(this.group);
     this.pickables = [];
 
-    const surfaceY = worldPos.y > 0.2 ? 0.78 : 0.78;
+    const surfaceY = perchOn ? perchOn.surface : 0.78;
+    const needsPedestal =
+      !perchOn &&
+      (Boolean(board) ||
+        Boolean(tt) ||
+        Boolean(kState && kState.stage !== 'fridge') ||
+        Boolean(hState && (hState.domain === 'grooming' || hState.domain === 'couch')) ||
+        Boolean(wState && (wState.domain === 'cafe-bar' || wState.domain === 'desk')));
+    if (needsPedestal) {
+      this.addGroundedPedestal(surfaceY, Boolean(tt || board) ? 0.82 : 0.74, Boolean(tt || board) ? 0.62 : 0.5);
+    }
     if (board) {
       this.buildInteractiveBoard(board, surfaceY);
     } else if (tt) {
@@ -180,6 +198,23 @@ export class LiveStation3DProps {
       this.buildHomeProps(game, hState, surfaceY);
     } else if (wState) {
       this.buildWorkProps(wState, surfaceY);
+    }
+  }
+
+  private addGroundedPedestal(surfaceY: number, w: number, d: number): void {
+    const legH = Math.max(0.2, surfaceY - 0.04);
+    const wood = new THREE.MeshStandardMaterial({ color: 0x5d4029, roughness: 0.78 });
+    const legMat = new THREE.MeshStandardMaterial({ color: 0x3b2a1c, roughness: 0.82 });
+    const top = new THREE.Mesh(new THREE.BoxGeometry(w, 0.045, d), wood);
+    top.position.set(0, surfaceY - 0.0225, 0);
+    this.group.add(top);
+    const legGeo = new THREE.BoxGeometry(0.055, legH, 0.055);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const leg = new THREE.Mesh(legGeo, legMat);
+        leg.position.set(sx * (w / 2 - 0.07), legH / 2, sz * (d / 2 - 0.07));
+        this.group.add(leg);
+      }
     }
   }
 

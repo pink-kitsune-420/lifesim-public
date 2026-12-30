@@ -2076,12 +2076,14 @@
         const fighting = !act && !air && player.stance ? takeStance(playerRig, player) : null;
         const flat = !act && !air && !fighting && layDown(playerRig, player);
         const hands = act || air || fighting || !isHandling(player) ? null : actingOf(player, animElapsed);
-        if (act) playerRig.applyPose(act.pose);
+        const isLyingAct = Boolean(act && perch?.posture === 'lie');
+        if (act && !isLyingAct) playerRig.applyPose(act.pose);
         else if (air?.pose ?? hands?.pose) playerRig.applyPose((air?.pose ?? hands?.pose)!);
         else if (wasActing && !fighting && !flat) playerRig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
         wasActing = !!(act ?? air?.pose ?? hands?.pose ?? fighting) || flat;
-        const bodyLoop: BodyAnimationId =
-          act || fighting || flat
+        const bodyLoop: BodyAnimationId = isLyingAct
+          ? 'sleeping'
+          : act || fighting || flat
             ? 'pose-static'
             : directorBodyLoop !== 'auto'
               ? (directorBodyLoop as BodyAnimationId)
@@ -2109,7 +2111,7 @@
         else handsOn(playerRig, hands ? player : null, animElapsed);
         playerRig.update?.(animDt, animElapsed);
         playerRig.root.updateMatrixWorld(true);
-        if (act && act.prop !== 'pullup-bar' && perch?.posture !== 'sit') setDown(playerRig, act.pose, player);
+        if (act && act.prop !== 'pullup-bar' && perch?.posture !== 'sit' && !isLyingAct) setDown(playerRig, act.pose, player);
         else if (ride && hands && !ride.spec.deck) sitAtHeight(playerRig, player.y + HIP_HEIGHT);
         else if (ride?.spec.deck?.low) seatDriverInLowDeck(playerRig, player.y, ride.spec.deck, playerChibi);
         else if (hands?.pose && player.motion === 'driving' && !playerChibi) setDown(playerRig, hands.pose, player);
@@ -2124,7 +2126,18 @@
         if (fighting) armed.push({ id: player.id, at: player, stance: player.stance!, body: fighting, joints: playerRig.getJointWorldPositions() });
       }
 
-      if (worldMats) actProps3D.update(act, perch, player, playerRig?.getJointWorldPositions() ?? null, worldMats, animElapsed);
+      const liveCur = session.game ? liveInteractionOf(session.game.world, session.game.player.id) : null;
+      if (scene) {
+        liveStation3D.sync(scene, session.game, liveCur, player, {
+          censorStyle: cardCensorStyleOf(session.game),
+          censorActive: cardPrivacyOf(session.game) !== 'off',
+          perch,
+        });
+      }
+      if (worldMats)
+        actProps3D.update(act, perch, player, playerRig?.getJointWorldPositions() ?? null, worldMats, animElapsed, {
+          skipWorktop: liveStation3D.active,
+        });
       if (actProps3D.group.parent !== scene) scene.add(actProps3D.group);
 
       const secondary = readyForWorldActivity([...worldCtrl.getNpcsInRoom(), ...companyHere(worldCtrl)], player.roomId);
@@ -2248,13 +2261,6 @@
       const climbing = !!beyond && worldCtrl.groundAt(player.x, player.z) !== 0;
       const span = climbing && beyond ? spanOf(zone.bounds, beyond) : zone.bounds;
 
-      const liveCur = session.game ? liveInteractionOf(session.game.world, session.game.player.id) : null;
-      if (scene) {
-        liveStation3D.sync(scene, session.game, liveCur, player, {
-          censorStyle: cardCensorStyleOf(session.game),
-          censorActive: cardPrivacyOf(session.game) !== 'off',
-        });
-      }
       if (liveCur?.firstPerson && !focus) {
         if (stationFpvPrevMode === null) {
           stationFpvPrevMode = cameraMode;

@@ -398,14 +398,14 @@
   }
   .ko-card {
     position: fixed;
-    right: 0.75rem;
-    top: 5.4rem;
+    right: 0.9rem;
+    top: 6.8rem;
     z-index: 25;
     pointer-events: auto;
     display: grid;
     gap: 0.42rem;
     width: min(94vw, 24.5rem);
-    max-height: calc(100dvh - 10.5rem);
+    max-height: calc(100dvh - 12rem);
     overflow: auto;
     padding: 0.58rem 0.78rem;
     border-radius: 11px;

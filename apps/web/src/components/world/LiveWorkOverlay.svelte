@@ -308,7 +308,7 @@
 <style>
   .work-dock {
     position: fixed;
-    top: 6.2rem;
+    top: 6.8rem;
     right: 0.9rem;
     z-index: 36;
     width: min(296px, calc(100vw - 1.5rem));
