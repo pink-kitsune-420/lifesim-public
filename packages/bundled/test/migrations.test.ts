@@ -29,6 +29,7 @@ describe('core-life 0.1 saves', () => {
       'Core Life 0.3.1 → 0.3.2: the town is laid out half as large again, with room for real roads; what was outdoors moves with it',
       'Core Life 0.3.2 → 0.3.3: optional 2D chibi designs are saved per character. Existing characters keep their look',
       'Core Life 0.3.3 → 0.3.4: optional regular 2D designs leave existing appearances alone',
+      'Core Life 0.3.4 → 0.3.5: optional world scale traditions leave existing worlds and saves unchanged',
     ]);
     // The save now records the current core-life version.
     expect(game.world.mods.find((m) => m.id === 'core-life')!.version).toBe(game.content.mods.find((m) => m.id === 'core-life')!.version);

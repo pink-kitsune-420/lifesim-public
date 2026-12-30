@@ -22,7 +22,8 @@ describe('per-character 2D chibis', () => {
     for (const list of [save.mods, save.world.mods]) list.find((m) => m.id === 'core-life')!.version = '0.3.2';
     const { game, migrated, warnings } = Game.load(content, save);
     expect(warnings).toEqual([]);
-    expect(migrated).toHaveLength(2);
+    expect(migrated).toHaveLength(3);
+    expect(migrated[2]).toContain('0.3.5');
     expect(migrated[1]).toContain('0.3.4');
     expect(migrated[0]).toContain('0.3.3');
     expect(game.world).toEqual(initial.world);

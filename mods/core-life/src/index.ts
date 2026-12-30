@@ -22,6 +22,8 @@ import { registerBreathing } from './breathing';
 import { diveMode, registerDiving } from './diving';
 import { registerCharacterDesigns } from './character-design';
 export * from './character-design';
+import { registerScaleTraditions } from './occupant-scale';
+export * from './occupant-scale';
 import { registerChibis } from './chibi';
 import { registerFigureTypes } from './figure-types';
 import { registerTradeGoods } from './trade-goods';
@@ -754,7 +756,7 @@ export function pressing(game: Game, who: Id, need: string, at: number): number 
 export const coreLife: ModDefinition = {
   id: 'core-life',
   name: 'Core Life',
-  version: '0.3.4',
+  version: '0.3.5',
   description: 'Needs, mood, money, eating, sleeping, hygiene, shopping, travel and daily routines.',
   migrations: [
     {
@@ -799,6 +801,7 @@ export const coreLife: ModDefinition = {
       run() {},
     },
     { to: '0.3.4', describe: 'optional regular 2D designs leave existing appearances alone', run() {} },
+    { to: '0.3.5', describe: 'optional world scale traditions leave existing worlds and saves unchanged', run() {} },
   ],
   setup(api) {
     api.worldOption({
@@ -918,6 +921,7 @@ export const coreLife: ModDefinition = {
     registerFigureTypes(api);
     registerChibis(api);
     registerCharacterDesigns(api);
+    registerScaleTraditions(api);
     registerBoats(api);
     registerAircraft(api);
     registerLiving(api);

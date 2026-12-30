@@ -4,8 +4,10 @@ import { isArtStyleId } from '@lifesim/images';
 import {
   readChibiShape,
   readCharacterDesign,
+  readScaleTradition,
   type DesignPreset,
   type ChibiPreset,
+  type ScaleTraditionDef,
   BODY_TYPE_LIMITS,
   FACE_TYPE_BASES,
   FACE_TYPE_PARTS,
@@ -42,6 +44,7 @@ const FACE_LIMITS = Object.fromEntries(FACE_TYPE_PARTS.map((key) => [key, [-1, 1
 export interface PackLooks {
   chibiShapes: ChibiPreset[];
   characterDesigns: DesignPreset[];
+  scaleTraditions: ScaleTraditionDef[];
   bodyTypes: BodyTypeDef[];
   faceTypes: FaceTypeDef[];
 }
@@ -53,6 +56,7 @@ export function readPackLooks(
   err: Err,
   chibis: readonly Raw[] = [],
   designs: readonly Raw[] = [],
+  traditions: readonly Raw[] = [],
 ): PackLooks {
   const named = (raw: Raw, where: string) => {
     const label = text(raw.label, 40);
@@ -60,6 +64,16 @@ export function readPackLooks(
     return { id: ownId(where, raw.id), label, description: text(raw.description, 200) };
   };
   return {
+    scaleTraditions: traditions.flatMap((raw, i) => {
+      const where = 'scaleTraditions[' + i + ']';
+      const id = ownId(where, raw.id);
+      try {
+        return [readScaleTradition({ ...raw, id })];
+      } catch (e) {
+        err(where, (e as Error).message);
+        return [];
+      }
+    }),
     characterDesigns: designs.flatMap((raw, i) => {
       const where = 'characterDesigns[' + i + ']';
       const id = ownId(where, raw.id);
@@ -112,6 +126,7 @@ export function readLook(raw: unknown, where: string, prefix: string, looks: Pac
 }
 
 export function registerPackLooks(api: ModApi, looks: PackLooks): void {
+  for (const t of looks.scaleTraditions ?? []) api.registry<ScaleTraditionDef>('scale-traditions').add(t);
   for (const t of looks.characterDesigns ?? []) api.registry<DesignPreset>('character-designs').add(t);
   for (const t of looks.chibiShapes ?? []) api.registry<ChibiPreset>('chibi-shapes').add(t);
   for (const t of looks.bodyTypes) api.registry<BodyTypeDef>('body-types').add(t);

@@ -25,8 +25,9 @@ describe('per-character regular 2D designs', () => {
     for (const list of [save.mods, save.world.mods]) list.find((m) => m.id === 'core-life')!.version = '0.3.3';
     const { game, migrated, warnings } = Game.load(content, save);
     expect(warnings).toEqual([]);
-    expect(migrated).toHaveLength(1);
+    expect(migrated).toHaveLength(2);
     expect(migrated[0]).toContain('0.3.4');
+    expect(migrated[1]).toContain('0.3.5');
     expect(game.world).toEqual(initial.world);
     for (const id of Object.keys(game.world.characters)) expect(characterDesign(game, id)).toBeNull();
     expect(Game.replay(content, game.log).world).toEqual(game.world);

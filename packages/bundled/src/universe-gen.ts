@@ -39,6 +39,8 @@ export interface UniverseBlueprint {
     startBodyIndex?: number;
   };
   tone: UniverseTone;
+  /** Default physical scale tradition for generated worlds (`'standard'`, `'chibi'`, `'species-driven'`, `'cosmopolitan'`, or custom). */
+  scaleTradition?: string;
 }
 
 export interface GeneratedBody {
@@ -50,6 +52,7 @@ export interface GeneratedBody {
   portId: string;
   outpostPlaceId: string;
   summary: string;
+  scaleTradition?: Id;
 }
 
 export interface GeneratedStarSystem {
@@ -449,6 +452,20 @@ export function generateStarSystem(bp: UniverseBlueprint): GeneratedStarSystem {
       seen: { color: spec.color, ...(spec.ring ? { ring: spec.ring } : {}) },
     };
 
+    const bodyScale: Id | undefined =
+      bp.scaleTradition === 'species-driven'
+        ? kind === 'station'
+          ? 'cosmopolitan'
+          : kind === 'arcane-sphere'
+            ? 'chibi'
+            : kind === 'garden'
+              ? 'centaur-open'
+              : kind === 'ice' || kind === 'arid'
+                ? 'tall-giant'
+                : 'standard'
+        : bp.scaleTradition && bp.scaleTradition !== 'standard'
+          ? bp.scaleTradition
+          : undefined;
     bodies.push({
       id,
       name,
@@ -458,6 +475,7 @@ export function generateStarSystem(bp: UniverseBlueprint): GeneratedStarSystem {
       portId: `port-${id}`,
       outpostPlaceId: `${id}-landing`,
       summary: `${kind.replace('-', ' ')} · ${Math.round(pull * 100)}% g · ${air} air`,
+      ...(bodyScale ? { scaleTradition: bodyScale } : {}),
     });
   }
 
@@ -1084,6 +1102,7 @@ export function compileUniversePack(bp: UniverseBlueprint): CompiledUniverse {
         startPlace: homePlace,
         homePlace,
         startingMoney: 220,
+        ...(bp.scaleTradition && bp.scaleTradition !== 'standard' ? { options: { 'core-life.worldScale': bp.scaleTradition } } : {}),
         intro:
           `Your life begins on ${startBody.name} in ${formatYear(snapshot.dropInYear, bp.calendarEraSuffix)}, during the ${snapshot.eraLabel}. ` +
           `${snapshot.visibleEvents.at(-1)?.title ?? 'New charters are being signed'}. ` +

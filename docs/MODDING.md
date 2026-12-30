@@ -301,6 +301,42 @@ Next to the chibi designer, **Settings → Display & Gameplay → Regular charac
 
 **Export mod pack** wraps the design in a loadable data pack under `characterDesigns`. Code mods can register the same entries in the `character-designs` registry provided by `core-life`. Body values follow `BODY_TYPE_LIMITS`, face values are clamped to `-1..1` across `FACE_TYPE_PARTS`, `like` must be one of the built-in face bases (`modern-anime`, `soft-moe`, `sharp-cool`, `classic-90s`, `manhwa`, `realistic`), `hairStyle` uses `short | side-part | bob | wavy | long | curly | bun | braids | buzz`, `glassesStyle` uses `none | round | rectangular | wire | sunglasses`, and `hair`, `eyeColor` and `skin` are six-digit hex colours. Unknown keys and out-of-range values fail validation.
 
+### World scale traditions and occupant profiles
+
+Worlds, districts, and individual buildings share a single physical specification (`OccupantProfile`) and ergonomic furniture tags (`FurnitureFitTag`: `biped`, `tailed`, `winged`, `quadruped`, `serpentine`, `arachnid`, `aquatic`, `universal`). New games and Universe Builder packs can select `core-life.worldScale` (`standard`, `chibi`, `species-driven`, `cosmopolitan`, `tall-giant`, `centaur-open`, or any custom tradition ID). Existing saves default to `standard` and stay unchanged.
+
+Districts and individual buildings resolve traditions in order: building override (`world.building-tradition`) → district override (`world.district-tradition`) → `core-life.worldScale` (`species-driven` derives deterministically from resident species) → `standard`.
+
+Data packs can register custom traditions under `scaleTraditions` (with IDs starting with the pack ID and a dot), and code mods can register them in `core-life`'s `scale-traditions` registry:
+
+```json
+{
+  "format": "lifesim-pack",
+  "id": "pocket",
+  "name": "Pocket",
+  "version": "1.0.0",
+  "scaleTraditions": [
+    {
+      "id": "pocket.pixie",
+      "label": "Pixie (~0.90 m)",
+      "occupant": {
+        "heightM": 0.9,
+        "widthM": 0.3,
+        "depthM": 0.24,
+        "seatHeightM": 0.22,
+        "elbowHeightM": 0.5,
+        "reachM": 0.4,
+        "strideScale": 0.55,
+        "bodyPlan": "biped",
+        "needs": ["biped", "winged"]
+      },
+      "acceptedFits": ["biped", "winged", "universal"],
+      "visualDefault": "chibi"
+    }
+  ]
+}
+```
+
 ### The walkable world
 
 Every view draws one world that the engine keeps. A mod changes it through events and actions, never through a view.

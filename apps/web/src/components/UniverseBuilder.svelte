@@ -3,6 +3,7 @@
     compileUniversePack,
     generateStarSystem,
     packToMod,
+    scaleTraditionsOf,
     settingsIn,
     simulateHistory,
     snapshotHistoryAt,
@@ -54,6 +55,7 @@
   let statusMsg = $state<string | null>(null);
   let busy = $state(false);
 
+  const availableTraditions = $derived(scaleTraditionsOf(session.preview.content));
   const starSystem = $derived(generateStarSystem(bp));
   const chronicle = $derived(simulateHistory({ ...bp, dropInYear }, starSystem));
   const snapshot = $derived(snapshotHistoryAt(chronicle, dropInYear));
@@ -219,6 +221,22 @@
               <select bind:value={bp.tone}>
                 {#each ['grounded', 'adventurous', 'mythic', 'hard-scifi', 'cozy'] as t (t)}
                   <option value={t as UniverseTone}>{t}</option>
+                {/each}
+              </select>
+            </label>
+            <label>
+              <span>World scale &amp; architecture</span>
+              <select
+                value={bp.scaleTradition ?? 'standard'}
+                onchange={(e) => (bp.scaleTradition = (e.currentTarget as HTMLSelectElement).value)}
+                data-testid="ub-world-scale"
+              >
+                <option value="standard">Standard (~1.70 m)</option>
+                <option value="chibi">Chibi (~1.33 m)</option>
+                <option value="species-driven">Species-driven (per body &amp; residents)</option>
+                <option value="cosmopolitan">Cosmopolitan (Multi-species)</option>
+                {#each availableTraditions.filter((t) => t.id !== 'standard' && t.id !== 'chibi' && t.id !== 'cosmopolitan') as tr (tr.id)}
+                  <option value={tr.id}>{tr.label}</option>
                 {/each}
               </select>
             </label>

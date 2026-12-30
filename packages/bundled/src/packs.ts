@@ -646,6 +646,7 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
     err,
     list(json.chibiShapes, 'chibiShapes', err),
     list(json.characterDesigns, 'characterDesigns', err),
+    list(json.scaleTraditions, 'scaleTraditions', err),
   );
   for (const [key, all] of Object.entries(looks)) all.forEach((t: { id: string }, i: number) => unique(`${key}[${i}]`, t.id));
   const scenarios: PackScenario[] = list(json.scenarios, 'scenarios', err).map((raw, i) => {

@@ -1,0 +1,510 @@
+// Shared physical occupant profile, ergonomic furniture fit tags, and moddable building scale traditions.
+// Pure engine-layer data and helpers: zero RNG draws, setting-free, and strictly additive (default = 'standard').
+import type { Content, Game, Id, ModApi } from '@lifesim/engine';
+import { getSpeciesEntry, statureProfileFor, type SpeciesLowerBodyId } from './species-registry';
+
+export const FURNITURE_FIT_TAGS = ['biped', 'tailed', 'winged', 'quadruped', 'serpentine', 'arachnid', 'aquatic', 'universal'] as const;
+export type FurnitureFitTag = (typeof FURNITURE_FIT_TAGS)[number];
+
+export interface OccupantProfile {
+  /** Standing height from soles to crown, in metres. */
+  heightM: number;
+  /** Shoulder / flank clearance width, in metres. */
+  widthM: number;
+  /** Front-to-back body depth (long for quadrupeds / centaurs), in metres. */
+  depthM: number;
+  /** Comfortable seated hip height above the floor, in metres. */
+  seatHeightM: number;
+  /** Standing elbow height (guides counters and workbenches), in metres. */
+  elbowHeightM: number;
+  /** Comfortable horizontal arm reach, in metres. */
+  reachM: number;
+  /** Walk stride multiplier relative to a 1.70 m standard human. */
+  strideScale: number;
+  bodyPlan: SpeciesLowerBodyId;
+  /** Ergonomic traits furniture must accommodate. */
+  needs: readonly FurnitureFitTag[];
+}
+
+export interface ArchitectureMetrics {
+  doorHeightM: number;
+  doorWidthM: number;
+  storeyHeightM: number;
+  stairRiserM: number;
+  stairTreadM: number;
+  needsRamp: boolean;
+  seatHeightM: number;
+  seatDepthM: number;
+  counterHeightM: number;
+  tableHeightM: number;
+  vehicleSeatHeightM: number;
+  vehicleHeadroomM: number;
+}
+
+export interface ScaleTraditionDef {
+  id: string;
+  label: string;
+  description?: string;
+  occupant: OccupantProfile;
+  /** Furniture fit tags normally stocked by venues built in this tradition. */
+  acceptedFits: readonly FurnitureFitTag[];
+  /** Inclusive venues stock multi-fit seating and wider clearances for visitors. */
+  inclusive?: boolean;
+  /** Suggested visual appearance pairing (never forces or overrides player choices). */
+  visualDefault?: 'regular' | 'chibi';
+  /** Optional explicit overrides for derived architecture metrics. */
+  architecture?: Partial<ArchitectureMetrics>;
+}
+
+export const WORLD_SCALE_OPTION_ID = 'core-life.worldScale';
+export const SCALE_TRADITIONS_FLAG = 'scaleTraditions';
+
+export interface ScaleTraditionsState {
+  districts: Record<string, string>;
+  buildings: Record<string, string>;
+}
+
+const STANDARD_OCCUPANT: OccupantProfile = {
+  heightM: 1.7,
+  widthM: 0.5,
+  depthM: 0.34,
+  seatHeightM: 0.45,
+  elbowHeightM: 1.04,
+  reachM: 0.72,
+  strideScale: 1,
+  bodyPlan: 'biped',
+  needs: ['biped'],
+};
+
+export const BUILTIN_SCALE_TRADITIONS: readonly ScaleTraditionDef[] = [
+  {
+    id: 'standard',
+    label: 'Standard (~1.70 m)',
+    description: 'Baseline human-proportioned buildings, doors, stairs, furniture, and vehicles.',
+    occupant: STANDARD_OCCUPANT,
+    acceptedFits: ['biped', 'universal'],
+    visualDefault: 'regular',
+    architecture: {
+      doorHeightM: 2.1,
+      doorWidthM: 0.9,
+      storeyHeightM: 2.8,
+      stairRiserM: 0.18,
+      stairTreadM: 0.28,
+      needsRamp: false,
+      seatHeightM: 0.45,
+      seatDepthM: 0.45,
+      counterHeightM: 0.92,
+      tableHeightM: 0.75,
+      vehicleSeatHeightM: 0.44,
+      vehicleHeadroomM: 1.15,
+    },
+  },
+  {
+    id: 'chibi',
+    label: 'Chibi (~1.33 m)',
+    description: 'Compact adult proportions with lower counters, shallower seats, shorter steps, and fitted doors.',
+    occupant: {
+      heightM: 1.33,
+      widthM: 0.42,
+      depthM: 0.32,
+      seatHeightM: 0.3,
+      elbowHeightM: 0.68,
+      reachM: 0.56,
+      strideScale: 0.78,
+      bodyPlan: 'biped',
+      needs: ['biped'],
+    },
+    acceptedFits: ['biped', 'universal'],
+    visualDefault: 'chibi',
+  },
+  {
+    id: 'tall-giant',
+    label: 'Tall / Giant (~2.25 m)',
+    description: 'High doorways, lofty storeys, deep seats, and raised work surfaces for very tall residents.',
+    occupant: {
+      heightM: 2.25,
+      widthM: 0.68,
+      depthM: 0.46,
+      seatHeightM: 0.6,
+      elbowHeightM: 1.34,
+      reachM: 1.05,
+      strideScale: 1.26,
+      bodyPlan: 'biped',
+      needs: ['biped'],
+    },
+    acceptedFits: ['biped', 'universal'],
+    visualDefault: 'regular',
+  },
+  {
+    id: 'centaur-open',
+    label: 'Centaur / Quadruped (~2.15 m)',
+    description: 'Wide doorways, ramps instead of tight stairs, open resting stalls, and backless benches.',
+    occupant: {
+      heightM: 2.15,
+      widthM: 0.78,
+      depthM: 1.45,
+      seatHeightM: 0.85,
+      elbowHeightM: 1.36,
+      reachM: 0.85,
+      strideScale: 1.22,
+      bodyPlan: 'quadruped',
+      needs: ['quadruped'],
+    },
+    acceptedFits: ['quadruped', 'tailed', 'universal', 'biped'],
+    inclusive: true,
+    visualDefault: 'regular',
+    architecture: {
+      needsRamp: true,
+      doorWidthM: 1.5,
+      doorHeightM: 2.65,
+      storeyHeightM: 3.4,
+      counterHeightM: 1.24,
+      tableHeightM: 1.08,
+    },
+  },
+  {
+    id: 'cosmopolitan',
+    label: 'Cosmopolitan (Multi-species)',
+    description: 'Inclusive clearances, ramps, wide doors, and mixed seating accommodating any scale or body plan.',
+    occupant: STANDARD_OCCUPANT,
+    acceptedFits: [...FURNITURE_FIT_TAGS],
+    inclusive: true,
+    visualDefault: 'regular',
+    architecture: {
+      doorWidthM: 1.45,
+      doorHeightM: 2.55,
+      storeyHeightM: 3.2,
+      needsRamp: true,
+    },
+  },
+];
+
+const BODY_PLANS: readonly SpeciesLowerBodyId[] = [
+  'biped',
+  'digitigrade',
+  'quadruped',
+  'serpentine',
+  'arachnid',
+  'aquatic-fin',
+  'cecaelia-tentacles',
+  'gelatinous',
+];
+
+const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
+const round3 = (v: number) => Math.round(v * 1000) / 1000;
+
+function bodyPlanNeed(bodyPlan: SpeciesLowerBodyId): FurnitureFitTag {
+  switch (bodyPlan) {
+    case 'quadruped':
+      return 'quadruped';
+    case 'serpentine':
+      return 'serpentine';
+    case 'arachnid':
+      return 'arachnid';
+    case 'aquatic-fin':
+    case 'cecaelia-tentacles':
+      return 'aquatic';
+    case 'biped':
+    case 'digitigrade':
+    case 'gelatinous':
+    default:
+      return 'biped';
+  }
+}
+
+/**
+ * Derive an adult character's physical `OccupantProfile` from species registry defaults
+ * and optional individual proportion/appendage overrides. Never draws RNG.
+ */
+export function occupantProfileFromSpecies(
+  speciesId?: string,
+  overrides?: { heightScale?: number; buildScale?: number; hasTail?: boolean; hasWings?: boolean },
+): OccupantProfile {
+  const entry = speciesId ? getSpeciesEntry(speciesId) : undefined;
+  const bodyPlan: SpeciesLowerBodyId = entry?.recipe.bodyPlan ?? 'biped';
+  const stature = entry?.stature ?? (speciesId ? statureProfileFor({ speciesModel: speciesId }) : undefined);
+  const hScale = clamp((stature?.height ?? 1) * (overrides?.heightScale ?? 1), 0.55, 2.5);
+  const bScale = clamp((stature?.build ?? 1) * (overrides?.buildScale ?? 1), 0.65, 2.2);
+
+  const isQuad = bodyPlan === 'quadruped';
+  const isSerp = bodyPlan === 'serpentine';
+  const isArach = bodyPlan === 'arachnid';
+  const isAqua = bodyPlan === 'aquatic-fin' || bodyPlan === 'cecaelia-tentacles';
+
+  const baseHeight = isQuad ? 2.1 : isArach ? 1.8 : 1.7;
+  const heightM = round3(baseHeight * hScale);
+  const widthM = round3((isQuad ? 0.76 : isArach ? 1.15 : isSerp ? 0.56 : 0.5) * bScale);
+  const depthM = round3((isQuad ? 1.45 : isArach ? 1.35 : isSerp ? 1.1 : 0.34) * Math.max(hScale * 0.7 + 0.3, bScale * 0.8));
+  const seatHeightM = round3(isQuad ? 0.85 * hScale : isSerp ? 0.2 * hScale : isAqua ? 0.32 * hScale : 0.45 * hScale * (stature?.leg ?? 1));
+  const elbowHeightM = round3(isQuad ? 1.36 * hScale : 1.04 * hScale * (0.45 + 0.55 * (stature?.torso ?? 1)));
+  const reachM = round3(0.72 * hScale * (stature?.reach ?? 1));
+  const strideScale = round3(clamp(hScale * (stature?.leg ?? 1) * (isQuad ? 1.05 : isSerp ? 0.85 : 1), 0.45, 2.2));
+
+  const needs = new Set<FurnitureFitTag>([bodyPlanNeed(bodyPlan)]);
+  if (overrides?.hasTail || (entry?.bodyPlan.tailChain && entry.bodyPlan.tailChain !== 'none')) needs.add('tailed');
+  if (overrides?.hasWings || (entry?.bodyPlan.wingPairs ?? 0) > 0) needs.add('winged');
+
+  return { heightM, widthM, depthM, seatHeightM, elbowHeightM, reachM, strideScale, bodyPlan, needs: [...needs] };
+}
+
+/** Derive concrete architectural & furniture dimensions from a tradition's expected occupant. */
+export function architectureForTradition(tradition: ScaleTraditionDef): ArchitectureMetrics {
+  const o = tradition.occupant;
+  const widePlan = o.bodyPlan === 'quadruped' || o.bodyPlan === 'arachnid' || o.bodyPlan === 'serpentine';
+  const base: ArchitectureMetrics = {
+    doorHeightM: round3(Math.max(1.5, o.heightM * 1.24)),
+    doorWidthM: round3(Math.max(0.72, o.widthM * (widePlan ? 1.85 : 1.8))),
+    storeyHeightM: round3(Math.max(2.1, o.heightM * 1.65)),
+    stairRiserM: round3(clamp(0.18 * (o.heightM / 1.7), 0.12, 0.26)),
+    stairTreadM: round3(clamp(0.28 * (o.heightM / 1.7), 0.2, 0.4)),
+    needsRamp: widePlan || !!tradition.inclusive,
+    seatHeightM: round3(o.seatHeightM),
+    seatDepthM: round3(clamp(o.depthM * 1.32, 0.28, 1.8)),
+    counterHeightM: round3(Math.max(0.58, o.elbowHeightM - 0.12 * (o.heightM / 1.7))),
+    tableHeightM: round3(Math.max(0.46, o.seatHeightM + 0.3 * (o.heightM / 1.7))),
+    vehicleSeatHeightM: round3(Math.max(0.24, o.seatHeightM * 0.96)),
+    vehicleHeadroomM: round3(Math.max(0.9, o.heightM * 0.68)),
+  };
+  return tradition.architecture ? { ...base, ...tradition.architecture } : base;
+}
+
+/** True when a piece of furniture declaring `furnitureFits` safely accommodates `occupant`. */
+export function furnitureFitsOccupant(furnitureFits: readonly FurnitureFitTag[], occupant: OccupantProfile): boolean {
+  if (!furnitureFits.length || furnitureFits.includes('universal')) return true;
+  return occupant.needs.every((need) => furnitureFits.includes(need));
+}
+
+/**
+ * Check physical doorway clearance for a visiting occupant:
+ * - `'clear'`: walks through upright with comfortable headroom & shoulder margin.
+ * - `'duck'`: slightly too tall (up to 1.38× door height) and width fits — stoops through.
+ * - `'blocked'`: too wide or far too tall to pass physically.
+ */
+export function doorClearanceFor(door: { w: number; h: number }, occupant: OccupantProfile): 'clear' | 'duck' | 'blocked' {
+  if (occupant.widthM > door.w * 1.02) return 'blocked';
+  if (occupant.heightM > door.h * 1.38) return 'blocked';
+  if (occupant.heightM > door.h * 0.98) return 'duck';
+  return 'clear';
+}
+
+function asObject(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('Expected an object.');
+  return raw as Record<string, unknown>;
+}
+
+function boundedNum(v: unknown, label: string, min: number, max: number): number {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < min || v > max) {
+    throw Error(`${label} must be a number between ${min} and ${max}.`);
+  }
+  return v;
+}
+
+function fitList(raw: unknown, label: string, fallback: readonly FurnitureFitTag[]): FurnitureFitTag[] {
+  if (raw === undefined) return [...fallback];
+  if (!Array.isArray(raw) || raw.length === 0) throw Error(`${label} must be a non-empty list of fit tags.`);
+  const out: FurnitureFitTag[] = [];
+  for (const tag of raw) {
+    if (typeof tag !== 'string' || !FURNITURE_FIT_TAGS.includes(tag as FurnitureFitTag)) {
+      throw Error(`${label} contains unknown fit tag "${String(tag)}".`);
+    }
+    if (!out.includes(tag as FurnitureFitTag)) out.push(tag as FurnitureFitTag);
+  }
+  return out;
+}
+
+/** Strictly validate a mod or JSON data-pack `ScaleTraditionDef`. */
+export function readScaleTradition(raw: unknown): ScaleTraditionDef {
+  const obj = asObject(raw);
+  const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+  const label = typeof obj.label === 'string' ? obj.label.trim() : '';
+  if (!id || id.length > 64) throw Error('Scale tradition requires an id (1-64 characters).');
+  if (!label || label.length > 48) throw Error('Scale tradition requires a label (1-48 characters).');
+  const description = typeof obj.description === 'string' ? obj.description.trim().slice(0, 200) : undefined;
+  const occRaw = asObject(obj.occupant);
+  const bodyPlan = (typeof occRaw.bodyPlan === 'string' ? occRaw.bodyPlan : 'biped') as SpeciesLowerBodyId;
+  if (!BODY_PLANS.includes(bodyPlan)) throw Error(`Unknown bodyPlan "${String(occRaw.bodyPlan)}".`);
+  const occupant: OccupantProfile = {
+    heightM: boundedNum(occRaw.heightM, 'occupant.heightM', 0.5, 4.5),
+    widthM: boundedNum(occRaw.widthM, 'occupant.widthM', 0.25, 2.5),
+    depthM: boundedNum(occRaw.depthM, 'occupant.depthM', 0.2, 3.5),
+    seatHeightM: boundedNum(occRaw.seatHeightM, 'occupant.seatHeightM', 0.12, 2.2),
+    elbowHeightM: boundedNum(occRaw.elbowHeightM, 'occupant.elbowHeightM', 0.25, 3.0),
+    reachM: boundedNum(occRaw.reachM, 'occupant.reachM', 0.25, 2.5),
+    strideScale: boundedNum(occRaw.strideScale, 'occupant.strideScale', 0.35, 2.8),
+    bodyPlan,
+    needs: fitList(occRaw.needs, 'occupant.needs', [bodyPlanNeed(bodyPlan)]),
+  };
+  const acceptedFits = fitList(obj.acceptedFits, 'acceptedFits', [bodyPlanNeed(bodyPlan), 'universal']);
+  const visualDefault = obj.visualDefault === 'regular' || obj.visualDefault === 'chibi' ? obj.visualDefault : undefined;
+  if (obj.visualDefault !== undefined && !visualDefault) throw Error('visualDefault must be "regular" or "chibi".');
+
+  let architecture: Partial<ArchitectureMetrics> | undefined;
+  if (obj.architecture !== undefined) {
+    const a = asObject(obj.architecture);
+    const out: Partial<ArchitectureMetrics> = {};
+    const numBounds: Partial<Record<keyof ArchitectureMetrics, readonly [number, number]>> = {
+      doorHeightM: [1.0, 6.0],
+      doorWidthM: [0.5, 4.0],
+      storeyHeightM: [1.6, 8.0],
+      stairRiserM: [0.08, 0.4],
+      stairTreadM: [0.15, 0.8],
+      seatHeightM: [0.12, 2.2],
+      seatDepthM: [0.2, 2.5],
+      counterHeightM: [0.4, 2.5],
+      tableHeightM: [0.35, 2.2],
+      vehicleSeatHeightM: [0.15, 1.8],
+      vehicleHeadroomM: [0.6, 3.5],
+    };
+    for (const [k, v] of Object.entries(a)) {
+      if (k === 'needsRamp') {
+        if (typeof v !== 'boolean') throw Error('architecture.needsRamp must be a boolean.');
+        out.needsRamp = v;
+      } else if (Object.hasOwn(numBounds, k)) {
+        const [min, max] = numBounds[k as keyof ArchitectureMetrics]!;
+        (out as Record<string, number>)[k] = boundedNum(v, `architecture.${k}`, min, max);
+      } else {
+        throw Error(`Unknown architecture field "${k}".`);
+      }
+    }
+    architecture = out;
+  }
+
+  return {
+    id,
+    label,
+    ...(description ? { description } : {}),
+    occupant,
+    acceptedFits,
+    ...(typeof obj.inclusive === 'boolean' ? { inclusive: obj.inclusive } : {}),
+    ...(visualDefault ? { visualDefault } : {}),
+    ...(architecture ? { architecture } : {}),
+  };
+}
+
+function stateOf(world: Game['world']): ScaleTraditionsState {
+  const raw = world.flags[SCALE_TRADITIONS_FLAG];
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const r = raw as Partial<ScaleTraditionsState>;
+    return {
+      districts: r.districts && typeof r.districts === 'object' ? r.districts : {},
+      buildings: r.buildings && typeof r.buildings === 'object' ? r.buildings : {},
+    };
+  }
+  return { districts: {}, buildings: {} };
+}
+
+export function registerScaleTraditions(api: ModApi): void {
+  const reg = api.defineRegistry<ScaleTraditionDef>('scale-traditions');
+  for (const t of BUILTIN_SCALE_TRADITIONS) reg.add(t);
+
+  api.worldOption({
+    id: WORLD_SCALE_OPTION_ID,
+    label: 'World scale & architecture',
+    type: 'select',
+    default: 'standard',
+    description: 'Controls the default physical scale for newly generated districts, doors, furniture, and vehicles. Existing saves stay Standard.',
+    options: [
+      { value: 'standard', label: 'Standard (~1.70 m)' },
+      { value: 'chibi', label: 'Chibi (~1.33 m)' },
+      { value: 'species-driven', label: 'Species-driven (from residents)' },
+      { value: 'cosmopolitan', label: 'Cosmopolitan (Multi-species)' },
+      { value: 'tall-giant', label: 'Tall / Giant (~2.25 m)' },
+      { value: 'centaur-open', label: 'Centaur / Quadruped' },
+    ],
+  });
+
+  api.event<{ districtId: Id; traditionId: Id | null }>({
+    id: 'world.district-tradition',
+    reduce(world, d) {
+      const cur = stateOf(world);
+      const districts = { ...cur.districts };
+      if (d.traditionId === null) delete districts[d.districtId];
+      else districts[d.districtId] = d.traditionId;
+      world.flags[SCALE_TRADITIONS_FLAG] = { districts, buildings: { ...cur.buildings } };
+    },
+  });
+
+  api.event<{ placeId: Id; traditionId: Id | null }>({
+    id: 'world.building-tradition',
+    reduce(world, d) {
+      const cur = stateOf(world);
+      const buildings = { ...cur.buildings };
+      if (d.traditionId === null) delete buildings[d.placeId];
+      else buildings[d.placeId] = d.traditionId;
+      world.flags[SCALE_TRADITIONS_FLAG] = { districts: { ...cur.districts }, buildings };
+    },
+  });
+}
+
+export function scaleTraditionsOf(content: Content | null | undefined): readonly ScaleTraditionDef[] {
+  return content?.customRegistry<ScaleTraditionDef>('scale-traditions')?.all() ?? BUILTIN_SCALE_TRADITIONS;
+}
+
+export function scaleTraditionById(content: Content | null | undefined, id: string | undefined): ScaleTraditionDef {
+  if (!id) return BUILTIN_SCALE_TRADITIONS[0]!;
+  return scaleTraditionsOf(content).find((t) => t.id === id) ?? BUILTIN_SCALE_TRADITIONS[0]!;
+}
+
+export function worldScaleModeOf(game: Game | null | undefined): string {
+  if (!game) return 'standard';
+  const v = game.option(WORLD_SCALE_OPTION_ID);
+  return typeof v === 'string' && v ? v : 'standard';
+}
+
+function deriveSpeciesTraditionId(game: Game, districtId: Id): string {
+  const counts = new Map<string, number>();
+  const tally = (speciesModel: string | undefined) => {
+    const entry = speciesModel ? getSpeciesEntry(speciesModel) : undefined;
+    if (!entry) return;
+    let tid = 'standard';
+    if (entry.recipe.bodyPlan === 'quadruped' || entry.recipe.bodyPlan === 'arachnid') tid = 'centaur-open';
+    else if ((entry.stature?.height ?? 1) >= 1.2) tid = 'tall-giant';
+    else if ((entry.stature?.height ?? 1) <= 0.85) tid = 'chibi';
+    counts.set(tid, (counts.get(tid) ?? 0) + 1);
+  };
+  for (const ch of Object.values(game.world.characters)) {
+    const home = ch.homeId ? game.world.places[ch.homeId] : undefined;
+    if (home?.district !== districtId) continue;
+    tally(typeof ch.flags.speciesModel === 'string' ? ch.flags.speciesModel : undefined);
+  }
+  if (!counts.size) {
+    const p = game.player;
+    tally(typeof p.flags.speciesModel === 'string' ? p.flags.speciesModel : undefined);
+  }
+  if (counts.size > 1) return 'cosmopolitan';
+  return counts.keys().next().value ?? 'standard';
+}
+
+/** Resolve a district's founding scale tradition: explicit override → worldScale option → species-driven → 'standard'. */
+export function resolveDistrictTradition(game: Game, districtId: Id): ScaleTraditionDef {
+  const override = stateOf(game.world).districts[districtId];
+  if (override) return scaleTraditionById(game.content, override);
+  const mode = worldScaleModeOf(game);
+  if (mode === 'species-driven') return scaleTraditionById(game.content, deriveSpeciesTraditionId(game, districtId));
+  return scaleTraditionById(game.content, mode);
+}
+
+/** Resolve a building's frozen scale tradition: building override → district tradition → worldScale → 'standard'. */
+export function resolveBuildingTradition(game: Game, placeId: Id, districtId?: Id): ScaleTraditionDef {
+  const state = stateOf(game.world);
+  const own = state.buildings[placeId];
+  if (own) return scaleTraditionById(game.content, own);
+  const dId = districtId ?? game.world.places[placeId]?.district;
+  if (dId) return resolveDistrictTradition(game, dId);
+  const mode = worldScaleModeOf(game);
+  return scaleTraditionById(game.content, mode === 'species-driven' ? 'standard' : mode);
+}
+
+export function setDistrictTradition(game: Game, districtId: Id, traditionId: Id | null): void {
+  if (traditionId !== null && !scaleTraditionsOf(game.content).some((t) => t.id === traditionId)) {
+    throw Error(`Unknown scale tradition "${traditionId}".`);
+  }
+  game.emit('world.district-tradition', { districtId, traditionId });
+}
+
+export function setBuildingTradition(game: Game, placeId: Id, traditionId: Id | null): void {
+  if (traditionId !== null && !scaleTraditionsOf(game.content).some((t) => t.id === traditionId)) {
+    throw Error(`Unknown scale tradition "${traditionId}".`);
+  }
+  game.emit('world.building-tradition', { placeId, traditionId });
+}

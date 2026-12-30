@@ -10,6 +10,7 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 - Give individual characters a chibi look in 2D. Start with Rounded or Compact, turn the preview as you adjust the proportions, and share a design as a file or mod pack. Find the 2D chibi designer in Settings under Display & Gameplay.
 - Customize individual regular characters in 2D too: adjust body, limbs, face, hairstyle, glasses and colours with a face close-up, share designs as JSON or mod packs, and keep shirts fitted cleanly at the waist in profile. Find the Regular character designer next to the chibi designer in Settings under Display & Gameplay. Regular 2D designs stay active across all outfits (including undressed/18+ when an edition add-on is enabled); clothed shirt-waist tailoring applies only when clothed, and 2D chibis stay clothed-only.
+- New worlds and Universe Builder packs can now choose a physical scale and building tradition (**Standard**, **Chibi**, **Species-driven**, **Cosmopolitan**, **Tall / Giant**, **Centaur / Quadruped**, or custom mod traditions). Existing worlds and saves remain Standard and unchanged.
 
 - The sun crosses the sky: shadows are long in the morning and evening, short at noon, faint under cloud, and the same in 3D, 2.5D and 2D. At night the light comes from the moon where it hangs.
 - The 2D views have real shadows, including from people.
