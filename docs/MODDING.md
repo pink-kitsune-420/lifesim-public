@@ -898,6 +898,11 @@ place for, such as `["transport", "firearms"]`.
 - **`live-interactions` state machine:** Replayable events `world.interact.session`, `world.interact.step`, and `world.interact.cancel` store active station sessions sparsely under `world.flags.liveInteractions` (pruned back to zero bytes when finished or cancelled). `interaction.mode` (`'live' | 'classic' | 'quick'`, default `'live'`) lets spatial views (`2D Side`, `2.5D`, `3D`) play animated, interruptible in-world interactions via `LiveInteractionHud` while keeping `Classic Panel` minigames available on demand.
 - **Procedural pose clips, WebAudio foley & concrete terrain:** `poseForLiveClip` (`acting.ts`), `computeLiveFocusTarget` (`live-focus-camera.ts`), `atmosphereAudio.playFoley` + `foleyCaption` (zero binary assets, muted by default), and `createStationVfxBurst` (`atmosphere-particles.ts`) power in-world stations across views. `terrain-deltas.ts` now supports `'concrete'` slabs used by `deck.concrete-lorry`.
 
+### Hero Live Kitchen & Food Loop (`kitchen-live`)
+
+- **`kitchen-live` state machine & era adaptation:** Replayable `world.kitchen.state` / `world.kitchen.clear` events store sparse state under `world.flags.kitchenLive` (pruned when idle or after eating). `kitchenEraLabelsOf(world)` adapts cold storage, prep, stove, sink, and plate labels across modern, medieval, primitive, industrial, arcane, and sci-fi packs.
+- **Guided + improvised loop & NPC parity:** `fridgeShelvesOf`, `selectKitchenRecipeGuide`, `toggleFridgePick`, `buildImprovisedRecipe`, `startKitchenPrep`, `stepKitchenPrep`, `startKitchenStove`, `stepKitchenStove` (with `Cozy`/`Living` heat forgiveness), `plateKitchenMeal`, `eatPlatedMeal`, and deterministic `npcCookKitchenStep` drive the in-world `LiveKitchenOverlay` across `2D Side`, `2.5D`, and `3D` while reusing `cooking.ts` recipes, freshness, and dirty dishes.
+
 ### Testing
 
 `npm test` runs vitest over `packages/*/test`, `mods/*/test` and `templates/*/test`. A good mod test:
