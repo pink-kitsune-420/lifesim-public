@@ -839,6 +839,22 @@ name its plan with `"layout"`: `"walled-town"`, `"castle"` or `"village"` in a m
 `"ruined-outskirts"` in a ruined one. `"conflicts"` lists modules the world has no
 place for, such as `["transport", "firearms"]`.
 
+### World Atlas (`regions` & `region-routes`)
+
+`core-life` provides a setting-free geography hierarchy (`Planet/Ground → Country/Polity → Region/Settlement → District → Place → Room`) without renaming any existing `District.id` or `Place.id`:
+
+- Registries: `'regions'` (`RegionNode`) and `'region-routes'` (`RegionRoute`), re-exported through `@lifesim/bundled`.
+- Helpers: `buildDefaultAtlas(world, opts?)`, `resolveAtlas(worldOrGame)`, `regionChainForDistrict(worldOrGame, districtId)`, `routesFromRegion(worldOrGame, regionId, opts?)`, `macroStateOf(worldOrGame, regionId)`, `stepWorldAtlas(game)`, and `updateRegionMacro(game, regionId, patch)`.
+- Deterministic macro ticks: `core-life.world-atlas-tick` runs hourly using `diceFor` / FNV-1a hashing (never `game.rng`) and emits `world.region.tick` / `world.region.update` (`noise: true` so `Game.compact()` folds old snapshots cleanly).
+- JSON packs (`lifesim-pack`): accept optional `regions` and `regionRoutes` arrays (validated by `packToMod` and `checkPack`); packs that omit them auto-derive cleanly via `buildDefaultAtlas`. `compileUniversePack` emits both arrays automatically.
+
+### Unified Action Verbs (`world-verbs`)
+
+`core-life` defines the `'world-verbs'` registry (`WorldVerbDef`) to unify actions across 2D Side, 2.5D, 3D, Text, and VN under three play modes: `'hands-on'`, `'queued'`, and `'managed'`.
+
+- Query helper: `worldVerbsFor(game, targetKind?, opts?)` accepts a play-mode shorthand or `{ mode, playMode, category, era, includeShims }` and filters automatically by the resolved `WorldProfile` era family (`{ era: 'all' }` bypasses era filtering).
+- Backward-compatible shims: automatically derives baseline verbs from `CANONICAL_ACTION_CATEGORIES`, all `[E]` interactable kinds (`WORLD_INTERACTABLE_KINDS`), and built-in/mod-registered `living-acts` without duplicating definitions. Explicit `'world-verbs'` registry entries override derived shims with the same `id`.
+
 ### Testing
 
 `npm test` runs vitest over `packages/*/test`, `mods/*/test` and `templates/*/test`. A good mod test:
