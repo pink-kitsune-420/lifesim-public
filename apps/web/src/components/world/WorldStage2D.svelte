@@ -1439,9 +1439,10 @@
       const useOrthoWebGL = !!glRenderer?.available && !worldCtrl.diving && !beyond;
       if (useOrthoWebGL && glRenderer) {
         const headingRad = turn * (Math.PI / 2) + off;
+        const targetY = player.y < underfoot - 0.35 ? player.y : underfoot;
         const oxT = projX(proj, me.x);
-        const oyT = projY(proj, underfoot, me.z);
-        const worldTarget = { x: hub.x, y: underfoot, z: hub.z };
+        const oyT = projY(proj, targetY, me.z);
+        const worldTarget = { x: hub.x, y: targetY, z: hub.z };
         const labels: { text: string; x: number; y: number; accent: boolean }[] = [];
         const nextStationHits: typeof stationHits = [];
         const nextPortalHits: typeof portalHits = [];

@@ -9,6 +9,7 @@ import { Heavens, type HeavenlySky } from './heavens';
 import { FarMountains } from './skyline';
 import { splitHouseCut } from './house-parts';
 import { UnderWater } from './under-water-3d';
+import { punchGroundOpenings, TerrainDeltaLayer } from './terrain-mesh';
 import { CraftMesh } from './craft-3d';
 import type { Deck } from './decks';
 import { buildLandMesh } from './land-mesh';
@@ -273,6 +274,9 @@ export class StreetScene {
   private readonly heavens = new Heavens();
   private readonly below: UnderWater;
   private readonly cover: GroundCover3D;
+  private readonly terrain = new TerrainDeltaLayer();
+  private lastOpen: OpenWorld | null = null;
+  private terrainGroundCut = false;
 
   /** Adjust lazy interior promotion radius (Balanced: 14m, High: 22m, Low: 10m). */
   setLodProfile(nearM: number): void {
@@ -524,13 +528,15 @@ export class StreetScene {
     this.signsGroup.name = 'street_signs';
     this.below = new UnderWater(mats);
     this.cover = new GroundCover3D(mats);
-    this.group.add(this.signsGroup, this.walls.group, this.cover.group, this.far.group, this.heavens.group, this.below.group);
+    this.group.add(this.signsGroup, this.walls.group, this.cover.group, this.terrain.group, this.far.group, this.heavens.group, this.below.group);
   }
 
   /** Bring the streets around a point up to date. Returns true when something was added or removed. */
   update(world: OpenWorld, x: number, z: number): boolean {
+    this.lastOpen = world;
     this.cover.update(world, x, z);
-    let changed = false;
+    const terrainChanged = this.terrain.update(world, x, z);
+    let changed = terrainChanged;
     if (world.version !== this.version) {
       // The town itself changed: a venue opened, or a different life.
       this.version = world.version;
@@ -601,7 +607,7 @@ export class StreetScene {
   /** Someone is under the water: what is down there takes the place of the painted surface. */
   setWater(open: OpenWorld, at: { x: number; z: number }, diving: boolean, submerged: boolean, dt: number, seconds: number, daylight: number): void {
     const wet = this.below.update(open, at, diving, submerged, dt, seconds, daylight);
-    for (const [key, c] of this.chunks) c.ground.visible = !wet?.has(key);
+    for (const [key, c] of this.chunks) c.ground.visible = !this.terrainGroundCut && !wet?.has(key);
     this.far.group.visible = !submerged;
     this.cover.group.visible = !submerged;
     this.heavens.group.visible = !submerged;
@@ -610,10 +616,11 @@ export class StreetScene {
   private build(c: OutdoorChunk): void {
     const group = new THREE.Group();
     let ground: THREE.Object3D;
+    const groundParts = c.terrainHoles?.length ? punchGroundOpenings(c.ground, c.terrainHoles) : c.ground;
     if (c.land) {
       const landMesh = buildLandMesh(c.land, this.mats.ground, this.mats.hue);
-      if (c.ground.length > 1) {
-        const overlayParts = c.ground.slice(1).map((p) => ({ ...p, y: p.y + c.land!.patch.at(p.x, p.z) }));
+      if (groundParts.length > 1) {
+        const overlayParts = groundParts.slice(1).map((p) => ({ ...p, y: p.y + c.land!.patch.at(p.x, p.z) }));
         const gGroup = new THREE.Group();
         gGroup.add(landMesh);
         gGroup.add(
@@ -629,7 +636,7 @@ export class StreetScene {
         ground = landMesh;
       }
     } else {
-      ground = buildPartsMesh([{ parts: c.ground, x: 0, y: 0, z: 0 }], this.mats, {
+      ground = buildPartsMesh([{ parts: groundParts, x: 0, y: 0, z: 0 }], this.mats, {
         shadows: false,
         ink: false,
         detail: this.meshDetail,
@@ -1171,6 +1178,15 @@ export class StreetScene {
         this.cutMeshes.delete(id);
       }
     }
+    if (this.lastOpen) {
+      const cutUnderground = this.terrain.updateCutaway(this.lastOpen, cam, target, cutaway);
+      if (cutUnderground !== this.terrainGroundCut) {
+        this.terrainGroundCut = cutUnderground;
+        for (const built of this.chunks.values()) {
+          built.ground.visible = !cutUnderground;
+        }
+      }
+    }
     if (hasPendingNear) this.lastReveal = null;
     return hasPendingNear;
   }
@@ -1417,6 +1433,7 @@ export class StreetScene {
     this.heavens.dispose();
     this.lamps.dispose();
     this.cover.dispose();
+    this.terrain.dispose();
     this.below.dispose();
     for (const b of this.chunks.values()) this.drop(b);
     this.chunks.clear();

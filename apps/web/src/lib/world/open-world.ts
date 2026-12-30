@@ -5273,6 +5273,11 @@ export class OpenWorld implements ChunkStreamer {
     return this.chunks.values();
   }
 
+  /** Read-only access to the backing `World` state (e.g. for sparse terrain delta meshing). */
+  getWorld(): World {
+    return this.world;
+  }
+
   /** Procedural base ground elevation before sparse `world.terrain.edit` deltas. */
   baseGroundAt(x: number, z: number): number {
     return this.chunkAt(x, z).land?.patch.at(x, z) ?? 0;
