@@ -7,19 +7,21 @@ export const SANDBOX_RULES_FLAG = 'sandboxRules';
 export interface SandboxRulesState {
   freezeNeeds?: boolean;
   freeShopping?: boolean;
+  freeEdit?: boolean;
 }
 
 const NEED_IDS = ['need.food', 'need.energy', 'need.hygiene', 'need.fun', 'need.social'] as const;
 
-export function sandboxRulesOf(game: Game | null | undefined): { freezeNeeds: boolean; freeShopping: boolean } {
+export function sandboxRulesOf(game: Game | null | undefined): { freezeNeeds: boolean; freeShopping: boolean; freeEdit: boolean } {
   const raw = game?.world.flags[SANDBOX_RULES_FLAG];
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { freezeNeeds: false, freeShopping: false };
+    return { freezeNeeds: false, freeShopping: false, freeEdit: false };
   }
   const obj = raw as SandboxRulesState;
   return {
     freezeNeeds: obj.freezeNeeds === true,
     freeShopping: obj.freeShopping === true,
+    freeEdit: obj.freeEdit === true,
   };
 }
 
@@ -27,6 +29,7 @@ export function setSandboxRules(game: Game, patch: Partial<SandboxRulesState>): 
   game.emit('sandbox.rules.set', {
     ...(patch.freezeNeeds !== undefined ? { freezeNeeds: !!patch.freezeNeeds } : {}),
     ...(patch.freeShopping !== undefined ? { freeShopping: !!patch.freeShopping } : {}),
+    ...(patch.freeEdit !== undefined ? { freeEdit: !!patch.freeEdit } : {}),
   });
 }
 
@@ -58,7 +61,11 @@ export function registerSandboxRules(api: ModApi): void {
         if (d.freeShopping) cur.freeShopping = true;
         else delete cur.freeShopping;
       }
-      if (cur.freezeNeeds || cur.freeShopping) {
+      if (d.freeEdit !== undefined) {
+        if (d.freeEdit) cur.freeEdit = true;
+        else delete cur.freeEdit;
+      }
+      if (cur.freezeNeeds || cur.freeShopping || cur.freeEdit) {
         world.flags[SANDBOX_RULES_FLAG] = cur;
       } else {
         delete world.flags[SANDBOX_RULES_FLAG];
