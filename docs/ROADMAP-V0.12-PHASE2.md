@@ -96,6 +96,13 @@ Phase 1 built the universal, physically interactable world substrate. **Phase 2 
 - Real piece pick/slide animations, card dealing/peeking/chip betting animations, procedural wood clack & card riffle audio, and live table-banter speech bubbles (`SpeechBubbles.svelte`).
 - Multiplayer seat joining & turn sync via `WorldHost` (`game.emit()`).
 
+### Slice 9b — First-Person Interactive POV, Direct 3D/2D Clicking, PvP Fairness & Card Privacy
+
+- **Shared Spine First-Person POV:** Add a 1-click **`[V]` 1st Person** toggle in `LiveInteractionHud` plus an **Auto-FPV at stations** option (`interaction.autoFpv`). Station FPV calls `setHeadVisible(false)` so only the player's head hides while their actual arms, hands, sleeves, and species scale stay visible reaching for chess pieces, cards, and kitchen props.
+- **Direct 3D/2.5D Raycasting & 2D Hotspots:** Add zero-idle-triangle `LiveStation3DProps` (clickable 3D board squares, piece tokens, tilted card fan peek, and kitchen counter/stove/fridge props) plus 2D canvas hotspots paired with a sleek, collapsible **right-side mini-dock** (keeping seated characters, floating `SpeechBubbles`, and top zoom bar unobstructed; `Classic Panel` mode preserved for Text/VN).
+- **Multiplayer PvP Tabletop Fairness (`mp-policy` + Host Config + Relay):** Configurable `disablePvpAutoplay`, `disablePvpHints`, `allowPveAssist`, `turnClockSec` (`0 | 30 | 60 | 120`), `timeoutPolicy` (`auto-play | forfeit`), and `allowCashStakes` across `mp-policy.ts`, `mods/activities`, `MultiplayerModal`, `apps/world-server/world-room.mjs`, and `apps/relay/server.mjs`.
+- **Held-Card Privacy & Streamer Censoring:** Server-side hole-card stripping per peer in `world-room.mjs` (never leaking opponent faces over the wire), remote card-back/blur rendering, local **Hold-to-Peek (`Space`/button)** + optional Click-to-Lock when Streamer Mode is off, configurable censor style (`classic-back | pixel-blur | frosted-bar | custom-pack`), and spectator privacy toggle (`spectatorsSeeHoleCards`).
+
 ### Slice 10 — Home Living, Grooming, Wardrobe & Domestic Chores In-World
 
 - **Bed & rest:** animated climb-in, blanket pull, sleep/nap breathing, alarm wake, `Finish Step` skip.
