@@ -893,6 +893,11 @@ place for, such as `["transport", "firearms"]`.
 - **Living NPC workforce & Role Composer:** `assignJobRole`, `unassignJobRole`, `runJobRoleShift`, `createCustomJobRole`, `deleteCustomJobRole`, and `exportJobRolePack` support both solo players and hired adult NPCs (`stepLivingWorkforce` emits zero events when no NPCs are assigned and uses `diceFor` for zero `game.rng` drift). Data packs (`lifesim-pack`) accept optional `jobRoles` validated by `packToMod` and `check-pack.ts`, and `compileUniversePack` emits era-matched roles.
 - **Inter-city travel & relocation (`world-atlas`):** `atlasTravelStateOf`, `currentRegionOf`, `estimateRouteTrip`, and `travelBetweenRegions` move actors across playable settlements (`move`) or log deterministic regional excursions and trade ripples for off-screen neighbors. Persistent travel/relocation state lives on `world.flags.worldAtlasTravel` (`world.region.travel`) so `noise: true` macro ticks and `Game.compact()` never clobber it.
 
+### Live In-World Interactions (`live-interactions`, `interaction.mode`) & Concrete Slabs
+
+- **`live-interactions` state machine:** Replayable events `world.interact.session`, `world.interact.step`, and `world.interact.cancel` store active station sessions sparsely under `world.flags.liveInteractions` (pruned back to zero bytes when finished or cancelled). `interaction.mode` (`'live' | 'classic' | 'quick'`, default `'live'`) lets spatial views (`2D Side`, `2.5D`, `3D`) play animated, interruptible in-world interactions via `LiveInteractionHud` while keeping `Classic Panel` minigames available on demand.
+- **Procedural pose clips, WebAudio foley & concrete terrain:** `poseForLiveClip` (`acting.ts`), `computeLiveFocusTarget` (`live-focus-camera.ts`), `atmosphereAudio.playFoley` + `foleyCaption` (zero binary assets, muted by default), and `createStationVfxBurst` (`atmosphere-particles.ts`) power in-world stations across views. `terrain-deltas.ts` now supports `'concrete'` slabs used by `deck.concrete-lorry`.
+
 ### Testing
 
 `npm test` runs vitest over `packages/*/test`, `mods/*/test` and `templates/*/test`. A good mod test:
