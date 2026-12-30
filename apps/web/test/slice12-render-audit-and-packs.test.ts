@@ -7,6 +7,7 @@ import {
   cancelKitchenLive,
   cancelLiveInteraction,
   cancelWorkLive,
+  acquireStepStool,
   cardCensorStyleOf,
   cardPrivacyOf,
   fridgeShelvesOf,
@@ -14,6 +15,7 @@ import {
   isTabletopAssistAllowed,
   kitchenEraLabelsOf,
   kitchenLiveOf,
+  kitchenReachOf,
   leaveTabletopSession,
   liveInteractionOf,
   mpTabletopPolicyOf,
@@ -41,6 +43,7 @@ import { LiveStation3DProps } from '../src/lib/world/live-station-raycast';
 import type { Perch } from '../src/lib/world/perches';
 import { poseForLiveClip } from '../src/lib/world/acting';
 import { actPlaceFor } from '../src/lib/world/player-act';
+import { buildApplianceDoorParts, buildProp } from '../src/lib/world/prop-parts';
 import { createWorldMaterials } from '../src/lib/world/prop-mesh';
 import { BUILTIN_POSES } from '@lifesim/bundled';
 
@@ -87,6 +90,82 @@ function makeDefaultGame(seed = 112) {
 }
 
 describe('Slice 12 — render audit fixes, 13-pack live sweep & MP parity', () => {
+  it('builds hollow fridge/oven geometry with detachable hinged doors, calculates step-stool reach, hides walking ghost props, and places items inside cavity', () => {
+    // Hollow fridge omits front upper door when mounted on rotatable hinge pivot
+    const fridgeHollow = buildProp('fridge', 0.78, 0.68, undefined, 1, { omitDoor: true });
+    const fridgeClosed = buildProp('fridge', 0.78, 0.68);
+    expect(fridgeHollow.length).toBeLessThan(fridgeClosed.length);
+    expect(buildApplianceDoorParts('fridge', 0.78, 0.68).length).toBeGreaterThanOrEqual(3);
+
+    const ovenHollow = buildProp('stove', 0.66, 0.64, undefined, 1, { omitDoor: true });
+    const ovenClosed = buildProp('stove', 0.66, 0.64);
+    expect(ovenHollow.length).toBeLessThan(ovenClosed.length);
+    expect(buildApplianceDoorParts('oven', 0.66, 0.64).length).toBeGreaterThanOrEqual(5);
+
+    // Reach & step-stool rules
+    const { game } = makeDefaultGame(414);
+    const pid = game.player.id;
+    const adultReach = kitchenReachOf(game, pid, { surfaceHeightM: 0.91, isChibiView: false });
+    expect(adultReach.needsStepStool).toBe(false);
+    expect(adultReach.liftM).toBe(0);
+
+    // At home, chibi/short cooks automatically pull out a step-stool
+    const chibiHome = kitchenReachOf(game, pid, { surfaceHeightM: 0.91, isChibiView: true });
+    expect(chibiHome.needsStepStool).toBe(true);
+    expect(chibiHome.usingStepStool).toBe(true);
+    expect(chibiHome.liftM).toBeGreaterThan(0.15);
+
+    // Away from home without a Folding Step-Stool, high reach is blocked until acquired
+    const origHome = game.player.homeId;
+    game.world.characters[pid]!.homeId = 'other.home';
+    const chibiAway = kitchenReachOf(game, pid, { surfaceHeightM: 0.91, isChibiView: true });
+    expect(chibiAway.blockedHighReach).toBe(true);
+    expect(acquireStepStool(game, pid).ok).toBe(true);
+    expect(kitchenReachOf(game, pid, { surfaceHeightM: 0.91, isChibiView: true }).usingStepStool).toBe(true);
+    game.world.characters[pid]!.homeId = origHome;
+
+    // LiveStation3DProps stays empty while approaching (zero ghost fridge!), and places items INSIDE hollow cavity (z < 0.10) on arrival
+    const scene = new THREE.Scene();
+    const liveProps = new LiveStation3DProps();
+    openFridgeLive(game, pid);
+    const live = liveInteractionOf(game.world, pid)!;
+    const fridgePerch: Perch = {
+      x: 1.0,
+      z: 1.2,
+      yaw: Math.PI,
+      posture: 'stand',
+      on: { surface: 0.91, reach: { x: 0, z: 0 }, foot: { x: 1.0, z: 0.2, w: 0.78, d: 0.68 }, turns: 2 },
+    };
+    liveProps.sync(scene, game, live, { x: 1.0, y: 0, z: 2.2, yawRad: Math.PI }, { perch: null, approaching: true });
+    expect(liveProps.active).toBe(false);
+    expect(liveProps.group.children.length).toBe(0);
+
+    liveProps.sync(
+      scene,
+      game,
+      live,
+      { x: 1.0, y: 0, z: 1.2, yawRad: Math.PI },
+      {
+        perch: fridgePerch,
+        approaching: false,
+        stepStoolAt: { x: 1.0, y: 0, z: 1.2, liftM: chibiHome.liftM },
+      },
+    );
+    expect(liveProps.active).toBe(true);
+    expect(liveProps.stepStoolGroup.children.length).toBeGreaterThanOrEqual(5);
+    const itemZs: number[] = [];
+    liveProps.group.traverse((obj) => {
+      if (obj.userData?.livePick?.kind === 'fridge-pick') itemZs.push(obj.position.z);
+    });
+    expect(itemZs.length).toBeGreaterThan(0);
+    for (const z of itemZs) expect(z, 'fridge item must sit INSIDE hollow cavity').toBeLessThan(0.15);
+
+    liveProps.dispose(scene);
+    expect(liveProps.stepStoolGroup.children.length).toBe(0);
+    cancelKitchenLive(game, pid);
+    cancelLiveInteraction(game, pid);
+  });
+
   it('targets real fridge prop, keeps standing live clips upright, and aligns/picks real fridge & seasoning props', () => {
     expect(actPlaceFor('fridge-door').kinds[0]).toBe('fridge');
     for (const clip of ['open-door', 'reach-shelf', 'chop', 'stir', 'flip-pan', 'craft-hammer'] as const) {

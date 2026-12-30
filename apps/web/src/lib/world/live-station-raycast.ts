@@ -112,12 +112,15 @@ function disposeGroup(group: THREE.Group): void {
 
 export class LiveStation3DProps {
   readonly group = new THREE.Group();
+  readonly stepStoolGroup = new THREE.Group();
   private pickables: THREE.Object3D[] = [];
   private signature = '';
+  private stoolSig = '';
   private selectedSquare: number | null = null;
 
   constructor() {
     this.group.name = 'live-station-3d-props';
+    this.stepStoolGroup.name = 'live-step-stool-3d';
   }
 
   get active(): boolean {
@@ -129,14 +132,57 @@ export class LiveStation3DProps {
     this.signature = '';
   }
 
+  private syncStepStool(scene: THREE.Scene, at: { x: number; y: number; z: number; liftM: number } | null | undefined): void {
+    if (!at || at.liftM <= 0.02) {
+      if (this.stepStoolGroup.parent) scene.remove(this.stepStoolGroup);
+      if (this.stoolSig) {
+        disposeGroup(this.stepStoolGroup);
+        this.stoolSig = '';
+      }
+      return;
+    }
+    if (!this.stepStoolGroup.parent) scene.add(this.stepStoolGroup);
+    this.stepStoolGroup.position.set(at.x, at.y, at.z);
+    const sig = at.liftM.toFixed(2);
+    if (sig === this.stoolSig) return;
+    this.stoolSig = sig;
+    disposeGroup(this.stepStoolGroup);
+    const h = at.liftM;
+    const w = 0.44;
+    const d = 0.34;
+    const oak = new THREE.MeshStandardMaterial({ color: 0xb9854f, roughness: 0.72 });
+    const legMat = new THREE.MeshStandardMaterial({ color: 0x7c5333, roughness: 0.78 });
+    const top = new THREE.Mesh(new THREE.BoxGeometry(w, 0.036, d), oak);
+    top.position.set(0, h - 0.018, 0);
+    this.stepStoolGroup.add(top);
+    const legGeo = new THREE.BoxGeometry(0.042, Math.max(0.06, h - 0.03), 0.042);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const leg = new THREE.Mesh(legGeo, legMat);
+        leg.position.set(sx * (w / 2 - 0.04), (h - 0.03) / 2, sz * (d / 2 - 0.04));
+        this.stepStoolGroup.add(leg);
+      }
+    }
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(w - 0.08, 0.026, 0.032), legMat);
+    bar.position.set(0, h * 0.42, 0);
+    this.stepStoolGroup.add(bar);
+  }
+
   sync(
     scene: THREE.Scene,
     game: Game | null,
     live: LiveInteractionSession | null,
     worldPos: { x: number; y: number; z: number; yawRad: number },
-    opts?: { censorStyle?: CardCensorStyle; censorActive?: boolean; perch?: Perch | null },
+    opts?: {
+      censorStyle?: CardCensorStyle;
+      censorActive?: boolean;
+      perch?: Perch | null;
+      approaching?: boolean;
+      stepStoolAt?: { x: number; y: number; z: number; liftM: number } | null;
+    },
   ): void {
-    if (!game || !live) {
+    this.syncStepStool(scene, opts?.approaching ? null : opts?.stepStoolAt);
+    if (!game || !live || opts?.approaching) {
       if (this.group.parent) scene.remove(this.group);
       if (this.signature) {
         disposeGroup(this.group);
@@ -439,77 +485,85 @@ export class LiveStation3DProps {
     };
     const stage = kState.stage;
     if (stage === 'fridge') {
-      // Mount open glowing interior + hinged door + real stocked shelves on the front (+Z) facing the player.
-      const innerW = hasPerch ? Math.min(0.64, Math.max(0.46, frontW - 0.08)) : 0.62;
-      const baseY = hasPerch ? 0.78 : 0.08;
-      const panelH = hasPerch ? 0.86 : 1.56;
-      const backZ = hasPerch ? frontHalfD + 0.015 : -0.14;
-      const shelfZ = backZ + 0.11;
+      if (hasPerch) {
+        // Real refrigerator cavity is HOLLOW and its real door swings open in StreetScene / BuiltRoom!
+        // Place only a warm interior LED liner + clickable items PHYSICALLY INSIDE the recessed shelves (z < 0).
+        const innerW = Math.min(0.56, Math.max(0.4, frontW - 0.18));
+        const led = new THREE.Mesh(
+          new THREE.BoxGeometry(innerW, 0.04, 0.08),
+          new THREE.MeshStandardMaterial({ color: 0xfefce8, emissive: 0xfef3c7, emissiveIntensity: 0.72, roughness: 0.4 }),
+        );
+        led.position.set(0, 1.69, 0.04);
+        this.group.add(led);
 
-      if (!hasPerch) {
+        const shelfYs = [0.985, 1.345];
+        const shelves = fridgeShelvesOf(game, game.player.id).slice(0, 6);
+        shelves.forEach((item, idx) => {
+          const row = idx < 3 ? 0 : 1;
+          const col = idx % 3;
+          const sy = shelfYs[row]!;
+          const x = -0.15 + col * 0.15;
+          const picked = kState.pickedItems.includes(item.itemId);
+          const rawHex = Number.parseInt(item.colorHex.replace('#', ''), 16) || 0x93c5fd;
+          const color = picked ? 0xfbbf24 : rawHex;
+          const geo = idx % 2 === 0 ? new THREE.CylinderGeometry(0.044, 0.048, 0.14, 12) : new THREE.BoxGeometry(0.092, 0.13, 0.085);
+          addHotspot(
+            geo,
+            color,
+            x,
+            sy + 0.072,
+            0.08,
+            {
+              kind: 'fridge-pick',
+              itemId: item.itemId,
+              label: `${picked ? 'Put back' : 'Pick'} ${item.label}`,
+            },
+            picked ? 0.55 : 0.18,
+          );
+        });
+      } else {
+        // Free-standing fallback fridge cabinet (no room fridge perch)
+        const innerW = 0.62;
+        const backZ = -0.14;
+        const shelfZ = -0.02;
         const shell = new THREE.Mesh(
           new THREE.BoxGeometry(innerW + 0.12, 1.72, 0.44),
           new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.5 }),
         );
         shell.position.set(0, 0.86, backZ - 0.22);
         this.group.add(shell);
+        const shelfMat = new THREE.MeshStandardMaterial({ color: 0xdbeafe, transparent: true, opacity: 0.85, roughness: 0.25 });
+        const shelfYs = [0.58, 1.04];
+        for (const sy of shelfYs) {
+          const shelf = new THREE.Mesh(new THREE.BoxGeometry(innerW - 0.04, 0.02, 0.22), shelfMat);
+          shelf.position.set(0, sy, shelfZ);
+          this.group.add(shelf);
+        }
+        const shelves = fridgeShelvesOf(game, game.player.id).slice(0, 6);
+        shelves.forEach((item, idx) => {
+          const row = idx < 3 ? 0 : 1;
+          const col = idx % 3;
+          const sy = shelfYs[row]!;
+          const x = -0.17 + col * 0.17;
+          const picked = kState.pickedItems.includes(item.itemId);
+          const rawHex = Number.parseInt(item.colorHex.replace('#', ''), 16) || 0x93c5fd;
+          const color = picked ? 0xfbbf24 : rawHex;
+          const geo = idx % 2 === 0 ? new THREE.CylinderGeometry(0.048, 0.052, 0.14, 12) : new THREE.BoxGeometry(0.1, 0.14, 0.09);
+          addHotspot(
+            geo,
+            color,
+            x,
+            sy + 0.08,
+            shelfZ,
+            {
+              kind: 'fridge-pick',
+              itemId: item.itemId,
+              label: `${picked ? 'Put back' : 'Pick'} ${item.label}`,
+            },
+            picked ? 0.55 : 0.18,
+          );
+        });
       }
-
-      // Chilled lit interior backing flush against front face
-      const back = new THREE.Mesh(
-        new THREE.BoxGeometry(innerW, panelH, 0.03),
-        new THREE.MeshStandardMaterial({ color: 0xfefce8, emissive: 0xfef3c7, emissiveIntensity: 0.28, roughness: 0.6 }),
-      );
-      back.position.set(0, baseY + panelH / 2, backZ);
-      this.group.add(back);
-
-      // Left-hinged open white door swung 105° toward player (+Z)
-      const doorW = innerW + 0.04;
-      const doorPivot = new THREE.Group();
-      doorPivot.position.set(-doorW / 2, baseY + panelH / 2, backZ + 0.04);
-      doorPivot.rotation.y = -Math.PI * 0.58;
-      const doorMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(doorW, panelH + 0.06, 0.04),
-        new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.42 }),
-      );
-      doorMesh.position.set(doorW / 2, 0, 0);
-      doorPivot.add(doorMesh);
-      this.group.add(doorPivot);
-
-      // 2 glass shelves with subtle front lip
-      const shelfMat = new THREE.MeshStandardMaterial({ color: 0xdbeafe, transparent: true, opacity: 0.85, roughness: 0.25 });
-      const shelfYs = hasPerch ? [1.02, 1.34] : [0.58, 1.04];
-      for (const sy of shelfYs) {
-        const shelf = new THREE.Mesh(new THREE.BoxGeometry(innerW - 0.04, 0.02, 0.22), shelfMat);
-        shelf.position.set(0, sy, shelfZ);
-        this.group.add(shelf);
-      }
-
-      // Up to 6 REAL stocked items from fridgeShelvesOf — highlighted gold when picked
-      const shelves = fridgeShelvesOf(game, game.player.id).slice(0, 6);
-      shelves.forEach((item, idx) => {
-        const row = idx < 3 ? 0 : 1;
-        const col = idx % 3;
-        const sy = shelfYs[row]!;
-        const x = -0.17 + col * 0.17;
-        const picked = kState.pickedItems.includes(item.itemId);
-        const rawHex = Number.parseInt(item.colorHex.replace('#', ''), 16) || 0x93c5fd;
-        const color = picked ? 0xfbbf24 : rawHex;
-        const geo = idx % 2 === 0 ? new THREE.CylinderGeometry(0.048, 0.052, 0.14, 12) : new THREE.BoxGeometry(0.1, 0.14, 0.09);
-        addHotspot(
-          geo,
-          color,
-          x,
-          sy + 0.08,
-          shelfZ + 0.01,
-          {
-            kind: 'fridge-pick',
-            itemId: item.itemId,
-            label: `${picked ? 'Put back' : 'Pick'} ${item.label}`,
-          },
-          picked ? 0.55 : 0.18,
-        );
-      });
     } else if (stage === 'prep') {
       // Wooden cutting board + ingredient slices + 4 colorful Spice Shakers (Salt, Pepper, Herbs, Garlic)
       addHotspot(new THREE.BoxGeometry(0.42, 0.03, 0.28), 0xc59259, -0.04, surfaceY + 0.02, 0, {
@@ -880,8 +934,11 @@ export class LiveStation3DProps {
   dispose(scene: THREE.Scene): void {
     if (this.group.parent) scene.remove(this.group);
     disposeGroup(this.group);
+    if (this.stepStoolGroup.parent) scene.remove(this.stepStoolGroup);
+    disposeGroup(this.stepStoolGroup);
     this.pickables = [];
     this.signature = '';
+    this.stoolSig = '';
     this.selectedSquare = null;
   }
 }

@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    acquireStepStool,
     carryPlateToTable,
     dirtyDishesAt,
     eatKitchenItem,
@@ -8,6 +9,7 @@
     fridgeShelvesOf,
     kitchenEraLabelsOf,
     kitchenLiveOf,
+    kitchenReachOf,
     liveInteractionOf,
     plateKitchenMeal,
     qualityTierOf,
@@ -99,6 +101,20 @@
     const realism = economyRealismOf(g);
     const tier = qualityTierOf(state.qualityScore);
     const dirtyCount = dirtyDishesAt(g, state.placeId);
+    const is3dView = ui.worldViewMode === '3d' || ui.worldViewMode === '2.5d';
+    const savedChibi = is3dView && typeof localStorage !== 'undefined' ? localStorage.getItem('lifesim.world.chibi3d') : null;
+    const isChibiView = is3dView
+      ? savedChibi === 'anime' ||
+        savedChibi === 'chibi' ||
+        savedChibi === 'on' ||
+        (savedChibi !== 'regular' &&
+          savedChibi !== 'off' &&
+          (g.world.flags.castStyle === 'chibi-rounded' || g.world.flags.castStyle === 'chibi-compact'))
+      : g.world.flags.castStyle === 'chibi-rounded' || g.world.flags.castStyle === 'chibi-compact';
+    const reach = kitchenReachOf(g, g.player.id, {
+      surfaceHeightM: state.stage === 'fridge' ? 0.96 : 0.91,
+      isChibiView,
+    });
     const spiceHint =
       state.donenessPct < 50
         ? 'Raw / Undercooked!'
@@ -109,7 +125,7 @@
             : state.seasoningIds.length === 0
               ? 'Unseasoned'
               : 'Cooking nicely';
-    return { state, labels, shelves, recipes, activeRecipe, neededIds, realism, tier, dirtyCount, spiceHint };
+    return { state, labels, shelves, recipes, activeRecipe, neededIds, realism, tier, dirtyCount, spiceHint, reach };
   });
 
   function say(msg: string, tone: 'ok' | 'warn' = 'ok') {
@@ -133,6 +149,14 @@
       setKitchenPortions(g, g.player.id, p);
     });
     say(p === 4 ? 'Batch set: Family Feast (×4 servings).' : p === 2 ? 'Batch set: Share for Two (×2 servings).' : 'Batch set: Solo (×1).');
+  }
+
+  function doGetStepStool() {
+    session.mutate((g) => {
+      const res = acquireStepStool(g, g.player.id);
+      say(res.message, res.ok ? 'ok' : 'warn');
+    });
+    atmosphereAudio.playFoley('clink');
   }
 
   function doUnpackGroceries() {
@@ -284,6 +308,14 @@
       </div>
     </div>
     {#if !dockCollapsed}
+      {#if view.reach.needsStepStool || view.reach.actorHeightM >= 2.05}
+        <div class="ko-reach" class:warn={view.reach.blockedHighReach}>
+          <span>{view.reach.note}</span>
+          {#if view.reach.blockedHighReach}
+            <button type="button" class="ko-eat" onclick={doGetStepStool}>Get Step-Stool</button>
+          {/if}
+        </div>
+      {/if}
       {#if st.stage === 'fridge'}
         <div class="ko-row">
           <select value={st.recipeId ?? ''} onchange={pickRecipe} aria-label="Recipe guide" data-testid="kitchen-recipe-select">
@@ -602,5 +634,22 @@
   }
   .ko-muted {
     color: var(--muted, #9aa4b2);
+  }
+  .ko-reach {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+    padding: 0.22rem 0.46rem;
+    border-radius: 7px;
+    font-size: 0.68rem;
+    background: rgba(56, 189, 248, 0.14);
+    border: 1px solid rgba(56, 189, 248, 0.4);
+    color: #e0f2fe;
+  }
+  .ko-reach.warn {
+    background: rgba(245, 158, 11, 0.16);
+    border-color: rgba(245, 158, 11, 0.55);
+    color: #fde68a;
   }
 </style>

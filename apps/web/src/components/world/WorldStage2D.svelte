@@ -17,6 +17,8 @@
     figureKeyOf,
     isAdultHooksAllowed,
     leaveTabletopSession,
+    kitchenLiveOf,
+    kitchenReachOf,
     liveInteractionOf,
     resolveCharacterStyle,
     roomsOfPlace,
@@ -3041,11 +3043,23 @@
         const under = isUnder(actor);
         const loose = actor.motion === 'drifting';
         const waterline = actor.water === undefined || under ? null : projY(proj, actor.water, at.z);
+        const approachingAct = actor.isPlayer ? worldCtrl.isApproachingAct() : false;
+        const kLive = actor.isPlayer && session.game ? kitchenLiveOf(session.game.world, session.game.player.id) : null;
+        const kReach =
+          actor.isPlayer && act && perch && !approachingAct && session.game && kLive
+            ? kitchenReachOf(session.game, session.game.player.id, {
+                surfaceHeightM: kLive.stage === 'fridge' ? 0.96 : Math.min(1.05, perch.on?.surface ?? 0.91),
+                isChibiView: Boolean(custom) || (!rig && !forceRegular && actorChibi > 0.5),
+              })
+            : null;
+        const stoolLiftM = kReach?.usingStepStool ? kReach.liftM : 0;
         const duckShift = actor.ducking ? 0.12 * s * ky : 0;
         const feet =
           (waterline === null
             ? projY(proj, actor.y, at.z)
-            : waterline + tall * (0.76 - 0.08 * chibi) * Math.min(1, (actor.water! - actor.y) / AFLOAT)) + duckShift;
+            : waterline + tall * (0.76 - 0.08 * chibi) * Math.min(1, (actor.water! - actor.y) / AFLOAT)) +
+          duckShift -
+          stoolLiftM * s * ky;
         const above = Math.max(0, actor.y - actor.floorY);
         const rise = Math.max(0, actor.y - (outside ? lift(actor.x, actor.z) : 0));
         // Someone else on the stairs goes out of sight behind the floor, or the ceiling.
@@ -3356,6 +3370,21 @@
             const { z, d } = turnBox(foot, turn);
             return z + d / 2;
           };
+          if (stoolLiftM > 0.02) {
+            const h = stoolLiftM;
+            const stoolParts = [
+              { s: 'box' as const, x: 0, y: h - 0.036, z: 0, w: 0.44, h: 0.036, d: 0.34, c: '#b9854f' },
+              { s: 'box' as const, x: -0.18, y: 0, z: -0.13, w: 0.042, h: Math.max(0.06, h - 0.03), d: 0.042, c: '#7c5333' },
+              { s: 'box' as const, x: 0.18, y: 0, z: -0.13, w: 0.042, h: Math.max(0.06, h - 0.03), d: 0.042, c: '#7c5333' },
+              { s: 'box' as const, x: -0.18, y: 0, z: 0.13, w: 0.042, h: Math.max(0.06, h - 0.03), d: 0.042, c: '#7c5333' },
+              { s: 'box' as const, x: 0.18, y: 0, z: 0.13, w: 0.042, h: Math.max(0.06, h - 0.03), d: 0.042, c: '#7c5333' },
+            ];
+            layers.push({
+              ...solid({ x: actor.x, z: actor.z, w: 0.44, d: 0.34 }, h, 0.3),
+              z: actor.z - 0.01,
+              draw: () => paintParts(ctx, stoolParts, at.x, 0, at.z, proj, look),
+            });
+          }
           // Held in front of the body, unless its back is to us.
           layers.push({
             ...solid({ x: actor.x, z: actor.z + (facing === 2 ? -0.2 : 0.2), w: 0.1, d: 0.1 }, 0.5, 1),

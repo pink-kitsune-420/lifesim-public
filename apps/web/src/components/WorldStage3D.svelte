@@ -23,6 +23,8 @@
     hairVisualStage,
     hairZoneLabel,
     isAdultHooksAllowed,
+    kitchenLiveOf,
+    kitchenReachOf,
     leaveTabletopSession,
     liveInteractionOf,
     npcImmersionOf,
@@ -2134,14 +2136,33 @@
         if (fighting) armed.push({ id: player.id, at: player, stance: player.stance!, body: fighting, joints: playerRig.getJointWorldPositions() });
       }
 
+      const approaching = worldCtrl.isApproachingAct();
       const liveCur = session.game ? liveInteractionOf(session.game.world, session.game.player.id) : null;
+      const kitchenCur = session.game ? kitchenLiveOf(session.game.world, session.game.player.id) : null;
+      const kitchenReach =
+        session.game && act && perch && !approaching && kitchenCur
+          ? kitchenReachOf(session.game, session.game.player.id, {
+              surfaceHeightM: kitchenCur.stage === 'fridge' ? 0.96 : Math.min(1.05, perch.on?.surface ?? 0.91),
+              isChibiView: playerChibi,
+            })
+          : null;
+      if (playerRig && kitchenReach?.usingStepStool) {
+        playerRig.root.position.y += kitchenReach.liftM;
+        playerRig.root.updateMatrixWorld(true);
+      }
       if (scene) {
         liveStation3D.sync(scene, session.game, liveCur, player, {
           censorStyle: cardCensorStyleOf(session.game),
           censorActive: cardPrivacyOf(session.game) !== 'off',
           perch,
+          approaching,
+          stepStoolAt: kitchenReach?.usingStepStool ? { x: player.x, y: player.y, z: player.z, liftM: kitchenReach.liftM } : null,
         });
       }
+      const openAppliance =
+        liveCur && perch?.on && !approaching && kitchenCur?.stage === 'fridge'
+          ? { x: perch.on.foot.x, z: perch.on.foot.z, kind: 'fridge' as const }
+          : null;
       if (worldMats)
         actProps3D.update(act, perch, player, playerRig?.getJointWorldPositions() ?? null, worldMats, animElapsed, {
           skipWorktop: liveStation3D.active,
@@ -2227,6 +2248,7 @@
         perfProfiler.end('3d.street', tSt0);
         const ow = worldCtrl.getOpenWorld();
         streetScene.updateDoors([player, ...secondary], ow.getOpenDoorKeys(), ow.getClosedDoorKeys(), rawDt);
+        streetScene.updateApplianceDoors(openAppliance, rawDt);
         // Looking in from outside, the roof and near side come off for cars/cabs and while aboard.
         const eye = ride && lookedInto(ride) && cameraMode !== 'first-person' ? (cameraMode === 'isometric-25d' ? orthoCam : perspCam) : null;
         if (streetScene.setRide(ride, (x, z) => worldCtrl!.groundAt(x, z), rawDt, eye?.position ?? null)) styleDirty = true;
@@ -2250,6 +2272,7 @@
       }
       if (builtRoom) {
         builtRoom.updateProps(animDt, animElapsed, [player, ...secondary]);
+        builtRoom.updateApplianceDoors(openAppliance, animDt);
         if (builtRoom.hasTvScreen) {
           screenPlayer.setRoom(activeRoomId || 'living');
           screenPlayer.tick(animDt);
