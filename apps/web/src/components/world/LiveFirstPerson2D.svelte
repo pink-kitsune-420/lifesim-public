@@ -49,7 +49,7 @@
   import { previewAvatar } from '../../lib/hosted-art';
   import { session } from '../../lib/session.svelte';
   import { atmosphereAudio } from '../../lib/world/atmosphere-audio';
-  import { resolveFpv2DHandPalette, resolveFpv2DTheme } from '../../lib/world/live-fpv-2d';
+  import { resolveFpv2DTheme } from '../../lib/world/live-fpv-2d';
   import Solitaire from '../Solitaire.svelte';
 
   const SEASONINGS: readonly { id: string; label: string; color: string }[] = [
@@ -86,7 +86,6 @@
     const active = liveInteractionOf(g.world, g.player.id);
     if (!active) return null;
     const theme = resolveFpv2DTheme(g.world);
-    const hands = resolveFpv2DHandPalette(g, g.player.id);
     const tt = tabletopSessionForActor(g.world, g.player.id);
     const kState = kitchenLiveOf(g.world, g.player.id);
     const kLabels = kitchenEraLabelsOf(g.world);
@@ -128,7 +127,6 @@
     return {
       active,
       theme,
-      hands,
       tt,
       kState,
       kLabels,
@@ -290,7 +288,6 @@
 
 {#if vm}
   {@const t = vm.theme}
-  {@const h = vm.hands}
   {@const tt = vm.tt}
   {@const ks = vm.kState}
   {@const isCardGame = tt?.gameKind === 'poker' || tt?.gameKind === 'solitaire'}
@@ -298,24 +295,12 @@
 
   <section
     class="fpv2d-stage"
-    aria-label="2D First-Person station view"
+    aria-label="In-world 2D interactive station"
     data-testid="live-fpv-2d"
-    style:--bg-top={t.backdropTop}
-    style:--bg-bot={t.backdropBottom}
-    style:--wall-accent={t.wallAccent}
-    style:--win-glow={t.windowGlow}
     style:--table-top={t.tableTop}
     style:--table-edge={t.tableEdge}
-    style:--lamp-glow={t.lampGlow}
   >
-    <!-- Ambient Room Backdrop -->
-    <div class="fpv2d-room" aria-hidden="true">
-      <div class="fpv2d-window"></div>
-      <div class="fpv2d-lamp"></div>
-      <div class="fpv2d-wainscot"></div>
-    </div>
-
-    <!-- Top Compact Ribbon -->
+    <!-- Top Compact Ribbon floating over the live 2D room -->
     <header class="fpv2d-ribbon">
       <span class="fpv2d-era">{t.eraLabel}</span>
       {#if tt}
@@ -341,27 +326,19 @@
       {/if}
     </header>
 
-    <!-- Opponent / Companion Facing You Across the Table -->
-    {#if tt && tt.gameKind !== 'solitaire'}
+    <!-- Floating Banter / Real Resident Portrait (only when real avatar or banter exists — no placeholder circle icon!) -->
+    {#if tt && tt.gameKind !== 'solitaire' && (tt.banter || vm.opponentAvatar)}
       <div class="fpv2d-opponent">
         {#if tt.banter}
-          <div class="fpv2d-speech" role="status" aria-live="polite" data-testid="fpv2d-banter">“{tt.banter.text}”</div>
+          <div class="fpv2d-speech" role="status" aria-live="polite" data-testid="fpv2d-banter">
+            <strong>{vm.opponentSeat?.label ?? 'Partner'}:</strong> “{tt.banter.text}”
+          </div>
         {/if}
-        <div class="fpv2d-avatar-frame">
-          {#if vm.opponentAvatar}
+        {#if vm.opponentAvatar}
+          <div class="fpv2d-avatar-frame">
             <img src={vm.opponentAvatar} alt={vm.opponentSeat?.label ?? 'Opponent'} />
-          {:else}
-            <svg viewBox="0 0 80 80" aria-hidden="true">
-              <circle cx="40" cy="28" r="14" fill="#d9b394" />
-              <path d="M26 26c0-11 28-11 28 0v-6c0-12-28-12-28 0z" fill="#3a281d" />
-              <circle cx="35" cy="28" r="2" fill="#1e1b24" />
-              <circle cx="45" cy="28" r="2" fill="#1e1b24" />
-              <path d="M36 34q4 3 8 0" stroke="#7c4a38" stroke-width="1.8" fill="none" stroke-linecap="round" />
-              <path d="M16 78c2-20 12-30 24-30s22 10 24 30z" fill="#3f5a75" />
-            </svg>
-          {/if}
-        </div>
-        <span class="fpv2d-nameplate">{vm.opponentSeat?.label ?? 'Partner'}</span>
+          </div>
+        {/if}
       </div>
     {/if}
 
@@ -722,20 +699,6 @@
         {/if}
       </div>
     </div>
-
-    <!-- Foreground Illustrated 2D First-Person Hands & Sleeves -->
-    <div class="fpv2d-hands" class:reach={handPulse} aria-hidden="true">
-      <svg class="hand left" viewBox="0 0 180 140">
-        <path d="M-20 140 L38 62 L84 82 L44 140 Z" fill={h.sleeve} stroke={h.sleeveEdge} stroke-width="3" />
-        <path d="M35 64 L82 84 L88 74 L41 54 Z" fill={h.cuff} stroke={h.sleeveEdge} stroke-width="2" />
-        <path d="M48 58 Q62 28 84 36 Q98 42 94 64 L82 76 Z" fill={h.skin} stroke={h.skinShade} stroke-width="2.5" />
-      </svg>
-      <svg class="hand right" viewBox="0 0 180 140">
-        <path d="M200 140 L142 62 L96 82 L136 140 Z" fill={h.sleeve} stroke={h.sleeveEdge} stroke-width="3" />
-        <path d="M145 64 L98 84 L92 74 L139 54 Z" fill={h.cuff} stroke={h.sleeveEdge} stroke-width="2" />
-        <path d="M132 58 Q118 28 96 36 Q82 42 86 64 L98 76 Z" fill={h.skin} stroke={h.skinShade} stroke-width="2.5" />
-      </svg>
-    </div>
   </section>
 {/if}
 
@@ -744,50 +707,18 @@
     position: fixed;
     inset: 3.1rem 0 0 0;
     z-index: 20;
-    pointer-events: auto;
+    pointer-events: none;
     display: flex;
     flex-direction: column;
     align-items: center;
-    background: linear-gradient(180deg, var(--bg-top) 0%, var(--bg-bot) 58%, var(--table-edge) 100%);
+    background: radial-gradient(ellipse at 50% 42%, transparent 42%, rgba(8, 12, 20, 0.34) 100%);
     color: #f8fafc;
     overflow: hidden;
-  }
-  .fpv2d-room {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-  }
-  .fpv2d-window {
-    position: absolute;
-    left: 8%;
-    top: 10%;
-    width: 16%;
-    height: 32%;
-    border-radius: 6px;
-    border: 4px solid var(--wall-accent);
-    background: linear-gradient(180deg, var(--win-glow), transparent);
-  }
-  .fpv2d-lamp {
-    position: absolute;
-    top: -10%;
-    left: 50%;
-    width: 60%;
-    height: 55%;
-    transform: translateX(-50%);
-    background: radial-gradient(ellipse at 50% 0%, var(--lamp-glow) 0%, transparent 72%);
-  }
-  .fpv2d-wainscot {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 42%;
-    height: 3px;
-    background: var(--wall-accent);
-    opacity: 0.65;
   }
   .fpv2d-ribbon {
     position: relative;
     z-index: 4;
+    pointer-events: auto;
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
@@ -796,8 +727,9 @@
     margin-top: 0.55rem;
     padding: 0.34rem 0.72rem;
     border-radius: 999px;
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    background: rgba(12, 16, 24, 0.82);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(12, 16, 24, 0.86);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
     font-size: 0.74rem;
   }
   .fpv2d-era {
@@ -839,43 +771,37 @@
   .fpv2d-opponent {
     position: relative;
     z-index: 3;
+    pointer-events: auto;
     display: flex;
     flex-direction: column;
     align-items: center;
-    margin-top: 0.45rem;
+    margin-top: 0.35rem;
   }
   .fpv2d-speech {
-    max-width: min(86vw, 22rem);
-    margin-bottom: 0.35rem;
+    max-width: min(86vw, 24rem);
+    margin-bottom: 0.25rem;
     padding: 0.32rem 0.72rem;
     border-radius: 12px;
     background: #fffdf7;
     color: #1e1b24;
     font-size: 0.78rem;
     font-weight: 600;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.36);
   }
   .fpv2d-avatar-frame {
-    width: 68px;
-    height: 68px;
+    width: 54px;
+    height: 54px;
     border-radius: 50%;
     overflow: hidden;
-    border: 3px solid var(--sodium, #f0c46a);
+    border: 2.5px solid var(--sodium, #f0c46a);
     background: #2b2333;
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
   }
-  .fpv2d-avatar-frame img,
-  .fpv2d-avatar-frame svg {
+  .fpv2d-avatar-frame img {
     width: 100%;
     height: 100%;
     object-fit: cover;
     display: block;
-  }
-  .fpv2d-nameplate {
-    margin-top: 0.18rem;
-    font-size: 0.68rem;
-    color: #fde68a;
-    text-shadow: 0 1px 4px #000;
   }
   .fpv2d-table-wrap {
     position: relative;
@@ -883,47 +809,52 @@
     flex: 1;
     width: 100%;
     display: flex;
-    align-items: center;
+    align-items: flex-end;
     justify-content: center;
-    padding: 0.25rem 1rem 6.4rem;
+    padding: 0.25rem 1rem 6.8rem;
+    pointer-events: none;
   }
   .fpv2d-table {
-    width: min(94vw, 44rem);
-    min-height: min(44vh, 19rem);
+    pointer-events: auto;
+    width: min(92vw, 35rem);
     max-height: calc(100dvh - 15.8rem);
     overflow: auto;
-    padding: 0.85rem 1.1rem 1rem;
-    border-radius: 22px 22px 12px 12px;
-    border: 4px solid var(--table-edge);
-    border-bottom-width: 14px;
-    background: radial-gradient(ellipse at 50% 35%, color-mix(in srgb, var(--table-top) 88%, #fff 12%) 0%, var(--table-top) 100%);
-    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
+    padding: 0.58rem 0.85rem 0.72rem;
+    border-radius: 18px 18px 10px 10px;
+    border: 3px solid var(--table-edge);
+    border-bottom-width: 10px;
+    background: radial-gradient(
+      ellipse at 50% 35%,
+      color-mix(in srgb, var(--table-top) 90%, #101622 10%) 0%,
+      color-mix(in srgb, var(--table-top) 94%, #000 6%) 100%
+    );
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.6);
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 0.55rem;
+    gap: 0.45rem;
   }
   .fpv2d-board-stage {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 0.4rem;
+    gap: 0.35rem;
   }
   .fpv2d-status {
-    font-size: 0.78rem;
+    font-size: 0.76rem;
     font-weight: 700;
     color: #fff7e6;
-    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.65);
   }
   .fpv2d-board {
     display: grid;
     grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
-    width: min(68vw, 19rem);
-    border: 6px solid #4d301d;
+    width: min(62vw, 17.2rem);
+    border: 5px solid #4d301d;
     border-radius: 4px;
-    transform: perspective(900px) rotateX(22deg);
-    box-shadow: 0 16px 26px rgba(0, 0, 0, 0.5);
+    transform: perspective(900px) rotateX(18deg);
+    box-shadow: 0 14px 24px rgba(0, 0, 0, 0.52);
   }
   .fpv2d-board button {
     aspect-ratio: 1;
@@ -1217,29 +1148,9 @@
     padding: 0.6rem;
     box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
   }
-  .fpv2d-hands {
-    position: fixed;
-    inset: auto 0 2.6rem 0;
-    z-index: 4;
-    pointer-events: none;
-    display: flex;
-    justify-content: space-between;
-    padding: 0 1.2rem;
-  }
-  .fpv2d-hands .hand {
-    width: clamp(7rem, 16vw, 12.5rem);
-    transition: transform 200ms ease;
-    filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.45));
-  }
-  .fpv2d-hands.reach .hand.right {
-    transform: translate(-18px, -22px) rotate(-6deg);
-  }
-  .fpv2d-hands.reach .hand.left {
-    transform: translate(10px, -10px) rotate(4deg);
-  }
   .fpv2d-sol-wrap {
     width: 100%;
-    max-width: 40rem;
+    max-width: 34rem;
   }
   .fpv2d-center-card {
     text-align: center;
@@ -1249,10 +1160,5 @@
     margin: 0;
     font-size: 0.74rem;
     color: #fde68a;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .fpv2d-hands .hand {
-      transition: none;
-    }
   }
 </style>

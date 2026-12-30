@@ -8,6 +8,7 @@
     fridgeShelvesOf,
     kitchenEraLabelsOf,
     kitchenLiveOf,
+    liveInteractionOf,
     plateKitchenMeal,
     qualityTierOf,
     recipesOf,
@@ -25,6 +26,7 @@
     type MealPortions,
   } from '@lifesim/bundled';
   import { session } from '../../lib/session.svelte';
+  import { ui } from '../../lib/ui.svelte';
   import { atmosphereAudio } from '../../lib/world/atmosphere-audio';
 
   const SEASONINGS: readonly { id: string; label: string }[] = [
@@ -36,6 +38,18 @@
 
   let notice = $state('');
   let noticeTone = $state<'ok' | 'warn'>('ok');
+  let dockCollapsed = $state(false);
+  let lastAutoCollapse3d = false;
+
+  $effect(() => {
+    session.version;
+    const g = session.game;
+    const in3dFpv = Boolean(g && liveInteractionOf(g.world, g.player.id)?.firstPerson && ui.worldViewMode === '3d');
+    if (in3dFpv !== lastAutoCollapse3d) {
+      lastAutoCollapse3d = in3dFpv;
+      dockCollapsed = in3dFpv;
+    }
+  });
 
   const view = $derived.by(() => {
     session.version;
@@ -199,168 +213,189 @@
 
 {#if view}
   {@const st = view.state}
-  <section class="ko-card" aria-label="Live Kitchen" data-testid="live-kitchen-overlay">
-    {#if st.stage === 'fridge'}
-      <div class="ko-head">
-        <strong>{view.labels.coldStorage}</strong>
-        <span class="ko-pill">{st.pickedItems.length}/5 picked</span>
-      </div>
-      <div class="ko-row">
-        <select value={st.recipeId ?? ''} onchange={pickRecipe} aria-label="Recipe guide" data-testid="kitchen-recipe-select">
-          <option value="">Free-form improv (pick anything)</option>
-          {#each view.recipes as r (r.id)}
-            <option value={r.id}>Guide: {r.label}</option>
-          {/each}
-        </select>
-        <select
-          class="ko-portions"
-          value={String(st.portions ?? 1)}
-          onchange={pickPortions}
-          aria-label="Meal portions"
-          data-testid="kitchen-portions-select"
-        >
-          <option value="1">Solo ×1</option>
-          <option value="2">Share ×2</option>
-          <option value="4">Feast ×4</option>
-        </select>
-      </div>
-      {#if view.shelves.length > 0}
-        <div class="ko-shelves">
-          {#each view.shelves as item (`${item.shelf}:${item.itemId}`)}
-            {@const picked = st.pickedItems.includes(item.itemId)}
-            {@const needed = view.neededIds.has(item.itemId)}
-            <div class="ko-chip-group">
-              <button
-                type="button"
-                class="ko-item"
-                class:picked
-                class:needed
-                data-testid="kitchen-shelf-item"
-                onclick={() => toggleItem(item.itemId)}
-              >
-                <i class="ko-dot" style="background:{item.colorHex}"></i>
-                <span>{item.label} ×{item.qty}</span>
-                <small>{item.shelf}</small>
-              </button>
-              {#if item.readyToEat}
-                <button type="button" class="ko-eat" onclick={() => quickEat(item.itemId)}>Eat</button>
-              {/if}
-            </div>
-          {/each}
+  <section class="ko-card" class:collapsed={dockCollapsed} aria-label="Live Kitchen" data-testid="live-kitchen-overlay">
+    <div class="ko-head">
+      <strong>{view.labels[st.stage === 'fridge' ? 'coldStorage' : st.stage === 'eat' ? 'table' : st.stage]}</strong>
+      <button type="button" class="ko-toggle" onclick={() => (dockCollapsed = !dockCollapsed)}>
+        {dockCollapsed ? 'Expand' : 'Hide'}
+      </button>
+    </div>
+    {#if !dockCollapsed}
+      {#if st.stage === 'fridge'}
+        <div class="ko-head">
+          <strong>{view.labels.coldStorage}</strong>
+          <span class="ko-pill">{st.pickedItems.length}/5 picked</span>
         </div>
-      {:else}
-        <p class="ko-muted">Empty shelves — you can still head to the stove or buy groceries.</p>
-      {/if}
-      <div class="ko-row">
-        <button type="button" class="primary" data-testid="kitchen-to-prep-btn" disabled={st.pickedItems.length === 0} onclick={toPrep}>
-          Carry to {view.labels.prep}
-        </button>
-        <button type="button" data-testid="kitchen-to-stove-btn" onclick={toStove}>Straight to {view.labels.stove}</button>
-      </div>
-    {:else if st.stage === 'prep'}
-      <div class="ko-head">
-        <strong>{view.labels.prep}</strong>
-        <span class="ko-pill">{st.chopsDone} chop(s) · {st.seasoningIds.length} spice(s) · {st.qualityScore} pts</span>
-      </div>
-      <div class="ko-row">
-        <button type="button" class="primary" data-testid="kitchen-chop-btn" onclick={doChop}>Chop</button>
-        {#each SEASONINGS as s (s.id)}
-          {@const on = st.seasoningIds.includes(s.id)}
-          <button type="button" class="ko-item" class:picked={on} onclick={() => doSeason(s.id)}>{s.label}</button>
-        {/each}
-      </div>
-      <div class="ko-row">
-        <button type="button" class="primary" data-testid="kitchen-to-stove-btn" onclick={toStove}>Move to {view.labels.stove}</button>
-      </div>
-    {:else if st.stage === 'stove'}
-      <div class="ko-head">
-        <strong>{view.labels.stove}</strong>
-        <span
-          class="ko-pill"
-          class:warn={st.donenessPct < 50 || st.heatPct > 105}
-          class:gold={st.donenessPct >= 75 && st.seasoningIds.length >= 2 && st.qualityScore >= 85}
-        >
-          {view.realism.toUpperCase()} · {view.spiceHint}
-        </span>
-      </div>
-      <div class="ko-meters">
-        <div class="ko-meter" class:hot={st.heatPct > 100}>
-          <span>Heat {Math.round(st.heatPct)}%</span>
-          <div><i style="width:{Math.min(100, st.heatPct)}%"></i></div>
+        <div class="ko-row">
+          <select value={st.recipeId ?? ''} onchange={pickRecipe} aria-label="Recipe guide" data-testid="kitchen-recipe-select">
+            <option value="">Free-form improv (pick anything)</option>
+            {#each view.recipes as r (r.id)}
+              <option value={r.id}>Guide: {r.label}</option>
+            {/each}
+          </select>
+          <select
+            class="ko-portions"
+            value={String(st.portions ?? 1)}
+            onchange={pickPortions}
+            aria-label="Meal portions"
+            data-testid="kitchen-portions-select"
+          >
+            <option value="1">Solo ×1</option>
+            <option value="2">Share ×2</option>
+            <option value="4">Feast ×4</option>
+          </select>
         </div>
-        <div class="ko-meter">
-          <span>Doneness {Math.round(st.donenessPct)}%</span>
-          <div><i class="done" style="width:{Math.min(100, st.donenessPct)}%"></i></div>
-        </div>
-      </div>
-      <div class="ko-row">
-        <button type="button" data-testid="kitchen-heat-btn" onclick={() => doStove('heat')}>Add Heat</button>
-        <button type="button" data-testid="kitchen-stir-btn" onclick={() => doStove('stir')}>Stir Pan</button>
-        <button type="button" data-testid="kitchen-flip-btn" onclick={() => doStove('flip')}>Flip</button>
-        <select
-          class="ko-portions"
-          value={String(st.portions ?? 1)}
-          onchange={pickPortions}
-          aria-label="Meal portions"
-          data-testid="kitchen-portions-select"
-        >
-          <option value="1">×1</option>
-          <option value="2">×2</option>
-          <option value="4">×4</option>
-        </select>
-        <button type="button" class="primary" data-testid="kitchen-plate-btn" onclick={doPlate}>
-          {st.donenessPct < 50 ? 'Plate Raw' : 'Plate Meal'}
-        </button>
-      </div>
-    {:else if st.stage === 'plate'}
-      {@const meal = st.platedMeal}
-      <div class="ko-head">
-        <strong>{view.labels.plate}</strong>
-        <span class="ko-pill">{view.dirtyCount} dirty dish(es)</span>
-      </div>
-      {#if meal}
-        <p class="ko-meal" class:warn={meal.rawRisk || meal.qualityKind === 'burnt'}>
-          <strong>{meal.title}</strong> · {meal.tierLabel} · +{meal.foodGain} food, {meal.funGain >= 0 ? '+' : ''}{meal.funGain} fun
-          {#if meal.portions > 1}· {meal.servingsLeft}/{meal.portions} serving(s){/if}
-          {#if meal.rawRisk}· raw illness risk!{/if}
-        </p>
-      {/if}
-      <div class="ko-row">
-        <button type="button" class="primary" data-testid="kitchen-carry-table-btn" onclick={toTable}>
-          Carry to {view.labels.table} &amp; Eat
-        </button>
-        {#if meal && meal.servingsLeft > 1}
-          <button type="button" data-testid="kitchen-share-btn" onclick={doShare}>Share Meal (×{meal.servingsLeft})</button>
+        {#if view.shelves.length > 0}
+          <div class="ko-shelves">
+            {#each view.shelves as item (`${item.shelf}:${item.itemId}`)}
+              {@const picked = st.pickedItems.includes(item.itemId)}
+              {@const needed = view.neededIds.has(item.itemId)}
+              <div class="ko-chip-group">
+                <button
+                  type="button"
+                  class="ko-item"
+                  class:picked
+                  class:needed
+                  data-testid="kitchen-shelf-item"
+                  onclick={() => toggleItem(item.itemId)}
+                >
+                  <i class="ko-dot" style="background:{item.colorHex}"></i>
+                  <span>{item.label} ×{item.qty}</span>
+                  <small>{item.shelf}</small>
+                </button>
+                {#if item.readyToEat}
+                  <button type="button" class="ko-eat" onclick={() => quickEat(item.itemId)}>Eat</button>
+                {/if}
+              </div>
+            {/each}
+          </div>
+        {:else}
+          <p class="ko-muted">Empty shelves — you can still head to the stove or buy groceries.</p>
         {/if}
-        <button type="button" data-testid="kitchen-to-sink-btn" onclick={toSink}>Wash at {view.labels.sink}</button>
-      </div>
-    {:else if st.stage === 'eat'}
-      {@const meal = st.platedMeal}
-      <div class="ko-head">
-        <strong>At {view.labels.table}</strong>
-        {#if meal}<span class="ko-pill">{meal.bitesLeft}/3 bites · {meal.tierLabel}</span>{/if}
-      </div>
-      {#if meal}
-        <p class="ko-meal" class:warn={meal.rawRisk || meal.qualityKind === 'burnt'}>
-          <strong>{meal.title}</strong>
-          {#if meal.sharedWith?.length}· Shared with {meal.sharedWith.join(', ')}{/if}
-          {#if meal.illnessTriggered}· Stomach upset!{/if}
-        </p>
-      {/if}
-      <div class="ko-row">
-        <button type="button" class="primary" data-testid="kitchen-bite-btn" onclick={doBite}>Take Bite</button>
-        {#if meal && meal.servingsLeft > 1}
-          <button type="button" data-testid="kitchen-share-btn" onclick={doShare}>Share Extra (×{meal.servingsLeft - 1})</button>
+        <div class="ko-row">
+          <button type="button" class="primary" data-testid="kitchen-to-prep-btn" disabled={st.pickedItems.length === 0} onclick={toPrep}>
+            Carry to {view.labels.prep}
+          </button>
+          <button type="button" data-testid="kitchen-to-stove-btn" onclick={toStove}>Straight to {view.labels.stove}</button>
+        </div>
+      {:else if st.stage === 'prep'}
+        <div class="ko-head">
+          <strong>{view.labels.prep}</strong>
+          <span class="ko-pill">{st.chopsDone} chop(s) · {st.seasoningIds.length} spice(s) · {st.qualityScore} pts</span>
+        </div>
+        <div class="ko-row">
+          <button type="button" class="primary" data-testid="kitchen-chop-btn" onclick={doChop}>Chop</button>
+          {#each SEASONINGS as s (s.id)}
+            {@const on = st.seasoningIds.includes(s.id)}
+            <button type="button" class="ko-item" class:picked={on} onclick={() => doSeason(s.id)}>{s.label}</button>
+          {/each}
+        </div>
+        <div class="ko-row">
+          <button type="button" class="primary" data-testid="kitchen-to-stove-btn" onclick={toStove}>Move to {view.labels.stove}</button>
+        </div>
+      {:else if st.stage === 'stove'}
+        <div class="ko-head">
+          <strong>{view.labels.stove}</strong>
+          <span
+            class="ko-pill"
+            class:warn={st.donenessPct < 50 || st.heatPct > 105}
+            class:gold={st.donenessPct >= 75 && st.seasoningIds.length >= 2 && st.qualityScore >= 85}
+          >
+            {view.realism.toUpperCase()} · {view.spiceHint}
+          </span>
+        </div>
+        <div class="ko-meters">
+          <div class="ko-meter" class:hot={st.heatPct > 100}>
+            <span>Heat {Math.round(st.heatPct)}%</span>
+            <div><i style="width:{Math.min(100, st.heatPct)}%"></i></div>
+          </div>
+          <div class="ko-meter">
+            <span>Doneness {Math.round(st.donenessPct)}%</span>
+            <div><i class="done" style="width:{Math.min(100, st.donenessPct)}%"></i></div>
+          </div>
+        </div>
+        <div class="ko-row">
+          <button type="button" data-testid="kitchen-heat-btn" onclick={() => doStove('heat')}>Add Heat</button>
+          <button type="button" data-testid="kitchen-stir-btn" onclick={() => doStove('stir')}>Stir Pan</button>
+          <button type="button" data-testid="kitchen-flip-btn" onclick={() => doStove('flip')}>Flip</button>
+          <select
+            class="ko-portions"
+            value={String(st.portions ?? 1)}
+            onchange={pickPortions}
+            aria-label="Meal portions"
+            data-testid="kitchen-portions-select"
+          >
+            <option value="1">×1</option>
+            <option value="2">×2</option>
+            <option value="4">×4</option>
+          </select>
+          <button type="button" class="primary" data-testid="kitchen-plate-btn" onclick={doPlate}>
+            {st.donenessPct < 50 ? 'Plate Raw' : 'Plate Meal'}
+          </button>
+        </div>
+      {:else if st.stage === 'plate'}
+        {@const meal = st.platedMeal}
+        <div class="ko-head">
+          <strong>{view.labels.plate}</strong>
+          <span class="ko-pill">{view.dirtyCount} dirty dish(es)</span>
+        </div>
+        {#if meal}
+          <p class="ko-meal" class:warn={meal.rawRisk || meal.qualityKind === 'burnt'}>
+            <strong>{meal.title}</strong> · {meal.tierLabel} · +{meal.foodGain} food, {meal.funGain >= 0 ? '+' : ''}{meal.funGain} fun
+            {#if meal.portions > 1}· {meal.servingsLeft}/{meal.portions} serving(s){/if}
+            {#if meal.rawRisk}· raw illness risk!{/if}
+          </p>
         {/if}
-        <button type="button" data-testid="kitchen-eat-btn" onclick={doEat}>Finish Eating</button>
-        <button type="button" data-testid="kitchen-to-sink-btn" onclick={toSink}>Wash at {view.labels.sink}</button>
-      </div>
+        <div class="ko-row">
+          <button type="button" class="primary" data-testid="kitchen-carry-table-btn" onclick={toTable}>
+            Carry to {view.labels.table} &amp; Eat
+          </button>
+          {#if meal && meal.servingsLeft > 1}
+            <button type="button" data-testid="kitchen-share-btn" onclick={doShare}>Share Meal (×{meal.servingsLeft})</button>
+          {/if}
+          <button type="button" data-testid="kitchen-to-sink-btn" onclick={toSink}>Wash at {view.labels.sink}</button>
+        </div>
+      {:else if st.stage === 'eat'}
+        {@const meal = st.platedMeal}
+        <div class="ko-head">
+          <strong>At {view.labels.table}</strong>
+          {#if meal}<span class="ko-pill">{meal.bitesLeft}/3 bites · {meal.tierLabel}</span>{/if}
+        </div>
+        {#if meal}
+          <p class="ko-meal" class:warn={meal.rawRisk || meal.qualityKind === 'burnt'}>
+            <strong>{meal.title}</strong>
+            {#if meal.sharedWith?.length}· Shared with {meal.sharedWith.join(', ')}{/if}
+            {#if meal.illnessTriggered}· Stomach upset!{/if}
+          </p>
+        {/if}
+        <div class="ko-row">
+          <button type="button" class="primary" data-testid="kitchen-bite-btn" onclick={doBite}>Take Bite</button>
+          {#if meal && meal.servingsLeft > 1}
+            <button type="button" data-testid="kitchen-share-btn" onclick={doShare}>Share Extra (×{meal.servingsLeft - 1})</button>
+          {/if}
+          <button type="button" data-testid="kitchen-eat-btn" onclick={doEat}>Finish Eating</button>
+          <button type="button" data-testid="kitchen-to-sink-btn" onclick={toSink}>Wash at {view.labels.sink}</button>
+        </div>
+      {/if}
+      {#if notice}<p class="ko-note" class:warn={noticeTone === 'warn'} role="status">{notice}</p>{/if}
     {/if}
-    {#if notice}<p class="ko-note" class:warn={noticeTone === 'warn'} role="status">{notice}</p>{/if}
   </section>
 {/if}
 
 <style>
+  .ko-card.collapsed {
+    width: auto;
+    max-width: min(92vw, 18rem);
+  }
+  .ko-toggle {
+    padding: 0.16rem 0.45rem;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(255, 255, 255, 0.08);
+    color: inherit;
+    font-size: 0.68rem;
+    cursor: pointer;
+  }
   .ko-card {
     position: fixed;
     right: 0.75rem;

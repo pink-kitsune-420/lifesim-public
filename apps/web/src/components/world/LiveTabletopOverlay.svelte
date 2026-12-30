@@ -10,6 +10,7 @@
     isTabletopAssistAllowed,
     joinTabletopSeat,
     leaveTabletopSession,
+    liveInteractionOf,
     mpTabletopPolicyOf,
     recordTabletopMove,
     setCardCensorStyle,
@@ -26,13 +27,25 @@
   } from '@lifesim/bundled';
   import { ADULT_AGE, SLOTS, type PanelBlock } from '@lifesim/engine';
   import { session } from '../../lib/session.svelte';
+  import { ui } from '../../lib/ui.svelte';
   import { atmosphereAudio } from '../../lib/world/atmosphere-audio';
   import GameBoard from '../GameBoard.svelte';
   import PokerTable from '../PokerTable.svelte';
   import Solitaire from '../Solitaire.svelte';
 
   let dockCollapsed = $state(false);
+  let lastAutoCollapse3d = false;
   let peeking = $state(false);
+
+  $effect(() => {
+    session.version;
+    const g = session.game;
+    const in3dFpv = Boolean(g && liveInteractionOf(g.world, g.player.id)?.firstPerson && ui.worldViewMode === '3d');
+    if (in3dFpv !== lastAutoCollapse3d) {
+      lastAutoCollapse3d = in3dFpv;
+      dockCollapsed = in3dFpv;
+    }
+  });
   let clockLeftSec = $state<number | null>(null);
   let warned10s = false;
   let lastClockKey = '';

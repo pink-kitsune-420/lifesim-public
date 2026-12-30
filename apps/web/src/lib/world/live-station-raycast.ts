@@ -156,14 +156,42 @@ export class LiveStation3DProps {
     this.group.add(frame);
 
     const tileGeo = new THREE.BoxGeometry(tile * 0.96, 0.012, tile * 0.96);
-    const pieceGeo = new THREE.CylinderGeometry(tile * 0.28, tile * 0.36, tile * 0.78, 12);
-    const crownGeo = new THREE.SphereGeometry(tile * 0.22, 10, 8);
+    // Distinct recognizable 3D silhouettes for Chess pieces & Checker discs (zero idle tris — disposed when idle).
+    const pawnStemGeo = new THREE.CylinderGeometry(tile * 0.14, tile * 0.28, tile * 0.48, 12);
+    const pawnHeadGeo = new THREE.SphereGeometry(tile * 0.18, 10, 8);
+    const rookColGeo = new THREE.CylinderGeometry(tile * 0.24, tile * 0.3, tile * 0.64, 10);
+    const rookCapGeo = new THREE.CylinderGeometry(tile * 0.28, tile * 0.26, tile * 0.18, 8);
+    const knightBaseGeo = new THREE.CylinderGeometry(tile * 0.2, tile * 0.3, tile * 0.44, 10);
+    const knightHeadGeo = new THREE.BoxGeometry(tile * 0.22, tile * 0.32, tile * 0.44);
+    const bishopColGeo = new THREE.CylinderGeometry(tile * 0.15, tile * 0.29, tile * 0.72, 12);
+    const bishopTipGeo = new THREE.ConeGeometry(tile * 0.2, tile * 0.32, 10);
+    const royalColGeo = new THREE.CylinderGeometry(tile * 0.17, tile * 0.32, tile * 0.88, 12);
+    const queenCrownGeo = new THREE.TorusGeometry(tile * 0.19, tile * 0.055, 6, 12);
+    const orbGeo = new THREE.SphereGeometry(tile * 0.14, 10, 8);
+    const crossVGeo = new THREE.BoxGeometry(tile * 0.08, tile * 0.28, tile * 0.08);
+    const crossHGeo = new THREE.BoxGeometry(tile * 0.22, tile * 0.075, tile * 0.08);
+    const checkerGeo = new THREE.CylinderGeometry(tile * 0.34, tile * 0.36, tile * 0.16, 16);
+
     const lightMat = new THREE.MeshStandardMaterial({ color: 0xebd9b8, roughness: 0.6 });
     const darkMat = new THREE.MeshStandardMaterial({ color: 0x8f7154, roughness: 0.65 });
     const legalMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x15803d, emissiveIntensity: 0.55, roughness: 0.4 });
     const activeMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xb45309, emissiveIntensity: 0.55, roughness: 0.4 });
-    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
-    const blackMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4 });
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.32, metalness: 0.08 });
+    const blackMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.36, metalness: 0.12 });
+
+    const classifyPiece = (label: string, mark: string): 'pawn' | 'rook' | 'knight' | 'bishop' | 'queen' | 'king' | 'checker-king' | 'checker' => {
+      const l = label.toLowerCase();
+      if (l.includes('checker') || l.includes('draught') || mark === '●' || (mark === '♛' && l.includes('king'))) {
+        if (l.includes('checker') || l.includes('draught')) return l.includes('king') ? 'checker-king' : 'checker';
+      }
+      if (l.includes('pawn') || mark === '♟' || mark === '♙') return 'pawn';
+      if (l.includes('rook') || mark === '♜' || mark === '♖') return 'rook';
+      if (l.includes('knight') || mark === '♞' || mark === '♘') return 'knight';
+      if (l.includes('bishop') || mark === '♝' || mark === '♗') return 'bishop';
+      if (l.includes('queen') || mark === '♛' || mark === '♕') return 'queen';
+      if (l.includes('king') || mark === '♚' || mark === '♔') return 'king';
+      return 'pawn';
+    };
 
     for (let i = 0; i < board.cells.length; i++) {
       const r = Math.floor(i / cols);
@@ -188,16 +216,68 @@ export class LiveStation3DProps {
 
       if (cell.mark && cell.mark.trim()) {
         const pm = cell.side === 1 ? whiteMat : blackMat;
-        const body = new THREE.Mesh(pieceGeo, pm);
-        body.position.set(x, surfaceY + 0.024 + tile * 0.39, z);
-        const cap = new THREE.Mesh(crownGeo, pm);
-        cap.position.set(x, surfaceY + 0.024 + tile * 0.85, z);
-        if (canClick) {
-          body.userData.livePick = sq.userData.livePick;
-          cap.userData.livePick = sq.userData.livePick;
-          this.pickables.push(body, cap);
+        const kind = classifyPiece(cell.label ?? '', cell.mark);
+        const y0 = surfaceY + 0.024;
+        const parts: THREE.Mesh[] = [];
+        if (kind === 'checker' || kind === 'checker-king') {
+          const disc = new THREE.Mesh(checkerGeo, pm);
+          disc.position.set(x, y0 + tile * 0.08, z);
+          parts.push(disc);
+          if (kind === 'checker-king') {
+            const topDisc = new THREE.Mesh(checkerGeo, pm);
+            topDisc.position.set(x, y0 + tile * 0.25, z);
+            parts.push(topDisc);
+          }
+        } else if (kind === 'rook') {
+          const colM = new THREE.Mesh(rookColGeo, pm);
+          colM.position.set(x, y0 + tile * 0.32, z);
+          const capM = new THREE.Mesh(rookCapGeo, pm);
+          capM.position.set(x, y0 + tile * 0.72, z);
+          parts.push(colM, capM);
+        } else if (kind === 'knight') {
+          const baseM = new THREE.Mesh(knightBaseGeo, pm);
+          baseM.position.set(x, y0 + tile * 0.22, z);
+          const headM = new THREE.Mesh(knightHeadGeo, pm);
+          headM.position.set(x, y0 + tile * 0.56, z + (cell.side === 1 ? -tile * 0.08 : tile * 0.08));
+          headM.rotation.x = cell.side === 1 ? -0.35 : 0.35;
+          parts.push(baseM, headM);
+        } else if (kind === 'bishop') {
+          const colM = new THREE.Mesh(bishopColGeo, pm);
+          colM.position.set(x, y0 + tile * 0.36, z);
+          const tipM = new THREE.Mesh(bishopTipGeo, pm);
+          tipM.position.set(x, y0 + tile * 0.86, z);
+          parts.push(colM, tipM);
+        } else if (kind === 'queen') {
+          const colM = new THREE.Mesh(royalColGeo, pm);
+          colM.position.set(x, y0 + tile * 0.44, z);
+          const crownM = new THREE.Mesh(queenCrownGeo, pm);
+          crownM.rotation.x = Math.PI / 2;
+          crownM.position.set(x, y0 + tile * 0.9, z);
+          const orbM = new THREE.Mesh(orbGeo, pm);
+          orbM.position.set(x, y0 + tile * 1.02, z);
+          parts.push(colM, crownM, orbM);
+        } else if (kind === 'king') {
+          const colM = new THREE.Mesh(royalColGeo, pm);
+          colM.position.set(x, y0 + tile * 0.44, z);
+          const cv = new THREE.Mesh(crossVGeo, pm);
+          cv.position.set(x, y0 + tile * 1.04, z);
+          const ch = new THREE.Mesh(crossHGeo, pm);
+          ch.position.set(x, y0 + tile * 1.08, z);
+          parts.push(colM, cv, ch);
+        } else {
+          const stem = new THREE.Mesh(pawnStemGeo, pm);
+          stem.position.set(x, y0 + tile * 0.24, z);
+          const head = new THREE.Mesh(pawnHeadGeo, pm);
+          head.position.set(x, y0 + tile * 0.56, z);
+          parts.push(stem, head);
         }
-        this.group.add(body, cap);
+        for (const p of parts) {
+          if (canClick) {
+            p.userData.livePick = sq.userData.livePick;
+            this.pickables.push(p);
+          }
+          this.group.add(p);
+        }
       }
     }
   }
