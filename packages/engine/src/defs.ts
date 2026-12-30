@@ -485,6 +485,8 @@ export interface PlayerSpec {
   bodyHairEnabled?: boolean;
   /** Optional list of starting chronic, mental, or neurodivergent condition IDs. */
   startingConditions?: string[];
+  /** Optional interdimensional per-character figure and art/shading style override. */
+  characterStyle?: { figure?: string; artStyle?: string };
   /** True when created with Sandbox mode unlocked. */
   sandbox?: boolean;
 }

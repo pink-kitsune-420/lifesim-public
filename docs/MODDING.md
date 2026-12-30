@@ -349,6 +349,18 @@ Multi-species furniture, ramps, narrow access, and player-built houses share the
 - **Walkable ramps & narrow access**: traditions with `architecture.needsRamp: true` (such as `centaur-open` and `cosmopolitan`) replace stepped indoor flights with sloped ramp decks and safety curbs (`Flight.ramp`). `canClimbNarrowAccess(occupant)` blocks narrow ladders/climbing for `quadruped`, `arachnid`, or wide (`> 0.72 m`) occupants while keeping `standard` and `chibi` bipeds unchanged.
 - **Player-built houses (`mods/building`)**: `HouseDraft` and `House` accept optional `scaleTradition` (resolved via `houseScaleTraditionOf(world, house)` with district fallback; omitted for legacy `standard` houses in `standard` districts). `HouseBoard` exposes the **Scale & architecture** selector, and `house-parts.ts`, `house-furnish.ts`, and `house-scene.ts` scale storeys, doorways, ramps, and furnishings from the house's tradition.
 
+### Universe cast style & interdimensional character styles
+
+Worlds can set a default figure style for local residents independently of the game pack or art style via `core-life.castStyle` (`match-art`, `regular`, `chibi-rounded`, `chibi-compact`, or any registered `chibi-shapes` / `character-designs` preset ID), updated at runtime via `world.cast-style` (`setWorldCastStyle`). Existing worlds and saves default to `match-art` and stay unchanged.
+
+Individual characters can carry their own figure and art/shading override across any world or pack via `character.style.set` (`setCharacterStyle(game, who, { figure?, artStyle? })`, stored on `character.flags.characterStyle`):
+
+- `figure`: `'regular'`, `'chibi-rounded'`, `'chibi-compact'`, or a registered `chibi-shapes` / `character-designs` preset ID.
+- `artStyle`: any id from `CHARACTER_ART_STYLE_OPTIONS` (`semi-realistic-anime`, `semi-realistic-illustrated`, `soft-anime-cel`, `hard-cel`, `painterly-cozy`, `watercolor`, `comic-halftone`, `pixel-art`, `pixel-modern`, `editorial-realism`).
+- `resolveCharacterStyle(game, who)` resolves figure precedence deterministically with zero RNG draws: explicit `'regular'` override → explicit `chibi2D` → explicit `characterStyle.figure` preset → explicit `figure2D` regular design → explicit enclave/building/character scale tradition `visualDefault` → universe `castStyle` → homeworld scale tradition `visualDefault` → `'match-art'`.
+- `artStyleForCharacter(game, who, baseArt)` returns `baseArt` by reference when unset, or the character's memoized `ArtStylePreset` across 2D Side, 2D Top, 2.5D, 3D, and portraits.
+- `lifesim-pack` data packs accept optional `castStyle` (top-level) and `people[].characterStyle`; `UniverseBlueprint` accepts optional `castStyle`; `PlayerSpec` accepts optional `characterStyle`.
+
 ### The walkable world
 
 Every view draws one world that the engine keeps. A mod changes it through events and actions, never through a view.

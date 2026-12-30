@@ -2,7 +2,7 @@
 // image sources can read it without depending on this bundle; this module adds the per-life override stored in
 // `world.flags.artStyle` (set through the replayable `world.art-style` event).
 import type { Content, Game, Json } from '@lifesim/engine';
-import { BODY_TYPES, FACE_TYPES, MATCH_ART_STYLE, type BodyTypeDef, type FaceTypeDef } from '@lifesim/mod-core-life';
+import { BODY_TYPES, FACE_TYPES, MATCH_ART_STYLE, resolveCharacterStyle, type BodyTypeDef, type FaceTypeDef } from '@lifesim/mod-core-life';
 import { activeArtStyleSetting, normalizeArtStyleSetting, resolveArtStyle, type ArtStylePreset, type ArtStyleSetting } from '@lifesim/images';
 
 export {
@@ -30,6 +30,21 @@ export {
   traditionIdForSpecies,
   worldScaleModeFromWorld,
   worldScaleModeOf,
+  BUILTIN_CAST_STYLES,
+  CAST_STYLE_FLAG,
+  CAST_STYLE_OPTION_ID,
+  CHARACTER_ART_STYLE_OPTIONS,
+  CHARACTER_STYLE_FLAG,
+  characterStyleOf,
+  isValidCharacterArtStyleId,
+  readCharacterStyle,
+  resolveCharacterStyle,
+  setCharacterStyle,
+  setWorldCastStyle,
+  worldCastStyleOf,
+  type BuiltinCastStyleId,
+  type CharacterStyleOverride,
+  type ResolvedCharacterStyle,
   type ArchitectureMetrics,
   type FurnitureFitTag,
   type OccupantProfile,
@@ -115,6 +130,30 @@ export function dressArtStyle(setting: ArtStyleSetting, content: Content | null 
 /** Effective, fully-resolved preset for this life, or for the title screen when only the content is there. */
 export function artStyleOf(game: Game | null | undefined, content: Content | null | undefined = game?.content): ArtStylePreset {
   return dressArtStyle(artStyleSettingOf(game), content);
+}
+
+const actorArtCache = new WeakMap<Content, Map<string, ArtStylePreset>>();
+
+/**
+ * Resolve an individual character's effective art/shading preset, returning the exact `baseArt` reference
+ * whenever they have no interdimensional `characterStyle.artStyle` override (zero allocations on the default path).
+ */
+export function artStyleForCharacter(game: Game | null | undefined, who: string, baseArt: ArtStylePreset = artStyleOf(game)): ArtStylePreset {
+  if (!game) return baseArt;
+  const resolved = resolveCharacterStyle(game, who);
+  if (!resolved.artStyleId) return baseArt;
+  let byId = actorArtCache.get(game.content);
+  if (!byId) {
+    byId = new Map();
+    actorArtCache.set(game.content, byId);
+  }
+  const key = resolved.artStyleId;
+  let preset = byId.get(key);
+  if (!preset) {
+    preset = dressArtStyle(normalizeArtStyleSetting(key), game.content);
+    byId.set(key, preset);
+  }
+  return preset;
 }
 
 /** Store an art style on this life (replayable). Pass `null` to follow the browser preference again. */

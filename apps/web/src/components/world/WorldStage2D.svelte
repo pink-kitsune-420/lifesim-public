@@ -6,7 +6,16 @@
   import { onDestroy, onMount, untrack } from 'svelte';
   import { isTree, type OutdoorObject } from '../../lib/world/open-world';
   import { pickIndividual2D, regularFigure, regularPalette, regularPose } from '../../lib/rig2d/regular-figure';
-  import { characterDesign, characterChibi, asWorn, figureKeyOf, isAdultHooksAllowed, roomsOfPlace, treeId } from '@lifesim/bundled';
+  import {
+    artStyleForCharacter,
+    asWorn,
+    figureKeyOf,
+    isAdultHooksAllowed,
+    resolveCharacterStyle,
+    roomsOfPlace,
+    treeId,
+    type ArtStylePreset,
+  } from '@lifesim/bundled';
   import { ADULT_AGE } from '@lifesim/engine';
   import { currentArtStyle } from '../../lib/art-style.svelte';
   import {
@@ -309,12 +318,40 @@
   const facings = new Map<string, number>();
   /** How everyone on foot is walking, by who they are. */
   const gaits = new Map<string, { gait: Gait; x: number; z: number; yaw: number }>();
-  function individualRig(actor: WorldStageActor) {
+  const actorIllustrationCache = new Map<string, { ill: ReturnType<typeof illustrationForFlatStyle>; renderStyleId: string }>();
+  function actorVisual2D(sourceActor: WorldStageActor, defaultIllustration: ReturnType<typeof illustrationForFlatStyle>) {
     const game = session.game;
-    if (!game || !supportsChibi(actor.palette)) return null;
-    const picked = pickIndividual2D(actor.palette.dressState, characterChibi(game, actor.id), characterDesign(game, actor.id));
+    const resolved = game ? resolveCharacterStyle(game, sourceActor.id) : null;
+    const actorArt: ArtStylePreset = game ? artStyleForCharacter(game, sourceActor.id, art) : art;
+    let actorIllustration = defaultIllustration;
+    let actorRenderStyleId = activeRenderStyle.id;
+    if (actorArt !== art) {
+      const ck = `${actorArt.id}|${actorArt.render.renderStyleId ?? ''}|${figureKeyOf(actorArt.render)}`;
+      let cached = actorIllustrationCache.get(ck);
+      if (!cached) {
+        const rs = resolveRenderStyleFromRender(actorArt.render);
+        cached = { ill: illustrationForFlatStyle('auto', actorArt.render), renderStyleId: rs.id };
+        if (actorIllustrationCache.size >= 24) actorIllustrationCache.clear();
+        actorIllustrationCache.set(ck, cached);
+      }
+      actorIllustration = cached.ill;
+      actorRenderStyleId = cached.renderStyleId;
+    }
+    const picked =
+      game && supportsChibi(sourceActor.palette)
+        ? pickIndividual2D(sourceActor.palette.dressState, resolved?.chibi2D ?? null, resolved?.regular2D ?? null)
+        : null;
+    const rig = picked ? (picked.kind === 'chibi' ? chibiRig(picked.value) : regularFigure(picked.value, actorArt)) : null;
+    const forceRegular = resolved?.figure === 'regular';
+    return { rig, actorArt, actorIllustration, actorRenderStyleId, forceRegular };
+  }
+  function individualRig(sourceActor: WorldStageActor) {
+    const game = session.game;
+    if (!game || !supportsChibi(sourceActor.palette)) return null;
+    const resolved = resolveCharacterStyle(game, sourceActor.id);
+    const picked = pickIndividual2D(sourceActor.palette.dressState, resolved.chibi2D, resolved.regular2D);
     if (!picked) return null;
-    return picked.kind === 'chibi' ? chibiRig(picked.value) : regularFigure(picked.value, art);
+    return picked.kind === 'chibi' ? chibiRig(picked.value) : regularFigure(picked.value, artStyleForCharacter(game, sourceActor.id, art));
   }
   /** On two legs of their own, going about on the ground or standing there with nothing to do. */
   const onFoot = (a: WorldStageActor, loop: string, above: number) =>
@@ -1504,11 +1541,12 @@
         );
         if (cast.some((c) => c.projected)) settling = true;
         for (const { actor: sourceActor, bodyLoop: stance, projected } of cast) {
-          const rig = individualRig(sourceActor);
+          const { rig, actorArt, actorIllustration, actorRenderStyleId, forceRegular } = actorVisual2D(sourceActor, illustration);
           const regular = rig && 'style' in rig ? rig : null;
           const custom = rig && 'look' in rig ? rig : null;
           const actor = regular ? { ...sourceActor, palette: regularPalette(sourceActor.palette, regular.details) } : sourceActor;
-          const actorStyle = regular?.style ?? art;
+          const actorStyle = regular?.style ?? actorArt;
+          const actorChibi = rig || forceRegular ? 0 : chibi;
           const physScale = !rig && actor.physicalHeightM !== undefined ? Math.max(0.55, Math.min(2.2, actor.physicalHeightM / 1.7)) : 1;
           const hasPhysScale = Math.abs(physScale - 1) >= 0.015;
           const tall = rig ? (figureH * rig.height) / 1.68 : hasPhysScale ? figureH * physScale : defaultTall;
@@ -1552,7 +1590,7 @@
                   : custom
                     ? shaped(jointsFromPose(actor.pose))
                     : null;
-          const actorRepMode = !rig && chibi > 0.5 ? 'chibi' : 'anime';
+          const actorRepMode = !rig && !forceRegular && actorChibi > 0.5 ? 'chibi' : 'anime';
           const actorFigureH = hasPhysScale ? (figureH * physScale) / (actorRepMode === 'chibi' && !posed && !bodyShape ? 0.78 : 1) : figureH;
           const makeFig = (gy = feet) =>
             evaluateRig2DFrame({
@@ -1569,7 +1607,7 @@
               showVitalsFx: true,
               elapsedSeconds: animElapsed,
               animationState: { bodyLoop },
-              body: custom ? undefined : (regular?.shape ?? bodyShape),
+              body: custom ? undefined : (regular?.shape ?? (forceRegular ? undefined : bodyShape)),
               ...(posed ? { liveJoints3D: posed, stageMetres: true } : {}),
             });
           let standing = makeFig();
@@ -1592,11 +1630,11 @@
             yawDeg,
             figureH: actorFigureH,
             tall,
-            chibi: rig ? 0 : chibi,
+            chibi: actorChibi,
             bodyLoop,
-            illustration,
+            illustration: actorIllustration,
             style: actorStyle,
-            styleId: regular ? `${activeRenderStyle.id}:${regular.key}` : activeRenderStyle.id,
+            styleId: regular ? `${actorRenderStyleId}:${regular.key}` : `${actorRenderStyleId}${forceRegular ? ':reg' : ''}`,
             kz,
             animElapsed,
             projected: !!projected,
@@ -2868,11 +2906,12 @@
       );
       if (cast.some((c) => c.projected)) settling = true;
       for (const { actor: sourceActor, bodyLoop: stance, projected } of cast) {
-        const rig = individualRig(sourceActor);
+        const { rig, actorArt, actorIllustration, actorRenderStyleId, forceRegular } = actorVisual2D(sourceActor, illustration);
         const regular = rig && 'style' in rig ? rig : null;
         const custom = rig && 'look' in rig ? rig : null;
         const actor = regular ? { ...sourceActor, palette: regularPalette(sourceActor.palette, regular.details) } : sourceActor;
-        const actorStyle = regular?.style ?? art;
+        const actorStyle = regular?.style ?? actorArt;
+        const actorChibi = rig || forceRegular ? 0 : chibi;
         const physScale = !rig && actor.physicalHeightM !== undefined ? Math.max(0.55, Math.min(2.2, actor.physicalHeightM / 1.7)) : 1;
         const hasPhysScale = Math.abs(physScale - 1) >= 0.015;
         const tall = rig ? (figureH * rig.height) / 1.68 : hasPhysScale ? figureH * physScale : defaultTall;
@@ -2943,7 +2982,7 @@
                     : custom
                       ? shaped(jointsFromPose(actor.pose))
                       : null;
-        const actorRepMode = !rig && chibi > 0.5 ? 'chibi' : 'anime';
+        const actorRepMode = !rig && !forceRegular && actorChibi > 0.5 ? 'chibi' : 'anime';
         const actorFigureH = hasPhysScale ? (figureH * physScale) / (actorRepMode === 'chibi' && !posed && !bodyShape ? 0.78 : 1) : figureH;
         const figure = (groundY = feet) =>
           evaluateRig2DFrame({
@@ -2960,7 +2999,7 @@
             showVitalsFx: true,
             elapsedSeconds: animElapsed,
             animationState: { bodyLoop },
-            body: custom ? undefined : (regular?.shape ?? bodyShape),
+            body: custom ? undefined : (regular?.shape ?? (forceRegular ? undefined : bodyShape)),
             ...(posed ? { liveJoints3D: posed, stageMetres: true } : {}),
           });
         let standing = figure();
@@ -3089,7 +3128,7 @@
               !actor.fallen &&
               typeof document !== 'undefined';
             if (canCacheSprite) {
-              const sk = `${actor.id}|${rig?.key ?? ''}|${actor.palette.dressState ?? 'clothed'}|${actor.pose}|${Math.round(yawDeg / 15)}|${Math.round(figureH / 4)}|${bodyLoop}|${actor.age ?? 0}|${actor.palette.skin ?? ''}|${actor.palette.hair ?? ''}|${actor.palette.top ?? ''}|${actor.palette.bottom ?? ''}`;
+              const sk = `${actor.id}|${actorRenderStyleId}|${forceRegular ? 'reg' : ''}|${rig?.key ?? ''}|${actor.palette.dressState ?? 'clothed'}|${actor.pose}|${Math.round(yawDeg / 15)}|${Math.round(figureH / 4)}|${bodyLoop}|${actor.age ?? 0}|${actor.palette.skin ?? ''}|${actor.palette.hair ?? ''}|${actor.palette.top ?? ''}|${actor.palette.bottom ?? ''}`;
               let cachedSprite = npcSpriteCache.get(sk);
               if (cachedSprite) {
                 npcSpriteCache.delete(sk);
@@ -3119,7 +3158,7 @@
                       palette: actor.palette,
                       actorAge: actor.age,
                       yawDeg,
-                      illustration,
+                      illustration: actorIllustration,
                       animationState: { bodyLoop },
                     },
                     actorStyle,
@@ -3143,7 +3182,7 @@
                       palette: actor.palette,
                       actorAge: actor.age,
                       yawDeg,
-                      illustration,
+                      illustration: actorIllustration,
                       animationState: { bodyLoop },
                     },
                     actorStyle,
@@ -3162,7 +3201,7 @@
                   palette: actor.palette,
                   actorAge: actor.age,
                   yawDeg,
-                  illustration,
+                  illustration: actorIllustration,
                   animationState: { bodyLoop },
                 },
                 actorStyle,

@@ -129,6 +129,8 @@ export interface UniverseBlueprint {
   tone: UniverseTone;
   /** Default physical scale tradition for generated worlds (`'standard'`, `'chibi'`, `'species-driven'`, `'cosmopolitan'`, or custom). */
   scaleTradition?: string;
+  /** Default universe cast figure style (`'match-art'`, `'regular'`, `'chibi-rounded'`, `'chibi-compact'`, or custom preset id). */
+  castStyle?: string;
   /** Optional multi-species village/enclave generation alongside the main landing hub. */
   speciesSettlements?: SpeciesSettlementsConfig;
 }
@@ -1380,7 +1382,14 @@ export function compileUniversePack(bp: UniverseBlueprint): CompiledUniverse {
         startPlace: homePlace,
         homePlace,
         startingMoney: 220,
-        ...(bp.scaleTradition && bp.scaleTradition !== 'standard' ? { options: { 'core-life.worldScale': bp.scaleTradition } } : {}),
+        ...((bp.scaleTradition && bp.scaleTradition !== 'standard') || (bp.castStyle && bp.castStyle !== 'match-art')
+          ? {
+              options: {
+                ...(bp.scaleTradition && bp.scaleTradition !== 'standard' ? { 'core-life.worldScale': bp.scaleTradition } : {}),
+                ...(bp.castStyle && bp.castStyle !== 'match-art' ? { 'core-life.castStyle': bp.castStyle } : {}),
+              },
+            }
+          : {}),
         intro:
           `Your life begins on ${startBody.name} in ${formatYear(snapshot.dropInYear, bp.calendarEraSuffix)}, during the ${snapshot.eraLabel}. ` +
           `${snapshot.visibleEvents.at(-1)?.title ?? 'New charters are being signed'}. ` +

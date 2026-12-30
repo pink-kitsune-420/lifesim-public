@@ -1,9 +1,16 @@
 <script lang="ts">
   import {
+    CHARACTER_ART_STYLE_OPTIONS,
     artStylePresets,
     artStyleSettingOf,
+    characterDesignsOf,
     characterPortraitSvg,
+    characterStyleOf,
+    chibiPresetsOf,
     resolveArtStyle,
+    setCharacterStyle,
+    setWorldCastStyle,
+    worldCastStyleOf,
     type ArtStyleId,
     type ArtStyleRender,
     type ArtStyleSetting,
@@ -61,6 +68,51 @@
   });
   const selectedId = $derived(setting.id === 'custom' ? 'custom' : renderStyleIdFromArtSetting(setting));
   const ownStyle = $derived(lifeHasOwnArtStyle());
+  const castStyle = $derived.by(() => {
+    void session.version;
+    return worldCastStyleOf(session.game);
+  });
+  const chibiCustomPresets = $derived(
+    session.game ? chibiPresetsOf(session.game.content).filter((p) => p.id !== 'rounded' && p.id !== 'compact') : [],
+  );
+  const designCustomPresets = $derived(session.game ? characterDesignsOf(session.game.content) : []);
+  const stylePeople = $derived.by(() => {
+    void session.version;
+    const g = session.game;
+    if (!g) return [];
+    const me = g.player.id;
+    if (session.shared) return [{ id: me, name: `${g.player.name} (you)` }];
+    const known = Object.values(g.world.characters)
+      .filter((c) => c.id === me || g.rel(me, c.id).flags.knowsName)
+      .map((c) => ({ id: c.id, name: c.id === me ? `${c.name} (you)` : c.name }));
+    return known;
+  });
+  let selectedStyleWho = $state<string>('');
+  const activeStyleWho = $derived(
+    selectedStyleWho && stylePeople.some((p) => p.id === selectedStyleWho) ? selectedStyleWho : (stylePeople[0]?.id ?? ''),
+  );
+  const activeCharStyle = $derived.by(() => {
+    void session.version;
+    return session.game && activeStyleWho ? characterStyleOf(session.game, activeStyleWho) : null;
+  });
+  function updateWorldCast(val: string) {
+    if (!session.game) return;
+    session.mutate((g) => setWorldCastStyle(g, val));
+  }
+  function updateCharStyle(patch: { figure?: string; artStyle?: string }) {
+    if (!session.game || !activeStyleWho) return;
+    const cur = characterStyleOf(session.game, activeStyleWho) ?? {};
+    const next: { figure?: string; artStyle?: string } = { ...cur };
+    if ('figure' in patch) {
+      if (patch.figure) next.figure = patch.figure;
+      else delete next.figure;
+    }
+    if ('artStyle' in patch) {
+      if (patch.artStyle) next.artStyle = patch.artStyle;
+      else delete next.artStyle;
+    }
+    session.mutate((g) => setCharacterStyle(g, activeStyleWho, next.figure || next.artStyle ? next : null));
+  }
   const preview = $derived(
     characterPortraitSvg(sample ?? { hairStyle: 'wavy', hairColor: 'chestnut', expression: 'warm' }, 'style-sample', undefined, active),
   );
@@ -139,6 +191,79 @@
         {/if}
       </p>
       <FigurePicker hints />
+      {#if session.game}
+        <label class="row cast-row">
+          <span>Universe cast style</span>
+          <select value={castStyle} onchange={(e) => updateWorldCast(e.currentTarget.value)} data-testid="cast-style-select">
+            <option value="match-art">Follow art style (default)</option>
+            <option value="regular">Regular proportions</option>
+            <option value="chibi-rounded">Chibi · Rounded</option>
+            <option value="chibi-compact">Chibi · Compact</option>
+            {#each chibiCustomPresets as cp (cp.id)}
+              <option value={cp.id}>{cp.label}</option>
+            {/each}
+            {#each designCustomPresets as dp (dp.id)}
+              <option value={dp.id}>{dp.label} (design)</option>
+            {/each}
+          </select>
+        </label>
+        <details class="interdim-box" data-testid="character-style-details">
+          <summary>Character style (interdimensional)</summary>
+          <p class="hint">Give any character their own figure style and art/shading look — they keep it across worlds and visits.</p>
+          <div class="knobs">
+            {#if stylePeople.length > 1}
+              <label class="knob">
+                <span>Character</span>
+                <select value={activeStyleWho} onchange={(e) => (selectedStyleWho = e.currentTarget.value)} data-testid="char-style-who">
+                  {#each stylePeople as person (person.id)}
+                    <option value={person.id}>{person.name}</option>
+                  {/each}
+                </select>
+              </label>
+            {/if}
+            <label class="knob">
+              <span>Figure style</span>
+              <select
+                value={activeCharStyle?.figure ?? ''}
+                onchange={(e) => updateCharStyle({ figure: e.currentTarget.value })}
+                data-testid="char-style-figure"
+              >
+                <option value="">Follow universe</option>
+                <option value="regular">Regular proportions</option>
+                <option value="chibi-rounded">Chibi · Rounded</option>
+                <option value="chibi-compact">Chibi · Compact</option>
+                {#each chibiCustomPresets as cp (cp.id)}
+                  <option value={cp.id}>{cp.label}</option>
+                {/each}
+                {#each designCustomPresets as dp (dp.id)}
+                  <option value={dp.id}>{dp.label} (design)</option>
+                {/each}
+              </select>
+            </label>
+            <label class="knob">
+              <span>Art &amp; shading style</span>
+              <select
+                value={activeCharStyle?.artStyle ?? ''}
+                onchange={(e) => updateCharStyle({ artStyle: e.currentTarget.value })}
+                data-testid="char-style-art"
+              >
+                <option value="">Follow universe</option>
+                {#each CHARACTER_ART_STYLE_OPTIONS as opt (opt.id)}
+                  <option value={opt.id}>{opt.label}</option>
+                {/each}
+              </select>
+            </label>
+            <button
+              type="button"
+              class="customize-btn"
+              disabled={!activeCharStyle}
+              onclick={() => session.game && activeStyleWho && session.mutate((g) => setCharacterStyle(g, activeStyleWho, null))}
+            >
+              Reset character
+            </button>
+          </div>
+        </details>
+      {/if}
       <CharacterDesigner />
       <p class="hint">Body and face types are for everyone in the world. Each person's own height, build and features still count.</p>
       <details>
@@ -290,5 +415,20 @@
     display: flex;
     gap: 0.4rem;
     align-items: center;
+  }
+  .cast-row {
+    margin-top: 0.15rem;
+  }
+  .interdim-box {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 0.4rem 0.6rem;
+    background: var(--panel-2, rgba(255, 255, 255, 0.04));
+  }
+  .interdim-box > summary {
+    font-weight: 600;
+  }
+  .interdim-box .hint {
+    margin: 0.3rem 0 0.45rem;
   }
 </style>

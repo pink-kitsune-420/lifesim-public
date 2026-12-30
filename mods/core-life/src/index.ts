@@ -24,6 +24,8 @@ import { registerCharacterDesigns } from './character-design';
 export * from './character-design';
 import { registerScaleTraditions } from './occupant-scale';
 export * from './occupant-scale';
+import { readCharacterStyle, registerCastStyles, setCharacterStyle } from './cast-style';
+export * from './cast-style';
 import { registerChibis } from './chibi';
 import { registerFigureTypes } from './figure-types';
 import { registerTradeGoods } from './trade-goods';
@@ -344,6 +346,14 @@ export function applyPlayerCustomizations(game: Game, who: Id, player: PlayerSpe
       }
     }
     if (Object.keys(clean).length) game.setFlag(who, 'worn', clean);
+  }
+  if (player.characterStyle && Object.keys(player.characterStyle).length) {
+    try {
+      const clean = readCharacterStyle(player.characterStyle);
+      if (clean.figure || clean.artStyle) setCharacterStyle(game, who, clean);
+    } catch {
+      // Ignore malformed optional override cleanly so new games still start.
+    }
   }
   ensureStarterPocketDevice(game, who);
 }
@@ -922,6 +932,7 @@ export const coreLife: ModDefinition = {
     registerChibis(api);
     registerCharacterDesigns(api);
     registerScaleTraditions(api);
+    registerCastStyles(api);
     registerBoats(api);
     registerAircraft(api);
     registerLiving(api);

@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    chibiPresetsOf,
     compileUniversePack,
     generateStarSystem,
     packToMod,
@@ -59,6 +60,7 @@
   let busy = $state(false);
 
   const availableTraditions = $derived(scaleTraditionsOf(session.preview.content));
+  const availableChibiPresets = $derived(chibiPresetsOf(session.preview.content));
   const starSystem = $derived(generateStarSystem(bp));
   const chronicle = $derived(simulateHistory({ ...bp, dropInYear }, starSystem));
   const snapshot = $derived(snapshotHistoryAt(chronicle, dropInYear));
@@ -269,6 +271,25 @@
                 <option value="cosmopolitan">Cosmopolitan (Multi-species)</option>
                 {#each availableTraditions.filter((t) => t.id !== 'standard' && t.id !== 'chibi' && t.id !== 'cosmopolitan') as tr (tr.id)}
                   <option value={tr.id}>{tr.label}</option>
+                {/each}
+              </select>
+            </label>
+            <label>
+              <span>Cast style (default residents)</span>
+              <select
+                value={bp.castStyle ?? 'match-art'}
+                onchange={(e) => {
+                  const v = (e.currentTarget as HTMLSelectElement).value;
+                  bp.castStyle = v === 'match-art' ? undefined : v;
+                }}
+                data-testid="ub-cast-style"
+              >
+                <option value="match-art">Follow art style (default)</option>
+                <option value="regular">Regular proportions</option>
+                <option value="chibi-rounded">Chibi · Rounded</option>
+                <option value="chibi-compact">Chibi · Compact</option>
+                {#each availableChibiPresets.filter((p) => p.id !== 'rounded' && p.id !== 'compact') as cp (cp.id)}
+                  <option value={cp.id}>{cp.label}</option>
                 {/each}
               </select>
             </label>

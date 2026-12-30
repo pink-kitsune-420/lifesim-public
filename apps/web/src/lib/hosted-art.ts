@@ -3,6 +3,7 @@ import {
   assetStore,
   characterPortraitSvg,
   currentRoomOf,
+  artStyleForCharacter,
   artStyleOf,
   indoorPainting,
   painting,
@@ -98,7 +99,7 @@ export function previewAvatar(game: Game, id: string) {
   return (
     game.avatarOf(id) ??
     (gallery?.appearances?.[id] && gallery.appearances[id] !== signature ? undefined : image(gallery?.people[id])) ??
-    characterPortraitSvg(visualSpecFromCharacter(person), person.id, person.name, artStyleOf(game))
+    characterPortraitSvg(visualSpecFromCharacter(person), person.id, person.name, artStyleForCharacter(game, person.id, artStyleOf(game)))
   );
 }
 

@@ -29,11 +29,14 @@ import {
   type ChibiLook,
   applyPlayerCustomizations,
   BUILTIN_SCALE_TRADITIONS,
+  CAST_STYLE_OPTION_ID,
+  CHARACTER_STYLE_FLAG,
   currentSpeciesId,
   GROUNDS,
   hasSpeciesEntry,
   MONEY,
   pay,
+  readCharacterStyle,
   registerCivicLawExtension,
   registerExternalMediaGenre,
   registerExternalMovieReel,
@@ -45,6 +48,7 @@ import {
   WORLD_BINDINGS_FLAG,
   WORLD_PROFILE_FLAG,
   type Budget,
+  type CharacterStyleOverride,
   type CivicLawExtension,
   type ExternalScreenChannel,
   type Ground,
@@ -238,6 +242,8 @@ export interface Pack {
   movieReels?: MovieReel[];
   /** Optional explicit scale tradition overrides for districts and places declared in this pack. */
   scaleTraditionSeeds?: ScaleTraditionsState;
+  /** Optional default universe cast style (`'match-art'`, `'regular'`, `'chibi-rounded'`, `'chibi-compact'`, or preset id). */
+  castStyle?: string;
   /** Grave fever is about from the first day (see the infection mod). */
   outbreak: boolean;
 }
@@ -259,6 +265,8 @@ export interface PackPerson {
   speciesModel?: string;
   /** Optional explicit scale tradition id for human characters (e.g. `'chibi'` in a chibi enclave). */
   scaleTradition?: string;
+  /** Optional interdimensional figure and art/shading style override. */
+  characterStyle?: CharacterStyleOverride;
   /** Turned, this many days before the life begins. */
   lost?: number;
 }
@@ -509,6 +517,14 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
       if (!tid) err(`${where}.scaleTradition`, 'must be a scale tradition id');
       else rawPersonScales.push({ where: `${where}.scaleTradition`, person, traditionId: tid });
     }
+    if (raw.characterStyle !== undefined) {
+      try {
+        const clean = readCharacterStyle(raw.characterStyle);
+        if (clean.figure || clean.artStyle) person.characterStyle = clean;
+      } catch (e) {
+        err(`${where}.characterStyle`, (e as Error).message);
+      }
+    }
     if (raw.lost !== undefined) {
       const ago = num(raw.lost, 0, 365);
       if (ago === undefined) err(`${where}.lost`, 'must be how many days ago they turned, from 0 to 365');
@@ -748,6 +764,15 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
   for (const c of conflicts) if (c in requires) err('conflicts', `"${c}" is also in requires`);
   const worldKit = str(json.worldKit);
   if (json.worldKit !== undefined && !(worldKit && worldKit in WORLD_KITS)) err('worldKit', `must be one of ${Object.keys(WORLD_KITS).join(', ')}`);
+  let castStyle: string | undefined;
+  if (json.castStyle !== undefined) {
+    const cs = str(json.castStyle);
+    if (!cs || cs.length > 64 || !/^[a-z0-9._-]+$/i.test(cs)) {
+      err('castStyle', 'must be a valid cast style id (1-64 chars)');
+    } else if (cs !== 'match-art') {
+      castStyle = cs;
+    }
+  }
   const techAge = str(json.techAge);
   if (json.techAge !== undefined && (!techAge || !ID.test(techAge))) err('techAge', 'must be a lowercase age id like "steam" or "renaissance"');
   const techTimeline = str(json.techTimeline);
@@ -1166,6 +1191,7 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
     conflicts,
     world,
     ...(worldKit ? { worldKit: worldKit as WorldKitId } : {}),
+    ...(castStyle ? { castStyle } : {}),
     ...(techAge ? { techAge } : {}),
     ...(techTimeline ? { techTimeline } : {}),
     ...(techTracks ? { techTracks } : {}),
@@ -1318,6 +1344,7 @@ function modOf(pack: Pack): ModDefinition {
       }
       for (const sc of pack.scenarios) {
         const scOptions: Record<string, SettingValue> = {
+          ...(pack.castStyle ? { [CAST_STYLE_OPTION_ID]: pack.castStyle } : {}),
           ...(sc.options ?? {}),
           ...(pack.magicLevel ? { 'magic.level': pack.magicLevel } : {}),
         };
@@ -1449,6 +1476,7 @@ function addToWorld(game: Game, pack: Pack): void {
         ...(n.secrets.length ? { secrets: [...n.secrets] } : {}),
         ...(n.speciesModel ? { speciesModel: n.speciesModel, visualLook: { speciesModel: n.speciesModel } } : {}),
         ...(n.scaleTradition ? { scaleTradition: n.scaleTradition } : {}),
+        ...(n.characterStyle ? { [CHARACTER_STYLE_FLAG]: { ...n.characterStyle } } : {}),
         budget: budget as never,
       },
       bio: n.bio,

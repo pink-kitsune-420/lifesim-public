@@ -12,6 +12,7 @@
     LASER_COST_PER_ZONE,
     applyElectrolysisSession,
     applyLaserHairReduction,
+    artStyleForCharacter,
     bodyHairOf,
     externalFurnitureById,
     furnitureInPlace,
@@ -19,11 +20,13 @@
     hairZoneLabel,
     isAdultHooksAllowed,
     npcImmersionOf,
+    resolveCharacterStyle,
     resolveWorldProfile,
     roomsOfPlace,
     shaveHairZones,
     trimHairZones,
     waxHairZones,
+    type ArtStylePreset,
     type RigPalette,
     figureKeyOf,
     scaleTraditionById,
@@ -292,7 +295,12 @@
         : 'regular',
   );
   const chibiOn = $derived(figure !== 'regular');
-  const useChibiFor = (pal: RigPalette) => chibiOn && !!worldMats && pal.dressState !== 'uncensored';
+  const useChibiFor = (pal: RigPalette) => {
+    if (!worldMats || pal.dressState === 'uncensored') return false;
+    const resolved = session.game && pal.actorId ? resolveCharacterStyle(session.game, String(pal.actorId)) : null;
+    if (resolved && resolved.chibi3D !== null) return resolved.chibi3D;
+    return chibiOn;
+  };
   function setFigure(next: string) {
     chosenFigure = FIGURES.find((f) => f.id === next)?.id ?? null;
     styleDirty = true;
@@ -758,17 +766,32 @@
     ink: activeRenderStyle.lineArt.lineArtAmount > 0.1 ? activeRenderStyle.lineArt.inkColor : null,
     style: worldStyleOf(activeRenderStyle),
   });
+  function actorArt3D(pal: RigPalette): { art: ArtStylePreset; renderStyleId: string; look: WorldLook } {
+    const actorArt = session.game && pal.actorId ? artStyleForCharacter(session.game, String(pal.actorId), art) : art;
+    if (actorArt === art) return { art, renderStyleId: activeRenderStyle.id, look: worldLook() };
+    const rs = resolveRenderStyleFromRender(actorArt.render);
+    return {
+      art: actorArt,
+      renderStyleId: rs.id,
+      look: {
+        cel: rs.shading.toneBands > 0,
+        ink: rs.lineArt.lineArtAmount > 0.1 ? rs.lineArt.inkColor : null,
+        style: worldStyleOf(rs),
+      },
+    };
+  }
   /** People throw shadows onto the world. Only a style that lights them like real people puts any on themselves. */
-  function dressForLight(rig: Rig3DInstance, isChibi = false) {
-    closeShade.on = !isChibi && resolveStudioLighting(art.render).selfShadows;
+  function dressForLight(rig: Rig3DInstance, isChibi = false, render = art.render) {
+    closeShade.on = !isChibi && resolveStudioLighting(render).selfShadows;
     closeShade.dress(rig.root);
     standInLampLight(rig.root);
   }
-  /** A figure for the world: an anime chibi, or the proportions of the art style. */
+  /** A figure for the world: an anime chibi, or the proportions of the actor's (or universe's) art style. */
   function buildFigure(pal: RigPalette): Rig3DInstance {
+    const aStyle = actorArt3D(pal);
     if (useChibiFor(pal))
-      return buildChibiRig(asWorn(tintedBySpills({ ...pal, wet: dampness(pal) })), art.render, { ...worldLook(), lift: worldMats!.lift });
-    return buildProceduralAnimeRig(pal, art.render, {
+      return buildChibiRig(asWorn(tintedBySpills({ ...pal, wet: dampness(pal) })), aStyle.art.render, { ...aStyle.look, lift: worldMats!.lift });
+    return buildProceduralAnimeRig(pal, aStyle.art.render, {
       detailPreset: ANATOMY_DETAIL_PRESETS.low,
       worldClothed: isWorldClothedFastPath(pal, adultAllowed),
     });
@@ -905,7 +928,8 @@
   }
   const figureKey = (who: Pick<WorldActorState, 'id' | 'name'>, pal: RigPalette) => {
     const isChibi = useChibiFor(pal);
-    return `${actorRigCacheKey(who, pal, activeRenderStyle.id)}|${figureKeyOf(art.render)}|${figure}|${isChibi ? 'chibi' : 'reg'}|${isWorldClothedFastPath(pal, adultAllowed) ? 'wc' : 'wf'}${isChibi ? `${dampness(pal)}/${pal.grime ?? 0}/${pal.faded ?? 0}/${(pal.stains ?? []).map((s) => s.color + s.much)}` : ''}`;
+    const aStyle = actorArt3D(pal);
+    return `${actorRigCacheKey(who, pal, aStyle.renderStyleId)}|${figureKeyOf(aStyle.art.render)}|${figure}|${isChibi ? 'chibi' : 'reg'}|${isWorldClothedFastPath(pal, adultAllowed) ? 'wc' : 'wf'}${isChibi ? `${dampness(pal)}/${pal.grime ?? 0}/${pal.faded ?? 0}/${(pal.stains ?? []).map((s) => s.color + s.much)}` : ''}`;
   };
   /** Chibi figures are painted in their colours, so theirs change in three steps. */
   const dampness = (pal: RigPalette) => Math.ceil((pal.wet ?? 0) * 2) / 2;
@@ -933,7 +957,7 @@
     playerChibi = isChibi;
     playerBody = isChibi ? null : new DistantFigure(playerRig.root);
     playerRig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
-    dressForLight(playerRig, isChibi);
+    dressForLight(playerRig, isChibi, actorArt3D(pal).art.render);
     playerRigKey = key;
     if (!isChibi) playerRig.setWet?.(pal.wet ?? 0, pal);
     styleDirty = true;
@@ -1088,7 +1112,7 @@
             const isChibi = useChibiFor(pal);
             const rig = buildFigure(pal);
             rig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
-            dressForLight(rig, isChibi);
+            dressForLight(rig, isChibi, actorArt3D(pal).art.render);
             return { rig, key, x: 0, z: 0, yawRad: 0, body: isChibi ? null : new DistantFigure(rig.root), chibi: isChibi };
           });
         // Their turn comes. Until then they wear what they had on.

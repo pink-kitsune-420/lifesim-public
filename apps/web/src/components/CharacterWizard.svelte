@@ -18,6 +18,7 @@
     type MakeupConfig,
     BODY_FRAME_OPTIONS,
     BODY_HAIR_PRESET_OPTIONS,
+    CHARACTER_ART_STYLE_OPTIONS,
     chronicConditionsRegistry,
     type ChronicConditionDef,
     CHARACTER_BODY_OPTIONS,
@@ -33,7 +34,9 @@
     activeEditionAddon,
     activeRelaxedPromptPolicy,
     anatomyExtensionsOf,
+    characterDesignsOf,
     characterPortraitSvg,
+    chibiPresetsOf,
     defaultBodyHairProfile,
     type BodyHairPreset,
     stableSeed,
@@ -213,6 +216,10 @@
   );
   let worn = $state<Record<string, string>>({ ...(seed.initial.worn ?? {}) });
   let portrait = $state<string>(seed.initial.portrait ?? '');
+  let charStyleFigure = $state<string>(seed.initial.characterStyle?.figure ?? '');
+  let charStyleArt = $state<string>(seed.initial.characterStyle?.artStyle ?? '');
+  const wizardChibiPresets = $derived(chibiPresetsOf(content).filter((p) => p.id !== 'rounded' && p.id !== 'compact'));
+  const wizardDesignPresets = $derived(characterDesignsOf(content));
   let generatingPortrait = $state(false);
   let optionValues = $state<Record<string, SettingValue>>({ ...seed.initialOptions });
 
@@ -432,6 +439,10 @@
     });
     if (p.worn) worn = { ...p.worn };
     if (p.portrait) portrait = p.portrait;
+    if (p.characterStyle) {
+      charStyleFigure = p.characterStyle.figure ?? '';
+      charStyleArt = p.characterStyle.artStyle ?? '';
+    }
     if (p.sandbox !== undefined) sandbox = !!p.sandbox;
     if (typeof p.startingMoney === 'number') startingMoney = p.startingMoney;
     const bg = backgrounds.find((b) => b.id === (p.background ?? backgroundId)) ?? backgrounds[0];
@@ -571,6 +582,14 @@
         ...(Object.keys(customAnatomy).length ? { customAnatomy: { ...customAnatomy } } : {}),
       },
       ...(startingConditions.length ? { startingConditions } : {}),
+      ...(charStyleFigure || charStyleArt
+        ? {
+            characterStyle: {
+              ...(charStyleFigure ? { figure: charStyleFigure } : {}),
+              ...(charStyleArt ? { artStyle: charStyleArt } : {}),
+            },
+          }
+        : {}),
     };
   }
 
@@ -1182,6 +1201,35 @@
               onExportLook={exportLook}
               onOptionChange={(id, val) => (optionValues[id] = val)}
             />
+            <section class="wiz-card-style" aria-label="Character style (interdimensional)">
+              <h4>Character style (works in any game pack)</h4>
+              <div class="wiz-style-grid">
+                <label>
+                  <span>Figure style</span>
+                  <select bind:value={charStyleFigure} data-testid="wizard-char-figure">
+                    <option value="">Follow universe cast style</option>
+                    <option value="regular">Regular proportions</option>
+                    <option value="chibi-rounded">Chibi · Rounded</option>
+                    <option value="chibi-compact">Chibi · Compact</option>
+                    {#each wizardChibiPresets as cp (cp.id)}
+                      <option value={cp.id}>{cp.label}</option>
+                    {/each}
+                    {#each wizardDesignPresets as dp (dp.id)}
+                      <option value={dp.id}>{dp.label} (design)</option>
+                    {/each}
+                  </select>
+                </label>
+                <label>
+                  <span>Art &amp; shading style</span>
+                  <select bind:value={charStyleArt} data-testid="wizard-char-art">
+                    <option value="">Follow universe art style</option>
+                    {#each CHARACTER_ART_STYLE_OPTIONS as opt (opt.id)}
+                      <option value={opt.id}>{opt.label}</option>
+                    {/each}
+                  </select>
+                </label>
+              </div>
+            </section>
           {/if}
         </div>
       </div>
@@ -2009,5 +2057,37 @@
     .ai-bar {
       padding: 0.35rem 0.6rem;
     }
+  }
+  .wiz-card-style {
+    margin-top: 0.75rem;
+    padding: 0.7rem 0.85rem;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    background: var(--raised);
+  }
+  .wiz-card-style h4 {
+    margin: 0 0 0.45rem;
+    font-size: var(--t-sm);
+    color: var(--sodium);
+  }
+  .wiz-style-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    gap: 0.5rem 0.75rem;
+  }
+  .wiz-style-grid label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: var(--t-xs);
+    color: var(--muted);
+  }
+  .wiz-style-grid select {
+    background: var(--sunken);
+    color: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    padding: 0.4rem 0.55rem;
+    font-size: var(--t-sm);
   }
 </style>
