@@ -4,7 +4,18 @@
 // 3. Drop-In Year snapshotter resolving the exact era, domain tracks, surviving polities, ruins & chronicle books at year Y.
 // 4. Pack compiler outputting portable, replay-safe, multiplayer-ready `lifesim-pack` JSON (`packToMod` verified).
 import type { Id } from '@lifesim/engine';
-import { TECH_AGES, TECH_TIMELINES, TECH_TRACKS, type Ground, type Star, type TechTrack } from '@lifesim/mod-core-life';
+import {
+  TECH_AGES,
+  TECH_TIMELINES,
+  TECH_TRACKS,
+  type Ground,
+  type RegionKind,
+  type RegionNode,
+  type RegionRoute,
+  type RegionRouteMode,
+  type Star,
+  type TechTrack,
+} from '@lifesim/mod-core-life';
 import type { MagicTheme } from '@lifesim/mod-magic';
 import type { WorldHistoryChronicle, WorldHistoryEra, WorldHistoryEvent, WorldHistoryRuin } from './packs';
 import { slugify } from './pack-studio';
@@ -205,6 +216,11 @@ export interface CompiledUniverse {
     timelineId: Id;
     dropInLabel: string;
     districtTraditions: { id: string; name: string; scaleTradition: Id; enclaveId?: SpeciesEnclaveId }[];
+    regions: number;
+    settlements: number;
+    routes: number;
+    regionPreview: { id: string; name: string; kind: RegionKind; parentId?: string; tariffRate: number; playable: boolean }[];
+    routePreview: { id: string; fromName: string; toName: string; mode: RegionRouteMode; distanceKm: number; travelMinutes: number }[];
   };
 }
 
@@ -1267,6 +1283,176 @@ export function compileUniversePack(bp: UniverseBlueprint): CompiledUniverse {
     body: l.body,
   }));
 
+  // World Atlas hierarchy & inter-settlement routes (every ID starts with `${packId}.` for packToMod compliance).
+  const defaultRouteMode: RegionRouteMode =
+    bp.worldKit === 'medieval' || bp.worldKit === 'primitive'
+      ? 'trail'
+      : bp.worldKit === 'industrial' || bp.worldKit === 'steampunk'
+        ? 'rail'
+        : bp.worldKit === 'arcane' || bp.worldKit === 'fey'
+          ? 'portal'
+          : bp.worldKit === 'sci-fi' || bp.worldKit === 'station'
+            ? 'space'
+            : 'road';
+  const secondaryRouteMode: RegionRouteMode =
+    defaultRouteMode === 'trail' ? 'water' : defaultRouteMode === 'rail' ? 'road' : defaultRouteMode === 'space' ? 'air' : 'rail';
+  const regions: RegionNode[] = [];
+  const regionRoutes: RegionRoute[] = [];
+  const bodySettlementId = new Map<string, string>();
+  const bodyRegionId = new Map<string, string>();
+
+  starSystem.bodies.forEach((b, idx) => {
+    const bSlug = slugify(b.id) || `b${idx}`;
+    const planetId = `${packId}.planet.${bSlug}`;
+    const countryId = `${packId}.country.${bSlug}`;
+    const regionId = `${packId}.region.${bSlug}`;
+    const settlementId = `${packId}.settlement.${bSlug}`;
+    const tariff = Math.round((bp.worldKit === 'primitive' ? 0 : 0.04 + (idx % 3) * 0.02) * 1000) / 1000;
+    const bodyDistrictIds = b.id === startBody.id && isMultiBody ? [b.districtId, passageDistrict] : [b.districtId];
+    bodySettlementId.set(b.id, settlementId);
+    bodyRegionId.set(b.id, regionId);
+
+    regions.push(
+      {
+        id: planetId,
+        name: b.name,
+        kind: 'planet',
+        ...(isMultiBody ? { groundId: b.ground.id } : {}),
+        ...(b.ground.at ? { coords: { x: b.ground.at.x, y: b.ground.at.y } } : {}),
+      },
+      {
+        id: countryId,
+        name: `${b.name} Charter`,
+        kind: 'country',
+        parentId: planetId,
+        ...(isMultiBody ? { groundId: b.ground.id } : {}),
+        governance: { polity: activeFactions[0]?.name ?? `${b.name} Charter`, tariffRate: tariff },
+      },
+      {
+        id: regionId,
+        name: `${b.name} Reach`,
+        kind: 'region',
+        parentId: countryId,
+        ...(isMultiBody ? { groundId: b.ground.id } : {}),
+        governance: { polity: `${b.name} Reach`, tariffRate: tariff },
+      },
+      {
+        id: settlementId,
+        name: `${b.name} Landing`,
+        kind: 'settlement',
+        parentId: regionId,
+        ...(isMultiBody ? { groundId: b.ground.id } : {}),
+        districtIds: bodyDistrictIds,
+        coords: { x: idx * 24, y: 0 },
+        governance: {
+          polity: activeFactions[0]?.name ?? `${b.name} Landing`,
+          ...(areas.length && b.id === startBody.id ? { lawAreaId: `${packId}.polity` } : {}),
+          tariffRate: tariff,
+        },
+      },
+    );
+  });
+
+  const startSettlementId = bodySettlementId.get(startBody.id)!;
+  const startRegionId = bodyRegionId.get(startBody.id)!;
+
+  selectedEnclaves.forEach((enclave, idx) => {
+    const eSlug = slugify(enclave.id);
+    const eSettlementId = `${packId}.settlement.enclave-${eSlug}`;
+    const distId = `${startBody.districtId}-${enclave.id}`;
+    const distName = districtTraditions.find((d) => d.id === distId)?.name ?? enclave.label;
+    const [ox, oy] = ENCLAVE_OFFSETS[idx % ENCLAVE_OFFSETS.length]!;
+    const distKm = Math.max(8, Math.round(Math.hypot(ox, oy) * 14));
+    const tariff = Math.round((0.04 + (idx % 3) * 0.015) * 1000) / 1000;
+    regions.push({
+      id: eSettlementId,
+      name: distName,
+      kind: 'settlement',
+      parentId: startRegionId,
+      ...(isMultiBody ? { groundId: startBody.ground.id } : {}),
+      districtIds: [distId],
+      coords: { x: Math.round(ox * 10), y: Math.round(oy * 10) },
+      governance: { polity: distName, tariffRate: tariff },
+    });
+    regionRoutes.push({
+      id: `${packId}.route.enclave-${eSlug}`,
+      from: startSettlementId,
+      to: eSettlementId,
+      mode: defaultRouteMode === 'space' ? 'road' : defaultRouteMode,
+      distanceKm: distKm,
+      travelMinutes: Math.max(15, Math.round(distKm * 2)),
+      freightCapacity: defaultRouteMode === 'trail' ? 45 : 220,
+      active: true,
+    });
+  });
+
+  if (isMultiBody) {
+    starSystem.bodies
+      .filter((b) => b.id !== startBody.id)
+      .forEach((b, idx) => {
+        const bSlug = slugify(b.id) || `b${idx}`;
+        const toId = bodySettlementId.get(b.id)!;
+        const distKm = 240 + idx * 180;
+        regionRoutes.push({
+          id: `${packId}.route.body-${bSlug}`,
+          from: startSettlementId,
+          to: toId,
+          mode: 'space',
+          distanceKm: distKm,
+          travelMinutes: Math.max(30, Math.round(distKm / 10)),
+          freightCapacity: 360,
+          active: true,
+        });
+      });
+  } else if (selectedEnclaves.length === 0) {
+    const neighborPairs: [string, number, RegionRouteMode][] = [
+      ['Northford', 22, defaultRouteMode],
+      ['Eastwick', 48, secondaryRouteMode],
+    ];
+    neighborPairs.forEach(([nbName, distKm, mode], idx) => {
+      const nbSlug = slugify(nbName);
+      const nbId = `${packId}.settlement.neighbor-${nbSlug}`;
+      regions.push({
+        id: nbId,
+        name: nbName,
+        kind: 'settlement',
+        parentId: startRegionId,
+        districtIds: [],
+        coords: { x: idx === 0 ? 18 : -24, y: idx === 0 ? -12 : 18 },
+        governance: { polity: nbName, tariffRate: Math.round((0.05 + idx * 0.02) * 1000) / 1000 },
+      });
+      regionRoutes.push({
+        id: `${packId}.route.neighbor-${nbSlug}`,
+        from: startSettlementId,
+        to: nbId,
+        mode,
+        distanceKm: distKm,
+        travelMinutes: Math.max(20, Math.round(distKm * (mode === 'trail' ? 12 : mode === 'water' ? 3 : 1.5))),
+        freightCapacity: mode === 'trail' ? 45 : mode === 'rail' ? 480 : 220,
+        active: true,
+      });
+    });
+  }
+
+  const regionNameById = new Map(regions.map((r) => [r.id, r.name]));
+  const settlements = regions.filter((r) => r.kind === 'settlement');
+  const regionPreview = settlements.map((s) => ({
+    id: s.id,
+    name: s.name,
+    kind: s.kind,
+    ...(s.parentId ? { parentId: s.parentId } : {}),
+    tariffRate: s.governance?.tariffRate ?? 0,
+    playable: (s.districtIds?.length ?? 0) > 0,
+  }));
+  const routePreview = regionRoutes.map((rt) => ({
+    id: rt.id,
+    fromName: regionNameById.get(rt.from) ?? rt.from,
+    toName: regionNameById.get(rt.to) ?? rt.to,
+    mode: rt.mode,
+    distanceKm: rt.distanceKm,
+    travelMinutes: rt.travelMinutes,
+  }));
+
   const customTheme = bp.magicThemeId === 'arcane-guild' || bp.magicThemeId === 'astral' ? CUSTOM_MAGIC_THEMES[bp.magicThemeId] : undefined;
 
   const packJson: Record<string, unknown> = {
@@ -1319,6 +1505,8 @@ export function compileUniversePack(bp: UniverseBlueprint): CompiledUniverse {
     ties,
     factions,
     areas,
+    regions,
+    regionRoutes,
     lore,
     items: [
       {
@@ -1415,6 +1603,11 @@ export function compileUniversePack(bp: UniverseBlueprint): CompiledUniverse {
       timelineId: bp.techTimeline,
       dropInLabel: formatYear(snapshot.dropInYear, bp.calendarEraSuffix),
       districtTraditions,
+      regions: regions.length,
+      settlements: settlements.length,
+      routes: regionRoutes.length,
+      regionPreview,
+      routePreview,
     },
   };
 }

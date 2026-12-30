@@ -216,6 +216,56 @@ export function checkPack(pack: Pack, content: Content, scenarioId: string): Pac
   checkUniqueExt('mediaChannels', pack.mediaChannels);
   checkUniqueExt('mediaGenres', pack.mediaGenres);
   checkUniqueExt('movieReels', pack.movieReels);
+
+  // ---- World Atlas regions & regionRoutes ----
+  if (pack.regions?.length || pack.regionRoutes?.length) {
+    const regionMap = new Map<string, typeof pack.regions extends (infer T)[] | undefined ? T : never>();
+    const knownGrounds = new Set([
+      ...Object.keys((world.flags.grounds as Record<string, unknown> | undefined) ?? {}),
+      ...(pack.grounds ?? []).map((g) => g.id),
+    ]);
+    pack.regions?.forEach((r, i) => {
+      const w = `regions[${i}]`;
+      if (regionMap.has(r.id)) error(`${w}.id`, `duplicate region id "${r.id}"`);
+      regionMap.set(r.id, r);
+      for (const did of r.districtIds ?? []) {
+        if (!districtIds.has(did)) error(`${w}.districtIds`, `"${did}" isn't a district in this world or pack`);
+      }
+      if (r.groundId && knownGrounds.size > 0 && !knownGrounds.has(r.groundId)) {
+        warn(`${w}.groundId`, `"${r.groundId}" isn't a ground in this world or pack`);
+      }
+    });
+    pack.regions?.forEach((r, i) => {
+      const w = `regions[${i}]`;
+      if (!r.parentId) return;
+      if (!regionMap.has(r.parentId)) {
+        error(`${w}.parentId`, `"${r.parentId}" isn't a region in this pack`);
+        return;
+      }
+      const seen = new Set<string>([r.id]);
+      let cur = regionMap.get(r.parentId);
+      while (cur) {
+        if (seen.has(cur.id)) {
+          error(`${w}.parentId`, `cycle detected in region hierarchy at "${cur.id}"`);
+          break;
+        }
+        seen.add(cur.id);
+        cur = cur.parentId ? regionMap.get(cur.parentId) : undefined;
+      }
+    });
+    const seenRoutes = new Set<string>();
+    pack.regionRoutes?.forEach((rt, i) => {
+      const w = `regionRoutes[${i}]`;
+      if (seenRoutes.has(rt.id)) error(`${w}.id`, `duplicate route id "${rt.id}"`);
+      seenRoutes.add(rt.id);
+      if (!regionMap.has(rt.from)) error(`${w}.from`, `"${rt.from}" isn't a region in this pack`);
+      if (!regionMap.has(rt.to)) error(`${w}.to`, `"${rt.to}" isn't a region in this pack`);
+      if (rt.from === rt.to) error(w, `"from" and "to" cannot both be "${rt.from}"`);
+      if (!(rt.distanceKm > 0)) error(`${w}.distanceKm`, 'must be > 0');
+      if (!(rt.travelMinutes > 0)) error(`${w}.travelMinutes`, 'must be > 0');
+    });
+  }
+
   for (const msg of auditJsonPackCoherence(pack)) {
     warn('worldProfile', msg);
   }

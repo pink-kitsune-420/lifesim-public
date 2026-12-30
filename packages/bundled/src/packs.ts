@@ -54,6 +54,10 @@ import {
   type Ground,
   type MediaGenreSpec,
   type MovieReel,
+  type RegionKind,
+  type RegionNode,
+  type RegionRoute,
+  type RegionRouteMode,
   type ScaleTraditionsState,
   type TechAge,
   type TechTimeline,
@@ -226,6 +230,10 @@ export interface Pack {
   factions: FactionDef[];
   /** Who runs what: the town, what it is part of, and what that is part of. */
   areas: AreaDef[];
+  /** Optional explicit World Atlas nodes (`regions` registry). Omitted packs auto-derive via `buildDefaultAtlas`. */
+  regions?: RegionNode[];
+  /** Optional explicit inter-settlement routes (`region-routes` registry). */
+  regionRoutes?: RegionRoute[];
   /** Optional unified WorldProfile override persisted into the world flags. */
   worldProfile?: WorldProfileOverride;
   /** Optional explicit place-to-role semantic bindings. */
@@ -856,6 +864,105 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
     err,
   );
   if (areas.length) requires.governments ??= '^0.1.0';
+  const VALID_REGION_KINDS: readonly RegionKind[] = ['planet', 'country', 'region', 'settlement'];
+  const VALID_ROUTE_MODES: readonly RegionRouteMode[] = ['road', 'rail', 'water', 'air', 'trail', 'portal', 'space'];
+  const rawRegionList = list(json.regions, 'regions', err);
+  const declaredRegionIds = new Set(rawRegionList.map((r) => str(r.id)).filter((x): x is string => !!x));
+  const regions: RegionNode[] = rawRegionList.map((raw, i): RegionNode => {
+    const where = `regions[${i}]`;
+    const rid = ownId(where, raw.id);
+    unique(where, rid);
+    const rname = str(raw.name) ?? '';
+    if (!rname) err(`${where}.name`, 'is required');
+    const kindRaw = str(raw.kind);
+    const kind: RegionKind = VALID_REGION_KINDS.includes(kindRaw as RegionKind) ? (kindRaw as RegionKind) : 'region';
+    if (!kindRaw || !VALID_REGION_KINDS.includes(kindRaw as RegionKind)) {
+      err(`${where}.kind`, `must be one of ${VALID_REGION_KINDS.join(', ')}`);
+    }
+    const parentId = str(raw.parentId);
+    if (parentId === rid) err(`${where}.parentId`, 'cannot reference itself');
+    else if (parentId && parentId.startsWith(prefix) && !declaredRegionIds.has(parentId)) {
+      err(`${where}.parentId`, `"${parentId}" isn't one of this pack's regions`);
+    }
+    const districtIds = raw.districtIds !== undefined ? strings(raw.districtIds, `${where}.districtIds`, err) : undefined;
+    if (districtIds) {
+      const ownDistricts = new Set(districts.map((d) => d.id));
+      for (const did of districtIds) {
+        if (did.startsWith(prefix) && !ownDistricts.has(did)) err(`${where}.districtIds`, `"${did}" isn't one of this pack's districts`);
+      }
+    }
+    let coords: RegionNode['coords'];
+    if (raw.coords !== undefined) {
+      if (!isObj(raw.coords) || typeof raw.coords.x !== 'number' || typeof raw.coords.y !== 'number') {
+        err(`${where}.coords`, 'must be { "x": number, "y": number }');
+      } else {
+        coords = { x: raw.coords.x, y: raw.coords.y };
+      }
+    }
+    let governance: RegionNode['governance'];
+    if (raw.governance !== undefined) {
+      if (!isObj(raw.governance)) err(`${where}.governance`, 'must be an object');
+      else {
+        const tariffRate = raw.governance.tariffRate !== undefined ? num(raw.governance.tariffRate, 0, 0.5) : undefined;
+        if (raw.governance.tariffRate !== undefined && tariffRate === undefined) {
+          err(`${where}.governance.tariffRate`, 'must be a number from 0 to 0.5');
+        }
+        governance = {
+          ...(str(raw.governance.polity) ? { polity: str(raw.governance.polity)! } : {}),
+          ...(str(raw.governance.lawAreaId) ? { lawAreaId: str(raw.governance.lawAreaId)! } : {}),
+          ...(tariffRate !== undefined ? { tariffRate } : {}),
+        };
+      }
+    }
+    return {
+      id: rid,
+      name: rname,
+      kind,
+      ...(parentId ? { parentId } : {}),
+      ...(str(raw.groundId) ? { groundId: str(raw.groundId)! } : {}),
+      ...(str(raw.currencyId) ? { currencyId: str(raw.currencyId)! } : {}),
+      ...(districtIds ? { districtIds } : {}),
+      ...(str(raw.worldProfile) ? { worldProfile: str(raw.worldProfile)! } : {}),
+      ...(coords ? { coords } : {}),
+      ...(governance ? { governance } : {}),
+    };
+  });
+  const regionRoutes: RegionRoute[] = list(json.regionRoutes, 'regionRoutes', err).map((raw, i): RegionRoute => {
+    const where = `regionRoutes[${i}]`;
+    const rtid = ownId(where, raw.id);
+    unique(where, rtid);
+    const from = str(raw.from) ?? '';
+    const to = str(raw.to) ?? '';
+    if (!from) err(`${where}.from`, 'is required');
+    else if (from.startsWith(prefix) && !declaredRegionIds.has(from)) err(`${where}.from`, `"${from}" isn't one of this pack's regions`);
+    if (!to) err(`${where}.to`, 'is required');
+    else if (to.startsWith(prefix) && !declaredRegionIds.has(to)) err(`${where}.to`, `"${to}" isn't one of this pack's regions`);
+    if (from && to && from === to) err(where, '"from" and "to" must be different regions');
+    const modeRaw = str(raw.mode);
+    const mode: RegionRouteMode = VALID_ROUTE_MODES.includes(modeRaw as RegionRouteMode) ? (modeRaw as RegionRouteMode) : 'road';
+    if (!modeRaw || !VALID_ROUTE_MODES.includes(modeRaw as RegionRouteMode)) {
+      err(`${where}.mode`, `must be one of ${VALID_ROUTE_MODES.join(', ')}`);
+    }
+    const distanceKm = num(raw.distanceKm, 0.01, 1e9);
+    if (distanceKm === undefined) err(`${where}.distanceKm`, 'must be a positive number');
+    const travelMinutes = num(raw.travelMinutes, 1, 1e7);
+    if (travelMinutes === undefined) err(`${where}.travelMinutes`, 'must be a positive number');
+    const freightCapacity = raw.freightCapacity !== undefined ? num(raw.freightCapacity, 0, 1e7) : undefined;
+    if (raw.freightCapacity !== undefined && freightCapacity === undefined) {
+      err(`${where}.freightCapacity`, 'must be a number >= 0');
+    }
+    if (raw.active !== undefined && typeof raw.active !== 'boolean') err(`${where}.active`, 'must be true or false');
+    return {
+      id: rtid,
+      from,
+      to,
+      mode,
+      distanceKm: distanceKm ?? 1,
+      travelMinutes: travelMinutes ?? 10,
+      ...(freightCapacity !== undefined ? { freightCapacity } : {}),
+      ...(typeof raw.active === 'boolean' ? { active: raw.active } : {}),
+    };
+  });
   if (json.outbreak !== undefined && typeof json.outbreak !== 'boolean') err('outbreak', 'must be true or false');
   const outbreak = json.outbreak === true;
   if (people.some((p) => p.lost !== undefined) && !outbreak) err('people', '"lost" needs "outbreak": true');
@@ -1230,6 +1337,8 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
     looks,
     factions,
     areas,
+    ...(regions.length ? { regions } : {}),
+    ...(regionRoutes.length ? { regionRoutes } : {}),
     ...(scaleTraditionSeeds ? { scaleTraditionSeeds } : {}),
     outbreak,
   };
@@ -1331,6 +1440,18 @@ function modOf(pack: Pack): ModDefinition {
       registerPackLooks(api, pack.looks);
       registerPackFactions(api, pack.factions);
       registerPackAreas(api, pack.areas);
+      if (pack.regions?.length) {
+        const reg = api.registry<RegionNode>('regions');
+        for (const r of pack.regions) {
+          if (!reg.get(r.id)) reg.add(r);
+        }
+      }
+      if (pack.regionRoutes?.length) {
+        const reg = api.registry<RegionRoute>('region-routes');
+        for (const rt of pack.regionRoutes) {
+          if (!reg.get(rt.id)) reg.add(rt);
+        }
+      }
       for (const b of pack.businesses ?? []) registerBusinessTemplate(b);
       for (const l of pack.laws ?? []) registerCivicLawExtension(l);
       for (const ch of pack.mediaChannels ?? []) registerExternalScreenChannel(ch);

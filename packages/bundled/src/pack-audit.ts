@@ -4,7 +4,7 @@
 // Zero randomness — strictly deterministic.
 
 import { ADULT_AGE, Game, loadMods, type ModDefinition, type World } from '@lifesim/engine';
-import { resolveWorldProfile, type WorldEraFamily } from '@lifesim/mod-core-life';
+import { regionChainForDistrict, resolveAtlas, resolveWorldProfile, worldVerbsFor, type WorldEraFamily } from '@lifesim/mod-core-life';
 import { wardrobeOf } from './garb';
 import { characterRigPaletteOf } from './pose-rig';
 import { carriageWidth, roadsOf, roadWidth } from './roads';
@@ -219,6 +219,39 @@ export function auditBuiltinPacks(mods: readonly ModDefinition[]): BuiltinPackAu
             code: 'replay-mismatch',
             message: `1-day replay parity failed for "${mod.id}".`,
           });
+        }
+
+        // World Atlas hierarchy & WorldVerb contract checks
+        const atlas = resolveAtlas(game);
+        for (const dId of Object.keys(world.districts)) {
+          const chain = regionChainForDistrict(game, dId);
+          const leaf = chain.at(-1);
+          if (!leaf || leaf.kind !== 'settlement' || !leaf.districtIds?.includes(dId)) {
+            issues.push({
+              packId: mod.id,
+              severity: 'error',
+              code: 'atlas-district-unmapped',
+              message: `District "${dId}" in "${mod.id}" is missing a valid World Atlas settlement chain.`,
+            });
+          }
+        }
+        if (atlas.routes.length === 0) {
+          issues.push({
+            packId: mod.id,
+            severity: 'error',
+            code: 'atlas-no-routes',
+            message: `World Atlas for "${mod.id}" produced zero inter-settlement routes.`,
+          });
+        }
+        for (const mode of ['hands-on', 'queued', 'managed'] as const) {
+          if (worldVerbsFor(game, null, mode).length === 0) {
+            issues.push({
+              packId: mod.id,
+              severity: 'error',
+              code: 'world-verbs-empty',
+              message: `No WorldVerb entries resolved for mode "${mode}" in "${mod.id}".`,
+            });
+          }
         }
 
         // Era-to-kit & traffic checks
