@@ -21,6 +21,8 @@
   let selectedNpcId = $state('');
   let notice = $state('');
   let noticeTone = $state<'ok' | 'err'>('ok');
+  let exportNotice = $state('');
+  let exportTone = $state<'ok' | 'err'>('ok');
 
   let draftTitle = $state('');
   let draftWage = $state(22);
@@ -164,7 +166,20 @@
     if (!role) return;
     const pack = exportJobRolePack(role);
     exportedJson = JSON.stringify(pack, null, 2);
-    say(`Exported “${role.title}” as lifesim-pack JSON.`);
+    exportNotice = `Exported “${role.title}” as lifesim-pack JSON.`;
+    exportTone = 'ok';
+  }
+
+  async function copyExportJson() {
+    if (!exportedJson) return;
+    try {
+      await navigator.clipboard?.writeText(exportedJson);
+      exportNotice = 'Copied lifesim-pack JSON to clipboard.';
+      exportTone = 'ok';
+    } catch {
+      exportNotice = 'Select the JSON preview below to copy manually.';
+      exportTone = 'err';
+    }
   }
 </script>
 
@@ -178,11 +193,13 @@
   </div>
 
   <div class="rc-row">
-    <select bind:value={selectedRoleId} aria-label="Select modular role" data-testid="role-select">
+    <select class="rc-role-full" bind:value={selectedRoleId} aria-label="Select modular role" data-testid="role-select">
       {#each view.roles as r (r.id)}
         <option value={r.id}>{r.title} · {money(r.wagePerHour)}/h ({r.source ?? 'registry'})</option>
       {/each}
     </select>
+  </div>
+  <div class="rc-row">
     <select bind:value={selectedEmpMode} aria-label="Employment mode">
       <option value="shift">Shift</option>
       <option value="freelance">Freelance</option>
@@ -275,10 +292,14 @@
     <div class="rc-row">
       <button type="submit" data-testid="role-create-btn">Create Role</button>
       <button type="button" data-testid="role-export-btn" onclick={exportPack}>Export Pack JSON</button>
+      {#if exportedJson}
+        <button type="button" data-testid="role-copy-json-btn" onclick={copyExportJson}>Copy JSON</button>
+      {/if}
     </div>
   </form>
 
   {#if notice}<p class="rc-note {noticeTone}" role="status" data-testid="role-status-note">{notice}</p>{/if}
+  {#if exportNotice}<p class="rc-note {exportTone}" role="status" data-testid="role-export-note">{exportNotice}</p>{/if}
 
   {#if exportedJson}
     <pre class="rc-json" data-testid="role-export-json">{exportedJson}</pre>
@@ -368,9 +389,13 @@
   .rc-note.err {
     color: #fca5a5;
   }
+  .rc-row select.rc-role-full {
+    flex: 1 1 100%;
+    width: 100%;
+  }
   .rc-json {
     margin: 0;
-    max-height: 160px;
+    max-height: 220px;
     overflow: auto;
     padding: 0.55rem;
     border-radius: 8px;

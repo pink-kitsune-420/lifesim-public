@@ -2,7 +2,7 @@
   import { METRES_PER_UNIT } from '../lib/world/open-world';
   import { streetPosition } from '../lib/world/world-controller';
   import { onDestroy, untrack } from 'svelte';
-  import { fmtDuration, fmtHours, type ActionOption } from '@lifesim/engine';
+  import { fmtDuration, fmtHours, money, type ActionOption } from '@lifesim/engine';
   import {
     WORLD_CHUNK_SIZE,
     activeImageSource,
@@ -253,10 +253,11 @@
     const activeNode = (travel.currentRegionId && atlas.nodes[travel.currentRegionId]) || settlement;
     const homeNode = (travel.homeRegionId && atlas.nodes[travel.homeRegionId]) || settlement;
     const profile = resolveWorldProfile(g, currentPlace.district);
+    const hudSymbol = money(0).replace(/[\d.,\s-]/g, '') || '';
+    const regCur = g.content.customRegistry<{ id: string; label?: string; symbol?: string }>('currencies')?.all()[0];
+    const fallbackName = settlement?.currencyId ?? profile.vocabulary.currencyName;
     const currencyLabel =
-      g.content.customRegistry<{ id: string; label?: string; symbol?: string }>('currencies')?.all()[0]?.label ??
-      settlement?.currencyId ??
-      profile.vocabulary.currencyName;
+      regCur?.symbol ?? regCur?.label ?? (profile.eraFamily === 'modern' && hudSymbol && fallbackName === 'credits' ? hudSymbol : fallbackName);
     const macro = settlement ? macroStateOf(g, settlement.id) : null;
     const routes = settlement
       ? routesFromRegion(g, settlement.id).map((rt) => {
@@ -580,7 +581,7 @@
                   <div class="atlas-route-meta">
                     <span>
                       {entry.rt.distanceKm} km · {fmtDuration(entry.estimate?.travelMinutes ?? entry.rt.travelMinutes)}
-                      {#if entry.estimate?.ok}· {entry.estimate.fare.toFixed(2)} fare{/if}
+                      {#if entry.estimate?.ok}· {money(entry.estimate.fare)} fare{/if}
                     </span>
                     {#if entry.neighborMacro}
                       <span>Supply {entry.neighborMacro.supplyIndex} · Tariff {Math.round(entry.neighborMacro.tariffRate * 100)}%</span>
