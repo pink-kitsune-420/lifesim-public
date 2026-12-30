@@ -903,6 +903,11 @@ place for, such as `["transport", "firearms"]`.
 - **`kitchen-live` state machine & era adaptation:** Replayable `world.kitchen.state` / `world.kitchen.clear` events store sparse state under `world.flags.kitchenLive` (pruned when idle or after eating). `kitchenEraLabelsOf(world)` adapts cold storage, prep, stove, sink, and plate labels across modern, medieval, primitive, industrial, arcane, and sci-fi packs.
 - **Guided + improvised loop & NPC parity:** `fridgeShelvesOf`, `selectKitchenRecipeGuide`, `setKitchenPortions` (`1 | 2 | 4`), `toggleFridgePick`, `buildImprovisedRecipe`, `startKitchenPrep`, `stepKitchenPrep`, `startKitchenStove`, `stepKitchenStove` (with `Cozy`/`Living` heat forgiveness), `plateKitchenMeal` (spice/doneness quality tiers: `spiced-feast`, `tasty`, `bland`, `burnt`, `raw`), `carryPlateToTable`, `takePlatedBite` (deterministic raw food illness check via `diceFor`), `sharePlatedMeal` (feeds present NPCs + stores leftovers), `eatPlatedMeal`, and deterministic `npcCookKitchenStep` drive the in-world `LiveKitchenOverlay` across `2D Side`, `2.5D`, and `3D`.
 
+### Universal In-World Tabletop & Card Games (`tabletop-live`)
+
+- **`tabletop-live` state machine:** Replayable events `world.tabletop.session`, `world.tabletop.seat`, `world.tabletop.move`, and `world.tabletop.end` store active seated tabletop sessions sparsely under `world.flags.tabletopLive` (pruned back to zero bytes when all actors stand up). `availableTabletopGamesOf(game)` exposes built-in **Chess**, **Checkers**, **Poker (Hold’em)**, and **Solitaire** alongside any custom JSON `board-rules` packs (duck-typed with zero cross-mod imports).
+- **Live overlay, seating, MP hooks & banter:** `startTabletopSession` (enforces `ADULT_AGE = 18` and syncs `startLiveInteraction` with `'move-piece'` / `'deal-card'` clips), `joinTabletopSeat`, `recordTabletopMove` (deterministic banter via `diceFor` with zero `game.rng` mutation), and `leaveTabletopSession` power `LiveTabletopOverlay` across `2D Side`, `2.5D`, and `3D` while floating banter renders over seated heads in `SpeechBubbles`. `mods/activities` exports `startSolitaire`, `closeSolitaire`, and `clearActiveTabletopGame` for seamless in-table game switching.
+
 ### Testing
 
 `npm test` runs vitest over `packages/*/test`, `mods/*/test` and `templates/*/test`. A good mod test:
