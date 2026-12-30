@@ -705,7 +705,7 @@
 <style>
   .fpv2d-stage {
     position: fixed;
-    inset: 3.1rem 0 0 0;
+    inset: 5.2rem 0 0 0;
     z-index: 20;
     pointer-events: none;
     display: flex;
@@ -811,13 +811,13 @@
     display: flex;
     align-items: flex-end;
     justify-content: center;
-    padding: 0.25rem 1rem 6.8rem;
+    padding: 0.25rem 1rem 11.4rem;
     pointer-events: none;
   }
   .fpv2d-table {
     pointer-events: auto;
     width: min(92vw, 35rem);
-    max-height: calc(100dvh - 15.8rem);
+    max-height: calc(100dvh - 20.5rem);
     overflow: auto;
     padding: 0.58rem 0.85rem 0.72rem;
     border-radius: 18px 18px 10px 10px;
@@ -850,8 +850,8 @@
   .fpv2d-board {
     display: grid;
     grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
-    width: min(62vw, 17.2rem);
-    border: 5px solid #4d301d;
+    width: min(56vw, 15.5rem);
+    border: 4px solid #4d301d;
     border-radius: 4px;
     transform: perspective(900px) rotateX(18deg);
     box-shadow: 0 14px 24px rgba(0, 0, 0, 0.52);

@@ -302,11 +302,13 @@
     <header class="tt-head">
       <div class="tt-title">
         <strong>{tt.title}</strong>
-        <select value={tt.gameId} onchange={switchGame} aria-label="Switch tabletop game" data-testid="tabletop-game-select">
-          {#each view.games as entry (entry.id)}
-            <option value={entry.id}>{entry.title}</option>
-          {/each}
-        </select>
+        {#if !dockCollapsed}
+          <select value={tt.gameId} onchange={switchGame} aria-label="Switch tabletop game" data-testid="tabletop-game-select">
+            {#each view.games as entry (entry.id)}
+              <option value={entry.id}>{entry.title}</option>
+            {/each}
+          </select>
+        {/if}
       </div>
       <div class="tt-meta">
         {#if clockLeftSec !== null}
