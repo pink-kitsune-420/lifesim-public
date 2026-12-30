@@ -17,6 +17,11 @@ const FOLEY_CAPTIONS: Readonly<Record<LiveFoleyCue, string>> = {
   'shower-water': 'Warm rushing water and steam',
   'door-creak': 'Wooden doors swinging open',
   'alarm-chime': 'Gentle alarm chime',
+  'anvil-strike': 'Hammer rings on the workbench',
+  'espresso-steam': 'Espresso machine steams gently',
+  'register-chime': 'Register chimes with a sale',
+  'gym-rep': 'Steady training rep',
+  'key-clack': 'Typing steadily at the desk',
   complete: 'Step complete',
 };
 
@@ -343,6 +348,22 @@ export class WorldAtmosphereAudio {
           break;
         case 'alarm-chime':
           tone(880, 1174.66, 0.22, 'sine', 0.42);
+          break;
+        case 'anvil-strike':
+          tone(720, 260, 0.14, 'triangle', 0.72);
+          burst(2200, 0.08, 0.35);
+          break;
+        case 'espresso-steam':
+          burst(3100, 0.32, 0.44);
+          break;
+        case 'register-chime':
+          tone(1046.5, 1318.5, 0.16, 'sine', 0.42);
+          break;
+        case 'gym-rep':
+          tone(130, 82, 0.14, 'triangle', 0.5);
+          break;
+        case 'key-clack':
+          burst(2400, 0.05, 0.28);
           break;
         case 'complete':
           tone(523.25, 659.25, 0.18, 'sine', 0.45);

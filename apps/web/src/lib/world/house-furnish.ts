@@ -420,7 +420,15 @@ export function furnishHouse(
       defaults.push({ id: 'bookcase', shape: 'bookcase', w: 1.0, d: 0.4, slot: 'storage', wall: 'w' });
       if (look.light) defaults.push({ id: 'lamp', shape: 'floor-lamp', w: 0.42, d: 0.42, slot: 'lighting', wall: 'e' });
     } else if (r.kind === 'workshop') {
-      defaults.push({ id: 'bench', shape: 'table', w: 1.35, d: 0.72, slot: 'desk', wall: 'n' });
+      defaults.push({
+        id: 'bench',
+        shape: 'table',
+        w: 1.35,
+        d: 0.72,
+        slot: 'desk',
+        wall: 'n',
+        station: { label: 'Workshop bench', kind: 'workstation', furnitureType: 'desk', posture: 'stand' },
+      });
       defaults.push({ id: 'crates', shape: 'crates', w: 0.75, d: 0.6, slot: 'storage', wall: 'w' });
       defaults.push({ id: 'stool', shape: 'stool', w: 0.4, d: 0.4, slot: 'seat', wall: 'center' });
     } else if (r.kind === 'hall') {

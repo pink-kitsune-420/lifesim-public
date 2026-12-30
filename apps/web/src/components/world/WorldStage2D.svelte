@@ -11,6 +11,7 @@
     asWorn,
     cancelHomeLive,
     cancelKitchenLive,
+    cancelWorkLive,
     clearActiveTabletopGame,
     closetGarmentsOf,
     figureKeyOf,
@@ -21,11 +22,15 @@
     roomsOfPlace,
     setCouchProp,
     stepBedLive,
+    stepCafeBarLive,
+    stepDeskLive,
     stepGroomingLive,
     stepKitchenPrep,
     stepKitchenStove,
     stepLaundryLive,
     stepTidyLive,
+    stepWorkoutLive,
+    stepWorkstationLive,
     takePlatedBite,
     treeId,
     wearClosetItem,
@@ -628,7 +633,10 @@
         else if (spot.payload.kind === 'home-couch-prop') {
           const props: readonly CouchPropKind[] = ['tv', 'mug', 'book', 'phone'];
           session.mutate((g) => setCouchProp(g, g.player.id, props[spot.payload.index ?? 0] ?? 'tv'));
-        }
+        } else if (spot.payload.kind === 'work-craft-step') session.mutate((g) => stepWorkstationLive(g, g.player.id));
+        else if (spot.payload.kind === 'work-cafe-step') session.mutate((g) => stepCafeBarLive(g, g.player.id));
+        else if (spot.payload.kind === 'work-desk-step') session.mutate((g) => stepDeskLive(g, g.player.id));
+        else if (spot.payload.kind === 'work-train-step') session.mutate((g) => stepWorkoutLive(g, g.player.id));
         atmosphereAudio.playFoley(
           spot.payload.kind === 'card-peek'
             ? 'card-riffle'
@@ -636,7 +644,15 @@
               ? 'broom-sweep'
               : spot.payload.kind === 'home-groom-step'
                 ? 'splash'
-                : 'chop',
+                : spot.payload.kind === 'work-craft-step'
+                  ? 'anvil-strike'
+                  : spot.payload.kind === 'work-cafe-step'
+                    ? 'espresso-steam'
+                    : spot.payload.kind === 'work-desk-step'
+                      ? 'key-clack'
+                      : spot.payload.kind === 'work-train-step'
+                        ? 'gym-rep'
+                        : 'chop',
         );
         window.dispatchEvent(new CustomEvent('lifesim:live-hotspot', { detail: spot.payload.kind }));
         dirty = true;
@@ -762,6 +778,7 @@
     if (isMove && live) {
       session.mutate((g) => {
         cancelHomeLive(g, g.player.id);
+        cancelWorkLive(g, g.player.id);
         cancelKitchenLive(g, g.player.id);
         if (live.stationKind === 'tabletop-game') clearActiveTabletopGame(g);
         leaveTabletopSession(g, g.player.id);

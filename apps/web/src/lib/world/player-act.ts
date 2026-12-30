@@ -36,7 +36,10 @@ export type RigPropKind =
   | 'wardrobe-doors'
   | 'lounge-mug'
   | 'lounge-phone'
-  | 'lounge-tv';
+  | 'lounge-tv'
+  | 'workstation-forge'
+  | 'espresso-bar'
+  | 'desk-terminal';
 
 /** Something being prepared: its colours, and whether it's done. */
 export interface ActItem {
@@ -102,6 +105,9 @@ const PLACES: Partial<Record<RigPropKind, ActPlace>> = {
   'lounge-mug': { tags: ['sofa', 'sit'], kinds: ['sofa', 'armchair', 'bench', 'chair'], side: 'on', posture: 'sit', motion: 'eating-drinking' },
   'lounge-phone': { tags: ['sofa', 'sit'], kinds: ['sofa', 'armchair', 'bench', 'chair'], side: 'on', posture: 'sit', motion: 'lounging' },
   'lounge-tv': { tags: ['sofa', 'tv', 'sit'], kinds: ['sofa', 'armchair', 'bench', 'chair'], side: 'on', posture: 'sit', motion: 'lounging' },
+  'workstation-forge': { tags: ['work', 'craft'], kinds: ['table', 'desk'], side: 'front', posture: 'stand', motion: 'working' },
+  'espresso-bar': { tags: ['work', 'cafe'], kinds: ['cafe-counter', 'bar-counter'], side: 'behind', posture: 'stand', motion: 'working' },
+  'desk-terminal': { ...DESK, tags: ['desk', 'study', 'work'], motion: 'working' },
 };
 
 export const actPlaceFor = (prop: RigPropKind): ActPlace => PLACES[prop] ?? ANYWHERE;

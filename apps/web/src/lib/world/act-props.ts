@@ -287,6 +287,38 @@ export function actProps(act: PlayerAct, hands: { l: V; r: V }, perch: Perch | n
       held.push(box(r.x, r.y - 0.01, r.z + 0.07, 0.04, 0.022, 0.14, '#1e293b'));
       break;
     }
+    case 'workstation-forge': {
+      const spark = (seconds * 2.2) % 1;
+      worktop.push(
+        box(wx, 0.44, wz + 0.08, 0.88, 0.72, 0.52, '#334155'),
+        box(wx, 0.82, wz + 0.08, 0.62, 0.1, 0.34, IRON),
+        box(wx - 0.12, 0.54, wz - 0.17, 0.32, 0.24, 0.08, '#f97316', true),
+        ball(wx - 0.08 + Math.sin(seconds * 5) * 0.08, 0.96 + spark * 0.22, wz + 0.04, 0.036, '#fde047'),
+        ball(wx + 0.12 - Math.cos(seconds * 4) * 0.06, 0.92 + ((spark + 0.5) % 1) * 0.2, wz + 0.02, 0.028, '#fb923c'),
+      );
+      held.push(box(r.x, r.y - 0.02, r.z + 0.11, 0.028, 0.028, 0.28, '#8b5e3c'), box(r.x, r.y, r.z + 0.24, 0.09, 0.06, 0.06, IRON));
+      break;
+    }
+    case 'espresso-bar': {
+      const steamK = (seconds * 0.7) % 1;
+      worktop.push(
+        box(wx - 0.18, 0.94, wz + 0.1, 0.44, 0.38, 0.3, STEEL),
+        box(wx - 0.18, 1.08, wz - 0.04, 0.32, 0.06, 0.04, '#1e293b'),
+        cyl(wx + 0.18, 0.92, wz + 0.02, 0.09, 0.1, '#f8fafc'),
+        cyl(wx + 0.18, 1.04 + steamK * 0.16, wz + 0.02, 0.018, 0.05, '#e2e8f0'),
+      );
+      held.push(cyl(r.x, r.y - 0.01, r.z + 0.06, 0.09, 0.095, '#f8fafc'), cyl(r.x, r.y + 0.08, r.z + 0.06, 0.076, 0.008, '#6b4428'));
+      break;
+    }
+    case 'desk-terminal': {
+      worktop.push(
+        box(wx, 0.84, wz + 0.18, 0.56, 0.38, 0.04, '#0f172a'),
+        box(wx, 0.86, wz + 0.15, 0.5, 0.32, 0.015, '#38bdf8', true),
+        box(wx, 0.75, wz - 0.04, 0.42, 0.025, 0.14, '#1e293b'),
+      );
+      held.push(box(r.x, r.y, r.z + 0.06, 0.016, 0.016, 0.16, '#475569'));
+      break;
+    }
   }
   return { held, worktop };
 }

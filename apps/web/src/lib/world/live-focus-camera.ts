@@ -38,23 +38,35 @@ export function computeLiveFocusTarget(
       ? viewKind === '3d'
         ? 1.28
         : 1.22
-      : session.stationKind === 'wardrobe'
+      : session.stationKind === 'wardrobe' || session.stationKind === 'workstation'
         ? viewKind === '3d'
           ? 1.24
           : 1.18
-        : viewKind === '3d'
-          ? 1.18
-          : 1.14;
+        : session.stationKind === 'cafe-bar' || session.stationKind === 'desk'
+          ? viewKind === '3d'
+            ? 1.22
+            : 1.16
+          : viewKind === '3d'
+            ? 1.18
+            : 1.14;
   const fpvPitchRad =
     session.stationKind === 'grooming'
       ? -0.08
       : session.stationKind === 'wardrobe'
         ? -0.16
-        : session.stationKind === 'kitchen-fridge'
+        : session.stationKind === 'workout'
           ? -0.18
-          : session.stationKind === 'laundry' || session.stationKind === 'tidy'
-            ? -0.38
-            : -0.52;
+          : session.stationKind === 'kitchen-fridge'
+            ? -0.18
+            : session.stationKind === 'cafe-bar'
+              ? -0.24
+              : session.stationKind === 'workstation'
+                ? -0.28
+                : session.stationKind === 'desk'
+                  ? -0.34
+                  : session.stationKind === 'laundry' || session.stationKind === 'tidy'
+                    ? -0.38
+                    : -0.52;
   return {
     active: true,
     firstPerson,

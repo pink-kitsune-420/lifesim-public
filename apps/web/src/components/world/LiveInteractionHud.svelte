@@ -11,6 +11,7 @@
     cancelHomeLive,
     cancelKitchenLive,
     cancelLiveInteraction,
+    cancelWorkLive,
     clearActiveTabletopGame,
     closetGarmentsOf,
     homeLiveOf,
@@ -23,10 +24,15 @@
     setInteractionMode,
     setLiveInteractionPov,
     stepBedLive,
+    stepCafeBarLive,
     stepCouchLive,
+    stepDeskLive,
     stepGroomingLive,
     stepLaundryLive,
     stepTidyLive,
+    stepWorkoutLive,
+    stepWorkstationLive,
+    workLiveOf,
     type InteractionPlayMode,
     type LivePoseClipId,
   } from '@lifesim/bundled';
@@ -39,6 +45,7 @@
   import LiveHomeOverlay from './LiveHomeOverlay.svelte';
   import LiveKitchenOverlay from './LiveKitchenOverlay.svelte';
   import LiveTabletopOverlay from './LiveTabletopOverlay.svelte';
+  import LiveWorkOverlay from './LiveWorkOverlay.svelte';
   import { peekLiveSessionHooks, takeLiveSessionHooks } from './world-station-dispatch';
 
   const active = $derived.by(() => {
@@ -113,6 +120,7 @@
       const val = (Math.sin(elapsed * 2.2) + 1) / 2;
       const kState = session.game ? kitchenLiveOf(session.game.world, session.game.player.id) : null;
       const hState = session.game ? homeLiveOf(session.game.world, session.game.player.id) : null;
+      const wState = session.game ? workLiveOf(session.game.world, session.game.player.id) : null;
       const items = kState
         ? kState.pickedItems.map((id) => {
             const c = kitchenItemColors(id);
@@ -151,6 +159,21 @@
                 : hState.couchProp === 'phone'
                   ? 'lounge-phone'
                   : 'couch-lounge';
+        }
+      }
+      if (wState) {
+        if (wState.domain === 'workstation') {
+          clip = wState.step === 0 ? 'reach-shelf' : 'hammer-forge';
+          effectiveProp = 'workstation-forge';
+        } else if (wState.domain === 'cafe-bar') {
+          clip = wState.step === 0 ? 'pour-drink' : 'carry-tray';
+          effectiveProp = 'espresso-bar';
+        } else if (wState.domain === 'desk') {
+          clip = 'type-desk';
+          effectiveProp = 'desk-terminal';
+        } else if (wState.domain === 'workout') {
+          clip = wState.workoutMode === 'yoga' ? 'yoga-flow' : wState.workoutMode === 'sparring' ? 'spar-punch' : 'barbell-lift';
+          effectiveProp = wState.workoutMode === 'yoga' ? 'yoga-aura' : wState.workoutMode === 'sparring' ? 'heavy-bag' : 'barbell';
         }
       }
       const effectiveVal = hState?.domain === 'wardrobe' ? (hState.doorOpen === false ? 0.15 : 0.92) : val;
@@ -197,6 +220,14 @@
         }
         return;
       }
+      const w = workLiveOf(g.world, g.player.id);
+      if (w) {
+        if (w.domain === 'workstation') finished = stepWorkstationLive(g, g.player.id).done;
+        else if (w.domain === 'cafe-bar') finished = stepCafeBarLive(g, g.player.id).done;
+        else if (w.domain === 'desk') finished = stepDeskLive(g, g.player.id).done;
+        else finished = stepWorkoutLive(g, g.player.id).done;
+        return;
+      }
       const res = advanceLiveInteraction(g, g.player.id);
       finished = res.done;
       if (finished && isTabletop) {
@@ -229,6 +260,14 @@
         }
         return;
       }
+      const w = workLiveOf(g.world, g.player.id);
+      if (w) {
+        if (w.domain === 'workstation') stepWorkstationLive(g, g.player.id, { finish: true });
+        else if (w.domain === 'cafe-bar') stepCafeBarLive(g, g.player.id, { finish: true });
+        else if (w.domain === 'desk') stepDeskLive(g, g.player.id, { finish: true });
+        else stepWorkoutLive(g, g.player.id, { finish: true });
+        return;
+      }
       advanceLiveInteraction(g, g.player.id, { finishAll: true });
       if (isTabletop) {
         clearActiveTabletopGame(g);
@@ -246,6 +285,7 @@
     const open = peekLiveSessionHooks(sid)?.onOpenClassic;
     session.mutate((g) => {
       cancelHomeLive(g, g.player.id);
+      cancelWorkLive(g, g.player.id);
       if (active.stationKind === 'tabletop-game') leaveTabletopSession(g, g.player.id);
       cancelLiveInteraction(g, g.player.id);
     });
@@ -259,6 +299,7 @@
     const sid = active.id;
     session.mutate((g) => {
       cancelHomeLive(g, g.player.id);
+      cancelWorkLive(g, g.player.id);
       cancelKitchenLive(g, g.player.id);
       if (active.stationKind === 'tabletop-game') clearActiveTabletopGame(g);
       leaveTabletopSession(g, g.player.id);
@@ -313,6 +354,7 @@
     <LiveFirstPerson2D />
   {:else}
     <LiveHomeOverlay />
+    <LiveWorkOverlay />
     <LiveKitchenOverlay />
     <LiveTabletopOverlay />
   {/if}

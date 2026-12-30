@@ -5,7 +5,9 @@ import {
   kitchenLiveOf,
   openFridgeLive,
   startBedLive,
+  startCafeBarLive,
   startCouchLive,
+  startDeskLive,
   startGroomingLive,
   startKitchenStove,
   startLaundryLive,
@@ -13,7 +15,10 @@ import {
   startTabletopSession,
   startTidyLive,
   startWardrobeLive,
+  startWorkoutLive,
+  startWorkstationLive,
   stepTidyLive,
+  stepWorkstationLive,
   washKitchenDishes,
   type LiveStationKind,
   type TabletopGameKind,
@@ -136,6 +141,18 @@ function openClassicStation(station: ActivityStation, opts: DispatchWorldStation
       stepTidyLive(game, game.player.id, { finish: true });
     });
     opts.onNotice?.('Room swept tidy.');
+    return;
+  }
+  if (station.kind === 'cafe-bar') {
+    ui.open('shop', null);
+    return;
+  }
+  if (station.kind === 'workstation') {
+    session.mutate((game) => {
+      startWorkstationLive(game, game.player.id, { playMode: 'managed' });
+      stepWorkstationLive(game, game.player.id, { finish: true });
+    });
+    opts.onNotice?.('Completed workstation batch.');
   }
 }
 
@@ -249,6 +266,32 @@ export function dispatchWorldStation(worldCtrl: WorldController | null, station:
       });
     }
     opts.onNotice?.(`${station.label} — Live mode (Esc to exit).`);
+    return;
+  }
+
+  // Slice 11: Work, Crafting, Cafe/Shop Counter, Desk & Gym Stations In-World
+  const isWorkDomain = station.kind === 'workstation' || station.kind === 'cafe-bar' || station.kind === 'course' || station.kind === 'workout';
+  if (isWorkDomain && mode === 'live') {
+    const player = worldCtrl.getPlayer();
+    const coords = {
+      x: station.x,
+      y: player.y,
+      z: station.z,
+      ...(station.yaw !== undefined ? { yaw: station.yaw } : {}),
+      ...(player.roomId ? { roomId: player.roomId } : {}),
+    };
+    session.mutate((game) => {
+      if (station.kind === 'workstation') startWorkstationLive(game, game.player.id, coords);
+      else if (station.kind === 'cafe-bar') {
+        startCafeBarLive(game, game.player.id, { ...coords, mode: station.id.endsWith(':clerk-till') ? 'shop-clerk' : 'barista' });
+      } else if (station.kind === 'course') startDeskLive(game, game.player.id, coords);
+      else if (station.kind === 'workout') startWorkoutLive(game, game.player.id, coords);
+    });
+    opts.onNotice?.(`${station.label} — Live mode (Esc to exit).`);
+    return;
+  }
+  if (isWorkDomain && mode === 'classic') {
+    openClassicStation(station, opts);
     return;
   }
 

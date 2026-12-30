@@ -16,13 +16,19 @@ import {
   stepKitchenStove,
   stepLaundryLive,
   stepTidyLive,
+  stepCafeBarLive,
+  stepDeskLive,
+  stepWorkoutLive,
+  stepWorkstationLive,
   tabletopSessionForActor,
   takePlatedBite,
   wearClosetItem,
+  workLiveOf,
   type CardCensorStyle,
   type CouchPropKind,
   type HomeLiveState,
   type LiveInteractionSession,
+  type WorkLiveState,
 } from '@lifesim/bundled';
 import { SLOTS, type Game, type PanelBlock } from '@lifesim/engine';
 
@@ -40,7 +46,11 @@ export interface LivePickPayload {
     | 'home-wardrobe-pick'
     | 'home-laundry-step'
     | 'home-tidy-sweep'
-    | 'home-couch-prop';
+    | 'home-couch-prop'
+    | 'work-craft-step'
+    | 'work-cafe-step'
+    | 'work-desk-step'
+    | 'work-train-step';
   index?: number;
   label: string;
 }
@@ -139,6 +149,7 @@ export class LiveStation3DProps {
     const tt = tabletopSessionForActor(game.world, game.player.id);
     const kState = kitchenLiveOf(game.world, game.player.id);
     const hState = homeLiveOf(game.world, game.player.id);
+    const wState = workLiveOf(game.world, game.player.id);
     const board = tt && (tt.gameKind === 'chess' || tt.gameKind === 'checkers' || tt.gameKind === 'custom-board') ? boardBlockOf(game) : null;
     const censorStyle = opts?.censorStyle ?? 'classic-back';
     const nextSig = board
@@ -149,7 +160,9 @@ export class LiveStation3DProps {
           ? `k:${kState.stage}:${kState.chopsDone}:${kState.donenessPct}`
           : hState
             ? `h:${hState.domain}:${hState.step}:${hState.doorOpen ? 1 : 0}:${hState.groomingActivity ?? ''}:${hState.laundryStage ?? ''}:${hState.couchProp ?? ''}:${hState.domain === 'tidy' ? roomClutterOf(game.world, hState.placeId, hState.roomId) : 0}:${hState.heldGarmentId ?? ''}`
-            : `s:${live.stationKind}:${live.stepIndex}`;
+            : wState
+              ? `w:${wState.domain}:${wState.step}:${wState.playMode}:${wState.workstationDefId ?? ''}:${wState.cafeMode ?? ''}:${wState.deskMode ?? ''}:${wState.workoutMode ?? ''}:${wState.stockStaged ? 1 : 0}`
+              : `s:${live.stationKind}:${live.stepIndex}`;
 
     if (nextSig === this.signature) return;
     this.signature = nextSig;
@@ -165,6 +178,8 @@ export class LiveStation3DProps {
       this.buildKitchenProps(kState.stage, surfaceY, kState.chopsDone);
     } else if (hState) {
       this.buildHomeProps(game, hState, surfaceY);
+    } else if (wState) {
+      this.buildWorkProps(wState, surfaceY);
     }
   }
 
@@ -587,6 +602,98 @@ export class LiveStation3DProps {
     }
   }
 
+  private buildWorkProps(wState: WorkLiveState, surfaceY: number): void {
+    const addHotspot = (geo: THREE.BufferGeometry, color: number, x: number, y: number, z: number, payload: LivePickPayload, emissive = 0.16) => {
+      const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: emissive, roughness: 0.45 }));
+      mesh.position.set(x, y, z);
+      mesh.userData.livePick = payload;
+      this.pickables.push(mesh);
+      this.group.add(mesh);
+    };
+
+    if (wState.domain === 'workstation') {
+      const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.72, 0.56), new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.7 }));
+      chassis.position.set(0, 0.36, 0);
+      const ember = new THREE.Mesh(
+        new THREE.BoxGeometry(0.32, 0.2, 0.1),
+        new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0xea580c, emissiveIntensity: 0.8 }),
+      );
+      ember.position.set(-0.18, 0.52, 0.26);
+      this.group.add(chassis, ember);
+      if (wState.stockStaged) {
+        const ingot = new THREE.Mesh(
+          new THREE.BoxGeometry(0.18, 0.08, 0.12),
+          new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.65, roughness: 0.3 }),
+        );
+        ingot.position.set(0.24, 0.76, 0.04);
+        this.group.add(ingot);
+      }
+      addHotspot(new THREE.BoxGeometry(0.54, 0.14, 0.34), 0x475569, 0, 0.78, 0, {
+        kind: 'work-craft-step',
+        label: wState.step === 0 ? 'Stage stock' : wState.step === 1 ? 'Work station' : 'Collect batch',
+      });
+    } else if (wState.domain === 'cafe-bar') {
+      const machine = new THREE.Mesh(
+        new THREE.BoxGeometry(0.42, 0.4, 0.32),
+        new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.6, roughness: 0.32 }),
+      );
+      machine.position.set(-0.2, surfaceY + 0.2, -0.05);
+      const till = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.18, 0.22), new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 }));
+      till.position.set(0.28, surfaceY + 0.09, -0.04);
+      this.group.add(machine, till);
+      addHotspot(new THREE.CylinderGeometry(0.06, 0.05, 0.11, 14), 0xf8fafc, 0.06, surfaceY + 0.055, 0.08, {
+        kind: 'work-cafe-step',
+        label: wState.step === 0 ? 'Pour drink' : wState.step === 1 ? 'Serve patron' : 'Ring up till',
+      });
+    } else if (wState.domain === 'desk') {
+      const top = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.05, 0.5), new THREE.MeshStandardMaterial({ color: 0x7c5333, roughness: 0.72 }));
+      top.position.set(0, surfaceY - 0.02, 0);
+      const stack = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.09, 0.18), new THREE.MeshStandardMaterial({ color: 0x4b6fa8, roughness: 0.7 }));
+      stack.position.set(-0.28, surfaceY + 0.04, 0.04);
+      this.group.add(top, stack);
+      addHotspot(
+        new THREE.BoxGeometry(0.48, 0.32, 0.04),
+        wState.deskMode === 'study' ? 0xfde68a : 0x38bdf8,
+        0.04,
+        surfaceY + 0.22,
+        -0.12,
+        {
+          kind: 'work-desk-step',
+          label: wState.deskMode === 'study' ? 'Study notes' : wState.deskMode === 'ledger' ? 'Balance ledger' : 'Work terminal',
+        },
+        0.35,
+      );
+    } else if (wState.domain === 'workout') {
+      if (wState.workoutMode === 'yoga') {
+        addHotspot(new THREE.BoxGeometry(0.75, 0.04, 1.4), 0x5a8f7b, 0, 0.03, 0, {
+          kind: 'work-train-step',
+          label: 'Yoga flow set',
+        });
+      } else if (wState.workoutMode === 'sparring') {
+        addHotspot(new THREE.CylinderGeometry(0.18, 0.18, 0.95, 16), 0x991b1b, 0, 0.85, 0, {
+          kind: 'work-train-step',
+          label: 'Sparring bag round',
+        });
+      } else {
+        const bar = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.025, 0.025, 1.2, 10),
+          new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.65 }),
+        );
+        bar.rotation.z = Math.PI / 2;
+        bar.position.set(0, 0.42, 0);
+        this.group.add(bar);
+        addHotspot(new THREE.CylinderGeometry(0.2, 0.2, 0.12, 16), 0xf59e0b, -0.52, 0.42, 0, {
+          kind: 'work-train-step',
+          label: 'Lift weights set',
+        });
+        addHotspot(new THREE.CylinderGeometry(0.2, 0.2, 0.12, 16), 0xf59e0b, 0.52, 0.42, 0, {
+          kind: 'work-train-step',
+          label: 'Lift weights set',
+        });
+      }
+    }
+  }
+
   pick(raycaster: THREE.Raycaster): LivePickResult | null {
     if (!this.pickables.length) return null;
     const hits = raycaster.intersectObjects(this.pickables, false);
@@ -630,7 +737,10 @@ export class LiveStation3DProps {
         else if (payload.kind === 'home-couch-prop') {
           const propOrder: readonly CouchPropKind[] = ['tv', 'mug', 'book', 'phone'];
           setCouchProp(game, game.player.id, propOrder[payload.index ?? 0] ?? 'tv');
-        }
+        } else if (payload.kind === 'work-craft-step') stepWorkstationLive(game, game.player.id);
+        else if (payload.kind === 'work-cafe-step') stepCafeBarLive(game, game.player.id);
+        else if (payload.kind === 'work-desk-step') stepDeskLive(game, game.player.id);
+        else if (payload.kind === 'work-train-step') stepWorkoutLive(game, game.player.id);
       },
     };
   }
@@ -785,6 +895,61 @@ export function compute2DStationHotspots(
           w: 88,
           h: 40,
           payload: { kind: 'home-couch-prop', index: 1, label: 'Switch prop' },
+        },
+      ];
+    }
+  }
+  const wState = workLiveOf(game.world, game.player.id);
+  if (wState) {
+    if (wState.domain === 'workstation') {
+      return [
+        {
+          id: '2d-work-craft',
+          label: wState.step === 0 ? 'Stage stock' : 'Work batch',
+          x: anchor.x - 46,
+          y: anchor.y - 44,
+          w: 92,
+          h: 46,
+          payload: { kind: 'work-craft-step', label: 'Work batch' },
+        },
+      ];
+    }
+    if (wState.domain === 'cafe-bar') {
+      return [
+        {
+          id: '2d-work-cafe',
+          label: wState.step === 0 ? 'Pour drink' : 'Ring up till',
+          x: anchor.x - 44,
+          y: anchor.y - 42,
+          w: 88,
+          h: 44,
+          payload: { kind: 'work-cafe-step', label: 'Serve counter' },
+        },
+      ];
+    }
+    if (wState.domain === 'desk') {
+      return [
+        {
+          id: '2d-work-desk',
+          label: wState.deskMode === 'study' ? 'Study notes' : 'Work desk',
+          x: anchor.x - 44,
+          y: anchor.y - 40,
+          w: 88,
+          h: 42,
+          payload: { kind: 'work-desk-step', label: 'Work desk' },
+        },
+      ];
+    }
+    if (wState.domain === 'workout') {
+      return [
+        {
+          id: '2d-work-train',
+          label: 'Next set',
+          x: anchor.x - 42,
+          y: anchor.y - 46,
+          w: 84,
+          h: 46,
+          payload: { kind: 'work-train-step', label: 'Next set' },
         },
       ];
     }

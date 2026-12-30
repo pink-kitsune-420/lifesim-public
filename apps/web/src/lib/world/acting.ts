@@ -357,6 +357,10 @@ const LIVE_CLIPS: Readonly<Record<LivePoseClipId, readonly [from: PoseId, to: Po
   'type-desk': ['sit-desk-write', 'sit-desk-type', 1.6, 0.1],
   'sweep-floor': ['cook-prep', 'stand-fold-laundry', 1.1, 0.08],
   'lounge-sip': ['sit-cafe-idle', 'sit-cafe-sip', 2.4, 0.25],
+  'hammer-forge': ['cook-prep', 'stand-barista-pour', 0.75, 0.12],
+  'barbell-lift': ['squat-stand', 'squat-deep', 1.8, 0.18],
+  'yoga-flow': ['flow-exhale', 'flow-inhale', 3.4, 0.15],
+  'spar-punch': ['cook-prep', 'stand-barista-pour', 0.65, 0.05],
 };
 
 /** Resolve a smooth procedural `SkeletonPose` for any `LivePoseClipId` at time `t` seconds. */

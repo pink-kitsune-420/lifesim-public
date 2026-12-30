@@ -31,6 +31,8 @@ export type ActivityStationKind =
   | 'laundry'
   | 'couch'
   | 'tidy'
+  | 'workstation'
+  | 'cafe-bar'
   | 'clinic-hair'
   | 'shop'
   | 'course'
@@ -92,6 +94,9 @@ const MEDIEVAL_LABELS: Record<string, string | null> = {
   'laundry-station': 'Washtub & line',
   'home-tidy': 'Sweep hearth & floor',
   'living-focus': 'Sit by the hearth',
+  workstation: 'Forge & Workbench',
+  'barista-bar': 'Tavern Tap & Board',
+  'clerk-till': 'Trade Counter',
   'clinic-hair-suite': null,
   'bench-observe': 'Sit and watch the world',
   'shop-counter': 'See what’s for sale',
@@ -105,7 +110,7 @@ const MEDIEVAL_LABELS: Record<string, string | null> = {
 /** What there is no power, or nobody left, for. */
 const RUINED_LABELS: Record<string, string | null> = { 'clinic-hair-suite': null };
 /** Nobody behind it. */
-const SERVED = ['shop-counter', 'bar-counter', 'cafe-counter'];
+const SERVED = ['shop-counter', 'bar-counter', 'cafe-counter', 'barista-bar', 'clerk-till'];
 
 export function buildRoomActivityStations(place: Place, room: RoomDef, zone: InteriorZone, kit?: WorldKitId | null): ActivityStation[] {
   const stations: ActivityStation[] = [];
@@ -332,6 +337,18 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
       posture: 'stand',
       seats: 2,
     });
+  } else if (kind === 'workshop' || kind === 'factory' || kind === 'smithy' || kind === 'studio') {
+    add({
+      id: `${room.id}:workstation`,
+      label: 'Workshop Bench & Smelter',
+      kind: 'workstation',
+      furnitureType: 'desk',
+      x: 0,
+      z: -d * 0.2,
+      radiusM: 1.5,
+      posture: 'stand',
+      seats: 1,
+    });
   } else if (kind === 'clinic-exam' || kind === 'clinic-waiting' || place.kind === 'clinic' || place.kind === 'hospital') {
     add({
       id: `${room.id}:clinic-hair-suite`,
@@ -372,6 +389,17 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
       seats: 1,
     });
     add({
+      id: `${room.id}:barista-bar`,
+      label: 'Barista Espresso & Shift Bar',
+      kind: 'cafe-bar',
+      furnitureType: 'counter',
+      x: w * 0.24,
+      z: -d * 0.28,
+      radiusM: 1.4,
+      posture: 'stand',
+      seats: 1,
+    });
+    add({
       id: `${room.id}:cafe-lounge`,
       label: 'Window Lounge Seat',
       kind: 'minigame',
@@ -405,6 +433,17 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
       x: 0,
       z: -d * 0.24,
       radiusM: 1.5,
+      posture: 'stand',
+      seats: 1,
+    });
+    add({
+      id: `${room.id}:clerk-till`,
+      label: 'Shop Clerk Shift Counter',
+      kind: 'cafe-bar',
+      furnitureType: 'counter',
+      x: w * 0.26,
+      z: -d * 0.24,
+      radiusM: 1.4,
       posture: 'stand',
       seats: 1,
     });
