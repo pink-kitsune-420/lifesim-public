@@ -16,6 +16,7 @@ import type { InteriorZone, WorldController, WorldPosture } from './world-contro
 
 export type ActivityStationKind =
   | 'cooking'
+  | 'fridge'
   | 'dishwash'
   | 'workout'
   | 'chess'
@@ -31,7 +32,8 @@ export type ActivityStationKind =
   | 'wash'
   | 'toilet';
 
-export type StationFurnitureType = 'stove' | 'sink' | 'mat' | 'game-table' | 'card-table' | 'desk' | 'couch' | 'bed' | 'counter' | 'console';
+export type StationFurnitureType =
+  'stove' | 'fridge' | 'sink' | 'mat' | 'game-table' | 'card-table' | 'desk' | 'couch' | 'bed' | 'counter' | 'console';
 
 export interface ActivityStation {
   id: string;
@@ -68,6 +70,7 @@ function minigameForMechanic(mechanic: MinigameMechanic): MinigameSpec {
  */
 /** What the same spots are called where there are no ovens or sofas. Null: there is no such thing here. */
 const MEDIEVAL_LABELS: Record<string, string | null> = {
+  fridge: 'Open larder & root bin',
   stove: 'Cook at the hearth',
   sink: 'Scrub the pots',
   'prep-sort': 'Sort the larder',
@@ -148,6 +151,18 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
     });
   } else if (kind === 'kitchen' || room.id === 'kitchen') {
     add({
+      id: `${room.id}:fridge`,
+      label: 'Open Fridge & Pantry',
+      kind: 'fridge',
+      furnitureType: 'fridge',
+      x: -w * 0.34,
+      z: -d * 0.14,
+      radiusM: 1.45,
+      posture: 'stand',
+      yaw: -Math.PI / 2,
+      seats: 1,
+    });
+    add({
       id: `${room.id}:stove`,
       label: 'Cook at Stove & Counter',
       kind: 'cooking',
@@ -156,6 +171,7 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
       z: -d * 0.26,
       radiusM: 1.35,
       posture: 'stand',
+      yaw: Math.PI,
       seats: 1,
     });
     add({
@@ -167,6 +183,7 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
       z: -d * 0.26,
       radiusM: 1.35,
       posture: 'stand',
+      yaw: Math.PI,
       seats: 1,
     });
     add({

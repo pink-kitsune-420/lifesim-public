@@ -1,4 +1,13 @@
-import { dirtyDishesAt, interactionModeOf, startLiveInteraction, washKitchenDishes, type LiveStationKind } from '@lifesim/bundled';
+import {
+  dirtyDishesAt,
+  interactionModeOf,
+  kitchenLiveOf,
+  openFridgeLive,
+  startKitchenStove,
+  startLiveInteraction,
+  washKitchenDishes,
+  type LiveStationKind,
+} from '@lifesim/bundled';
 import { session } from '../../lib/session.svelte';
 import { ui } from '../../lib/ui.svelte';
 import { completeActivityStation, launchActivityStation, seatActorAtStation, type ActivityStation } from '../../lib/world/activity-stations';
@@ -40,7 +49,7 @@ function tryPerformStationAction(pattern: RegExp): boolean {
 function openClassicStation(station: ActivityStation, opts: DispatchWorldStationOptions): void {
   const g = session.game;
   if (!g) return;
-  if (station.kind === 'cooking') {
+  if (station.kind === 'fridge' || station.kind === 'cooking') {
     ui.open('kitchen', null);
     return;
   }
@@ -144,6 +153,29 @@ export function dispatchWorldStation(worldCtrl: WorldController | null, station:
   }
 
   const mode = interactionModeOf(g);
+
+  // Hero Kitchen & Food loop: live Fridge/Larder shelf picking -> Prep -> Stove -> Plate -> Eat -> Sink
+  if (station.kind === 'fridge' || station.kind === 'cooking') {
+    if (mode === 'classic') {
+      ui.open('kitchen', null);
+      return;
+    }
+    if (mode === 'quick') {
+      if (!tryPerformStationAction(/\b(cook|meal|snack|eat)\b/i)) ui.open('kitchen', null);
+      return;
+    }
+    session.mutate((game) => {
+      const existing = kitchenLiveOf(game.world, game.player.id);
+      if (station.kind === 'cooking' && existing && existing.pickedItems.length > 0) {
+        startKitchenStove(game, game.player.id);
+      } else {
+        openFridgeLive(game, game.player.id, game.player.location);
+      }
+    });
+    opts.onNotice?.(`${station.label} — pick ingredients or follow a recipe (Esc to exit).`);
+    return;
+  }
+
   const liveKind = liveKindFor(station.kind);
 
   const finishStation = () => {

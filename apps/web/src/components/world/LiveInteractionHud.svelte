@@ -2,8 +2,11 @@
   import { onDestroy } from 'svelte';
   import {
     advanceLiveInteraction,
+    cancelKitchenLive,
     cancelLiveInteraction,
     interactionModeOf,
+    kitchenItemColors,
+    kitchenLiveOf,
     liveInteractionOf,
     setInteractionMode,
     type InteractionPlayMode,
@@ -12,6 +15,7 @@
   import { poseForLiveClip } from '../../lib/world/acting';
   import { atmosphereAudio, foleyCaption } from '../../lib/world/atmosphere-audio';
   import { playerAct, type RigPropKind } from '../../lib/world/player-act';
+  import LiveKitchenOverlay from './LiveKitchenOverlay.svelte';
   import { peekLiveSessionHooks, takeLiveSessionHooks } from './world-station-dispatch';
 
   const active = $derived.by(() => {
@@ -59,12 +63,19 @@
     const frame = () => {
       const elapsed = reduced ? 0 : (performance.now() - startMs) / 1000;
       const val = (Math.sin(elapsed * 2.2) + 1) / 2;
+      const kState = session.game ? kitchenLiveOf(session.game.world, session.game.player.id) : null;
+      const items = kState
+        ? kState.pickedItems.map((id) => {
+            const c = kitchenItemColors(id);
+            return { color: c.colorHex, accent: c.accentHex, done: kState.chopsDone > 0 || kState.stage === 'stove' };
+          })
+        : [];
       playerAct.show({
         pose: poseForLiveClip(step.clip, elapsed),
         prop: propKind,
         value: val,
         active: true,
-        items: [],
+        items,
       });
       if (!reduced) rafId = requestAnimationFrame(frame);
     };
@@ -125,6 +136,7 @@
     if (!active) return;
     const sid = active.id;
     session.mutate((g) => {
+      cancelKitchenLive(g, g.player.id);
       cancelLiveInteraction(g, g.player.id);
     });
     playerAct.end();
@@ -152,6 +164,7 @@
 <svelte:window onkeydown={onKey} />
 
 {#if active && currentStep}
+  <LiveKitchenOverlay />
   <div class="live-hud" role="region" aria-label="Active station interaction" data-testid="live-interaction-hud">
     <div class="live-top">
       <div class="live-title">
