@@ -920,6 +920,11 @@ place for, such as `["transport", "firearms"]`.
 - **`home-live` state machine:** Replayable events `home.live.update`, `home.live.clear`, `home.clutter.set`, and `home.outfit.fallback` store sparse state under `world.flags.homeLive` (pruned back to zero bytes when idle) and daily room clutter under `world.flags.roomClutter` (older days pruned automatically on write). `homeEraLabelsOf(world)` adapts bed/alarm/mirror/shower/bath/wardrobe/laundry/tidy/couch labels across modern, medieval, primitive, industrial, arcane, and sci-fi packs; `homeSpeciesFitOf(game, actorId, domain)` reports ergonomic clearances for quadruped, serpentine, arachnid, aquatic, winged, tall, petite, and standard occupants.
 - **In-world stations & NPC loops:** `ActivityStationKind` adds `'wardrobe'`, `'laundry'`, `'couch'`, and `'tidy'` routed to `LiveHomeOverlay.svelte`, zero-idle-triangle 3D props (`LiveStation3DProps`), and 2D hotspots (`compute2DStationHotspots`). `mods/core-life/src/living.ts` adds `wardrobe`, `tidy`, and `shower` living acts so household NPCs share the same home rhythm.
 
+### Live Work, Crafting, Café, Desk & Gym Stations (`work-live`, `Slice 11`)
+
+- **`work-live` state machine & `world-verbs`:** Replayable events `work.live.update` and `work.live.clear` store sparse active sessions under `world.flags.workLive` (pruned back to zero bytes when idle). Registers 4 `WorldVerbDef` entries (`station.craft-live`, `station.barista-serve`, `station.desk-work`, `station.train-live`) supporting `'hands-on' | 'queued' | 'managed'` play modes wired directly into `workstations`, `processes`, and `job-roles` (`runJobRoleShift`).
+- **In-world stations & UI:** `ActivityStationKind` adds `'workstation'` and `'cafe-bar'` (preserving `'shop'` on `cafe-counter` and `shop-counter`, while adding `barista-bar` and `clerk-till` to `SERVED` so derelict venues strip them). `LiveWorkOverlay.svelte`, `LiveStation3DProps`, and `compute2DStationHotspots` expose live controls with zero idle 3D triangles.
+
 ### Testing
 
 `npm test` runs vitest over `packages/*/test`, `mods/*/test` and `templates/*/test`. A good mod test:
