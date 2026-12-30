@@ -15,6 +15,7 @@
     recordTabletopMove,
     setCardCensorStyle,
     setCardPrivacy,
+    setLiveInteractionPov,
     startBoard,
     startPoker,
     startSolitaire,
@@ -198,6 +199,7 @@
     const entry = cur.games.find((x) => x.id === gameId);
     if (!entry) return;
     const companionId = cur.tt.seats.find((s) => s.actorId && s.actorId !== session.game?.player.id && !s.isBot)?.actorId ?? null;
+    const keepFpv = Boolean(session.game && liveInteractionOf(session.game.world, session.game.player.id)?.firstPerson);
     lastTurnKey = '';
     session.mutate((g) => {
       launchEntry(g, entry, companionId, !!cur.tt.multiplayerRoomId);
@@ -213,6 +215,7 @@
         placeId: cur.tt.placeId,
         ...(cur.tt.roomId ? { roomId: cur.tt.roomId } : {}),
       });
+      if (keepFpv) setLiveInteractionPov(g, true, g.player.id);
     });
     atmosphereAudio.playFoley(entry.kind === 'poker' || entry.kind === 'solitaire' ? 'card-riffle' : 'piece-clack');
   }

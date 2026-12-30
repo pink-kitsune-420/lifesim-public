@@ -1,3 +1,8 @@
+<script module lang="ts">
+  import type { WorldViewMode } from '../../lib/ui.svelte';
+  let prevViewBeforeFpv: WorldViewMode | null = null;
+</script>
+
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import {
@@ -20,7 +25,7 @@
   import { poseForLiveClip } from '../../lib/world/acting';
   import { atmosphereAudio, foleyCaption } from '../../lib/world/atmosphere-audio';
   import { playerAct, type RigPropKind } from '../../lib/world/player-act';
-  import { ui, type WorldViewMode } from '../../lib/ui.svelte';
+  import { ui } from '../../lib/ui.svelte';
   import LiveFirstPerson2D from './LiveFirstPerson2D.svelte';
   import LiveKitchenOverlay from './LiveKitchenOverlay.svelte';
   import LiveTabletopOverlay from './LiveTabletopOverlay.svelte';
@@ -45,7 +50,6 @@
 
   const isFpv = $derived(Boolean(active?.firstPerson));
   let zoomOverlayOpen = $state(false);
-  let prevViewBeforeFpv: WorldViewMode | null = null;
 
   $effect(() => {
     const fpvOn = Boolean(active?.firstPerson);
