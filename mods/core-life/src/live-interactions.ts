@@ -30,6 +30,7 @@ export type LiveStationKind =
   | 'cafe-bar'
   | 'desk'
   | 'workout'
+  | 'tidy'
   | 'minigame';
 
 export type LivePoseClipId =
@@ -49,10 +50,26 @@ export type LivePoseClipId =
   | 'shower-wash'
   | 'fold-laundry'
   | 'craft-hammer'
-  | 'type-desk';
+  | 'type-desk'
+  | 'sweep-floor'
+  | 'lounge-sip';
 
 export type LiveFoleyCue =
-  'fridge-open' | 'fridge-close' | 'chop' | 'sizzle' | 'boil' | 'splash' | 'clink' | 'piece-clack' | 'card-riffle' | 'craft-tap' | 'complete';
+  'fridge-open'
+  | 'fridge-close'
+  | 'chop'
+  | 'sizzle'
+  | 'boil'
+  | 'splash'
+  | 'clink'
+  | 'piece-clack'
+  | 'card-riffle'
+  | 'craft-tap'
+  | 'broom-sweep'
+  | 'shower-water'
+  | 'door-creak'
+  | 'alarm-chime'
+  | 'complete';
 
 export type LiveVfxCue = 'none' | 'fridge-light' | 'steam' | 'sizzle' | 'suds' | 'droplets' | 'sparks' | 'shimmer';
 
@@ -292,6 +309,11 @@ export function defaultStepsForStation(kind: LiveStationKind, label?: string): L
       return [
         { id: 'warmup', label: 'Warm up', clip: 'sit-lean', propKind: 'mat', foley: 'craft-tap', vfx: 'none', minutes: 5 },
         { id: 'train', label: 'Active set', clip: 'carry-tray', propKind: 'barbell', foley: 'complete', vfx: 'shimmer', minutes: 15 },
+      ];
+    case 'tidy':
+      return [
+        { id: 'sweep', label: 'Sweep & gather clutter', clip: 'sweep-floor', propKind: 'broom', foley: 'broom-sweep', vfx: 'none', minutes: 6 },
+        { id: 'straighten', label: 'Straighten room', clip: 'fold-laundry', propKind: 'broom', foley: 'complete', vfx: 'shimmer', minutes: 4 },
       ];
     case 'minigame':
     default:
