@@ -9,7 +9,7 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 ### Added
 
 - Give individual characters a chibi look in 2D. Start with Rounded or Compact, turn the preview as you adjust the proportions, and share a design as a file or mod pack. Find the 2D chibi designer in Settings under Display & Gameplay.
-- Customize individual regular characters in 2D too: adjust body, limbs, face, hairstyle, glasses and colours with a face close-up, share designs as JSON or mod packs, and keep shirts fitted cleanly at the waist in profile. Find the Regular character designer next to the chibi designer in Settings under Display & Gameplay.
+- Customize individual regular characters in 2D too: adjust body, limbs, face, hairstyle, glasses and colours with a face close-up, share designs as JSON or mod packs, and keep shirts fitted cleanly at the waist in profile. Find the Regular character designer next to the chibi designer in Settings under Display & Gameplay. Regular 2D designs stay active across all outfits (including undressed/18+ when an edition add-on is enabled); clothed shirt-waist tailoring applies only when clothed, and 2D chibis stay clothed-only.
 
 - The sun crosses the sky: shadows are long in the morning and evening, short at noon, faint under cloud, and the same in 3D, 2.5D and 2D. At night the light comes from the moon where it hangs.
 - The 2D views have real shadows, including from people.
@@ -56,6 +56,9 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Fixed
 
+- 3D Anime Chibi characters are much cheaper to update in the world: their hidden inner rig no longer simulates extra anatomy/skin/oral work, and standing or walking chibis skip per-frame seat-height checks.
+- Switching to Uncensored (18+) in 3D World while Anime Chibi is selected now yields cleanly to the regular 3D rig (matching 2D).
+- Busy 2D city streets no longer freeze when a crowd arrives: model sheets use a 128-entry LRU cache, bake undressed pelvis data lazily, skip dressed 2D chibis, and build at most one new sheet per frame.
 - Characters no longer start out with dark stains on their clothes in the character creator, the studios and other previews.
 - Sharp corners in drawings stay sharp instead of being rounded off.
 - The AI setup and its guide only suggest models under open licences without conditions (Apache-2.0 or MIT), down to the helper models they load. PixArt-Σ, SDXL-Turbo, Sana, LTX-Video, AnimateDiff, Llama 3 and Gemma 3 are no longer suggested; FLUX.2 [klein] 4B is new. Whatever you had set up goes on working.

@@ -1,8 +1,7 @@
 import * as THREE from 'three';
 import type { ArtStyleRender, RigPalette } from '@lifesim/bundled';
 import { styledProportions, type StyledProportionTargets } from '../rig3d/anime-body-shape';
-import { buildProceduralAnimeRig } from '../rig3d/procedural-anime-rig';
-import { ANATOMY_DETAIL_PRESETS } from '../rig3d/anatomy-detail';
+import { buildSkeletonOnlyRig } from '../rig3d/skeleton-rig';
 import type { Rig3DInstance } from '../rig3d/rig3d-types';
 import { hashText } from './prop-parts';
 import { mainLayer } from '@lifesim/bundled';
@@ -36,6 +35,8 @@ export const CHIBI_SCALE = 1.1;
 
 /** How high the hips belong, in metres above the floor, when resting on furniture made for full-size people. */
 const HIPS_AT: Readonly<Record<string, number>> = { seated: 0.54, lounging: 0.6, lying: 0.15, 'lying-reclined': 0.15, kneeling: 0.28 };
+
+export const needsSeatLift = (bodyLoop: string): boolean => Object.hasOwn(HIPS_AT, bodyLoop);
 
 /** How far to raise someone with short legs so they rest on the seat, not in it. */
 export function seatLift(bodyLoop: string, hipsAboveFloor: number): number {
@@ -456,26 +457,14 @@ export function buildChibiRig(pal: RigPalette, render: ArtStyleRender, look: Chi
     { ...pal, heightScale: 0.95 + ((pal.heightScale ?? 1) - 1) * 0.6 },
     { stylization: 1, bodyShapeAmount: 1, bodyTargets: CHIBI_BONES },
   ) as RigPalette;
-  const rig = buildProceduralAnimeRig(bones, render, { detailPreset: ANATOMY_DETAIL_PRESETS.low, styledProportions: false });
-  let skeleton: THREE.Skeleton | null = null;
-  rig.root.traverse((o) => {
-    if (!skeleton && o instanceof THREE.SkinnedMesh) skeleton = o.skeleton;
-  });
-  const bound = skeleton as THREE.Skeleton | null;
-  if (!bound) return rig;
+  const rig = buildSkeletonOnlyRig({ ...bones, dressState: 'clothed' }, render);
+  const bound = rig.skeleton;
   const index = (name: string) =>
     Math.max(
       0,
       bound.bones.findIndex((b) => b.name === name),
     );
   const rest = (name: string) => new THREE.Vector3().setFromMatrixPosition(bound.boneInverses[index(name)]!.clone().invert());
-
-  // The rig itself is never drawn. Layers, because it switches visibility for its own reasons.
-  const hideRig = () =>
-    rig.root.traverse((o) => {
-      if (!o.userData.chibi && !(o instanceof THREE.Bone) && (o as THREE.Mesh).isMesh) o.layers.disableAll();
-    });
-  hideRig();
 
   const solid = animeMaterial(look);
   const ink = look.ink ? inkMaterial(mix(look.ink, '#2a1622', 0.3)) : null;
@@ -582,5 +571,8 @@ export function buildChibiRig(pal: RigPalette, render: ArtStyleRender, look: Chi
     for (const o of own) o.dispose();
     dispose.call(rig);
   };
+  rig.setFar?.(true);
+  rig.setFar = () => {};
+  rig.setWet = () => {};
   return rig;
 }

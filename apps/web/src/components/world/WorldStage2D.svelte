@@ -5,7 +5,7 @@
   import { talkPartnerOf } from '../../lib/world/world-talk';
   import { onDestroy, onMount, untrack } from 'svelte';
   import { isTree, type OutdoorObject } from '../../lib/world/open-world';
-  import { regularFigure, regularPalette, regularPose } from '../../lib/rig2d/regular-figure';
+  import { pickIndividual2D, regularFigure, regularPalette, regularPose } from '../../lib/rig2d/regular-figure';
   import { characterDesign, characterChibi, asWorn, figureKeyOf, isAdultHooksAllowed, roomsOfPlace, treeId } from '@lifesim/bundled';
   import { ADULT_AGE } from '@lifesim/engine';
   import { currentArtStyle } from '../../lib/art-style.svelte';
@@ -22,6 +22,7 @@
   import { chibiRig, chibiPose, fitChibi, supportsChibi } from '../../lib/rig2d/chibi-rig';
   import { body2DOf, chibiShape, reshapeJoints } from '../../lib/rig2d/body-2d';
   import { evaluateRig2DFrame, type Rig2DActorFrame } from '../../lib/rig2d/rig2d-skeleton';
+  import { beginModelSheetFrame, endModelSheetFrame } from '../../lib/rig2d/model-sheet-2d';
   import { paintRigActor } from '../../lib/rig2d/rig2d-puppet';
   import { illustrationForFlatStyle } from '../../lib/rig2d/illustration';
   import { resolveRenderStyleFromRender } from '../../lib/rig3d/render-styles';
@@ -310,11 +311,10 @@
   const gaits = new Map<string, { gait: Gait; x: number; z: number; yaw: number }>();
   function individualRig(actor: WorldStageActor) {
     const game = session.game;
-    if (!game || (actor.palette.dressState && actor.palette.dressState !== 'clothed')) return null;
-    const look = characterChibi(game, actor.id);
-    const design = look ? null : characterDesign(game, actor.id);
-    if ((!look && !design) || !supportsChibi(actor.palette)) return null;
-    return look ? chibiRig(look) : regularFigure(design!, art);
+    if (!game || !supportsChibi(actor.palette)) return null;
+    const picked = pickIndividual2D(actor.palette.dressState, characterChibi(game, actor.id), characterDesign(game, actor.id));
+    if (!picked) return null;
+    return picked.kind === 'chibi' ? chibiRig(picked.value) : regularFigure(picked.value, art);
   }
   /** On two legs of their own, going about on the ground or standing there with nothing to do. */
   const onFoot = (a: WorldStageActor, loop: string, above: number) =>
@@ -1572,7 +1572,7 @@
           if (seated && lThigh && rThigh) standing = makeFig(feet + projY(proj, actor.y + HIP_HEIGHT, at.z) - (lThigh.start.y + rThigh.start.y) / 2);
           const targeted = projected ? applyProjectedHandTargetsToRig2DFrame(standing, projected) : standing;
           const frame = custom ? fitChibi(targeted, custom) : targeted;
-          if (regular) frame.tailoredWaist = regular.body.waist;
+          if (regular && (!actor.palette.dressState || actor.palette.dressState === 'clothed')) frame.tailoredWaist = regular.body.waist;
           const wPos = unturnPoint(actor.x, actor.z, turn);
           const isMoving = !!gait && (gaits.get(actor.id)?.gait.move ?? 0) > 0.01;
           bbEntries.push({
@@ -1618,42 +1618,48 @@
         // Fetching the picture back from the graphics card to paint on it takes some browsers longer than all the rest.
         // So it is shown as it is, under the canvas, unless something has to be mixed into it.
         const direct = !!picture && !seen.plan?.theme.dark && !finishNeedsPicture(overlay);
-        const glCanvas = glRenderer.renderFrame({
-          game: session.game!,
-          worldCtrl,
-          zone,
-          cw,
-          ch,
-          dpr,
-          target: worldTarget,
-          oxT,
-          oyT,
-          s,
-          ky,
-          kz,
-          headingRad,
-          daylight01: lit,
-          sky,
-          ink: look.ink,
-          style: look.style,
-          styleKey: `${activeRenderStyle.id}|${art.id}|${perfPresets.profile.surfaceTextures2D}`,
-          actors: bbEntries,
-          tilted,
-          dt: rawDt,
-          elapsed: animElapsed,
-          windForce: outside && !reducedMotionNow() ? breezeOver(session.game!.world) : 0,
-          adultAllowed,
-          actorAge: session.game!.player.age,
-          allowAdultProps: adultAllowed && activeWear === 'uncensored',
-          meshDetail: perfPresets.profile.meshDetail,
-          groundCover: perfPresets.profile.groundCover,
-          lodNearM: perfPresets.profile.lodNearM,
-          drawRangeM: perfPresets.profile.drawRangeM,
-          shadowQuality: perfPresets.profile.shadowQuality,
-          ...(direct ? { night: { dark: nightOver(lit, nightStrength), lamps } } : {}),
-          frameMs: frameDtMs,
-          shadowEveryMs: shadowIntervalMs(perfPresets.profile.shadowCadence, perfPresets.preset),
-        });
+        beginModelSheetFrame(1);
+        let glCanvas: HTMLCanvasElement | null = null;
+        try {
+          glCanvas = glRenderer.renderFrame({
+            game: session.game!,
+            worldCtrl,
+            zone,
+            cw,
+            ch,
+            dpr,
+            target: worldTarget,
+            oxT,
+            oyT,
+            s,
+            ky,
+            kz,
+            headingRad,
+            daylight01: lit,
+            sky,
+            ink: look.ink,
+            style: look.style,
+            styleKey: `${activeRenderStyle.id}|${art.id}|${perfPresets.profile.surfaceTextures2D}`,
+            actors: bbEntries,
+            tilted,
+            dt: rawDt,
+            elapsed: animElapsed,
+            windForce: outside && !reducedMotionNow() ? breezeOver(session.game!.world) : 0,
+            adultAllowed,
+            actorAge: session.game!.player.age,
+            allowAdultProps: adultAllowed && activeWear === 'uncensored',
+            meshDetail: perfPresets.profile.meshDetail,
+            groundCover: perfPresets.profile.groundCover,
+            lodNearM: perfPresets.profile.lodNearM,
+            drawRangeM: perfPresets.profile.drawRangeM,
+            shadowQuality: perfPresets.profile.shadowQuality,
+            ...(direct ? { night: { dark: nightOver(lit, nightStrength), lamps } } : {}),
+            frameMs: frameDtMs,
+            shadowEveryMs: shadowIntervalMs(perfPresets.profile.shadowCadence, perfPresets.preset),
+          });
+        } finally {
+          if (endModelSheetFrame()) settling = true;
+        }
         if (glCanvas) {
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           ctx.clearRect(0, 0, cw, ch);
@@ -2950,7 +2956,7 @@
         if (seated && lThigh && rThigh) standing = figure(feet + projY(proj, actor.y + HIP_HEIGHT, at.z) - (lThigh.start.y + rThigh.start.y) / 2);
         const targeted = projected ? applyProjectedHandTargetsToRig2DFrame(standing, projected) : standing;
         const frame = custom ? fitChibi(targeted, custom) : targeted;
-        if (regular) frame.tailoredWaist = regular.body.waist;
+        if (regular && (!actor.palette.dressState || actor.palette.dressState === 'clothed')) frame.tailoredWaist = regular.body.waist;
         const actorCut =
           !away && cutawayEntries.length
             ? cutawayEntries.find(
@@ -3071,7 +3077,7 @@
               !actor.fallen &&
               typeof document !== 'undefined';
             if (canCacheSprite) {
-              const sk = `${actor.id}|${rig?.key ?? ''}|${actor.pose}|${Math.round(yawDeg / 15)}|${Math.round(figureH / 4)}|${bodyLoop}|${actor.age ?? 0}|${actor.palette.skin ?? ''}|${actor.palette.hair ?? ''}|${actor.palette.top ?? ''}|${actor.palette.bottom ?? ''}`;
+              const sk = `${actor.id}|${rig?.key ?? ''}|${actor.palette.dressState ?? 'clothed'}|${actor.pose}|${Math.round(yawDeg / 15)}|${Math.round(figureH / 4)}|${bodyLoop}|${actor.age ?? 0}|${actor.palette.skin ?? ''}|${actor.palette.hair ?? ''}|${actor.palette.top ?? ''}|${actor.palette.bottom ?? ''}`;
               let cachedSprite = npcSpriteCache.get(sk);
               if (cachedSprite) {
                 npcSpriteCache.delete(sk);
@@ -3233,23 +3239,33 @@
         );
         perfProfiler.end('2d.sort', tSort0);
         tDrawWorld0 = perfProfiler.begin('2d.world');
-        for (const l of layers.filter((l) => l.z <= -1e3).sort((p, q) => p.z - q.z)) l.draw();
-        for (const l of orderedStanding) {
-          // Whatever is small enough to stand among the corn has the rows behind it drawn first.
-          if (corn.length) {
-            const b = spunBox(spin, l);
-            const behind = b.z - (l.w > 3 || l.d > 3 ? b.d / 2 : 0);
-            while (corn.length && corn[0]!.z < behind) corn.shift()!.draw();
+        beginModelSheetFrame(1);
+        try {
+          for (const l of layers.filter((l) => l.z <= -1e3).sort((p, q) => p.z - q.z)) l.draw();
+          for (const l of orderedStanding) {
+            // Whatever is small enough to stand among the corn has the rows behind it drawn first.
+            if (corn.length) {
+              const b = spunBox(spin, l);
+              const behind = b.z - (l.w > 3 || l.d > 3 ? b.d / 2 : 0);
+              while (corn.length && corn[0]!.z < behind) corn.shift()!.draw();
+            }
+            l.draw();
           }
-          l.draw();
+          for (const row of corn) row.draw();
+          for (const l of layers) if (l.z >= 1e6) l.draw();
+        } finally {
+          if (endModelSheetFrame()) settling = true;
         }
-        for (const row of corn) row.draw();
-        for (const l of layers) if (l.z >= 1e6) l.draw();
       } else {
         const sortedAll = [...layers, ...corn].sort((p, q) => p.z - q.z);
         perfProfiler.end('2d.sort', tSort0);
         tDrawWorld0 = perfProfiler.begin('2d.world');
-        for (const l of sortedAll) l.draw();
+        beginModelSheetFrame(1);
+        try {
+          for (const l of sortedAll) l.draw();
+        } finally {
+          if (endModelSheetFrame()) settling = true;
+        }
       }
       perfProfiler.end('2d.world', tDrawWorld0);
       if (cleared.size > 1500) cleared.clear();

@@ -130,6 +130,7 @@ function buildCacheKey(e: ActorBillboardEntry, dpr: number): string {
     poseKey,
     e.styleId,
     e.frame.chibiRig?.key ?? '',
+    pal.dressState ?? 'clothed',
     e.chibi > 0.5 ? 1 : 0,
     e.bodyLoop,
     yawBucket,

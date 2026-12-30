@@ -65,7 +65,7 @@
   import type { WorldPortal } from '../lib/world/world-interfaces';
   import { WorldController, type InteriorZone, type WorldActorState, type WorldPosture } from '../lib/world/world-controller';
   import { buildArchitecturalRoom, type BuiltArchitecturalRoom } from '../lib/world/room-architect';
-  import { buildChibiRig, seatLift } from '../lib/world/chibi-figure';
+  import { buildChibiRig, needsSeatLift, seatLift } from '../lib/world/chibi-figure';
   import { mouthOf, otherStorey, spanOf } from '../lib/world/stairs';
   import { buildPartsMesh, createWorldMaterials, type WorldLook, type WorldMaterials } from '../lib/world/prop-mesh';
   import { hue, worldStyleOf } from '../lib/world/world-style';
@@ -285,6 +285,7 @@
     chosenFigure && !(chibiStyle && chosenFigure === 'regular') ? chosenFigure : chibiStyle || cameraMode === 'top-down' ? 'anime' : 'regular',
   );
   const chibiOn = $derived(figure !== 'regular');
+  const useChibiFor = (pal: RigPalette) => chibiOn && !!worldMats && pal.dressState !== 'uncensored';
   function setFigure(next: string) {
     chosenFigure = FIGURES.find((f) => f.id === next)?.id ?? null;
     styleDirty = true;
@@ -345,6 +346,7 @@
   let worldMats: WorldMaterials | null = null;
   let playerRig: Rig3DInstance | null = null;
   let playerBody: DistantFigure | null = null;
+  let playerChibi = false;
   let playerRigKey = '';
   let playerPalette = $state.raw<RigPalette | null>(null);
   let playerNameForPolish = $state('');
@@ -499,7 +501,8 @@
     z: number;
     yawRad: number;
     fighting?: boolean;
-    body: DistantFigure;
+    body: DistantFigure | null;
+    chibi: boolean;
     owed?: [number, number];
   } & Lean;
   const actorRigs = new Map<string, Someone>();
@@ -749,15 +752,15 @@
     style: worldStyleOf(activeRenderStyle),
   });
   /** People throw shadows onto the world. Only a style that lights them like real people puts any on themselves. */
-  function dressForLight(rig: Rig3DInstance) {
-    closeShade.on = !chibiOn && resolveStudioLighting(art.render).selfShadows;
+  function dressForLight(rig: Rig3DInstance, isChibi = false) {
+    closeShade.on = !isChibi && resolveStudioLighting(art.render).selfShadows;
     closeShade.dress(rig.root);
     standInLampLight(rig.root);
   }
   /** A figure for the world: an anime chibi, or the proportions of the art style. */
   function buildFigure(pal: RigPalette): Rig3DInstance {
-    if (chibiOn && worldMats)
-      return buildChibiRig(asWorn(tintedBySpills({ ...pal, wet: dampness(pal) })), art.render, { ...worldLook(), lift: worldMats.lift });
+    if (useChibiFor(pal))
+      return buildChibiRig(asWorn(tintedBySpills({ ...pal, wet: dampness(pal) })), art.render, { ...worldLook(), lift: worldMats!.lift });
     return buildProceduralAnimeRig(pal, art.render, {
       detailPreset: ANATOMY_DETAIL_PRESETS.low,
       worldClothed: isWorldClothedFastPath(pal, adultAllowed),
@@ -765,12 +768,15 @@
   }
   /** Short legs: up onto the seat or the bed they're using. */
   const lifted = (ctrl: WorldController) => ctrl.getCreatures().map((c) => ({ ...c, y: ctrl.groundAt(c.x, c.z) + c.up }));
-  function liftOntoSeat(rig: Rig3DInstance, bodyLoop: string, floorY: number) {
-    if (!chibiOn) return;
+  function liftOntoSeat(rig: Rig3DInstance, bodyLoop: string, floorY: number, isChibi: boolean) {
+    if (!isChibi || !needsSeatLift(bodyLoop)) return;
     const { lHip, rHip } = rig.getJointWorldPositions();
     if (!lHip || !rHip) return;
-    rig.root.position.y += seatLift(bodyLoop, (lHip.y + rHip.y) / 2 - floorY);
-    rig.root.updateMatrixWorld(true);
+    const lift = seatLift(bodyLoop, (lHip.y + rHip.y) / 2 - floorY);
+    if (lift > 0) {
+      rig.root.position.y += lift;
+      rig.root.updateMatrixWorld(true);
+    }
   }
   let handled = false;
   const [leftHand, rightHand] = [new THREE.Vector3(), new THREE.Vector3()];
@@ -884,8 +890,10 @@
     rig.root.position.y += y - (lHip.y + rHip.y) / 2;
     rig.root.updateMatrixWorld(true);
   }
-  const figureKey = (who: Pick<WorldActorState, 'id' | 'name'>, pal: RigPalette) =>
-    `${actorRigCacheKey(who, pal, activeRenderStyle.id)}|${figureKeyOf(art.render)}|${figure}|${isWorldClothedFastPath(pal, adultAllowed) ? 'wc' : 'wf'}${chibiOn ? `${dampness(pal)}/${pal.grime ?? 0}/${pal.faded ?? 0}/${(pal.stains ?? []).map((s) => s.color + s.much)}` : ''}`;
+  const figureKey = (who: Pick<WorldActorState, 'id' | 'name'>, pal: RigPalette) => {
+    const isChibi = useChibiFor(pal);
+    return `${actorRigCacheKey(who, pal, activeRenderStyle.id)}|${figureKeyOf(art.render)}|${figure}|${isChibi ? 'chibi' : 'reg'}|${isWorldClothedFastPath(pal, adultAllowed) ? 'wc' : 'wf'}${isChibi ? `${dampness(pal)}/${pal.grime ?? 0}/${pal.faded ?? 0}/${(pal.stains ?? []).map((s) => s.color + s.much)}` : ''}`;
+  };
   /** Chibi figures are painted in their colours, so theirs change in three steps. */
   const dampness = (pal: RigPalette) => Math.ceil((pal.wet ?? 0) * 2) / 2;
 
@@ -895,20 +903,22 @@
     const p = worldCtrl.getPlayer();
     const pal = resolveActorPaletteForWorld(session.game, p, activeWear, adultAllowed);
     const key = figureKey(p, pal);
-    if (playerRig && playerRigKey === key) return playerRig.setWet?.(pal.wet ?? 0, pal);
+    if (playerRig && playerRigKey === key) return playerChibi ? undefined : playerRig.setWet?.(pal.wet ?? 0, pal);
     if (playerRig) {
       scene.remove(playerRig.root);
       playerRig.dispose();
       playerRig = null;
     }
+    const isChibi = useChibiFor(pal);
     playerPalette = pal;
     playerNameForPolish = p.name;
     playerRig = buildFigure(pal);
-    playerBody = chibiOn ? null : new DistantFigure(playerRig.root);
+    playerChibi = isChibi;
+    playerBody = isChibi ? null : new DistantFigure(playerRig.root);
     playerRig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
-    dressForLight(playerRig);
+    dressForLight(playerRig, isChibi);
     playerRigKey = key;
-    playerRig.setWet?.(pal.wet ?? 0, pal);
+    if (!isChibi) playerRig.setWet?.(pal.wet ?? 0, pal);
     styleDirty = true;
     shadowDirty = true;
     scene.add(playerRig.root);
@@ -1051,10 +1061,11 @@
         const made: Someone | null =
           figures.back(actor.id, key) ??
           figures.make(() => {
+            const isChibi = useChibiFor(pal);
             const rig = buildFigure(pal);
             rig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
-            dressForLight(rig);
-            return { rig, key, x: 0, z: 0, yawRad: 0, body: new DistantFigure(rig.root) };
+            dressForLight(rig, isChibi);
+            return { rig, key, x: 0, z: 0, yawRad: 0, body: isChibi ? null : new DistantFigure(rig.root), chibi: isChibi };
           });
         // Their turn comes. Until then they wear what they had on.
         if (!made && !entry) continue;
@@ -1070,14 +1081,16 @@
         }
       }
       if (!entry) continue;
-      entry.rig.setWet?.(pal.wet ?? 0, pal);
-      if (npcLod === 'off') {
-        if (entry.body.look(999, { forceOff: true })) styleDirty = true;
-      } else if (entry.rig.root.visible) {
-        const stripOutlines = npcLod === 'aggressive' || actorDist > 12 || screenPx < 120;
-        if (entry.body.look(screenPx, { stripOutlines })) styleDirty = true;
+      if (!entry.chibi) entry.rig.setWet?.(pal.wet ?? 0, pal);
+      if (entry.body) {
+        if (npcLod === 'off') {
+          if (entry.body.look(999, { forceOff: true })) styleDirty = true;
+        } else if (entry.rig.root.visible) {
+          const stripOutlines = npcLod === 'aggressive' || actorDist > 12 || screenPx < 120;
+          if (entry.body.look(screenPx, { stripOutlines })) styleDirty = true;
+        }
+        entry.rig.setFar?.(entry.body.far);
       }
-      entry.rig.setFar?.(entry.body.far);
       const allowNpcShadow = actorDist <= 14;
       if (entry.rig.root.userData.npcShadow !== allowNpcShadow) {
         entry.rig.root.userData.npcShadow = allowNpcShadow;
@@ -1139,7 +1152,7 @@
       // Throttle calm on-screen NPCs (>10m: ~30 Hz, >22m: ~20 Hz) while keeping smooth root placement.
       const idHash = actor.id.charCodeAt(actor.id.length - 1);
       const plain =
-        (entry.body.far || actorDist > 10) &&
+        (entry.body?.far || actorDist > 10) &&
         !actor.stance &&
         !entry.fighting &&
         actor.posture === 'stand' &&
@@ -1181,9 +1194,9 @@
       if (flat || (fighting && entry.rig.applyJoints)) {
         // Already resting on the ground.
       } else if (act?.pose && actor.rides && !actor.rides.spec.deck) sitAtHeight(entry.rig, actor.y + HIP_HEIGHT);
-      else if (act?.pose && !(chibiOn && actor.posture === 'sit'))
+      else if (act?.pose && !(entry.chibi && actor.posture === 'sit'))
         setDown(entry.rig, act.pose, { x: entry.x, y: actor.y, z: entry.z, yawRad: entry.yawRad });
-      else liftOntoSeat(entry.rig, act?.pose ? 'seated' : bodyLoop, actor.y);
+      else liftOntoSeat(entry.rig, act?.pose ? 'seated' : bodyLoop, actor.y, entry.chibi);
       if (fighting) armed.push({ id: actor.id, at: actor, stance: actor.stance!, body: fighting, joints: entry.rig.getJointWorldPositions() });
       else workWith(entry.rig, { motion: actor.motion, yawRad: entry.yawRad }, elapsed);
     }
@@ -2002,12 +2015,12 @@
         playerRig.root.updateMatrixWorld(true);
         if (act && act.prop !== 'pullup-bar' && perch?.posture !== 'sit') setDown(playerRig, act.pose, player);
         else if (ride && hands && !ride.spec.deck) sitAtHeight(playerRig, player.y + HIP_HEIGHT);
-        else if (hands?.pose && player.motion === 'driving' && !chibiOn) setDown(playerRig, hands.pose, player);
+        else if (hands?.pose && player.motion === 'driving' && !playerChibi) setDown(playerRig, hands.pose, player);
         else if (hands?.pose && (player.motion === 'petting-low' || player.motion === 'gardening')) setDown(playerRig, hands.pose, player);
         else if (fighting && !playerRig.applyJoints) setDown(playerRig, fighting.pose, player);
         else if (fighting || flat) handled = true;
         else if (swim) floatAt(playerRig, player, animDt);
-        else if (!air) liftOntoSeat(playerRig, act && perch?.posture === 'sit' ? 'seated' : bodyLoop, player.y);
+        else if (!air) liftOntoSeat(playerRig, act && perch?.posture === 'sit' ? 'seated' : bodyLoop, player.y, playerChibi);
         if (fighting) armed.push({ id: player.id, at: player, stance: player.stance!, body: fighting, joints: playerRig.getJointWorldPositions() });
       }
 
@@ -2395,7 +2408,8 @@
         const rig = who === session.game?.player.id ? playerRig : actorRigs.get(who)?.rig;
         const head = rig?.root.visible ? rig.getJointWorldPositions().head : null;
         if (!head || (rig === playerRig && camRes.isFirstPerson)) return null;
-        headAt.set(head.x, head.y + (chibiOn ? 0.62 : 0.3), head.z).project(camRes.activeCamera);
+        const isChibi = rig === playerRig ? playerChibi : (actorRigs.get(who)?.chibi ?? false);
+        headAt.set(head.x, head.y + (isChibi ? 0.62 : 0.3), head.z).project(camRes.activeCamera);
         return Math.abs(headAt.z) > 1 ? null : { x: ((headAt.x + 1) / 2) * cw, y: ((1 - headAt.y) / 2) * ch };
       };
       bubbles?.place(heads, cw, ch);

@@ -277,7 +277,11 @@
       <button type="button" onclick={() => dialog?.close()}>Done</button>
     </header>
     {#if active}
-      <p>Choose one character for Side, Angled and Top views. Only their clothed 2D appearance changes.</p>
+      <p>
+        {regular
+          ? 'Choose one character for Side, Angled and Top views. Their 2D appearance stays active across outfits; 3D appearance and physical scale stay the same.'
+          : 'Choose one character for Side, Angled and Top views. Only their clothed 2D appearance changes.'}
+      </p>
       <label class="choose">
         Character<select aria-label={regular ? 'Regular character' : 'Chibi character'} value={who} onchange={(e) => select(e.currentTarget.value)}>
           {#each people as person (person.id)}<option value={person.id}>{person.name}{person.id === game.player.id ? ' (you)' : ''}</option>{/each}

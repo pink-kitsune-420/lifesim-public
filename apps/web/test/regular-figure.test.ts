@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { activeArtStyle, characterRigPaletteOf, readCharacterDesign } from '@lifesim/bundled';
 import { freshGait, gaitBody } from '../src/lib/world/gait-body';
-import { regularFigure, regularPalette, regularPose, trouserFit } from '../src/lib/rig2d/regular-figure';
+import { pickIndividual2D, regularFigure, regularPalette, regularPose, trouserFit } from '../src/lib/rig2d/regular-figure';
 import { body2DOf } from '../src/lib/rig2d/body-2d';
+import { beginModelSheetFrame, endModelSheetFrame, modelSheetFor } from '../src/lib/rig2d/model-sheet-2d';
 
 describe('regular 2D character helpers', () => {
   it('computes scaled height and caches frozen designs while rebuilding drafts', () => {
@@ -73,5 +74,70 @@ describe('regular 2D character helpers', () => {
     const target = regularPose(raw, wideBody, false);
     // Still applies body reshape, without rotating the arm out past the hips.
     expect(Math.abs(target.lWrist!.x - relaxed.lWrist!.x)).toBeGreaterThan(0.01);
+  });
+
+  it('keeps regular 2D designs active across dress states while chibis stay clothed-only', () => {
+    const chibi = { id: 'chibi' };
+    const regular = { id: 'regular' };
+
+    expect(pickIndividual2D(undefined, chibi, regular)).toEqual({ kind: 'chibi', value: chibi });
+    expect(pickIndividual2D('clothed', chibi, regular)).toEqual({ kind: 'chibi', value: chibi });
+    expect(pickIndividual2D('clothed', null, regular)).toEqual({ kind: 'regular', value: regular });
+    expect(pickIndividual2D('clothed', null, null)).toBeNull();
+
+    for (const state of ['basewear', 'underwear', 'uncensored'] as const) {
+      expect(pickIndividual2D(state, chibi, regular)).toEqual({ kind: 'regular', value: regular });
+      expect(pickIndividual2D(state, chibi, null)).toBeNull();
+      expect(pickIndividual2D(state, null, regular)).toEqual({ kind: 'regular', value: regular });
+    }
+  });
+
+  it('preserves uncensored dressState, age, and customAnatomy when applying regular palette overrides', () => {
+    const customAnatomy = { adultModHooks: true };
+    const base = {
+      ...characterRigPaletteOf(null),
+      dressState: 'uncensored' as const,
+      age: 26,
+      customAnatomy,
+      upperSkin: { skin: '#f2c8b0', skinShade: '#d9a48a' },
+    };
+    const out = regularPalette(base, { skin: '#9d6b4f', hair: '#3b405f' });
+    expect(out.dressState).toBe('uncensored');
+    expect(out.age).toBe(26);
+    expect(out.customAnatomy).toBe(customAnatomy);
+    expect(out.skin).toBe('#9d6b4f');
+    expect(out.hair).toBe('#3b405f');
+    expect(out.upperSkin).toBeUndefined();
+    expect(out.skinShade).toBeTruthy();
+    expect(out.skinShade).not.toBe('#9d6b4f');
+  });
+
+  it('budgets uncached model-sheet bakes per frame and lazily populates pelvis sheets', () => {
+    const style = activeArtStyle();
+    const pA = { ...characterRigPaletteOf(null), buildScale: 0.91, heightScale: 0.97 };
+    const pB = { ...characterRigPaletteOf(null), buildScale: 1.13, heightScale: 1.06 };
+
+    beginModelSheetFrame(1);
+    const sA = modelSheetFor(pA, style, { needPelvis: false });
+    expect(sA).not.toBeNull();
+    expect(sA!.pelvis).toBeUndefined();
+    const sBDeferred = modelSheetFor(pB, style, { needPelvis: false });
+    expect(sBDeferred).toBeNull();
+    expect(endModelSheetFrame()).toBe(true);
+
+    // Next frame bakes pB, then cache hits no longer consume budget.
+    beginModelSheetFrame(1);
+    const sB = modelSheetFor(pB, style, { needPelvis: false });
+    expect(sB).not.toBeNull();
+    expect(modelSheetFor(pA, style, { needPelvis: false })).toBe(sA);
+    expect(endModelSheetFrame()).toBe(false);
+
+    // Lazily populate pelvis sheet on the existing cached entry when undressed.
+    beginModelSheetFrame(1);
+    const sAFull = modelSheetFor(pA, style, { needPelvis: true });
+    expect(sAFull).toBe(sA);
+    expect(sAFull!.pelvis).toBeTruthy();
+    expect(sAFull!.pelvisShell).toBeTruthy();
+    expect(endModelSheetFrame()).toBe(false);
   });
 });

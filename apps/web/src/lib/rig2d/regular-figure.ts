@@ -16,6 +16,18 @@ function buildFigure(design: CharacterDesign, art: ArtStylePreset) {
   return { art, key, height, body, shape, style, details: design.details };
 }
 
+/** Keep regular 2D designs active across dress states. Clothed-only 2D chibis yield when undressed. */
+export function pickIndividual2D<C, R>(
+  dressState: RigPalette['dressState'],
+  chibi: C | null,
+  regular: R | null,
+): { kind: 'chibi'; value: C } | { kind: 'regular'; value: R } | null {
+  const clothed = !dressState || dressState === 'clothed';
+  if (clothed && chibi) return { kind: 'chibi', value: chibi };
+  if (regular) return { kind: 'regular', value: regular };
+  return null;
+}
+
 /** Cache immutable saved designs. Editor drafts are read anew as their controls move. */
 export function regularFigure(design: CharacterDesign, art: ArtStylePreset) {
   const cached = figures.get(design);

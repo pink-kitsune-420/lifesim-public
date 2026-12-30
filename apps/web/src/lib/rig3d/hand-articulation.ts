@@ -291,6 +291,6 @@ export function preserveHandShape(asset: DecodedHumanAsset, body: Float32Array, 
       values[i + 2]! += (values[i + 2]! - rest[origin + 2]!) * horizontal * weight;
     };
     for (const i of joints) fit(rest, i, 1);
-    for (let j = 0; j < vertices.length; j += 2) fit(body, vertices[j]!, vertices[j + 1]!);
+    if (body.length > 0) for (let j = 0; j < vertices.length; j += 2) fit(body, vertices[j]!, vertices[j + 1]!);
   }
 }

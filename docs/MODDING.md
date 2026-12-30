@@ -284,7 +284,7 @@ All values are whole percentages. `compact` blends from Rounded (0, the default)
 
 ### Regular character designs for individual 2D characters
 
-Next to the chibi designer, **Settings → Display & Gameplay → Regular character designer** lets players edit an individual clothed human character's regular 2D appearance across Body, Limbs, Face and Details (with a face close-up). Like chibi designs, shared play offers only your own character, **Restore usual look** removes the choice, and physical scale, age and 3D appearance stay unchanged. Applying a chibi temporarily covers a regular design; removing the chibi reveals it again. Applying a regular design replaces an active chibi look.
+Next to the chibi designer, **Settings → Display & Gameplay → Regular character designer** lets players edit an individual human character's regular 2D appearance across Body, Limbs, Face and Details (with a face close-up). Designs stay active across dress states (including undressed/18+ when an edition add-on is enabled), while clothed shirt-waist tailoring applies only when clothed. Like chibi designs, shared play offers only your own character, **Restore usual look** removes the choice, and physical scale, age and 3D appearance stay unchanged. Applying a chibi temporarily covers a regular design when clothed; removing the chibi or undressing reveals the regular design again (2D chibis remain clothed-only). Applying a regular design replaces an active chibi look.
 
 **Export JSON** saves a single `lifesim.character.v1` design (at most 8 KB):
 

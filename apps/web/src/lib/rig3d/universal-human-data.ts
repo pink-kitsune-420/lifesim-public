@@ -977,6 +977,76 @@ function equineProfile(headSrc: ArrayLike<number>, pos: Float32Array, eye: THREE
   }
 }
 
+export interface EvaluatedUniversalHumanSkeleton {
+  asset: DecodedHumanAsset;
+  joints: Float32Array;
+  scaleY: number;
+  scaleXZ: number;
+  handAxes: ReturnType<typeof fitHands>;
+}
+
+const EMPTY_F32 = new Float32Array(0);
+const soleDropCache = new WeakMap<DecodedHumanAsset, number>();
+function assetSoleDrop(asset: DecodedHumanAsset): number {
+  const cached = soleDropCache.get(asset);
+  if (cached !== undefined) return cached;
+  const invQ = 1 / asset.meta.posQuant;
+  let minY = Infinity;
+  for (let i = 1; i < asset.bodyPos.length; i += 3) {
+    const y = asset.bodyPos[i]! * invQ;
+    if (y < minY) minY = y;
+  }
+  const lAnkle = asset.meta.boneNames.indexOf('lFoot');
+  const rAnkle = asset.meta.boneNames.indexOf('rFoot');
+  const ankleY = Math.min(lAnkle >= 0 ? asset.joints[lAnkle * 3 + 1]! : 0, rAnkle >= 0 ? asset.joints[rAnkle * 3 + 1]! : 0);
+  const drop = Number.isFinite(minY) ? ankleY - minY : 0;
+  soleDropCache.set(asset, drop);
+  return drop;
+}
+
+/**
+ * Fast skeleton-only evaluation for figures that discard the MakeHuman mesh (e.g. 3D anime chibis).
+ * Mirrors `evaluateUniversalHuman` joint morphs, proportion fitting, non-uniform scaling, hand shape, and floor shift
+ * without allocating or morphing ~30,000 vertices.
+ */
+export function evaluateUniversalHumanSkeleton(pal: RigPalette, render: ArtStyleRender, profile: RigStyleProfile): EvaluatedUniversalHumanSkeleton {
+  const asset = getUniversalHumanAsset();
+  const joints = new Float32Array(asset.joints);
+  const weights = resolveMorphWeights(pal, render, profile);
+  for (const [tname, w] of Object.entries(weights)) {
+    if (!w) continue;
+    const t = asset.targets[tname];
+    if (!t?.joints) continue;
+    for (let i = 0; i < joints.length; i++) joints[i] = joints[i]! + t.joints[i]! * w;
+  }
+  fitProportions(pal, asset, joints, EMPTY_F32, EMPTY_F32, [], []);
+
+  const scaleY = clamp(pal.heightScale ?? 1.0, 0.75, 1.32);
+  const buildDelta = (pal.buildScale ?? 1.0) - 1.0;
+  const scaleXZ = clamp(1.0 + buildDelta * 0.92, 0.78, 1.38);
+  const neckJointIdx = asset.meta.boneNames.indexOf('neck');
+  const neckY =
+    neckJointIdx >= 0 ? asset.meta.neckSplitY + (joints[neckJointIdx * 3 + 1]! - asset.joints[neckJointIdx * 3 + 1]!) : asset.meta.neckSplitY;
+  for (let i = 0; i < joints.length; i += 3) {
+    const y = joints[i + 1]!;
+    const headBlend = y > neckY ? clamp((y - neckY) / 0.08, 0, 1) : 0;
+    const xz = 1 + (scaleXZ - 1) * (1 - headBlend * 0.65);
+    joints[i] = joints[i]! * xz;
+    joints[i + 1] = y * scaleY;
+    joints[i + 2] = joints[i + 2]! * xz;
+  }
+  preserveHandShape(asset, EMPTY_F32, joints, scaleXZ, scaleY);
+
+  const lAnkle = asset.meta.boneNames.indexOf('lFoot');
+  const rAnkle = asset.meta.boneNames.indexOf('rFoot');
+  const ankleY = Math.min(lAnkle >= 0 ? joints[lAnkle * 3 + 1]! : 0, rAnkle >= 0 ? joints[rAnkle * 3 + 1]! : 0);
+  const footRatio = (pal.footPct ?? 100) / 100;
+  const yShift = assetSoleDrop(asset) * footRatio * scaleY - ankleY;
+  for (let i = 1; i < joints.length; i += 3) joints[i] = joints[i]! + yShift;
+
+  return { asset, joints, scaleY, scaleXZ, handAxes: fitHands(asset.meta.boneNames, joints) };
+}
+
 export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, profile: RigStyleProfile): EvaluatedUniversalHuman {
   const asset = getUniversalHumanAsset();
   const invQ = 1 / asset.meta.posQuant;

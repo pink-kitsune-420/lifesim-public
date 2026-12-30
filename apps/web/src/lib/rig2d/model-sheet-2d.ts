@@ -568,11 +568,28 @@ export function bakePelvisShell(ev: EvaluatedUniversalHuman): PelvisShell {
 export interface ModelSheet {
   torso: TorsoSheet;
   limbs: Record<LimbSegment, LimbSheet>;
-  pelvis: PelvisSheet;
-  pelvisShell: PelvisShell;
+  pelvis?: PelvisSheet | null;
+  pelvisShell?: PelvisShell | null;
 }
 
+const MAX_MODEL_SHEETS = 128;
 const cache = new Map<string, ModelSheet>();
+let frameBakeBudget = Infinity;
+let deferredThisFrame = false;
+
+/** Limit new CPU model-sheet bakes per frame so a crowd appearing at once never freezes the page. */
+export function beginModelSheetFrame(budget = 1): void {
+  frameBakeBudget = budget;
+  deferredThisFrame = false;
+}
+
+/** End a budgeted model-sheet frame. Returns `true` if any uncached sheet was deferred to a later frame. */
+export function endModelSheetFrame(): boolean {
+  const deferred = deferredThisFrame;
+  frameBakeBudget = Infinity;
+  deferredThisFrame = false;
+  return deferred;
+}
 
 /** Rest-pose proportion inputs read by fitProportions (bind-proportions.ts); they change the baked shape too. */
 const PROPORTION_KEYS = [
@@ -600,9 +617,16 @@ const PROPORTION_KEYS = [
   'backTonePct',
 ] as const satisfies readonly (keyof RigPalette)[];
 
-/** The model sheet for this character, baked on first use and cached by body signature. */
-export function modelSheetFor(palette: RigPalette, style: ArtStylePreset): ModelSheet | null {
+/** The model sheet for this character, baked on first use and cached by body signature (true LRU). */
+export function modelSheetFor(
+  palette: RigPalette,
+  style: ArtStylePreset,
+  opts?: { needPelvis?: true },
+): (ModelSheet & { pelvis: PelvisSheet; pelvisShell: PelvisShell }) | null;
+export function modelSheetFor(palette: RigPalette, style: ArtStylePreset, opts: { needPelvis: boolean }): ModelSheet | null;
+export function modelSheetFor(palette: RigPalette, style: ArtStylePreset, opts?: { needPelvis?: boolean }): ModelSheet | null {
   try {
+    const needPelvis = opts?.needPelvis ?? true;
     // Keyed on what shapes the body: the resolved morph weights plus the chest profile inputs.
     const profile = resolveStyleProfile(style.render);
     // The same body the 3D rig builds for this style (anime proportions when they are on).
@@ -617,12 +641,34 @@ export function modelSheetFor(palette: RigPalette, style: ArtStylePreset): Model
       fit,
     ]);
     let sheet = cache.get(key);
-    if (!sheet) {
-      const ev = evaluateUniversalHuman(palette, style.render, profile);
-      sheet = { torso: bakeTorsoSheet(ev), limbs: bakeLimbSheets(ev), pelvis: bakePelvisSheet(ev), pelvisShell: bakePelvisShell(ev) };
-      if (cache.size > 24) cache.delete(cache.keys().next().value!);
+    if (sheet) {
+      // Refresh LRU order.
+      cache.delete(key);
       cache.set(key, sheet);
+      if (!needPelvis || (sheet.pelvis && sheet.pelvisShell)) return sheet;
+      if (frameBakeBudget <= 0) {
+        deferredThisFrame = true;
+        return sheet;
+      }
+      frameBakeBudget--;
+      const ev = evaluateUniversalHuman(palette, style.render, profile);
+      sheet.pelvis = bakePelvisSheet(ev);
+      sheet.pelvisShell = bakePelvisShell(ev);
+      return sheet;
     }
+    if (frameBakeBudget <= 0) {
+      deferredThisFrame = true;
+      return null;
+    }
+    frameBakeBudget--;
+    const ev = evaluateUniversalHuman(palette, style.render, profile);
+    sheet = {
+      torso: bakeTorsoSheet(ev),
+      limbs: bakeLimbSheets(ev),
+      ...(needPelvis ? { pelvis: bakePelvisSheet(ev), pelvisShell: bakePelvisShell(ev) } : {}),
+    };
+    if (cache.size >= MAX_MODEL_SHEETS) cache.delete(cache.keys().next().value!);
+    cache.set(key, sheet);
     return sheet;
   } catch {
     return null;

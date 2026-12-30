@@ -198,7 +198,8 @@ function renderSingleActor(
   try {
     const dressed = !bareBones && (palette.dressState === undefined || palette.dressState === 'clothed');
     // Trunk proportions from the 3D body (model sheet) for bipeds built on the universal human.
-    const model = !species.hideBipedalLegs && !species.mounts ? modelSheetFor(palette, style) : null;
+    const model =
+      !(frame.chibiRig && dressed) && !species.hideBipedalLegs && !species.mounts ? modelSheetFor(palette, style, { needPelvis: !dressed }) : null;
     const sheet = model?.torso ?? null;
     const garb = dressed && !skull && !actor.parts && palette.garb ? garbDrawing(ctx, frame, palette.garb, style, dampedZoomScale(zoom)) : null;
     const illustration = actor.illustration ?? (garb ? 'cel' : undefined);
@@ -360,7 +361,7 @@ function renderSingleActor(
     // Union outline: torso + bipedal legs (and bare arms when un-sleeved) share one silhouette line.
     // Their double-weight strokes go under every fill first; each part then paints without its own outer
     // outline, so no seam is inked where thighs meet pelvis or bare shoulders meet torso.
-    if (model) {
+    if (model?.pelvis) {
       const mid = model.pelvis;
       frame.pelvisMidline = {
         sLow: mid.sLow,
