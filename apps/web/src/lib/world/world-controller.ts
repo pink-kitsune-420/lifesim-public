@@ -1828,8 +1828,8 @@ export class WorldController {
     outside.up = outside.active ? height.y - ground : 0;
     outside.flying = height.flying;
     outside.deep = height.diving ? Math.max(0, ground - AFLOAT - height.y) : 0;
-    // Still in it while climbing out, or on the way under.
-    player.water = outside.active && height.y < ground - 0.04 ? ground : undefined;
+    // Still in it while climbing out, or on the way under — never inside dry dug pits or underground tunnels.
+    player.water = outside.active && height.y < ground - 0.04 && outside.open.depthAt(player.x, player.z) > 0.04 ? ground : undefined;
     this.stepped = { zone: this.zone.zoneId, x: player.x, z: player.z };
   }
 
@@ -1840,6 +1840,12 @@ export class WorldController {
     const same = stepped.zone === this.zone.zoneId || (stepped.zone.startsWith('outside:') && outside.active);
     if (same && Math.hypot(stepped.x - player.x, stepped.z - player.z) < 0.5) return;
     this.height.place(this.restAt(player.x, player.z));
+  }
+
+  /** Active underground excavation state at the player's current position, or null on the surface. */
+  getUndergroundState(): { layer: number; depthM: number; shored: boolean; ceilingY: number | null } | null {
+    if (!this.outside.active) return null;
+    return this.outside.open.isUnderground(this.player.x, this.player.z, this.player.y);
   }
 
   /** Where the feet are standing still there: on the ground or a stair, or under water. */

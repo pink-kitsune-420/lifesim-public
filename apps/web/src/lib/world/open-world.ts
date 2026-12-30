@@ -80,9 +80,18 @@ import {
   CHUNK_METRES,
   distanceTo,
   districtKitOf,
+  hasTerrainEditsInChunk,
   landPatch,
   lineAt,
   METRES_PER_UNIT,
+  parseTerrainCellKey,
+  TERRAIN_CELL_M,
+  TERRAIN_CHUNK_METRES,
+  TERRAIN_LAYER_HEIGHT_M,
+  terrainChunkDeltasOf,
+  terrainChunkSignature,
+  terrainSurfaceOffsetAt,
+  undergroundFloorAt,
   WORLD_CHUNK_SIZE,
   missionOf,
   RIVER_HALF_WIDTH,
@@ -314,6 +323,8 @@ export interface OutdoorChunk {
   wild: readonly string[];
   /** Its hills, with the ground they lift as it lies in the world; null when it is flat. */
   land: { patch: LandPatch; ground: PropPart[] } | null;
+  /** Excavated surface openings (`layer === 0 && depthMm < -50`) punched out of base turf/ground slabs. */
+  terrainHoles?: { x0: number; z0: number; x1: number; z1: number }[];
   /** Climbable ladders and scaffolds on player-built houses. */
   ladders?: LadderSpec[];
   /** Exterior doors on player-built houses (swung open when walked through). */
@@ -5001,8 +5012,24 @@ export class OpenWorld implements ChunkStreamer {
       };
     };
     const trunk = (b: WorldAABB) => gone.some((o) => Math.abs((b.minX + b.maxX) / 2 - o.x) < 0.01 && Math.abs((b.minZ + b.maxZ) / 2 - o.z) < 0.01);
+    const terrainHoles: { x0: number; z0: number; x1: number; z1: number }[] = [];
+    if (hasTerrainEditsInChunk(this.world, c.cx, c.cy)) {
+      const chDeltas = terrainChunkDeltasOf(this.world, c.cx, c.cy);
+      if (chDeltas) {
+        const ox = c.cx * TERRAIN_CHUNK_METRES;
+        const oz = c.cy * TERRAIN_CHUNK_METRES;
+        for (const [k, delta] of Object.entries(chDeltas)) {
+          const parsed = parseTerrainCellKey(k);
+          if (!parsed || parsed.layer !== 0 || delta.depthMm >= -50) continue;
+          const x0 = ox + parsed.gx * TERRAIN_CELL_M;
+          const z0 = oz + parsed.gz * TERRAIN_CELL_M;
+          terrainHoles.push({ x0, z0, x1: x0 + TERRAIN_CELL_M, z1: z0 + TERRAIN_CELL_M });
+        }
+      }
+    }
     return this.wired({
       ...c,
+      ...(terrainHoles.length ? { terrainHoles } : {}),
       objects: c.objects.filter((o) => !isTree(o) || !gone.includes(o)).map(broke),
       solids: c.solids.filter((b) => !trunk(b)),
     });
@@ -5035,6 +5062,7 @@ export class OpenWorld implements ChunkStreamer {
       husbandry,
       households,
       townLife,
+      terrainDeltas,
     } = this.world.flags;
     // What burns until a certain time goes out by itself.
     const now = [
@@ -5054,6 +5082,7 @@ export class OpenWorld implements ChunkStreamer {
       husbandry,
       households,
       townLife,
+      terrainDeltas,
       Math.floor(this.world.time / 15),
     ];
     if (now.every((v, i) => v === this.electric[i])) return;
@@ -5097,7 +5126,8 @@ export class OpenWorld implements ChunkStreamer {
       .map((h) => `${h.homeId}:${h.engagement!.ceremonyVenueId}:${h.engagement!.ceremonyDay ?? 0}`)
       .join(',');
     const ecoKey = `${paddocksOf(this.world).filter((p) => p.district === c.district).length}:${activeCaravansOf(this.world).filter((v) => v.toDistrict === c.district && v.status !== 'docked').length}`;
-    return `${powerLook(this.world, c)}/${waterLook(this.world, c)}/${gasLook(this.world, c)}/${civicKey}/${incKey}/${indKey}/${gatherKey}/${bizKey}/${cerKey}/${ecoKey}`;
+    const terrKey = this.world.flags.terrainDeltas ? terrainChunkSignature(this.world, c.cx, c.cy) : '';
+    return `${powerLook(this.world, c)}/${waterLook(this.world, c)}/${gasLook(this.world, c)}/${civicKey}/${incKey}/${indKey}/${gatherKey}/${bizKey}/${cerKey}/${ecoKey}/${terrKey}`;
   };
   /** A tree as it stood before anybody touched it. */
   untouched(id: string): OutdoorObject | undefined {
@@ -5243,9 +5273,37 @@ export class OpenWorld implements ChunkStreamer {
     return this.chunks.values();
   }
 
-  /** How high the ground is at a point. */
-  groundAt(x: number, z: number): number {
+  /** Procedural base ground elevation before sparse `world.terrain.edit` deltas. */
+  baseGroundAt(x: number, z: number): number {
     return this.chunkAt(x, z).land?.patch.at(x, z) ?? 0;
+  }
+
+  /** How high the ground is at a point, including sparse `world.terrain.edit` surface offsets. */
+  groundAt(x: number, z: number): number {
+    const base = this.baseGroundAt(x, z);
+    if (!this.world.flags.terrainDeltas) return base;
+    const off = terrainSurfaceOffsetAt(this.world, x, z);
+    return off ? base + off : base;
+  }
+
+  /** Underground excavation state when standing below surface inside a pit, shaft, or tunnel. */
+  isUnderground(x: number, z: number, feetY: number): { layer: number; depthM: number; shored: boolean; ceilingY: number | null } | null {
+    if (!this.world.flags.terrainDeltas) return null;
+    const base = this.baseGroundAt(x, z);
+    const hit = undergroundFloorAt(this.world, x, z, base, feetY);
+    if (hit) {
+      return {
+        layer: hit.layer,
+        depthM: Math.max(0, base - hit.floorY),
+        shored: !!hit.cell.shored,
+        ceilingY: hit.ceilingY,
+      };
+    }
+    const surfOff = terrainSurfaceOffsetAt(this.world, x, z);
+    if (surfOff <= -0.5 && feetY <= base - 0.35) {
+      return { layer: 0, depthM: -surfOff, shored: false, ceilingY: null };
+    }
+    return null;
   }
 
   /** What the countryside at a point is called; null among the streets. */
@@ -5328,8 +5386,13 @@ export class OpenWorld implements ChunkStreamer {
     return at ? { ...at, up: y - this.groundAt(at.x, at.z) } : null;
   }
 
-  /** The highest thing under a point that feet at `feet` could stand on: the ground, a rock, a roof, the bottom of a lake. */
+  /** The highest thing under a point that feet at `feet` could stand on: the ground, an underground floor, a rock, a roof, the bottom of a lake. */
   floorAt(x: number, z: number, feet: number): number {
+    if (this.world.flags.terrainDeltas) {
+      const base = this.baseGroundAt(x, z);
+      const ug = undergroundFloorAt(this.world, x, z, base, feet);
+      if (ug && feet < base - 1.0 && ug.floorY <= feet + STEP_UP) return ug.floorY;
+    }
     const ground = this.groundAt(x, z);
     let best = ground - this.sinkAt(x, z);
     const check = (b: WorldAABB) => {
@@ -5609,6 +5672,14 @@ export class OpenWorld implements ChunkStreamer {
         if (stopsIn(by, this.depthAt(x + Math.sin(a) * radius, z + Math.cos(a) * radius))) return true;
       }
       return this.afloat.some(inside);
+    }
+    if (this.world.flags.terrainDeltas && by === 'foot' && feet !== undefined) {
+      const base = this.baseGroundAt(x, z);
+      if (feet < base - 1.2) {
+        const ug = undergroundFloorAt(this.world, x, z, base, feet);
+        const surfOpen = this.groundAt(x, z) <= feet + Math.max(STEP_UP, TERRAIN_LAYER_HEIGHT_M * 0.22);
+        if (!ug && !surfOpen) return true;
+      }
     }
     if (by === 'foot') return false;
     return stopsIn(by, this.depthAt(x, z)) || (by !== 'air' && by !== 'craft' && this.afloat.some(inside));

@@ -83,8 +83,13 @@ import {
   externalInteractablesOf,
   furnitureInPlace,
   sanitationToken,
+  shoringStatusAt,
+  strataAt,
+  terrainDeltaAt,
+  terrainDeltasOf,
   TREATMENT_STAGES,
   unsureOf,
+  worldToTerrainCell,
   heldOf,
 } from '@lifesim/bundled';
 import { heldReach } from './held-here';
@@ -484,6 +489,62 @@ function plantsAbout(game: Game, ctrl: WorldController, everything: boolean): In
       });
   }
   return out;
+}
+
+/** Digging, grading, filling, and tunnel shoring prompts when outdoors with a digging tool, near edits, or in sandbox mode. */
+function terrainAbout(game: Game, ctrl: WorldController): Interactable[] {
+  const me = ctrl.getPlayer();
+  if (me.posture !== 'stand' || hasTool(me.motion) || ctrl.swimming || ctrl.aloft || ctrl.getRide()) return [];
+  const hasDigTool = Object.entries(game.player.inventory).some(([id, n]) => n > 0 && !!game.content.items.get(id)?.tags.includes('tool:digging'));
+  const hasEdits = !!terrainDeltasOf(game.world);
+  const sandbox = !!game.player.flags.sandbox;
+  if (!hasDigTool && !hasEdits && !sandbox) return [];
+
+  const open = ctrl.getOpenWorld();
+  const tx = me.x + Math.sin(me.yawRad) * 1.3;
+  const tz = me.z + Math.cos(me.yawRad) * 1.3;
+  if (open.overWater(tx, tz) || open.houseAt(tx, tz, me.y)) return [];
+
+  const ug = ctrl.getUndergroundState();
+  const cell = worldToTerrainCell(tx, tz);
+  const surfDelta = terrainDeltaAt(game.world, cell.cx, cell.cy, cell.gx, cell.gz, 0);
+  if (!hasDigTool && !sandbox && !ug && !surfDelta) return [];
+
+  if (ug && (ug.layer < 0 || ug.depthM >= 2.2)) {
+    const layer = ug.layer < 0 ? ug.layer : -1;
+    const status = shoringStatusAt(game.world, cell.cx, cell.cy, cell.gx, cell.gz, layer);
+    return [
+      {
+        id: `terrain:tunnel:${cell.cx}:${cell.cy}:${cell.gx}:${cell.gz}:${layer}`,
+        kind: 'land',
+        label: layer < 0 ? `Tunnel (L${layer})` : 'Shaft face',
+        detail: !status.stable && !status.shored ? 'Unshored span — shore recommended' : `Layer ${layer} · ~${Math.abs(layer) * 3} m deep`,
+        verb: 'Dig tunnel',
+        x: tx,
+        z: tz,
+        blocked: hasDigTool || sandbox ? null : 'You need a spade to dig.',
+        target: `terrain:dig:${layer}:${tx.toFixed(2)}:${tz.toFixed(2)}`,
+        more: status.shored ? 'Fill' : 'Shore',
+      },
+    ];
+  }
+
+  const depthM = surfDelta ? Math.abs(surfDelta.depthMm) / 1000 : 0;
+  const nextStratum = strataAt(game.world, cell.cx, cell.cy, cell.gx, cell.gz, depthM + 0.3);
+  return [
+    {
+      id: `terrain:surface:${cell.cx}:${cell.cy}:${cell.gx}:${cell.gz}`,
+      kind: 'land',
+      label: surfDelta ? (surfDelta.depthMm < 0 ? `Excavation (${depthM.toFixed(1)} m)` : 'Graded earth') : 'Ground',
+      detail: surfDelta?.paved ? 'Paved surface' : `Next stratum: ${nextStratum.material}`,
+      verb: 'Dig ground',
+      x: tx,
+      z: tz,
+      blocked: hasDigTool || sandbox ? null : 'You need a spade to dig.',
+      target: `terrain:dig:0:${tx.toFixed(2)}:${tz.toFixed(2)}`,
+      more: surfDelta ? 'Fill' : 'Grade',
+    },
+  ];
 }
 
 function besideIt(t: { x: number; z: number; w: number; d: number; yawRad: number }, me: { x: number; z: number }): number {
@@ -1482,6 +1543,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
       ...plantsAbout(game, ctrl, everything),
       ...lampAbout(game, ctrl, reach(1.6)),
       ...housesAbout(game, ctrl, everything),
+      ...(!everything ? terrainAbout(game, ctrl) : []),
       ...(!everything
         ? ctrl
             .getOpenWorld()

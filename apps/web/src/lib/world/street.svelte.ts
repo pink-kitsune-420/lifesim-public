@@ -20,13 +20,18 @@ import {
   bondOf,
   brawlOf,
   discoverPlace,
+  digTerrainAt,
   enterRoom,
   externalInteractablesOf,
+  fillTerrainAt,
   furnitureInPlace,
   flightOf,
+  gradeTerrainAt,
   jumpOf,
   legsLeft,
+  paveTerrainAt,
   putOnSurface,
+  shoreTerrainAt,
   STREET,
   stopResident,
   takeBoat,
@@ -730,6 +735,7 @@ export class StreetState {
     else if (i.kind === 'animal') void this.tendAnimal(`animals.pet||${i.target}`, i.target!);
     else if (i.kind === 'bed') this.atBed(i.target!);
     else if (i.kind === 'tree') this.atTree(i);
+    else if (i.kind === 'land' && i.target?.startsWith('terrain:')) this.editTerrain(i.target);
     else if (i.kind === 'plant' || i.kind === 'plot' || i.kind === 'house' || i.kind === 'land') this.care(i.target!);
     else if (i.kind === 'ladder') {
       if (i.target === 'up') this.ctrl?.climbLadderBy(1.5);
@@ -771,6 +777,35 @@ export class StreetState {
     else if (i.kind === 'surface') this.choosePut(i.surface!);
     else if (i.kind === 'seat') this.ctrl?.sitAt(i.x, i.z);
     return true;
+  }
+
+  private editTerrain(target: string): void {
+    const [, op, layerRaw, txRaw, tzRaw] = target.split(':');
+    const layer = Number(layerRaw ?? 0);
+    const tx = Number(txRaw ?? 0);
+    const tz = Number(tzRaw ?? 0);
+    if (!Number.isFinite(tx) || !Number.isFinite(tz)) return;
+    session.mutate((g) => {
+      if (op === 'dig') {
+        const res = digTerrainAt(g, tx, tz, { layer, depthMm: 600 });
+        const drop = res.yielded ? ` (+${res.yielded.qty} ${g.content.items.get(res.yielded.itemId)?.label ?? res.yielded.itemId})` : '';
+        const warn = res.shoring && !res.shoring.stable ? ' — unsupported span, shore soon.' : '.';
+        this.notice = `Dug ${res.material}${drop}${warn}`;
+      } else if (op === 'fill') {
+        fillTerrainAt(g, tx, tz, { layer, depthMm: 600 });
+        this.notice = layer < 0 ? 'Backfilled tunnel cell.' : 'Filled excavation.';
+      } else if (op === 'grade') {
+        gradeTerrainAt(g, tx, tz, { targetDepthMm: 0 });
+        this.notice = 'Graded ground level.';
+      } else if (op === 'shore') {
+        const res = shoreTerrainAt(g, tx, tz, { layer });
+        this.notice = `Shored tunnel with ${res.material.replace(/-/g, ' ')}.`;
+      } else if (op === 'pave') {
+        const res = paveTerrainAt(g, tx, tz);
+        this.notice = `Paved surface with ${res.material}.`;
+      }
+      recordWorldPosition(g);
+    });
   }
 
   /** Go up to someone. A passer-by stops for a word; everyone else is already where they mean to be. */
@@ -1284,6 +1319,14 @@ export class StreetState {
     if (i.kind === 'house') {
       this.caring = null;
       return this.build.open(i.id.slice('house:'.length), undefined, this.ctrl ?? undefined);
+    }
+    if (i.kind === 'land' && i.target?.startsWith('terrain:')) {
+      const parts = i.target.split(':');
+      const layer = Number(parts[2] ?? 0);
+      const tx = Number(parts[3] ?? 0);
+      const tz = Number(parts[4] ?? 0);
+      const op = i.more === 'Shore' ? 'shore' : i.more === 'Grade' ? 'grade' : i.more === 'Pave' ? 'pave' : 'fill';
+      return this.editTerrain(`terrain:${op}:${layer}:${tx}:${tz}`);
     }
     if (i.kind === 'animal' || i.kind === 'bed') return this.care(i.target!);
     if (i.kind === 'vehicle' && i.target?.startsWith(CARGO_PREFIX)) return this.care(i.target);
