@@ -855,6 +855,15 @@ place for, such as `["transport", "firearms"]`.
 - Query helper: `worldVerbsFor(game, targetKind?, opts?)` accepts a play-mode shorthand or `{ mode, playMode, category, era, includeShims }` and filters automatically by the resolved `WorldProfile` era family (`{ era: 'all' }` bypasses era filtering).
 - Backward-compatible shims: automatically derives baseline verbs from `CANONICAL_ACTION_CATEGORIES`, all `[E]` interactable kinds (`WORLD_INTERACTABLE_KINDS`), and built-in/mod-registered `living-acts` without duplicating definitions. Explicit `'world-verbs'` registry entries override derived shims with the same `id`.
 
+### Sparse Terrain Deltas & Underground Layers (`world.terrain.edit`)
+
+`core-life` keeps procedural `landPatch()` as zero-cost base terrain and stores local `2 m × 2 m` excavations, raised grades, paving, and multi-layer underground tunnels (`layer = -1 .. -3`, `3 m` vertical spacing) in the optional `world.flags.terrainDeltas` map:
+
+- Permanent event: `world.terrain.edit` (`{ cx, cy, gx, gz, layer, op: 'dig' | 'fill' | 'grade' | 'shore' | 'pave', material, depthMm, actorId }`, **not** `noise: true`). Restoring a surface cell back to `depthMm: 0` without paving/shoring prunes it cleanly (and prunes empty chunk maps).
+- Geological strata: `strataAt(world, cx, cy, gx, gz, depthM)` and `strataProfileAt(...)` deterministically derive `topsoil → clay/sand/gravel → limestone/bedrock → iron-ore/coal-seam/crystal-seam` via FNV-1a hashing (never mutating `game.rng`).
+- Helpers: `worldToTerrainCell`, `terrainCellToWorld`, `terrainSurfaceOffsetAt`, `undergroundFloorAt`, `shoringStatusAt`, `recommendedShoringForWorld`, `applyTerrainEdit`, `digTerrainAt`, `fillTerrainAt`, `gradeTerrainAt`, `shoreTerrainAt`, `paveTerrainAt`.
+- Action contract: registers 5 explicit `WorldVerb`s (`terrain.dig`, `terrain.fill`, `terrain.grade`, `terrain.shore`, `terrain.pave`) supporting `'hands-on'`, `'queued'`, and `'managed'`.
+
 ### Testing
 
 `npm test` runs vitest over `packages/*/test`, `mods/*/test` and `templates/*/test`. A good mod test:

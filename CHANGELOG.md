@@ -12,6 +12,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Added a unified **WorldVerb** action contract (`world-verbs`) covering `hands-on`, `queued`, and `managed` play modes with automatic backward-compatible shims across canonical action categories, `[E]` interactables, and resident living activities.
 - Added optional `regions` and `regionRoutes` support to `lifesim-pack` data packs, pack validation, all 13 built-in pack audits, and **Universe Builder** generation.
 - Added a compact collapsible **World Atlas** breadcrumb and neighbor/route/tariff/currency panel to the Map view (desktop and mobile) and a regions/routes summary on Universe Builder's launch step.
+- Added sparse **terrain deltas**, deterministic **geological strata** (`topsoil → clay/sand/gravel → limestone/bedrock → iron-ore/coal-seam/crystal-seam`), and **multi-layer underground spaces** (pits, trenches, quarries, shafts, and shored tunnels down to layer `-3`), with era-matched shoring (`timber` / `masonry` / `steel`), stratum item yields, `[E]` digging/grading/shoring prompts, and compact `world.terrain.edit` saves that prune back to zero bytes when refilled.
+- Added 3D stratified excavation geometry and automatic **2D Side foreground earth cutaways** that slice away camera-facing pit walls and tunnel ceilings when digging or descending underground, keeping untouched worlds at zero extra triangles or overhead.
 
 ## [0.11.0-alpha] - 2026-12-30
 
