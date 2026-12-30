@@ -20,6 +20,7 @@ import { aircraftModes, registerAircraft } from './aircraft';
 import { boatModes, registerBoats } from './boats';
 import { registerBreathing } from './breathing';
 import { diveMode, registerDiving } from './diving';
+import { registerChibis } from './chibi';
 import { registerFigureTypes } from './figure-types';
 import { registerTradeGoods } from './trade-goods';
 import { labourModes, registerStrength } from './strength';
@@ -64,6 +65,7 @@ export * from './aircraft';
 export * from './boats';
 export * from './air';
 export * from './figure-types';
+export * from './chibi';
 export * from './surfaces';
 export * from './living';
 import {
@@ -750,7 +752,7 @@ export function pressing(game: Game, who: Id, need: string, at: number): number 
 export const coreLife: ModDefinition = {
   id: 'core-life',
   name: 'Core Life',
-  version: '0.3.2',
+  version: '0.3.3',
   description: 'Needs, mood, money, eating, sleeping, hygiene, shopping, travel and daily routines.',
   migrations: [
     {
@@ -787,6 +789,12 @@ export const coreLife: ModDefinition = {
         for (const g of Object.values((world.flags.groundItems as unknown as Record<string, GroundItem> | undefined) ?? {}))
           if (g.room === null) spread(g);
       },
+    },
+    {
+      to: '0.3.3',
+      describe: 'optional 2D chibi designs are saved per character. Existing characters keep their look',
+      // Absence is the legacy setting. Never assign a design based on a camera or a pack.
+      run() {},
     },
   ],
   setup(api) {
@@ -905,6 +913,7 @@ export const coreLife: ModDefinition = {
     registerBreathing(api);
     registerTradeGoods(api);
     registerFigureTypes(api);
+    registerChibis(api);
     registerBoats(api);
     registerAircraft(api);
     registerLiving(api);

@@ -256,6 +256,32 @@ A scenario says how its game starts out with `look`, in a mod or a pack:
 `look: { artStyle: 'soft-anime-cel', bodyType: 'storybook', faceType: 'my-mod.fox' }`. Each part can be left out. What the
 player picks in the art style menu always comes first, and one whose mod is gone leaves that part to the art style.
 
+### Chibi designs for individual characters
+
+In a game, open **Settings → Display & Gameplay → 2D chibi designer**. Choose your character or someone you know by name. In shared play the editor offers only your own character. Turn the preview and apply a design to change how that person looks when clothed in 2D Side, Angled and Top. Human characters can use these designs. Age, movement speed, 3D appearance and the scale of the world stay the same. **Restore usual look** removes the choice.
+
+**Export JSON** saves a single design. **Import JSON** previews one without applying it. Files are at most 8 KB and contain a format, a name of up to 40 characters and a shape.
+
+```json
+{ "format": "lifesim.chibi.v1", "label": "Fern", "shape": { "compact": 62, "arms": 87 } }
+```
+
+**Export mod pack** makes a ready-to-load data pack. To offer several designs in one pack, add entries to `chibiShapes`. Each ID starts with the pack ID and a dot. Code mods can register the same entries in the `chibi-shapes` registry provided by `core-life`. Applying a design saves a copy of its proportions on the character, so later edits to a preset leave existing characters alone.
+
+```json
+{
+  "format": "lifesim-pack",
+  "id": "pocket",
+  "name": "Pocket",
+  "version": "1.0.0",
+  "chibiShapes": [
+    { "id": "pocket.fern", "label": "Fern", "shape": { "compact": 62, "arms": 87 } }
+  ]
+}
+```
+
+All values are whole percentages. `compact` blends from Rounded (0, the default) to Compact (100). Other controls default to 100. Both `head` and `width` accept 85–115, `eyes` accepts 75–120, and `arms`, `legs` and `feet` accept 80–120. Unknown controls and out-of-range values fail validation.
+
 ### The walkable world
 
 Every view draws one world that the engine keeps. A mod changes it through events and actions, never through a view.

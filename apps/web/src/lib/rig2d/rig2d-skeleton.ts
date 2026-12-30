@@ -156,6 +156,7 @@ export interface Rig2DDynamicsState {
 export type Rig2DDrawPartId = 'back-hair' | 'back-arm' | 'back-leg' | 'torso' | 'pelvis' | 'front-leg' | 'head' | 'front-arm';
 
 export interface Rig2DActorFrame {
+  chibiRig?: import('./chibi-rig').ChibiRig;
   actorId: string;
   stageWidth: number;
   stageHeight: number;

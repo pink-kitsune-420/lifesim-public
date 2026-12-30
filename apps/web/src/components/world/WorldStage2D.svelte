@@ -5,7 +5,7 @@
   import { talkPartnerOf } from '../../lib/world/world-talk';
   import { onDestroy, onMount, untrack } from 'svelte';
   import { isTree, type OutdoorObject } from '../../lib/world/open-world';
-  import { asWorn, figureKeyOf, isAdultHooksAllowed, roomsOfPlace, treeId } from '@lifesim/bundled';
+  import { characterChibi, asWorn, figureKeyOf, isAdultHooksAllowed, roomsOfPlace, treeId } from '@lifesim/bundled';
   import { ADULT_AGE } from '@lifesim/engine';
   import { currentArtStyle } from '../../lib/art-style.svelte';
   import {
@@ -18,6 +18,7 @@
   import { actProps } from '../../lib/world/act-props';
   import { actPlaceFor, playerAct } from '../../lib/world/player-act';
   import { jointsFromPose } from '../../lib/world/pose-joints';
+  import { chibiRig, chibiPose, fitChibi, supportsChibi } from '../../lib/rig2d/chibi-rig';
   import { body2DOf, chibiShape, reshapeJoints } from '../../lib/rig2d/body-2d';
   import { evaluateRig2DFrame, type Rig2DActorFrame } from '../../lib/rig2d/rig2d-skeleton';
   import { paintRigActor } from '../../lib/rig2d/rig2d-puppet';
@@ -306,6 +307,11 @@
   const facings = new Map<string, number>();
   /** How everyone on foot is walking, by who they are. */
   const gaits = new Map<string, { gait: Gait; x: number; z: number; yaw: number }>();
+  function individualRig(actor: WorldStageActor) {
+    const game = session.game;
+    const look = game && characterChibi(game, actor.id);
+    return look && (!actor.palette.dressState || actor.palette.dressState === 'clothed') && supportsChibi(actor.palette) ? chibiRig(look) : null;
+  }
   /** On two legs of their own, going about on the ground or standing there with nothing to do. */
   const onFoot = (a: WorldStageActor, loop: string, above: number) =>
     !a.held &&
@@ -1286,7 +1292,10 @@
       const chibi = chibiStyle ? 1 : chibiAt(tilted, zoom) * (1 - closeUp);
       const figureH = cfg.figureM * s;
       /** From their feet to the top of their head: a chibi is a good quarter shorter. */
-      const tall = figureH * (1 - 0.25 * chibi);
+      const defaultTall = figureH * (1 - 0.25 * chibi);
+      const playerForLook = snap.actors.find((a) => a.isPlayer);
+      const ownRig = playerForLook && individualRig(playerForLook);
+      const tall = ownRig ? (figureH * ownRig.height) / 1.68 : defaultTall;
       const lit = snap.daylight01;
       const look: PaintLook = {
         ink: activeRenderStyle.lineArt.lineArtAmount > 0.1 ? activeRenderStyle.lineArt.inkColor : null,
@@ -1490,6 +1499,8 @@
         );
         if (cast.some((c) => c.projected)) settling = true;
         for (const { actor, bodyLoop: stance, projected } of cast) {
+          const custom = individualRig(actor);
+          const tall = custom ? (figureH * custom.height) / 1.68 : defaultTall;
           const on = actor.rides?.spec;
           if (on?.seatY === null) continue;
           const at = spun(spin, actor.x, actor.z);
@@ -1510,14 +1521,14 @@
             yawDeg = (((yawDeg % 360) + 540) % 360) - 180;
           }
           facings.set(actor.id, yawDeg);
-          const gait = onFoot(actor, stance, above) ? walked(actor, drawDt, body2D?.leg) : null;
+          const gait = onFoot(actor, stance, above) ? walked(actor, drawDt, custom?.body.leg ?? body2D?.leg) : null;
           if (!gait) gaits.delete(actor.id);
           if ((gaits.get(actor.id)?.gait.move ?? 0) > 0.01) settling = true;
           // Nobody sees them, and not their shadow either.
           if (ax < -2 * figureH || ax > cw + 2 * figureH || feet < -figureH || feet > ch + 3 * figureH) continue;
           const seated = !!on?.motion && !on.deck;
           const bodyLoop = on?.prop === 'bike' ? ('seated' as const) : stance;
-          const shaped = (joints: JointWorldMap) => reshapeJoints(joints, body2D);
+          const shaped = (joints: JointWorldMap) => (custom ? chibiPose(joints, custom, !!gait) : reshapeJoints(joints, body2D));
           const posed = actor.held
             ? shaped(actor.fight?.body.joints ?? jointsFromPose(actor.pose))
             : actor.adrift && !actor.fight
@@ -1526,7 +1537,9 @@
                 ? shaped(gait)
                 : actor.fallen
                   ? shaped(fallenJoints(fallsForward(actor.id)) as unknown as JointWorldMap)
-                  : null;
+                  : custom
+                    ? shaped(jointsFromPose(actor.pose))
+                    : null;
           const makeFig = (gy = feet) =>
             evaluateRig2DFrame({
               actorId: actor.id,
@@ -1538,17 +1551,18 @@
               groundY: gy,
               figureHeightPx: figureH,
               yawDeg,
-              representationMode: chibi > 0.5 ? 'chibi' : 'anime',
+              representationMode: !custom && chibi > 0.5 ? 'chibi' : 'anime',
               showVitalsFx: true,
               elapsedSeconds: animElapsed,
               animationState: { bodyLoop },
-              body: bodyShape,
+              body: custom ? undefined : bodyShape,
               ...(posed ? { liveJoints3D: posed, stageMetres: true } : {}),
             });
           let standing = makeFig();
           const [lThigh, rThigh] = [standing.bones.lThigh, standing.bones.rThigh];
           if (seated && lThigh && rThigh) standing = makeFig(feet + projY(proj, actor.y + HIP_HEIGHT, at.z) - (lThigh.start.y + rThigh.start.y) / 2);
-          const frame = projected ? applyProjectedHandTargetsToRig2DFrame(standing, projected) : standing;
+          const targeted = projected ? applyProjectedHandTargetsToRig2DFrame(standing, projected) : standing;
+          const frame = custom ? fitChibi(targeted, custom) : targeted;
           const wPos = unturnPoint(actor.x, actor.z, turn);
           const isMoving = !!gait && (gaits.get(actor.id)?.gait.move ?? 0) > 0.01;
           bbEntries.push({
@@ -1563,7 +1577,7 @@
             yawDeg,
             figureH,
             tall,
-            chibi,
+            chibi: custom ? 0 : chibi,
             bodyLoop,
             illustration,
             style: art,
@@ -2833,6 +2847,8 @@
       );
       if (cast.some((c) => c.projected)) settling = true;
       for (const { actor, bodyLoop: stance, projected } of cast) {
+        const custom = individualRig(actor);
+        const tall = custom ? (figureH * custom.height) / 1.68 : defaultTall;
         const on = actor.rides?.spec;
         if (on?.seatY === null) continue;
         const at = spun(spin, actor.x, actor.z);
@@ -2875,13 +2891,13 @@
         facings.set(actor.id, yawDeg);
         const above2D = { yawDeg, kz: Math.min(1, kz) };
         if (under && backShows(above2D)) yawDeg += 180;
-        const gait = onFoot(actor, stance, above) ? walked(actor, drawDt, body2D?.leg) : null;
+        const gait = onFoot(actor, stance, above) ? walked(actor, drawDt, custom?.body.leg ?? body2D?.leg) : null;
         if (!gait) gaits.delete(actor.id);
         if ((gaits.get(actor.id)?.gait.move ?? 0) > 0.01) settling = true;
         // Hips on the saddle, however long this figure's legs are.
         const seated = !!on?.motion && !on.deck;
         const bodyLoop = on?.prop === 'bike' ? ('seated' as const) : stance;
-        const shaped = (joints: JointWorldMap) => reshapeJoints(joints, body2D);
+        const shaped = (joints: JointWorldMap) => (custom ? chibiPose(joints, custom, !!gait) : reshapeJoints(joints, body2D));
         const posed =
           under || loose
             ? swimBody(shaped(jointsFromPose(actor.pose)), actor, above2D)
@@ -2893,7 +2909,9 @@
                   ? shaped(gait)
                   : actor.fallen
                     ? shaped(fallenJoints(fallsForward(actor.id)) as unknown as JointWorldMap)
-                    : null;
+                    : custom
+                      ? shaped(jointsFromPose(actor.pose))
+                      : null;
         const figure = (groundY = feet) =>
           evaluateRig2DFrame({
             actorId: actor.id,
@@ -2905,17 +2923,18 @@
             groundY,
             figureHeightPx: figureH,
             yawDeg,
-            representationMode: chibi > 0.5 ? 'chibi' : 'anime',
+            representationMode: !custom && chibi > 0.5 ? 'chibi' : 'anime',
             showVitalsFx: true,
             elapsedSeconds: animElapsed,
             animationState: { bodyLoop },
-            body: bodyShape,
+            body: custom ? undefined : bodyShape,
             ...(posed ? { liveJoints3D: posed, stageMetres: true } : {}),
           });
         let standing = figure();
         const [lThigh, rThigh] = [standing.bones.lThigh, standing.bones.rThigh];
         if (seated && lThigh && rThigh) standing = figure(feet + projY(proj, actor.y + HIP_HEIGHT, at.z) - (lThigh.start.y + rThigh.start.y) / 2);
-        const frame = projected ? applyProjectedHandTargetsToRig2DFrame(standing, projected) : standing;
+        const targeted = projected ? applyProjectedHandTargetsToRig2DFrame(standing, projected) : standing;
+        const frame = custom ? fitChibi(targeted, custom) : targeted;
         const actorCut =
           !away && cutawayEntries.length
             ? cutawayEntries.find(
@@ -2998,14 +3017,14 @@
                     actor.fight.body,
                     actor.fight.stance,
                     { grip: rWrist, strap: lWrist },
-                    { yawDeg, ppm: (figureH * (1 - 0.3 * chibi)) / 1.68, above: Math.min(1, kz) },
+                    { yawDeg, ppm: custom ? frame.pxPerMetre : (figureH * (1 - 0.3 * chibi)) / 1.68, above: Math.min(1, kz) },
                   )
                 : null;
             const lost = lostLimbs2D(frame, actor.palette, tall);
             lost?.behind(ctx);
             gear?.behind();
             const tool = hasTool(actor.motion) && rWrist && waterline === null ? actor.motion : null;
-            const ppm = (figureH * (1 - 0.3 * chibi)) / 1.68;
+            const ppm = custom ? frame.pxPerMetre : (figureH * (1 - 0.3 * chibi)) / 1.68;
             const yawed = (yawDeg * Math.PI) / 180;
             const swingTool = () =>
               tool &&
@@ -3036,7 +3055,7 @@
               !actor.fallen &&
               typeof document !== 'undefined';
             if (canCacheSprite) {
-              const sk = `${actor.id}|${actor.pose}|${Math.round(yawDeg / 15)}|${Math.round(figureH / 4)}|${bodyLoop}|${actor.age ?? 0}|${actor.palette.skin ?? ''}|${actor.palette.hair ?? ''}|${actor.palette.top ?? ''}|${actor.palette.bottom ?? ''}`;
+              const sk = `${actor.id}|${custom?.key ?? ''}|${actor.pose}|${Math.round(yawDeg / 15)}|${Math.round(figureH / 4)}|${bodyLoop}|${actor.age ?? 0}|${actor.palette.skin ?? ''}|${actor.palette.hair ?? ''}|${actor.palette.top ?? ''}|${actor.palette.bottom ?? ''}`;
               let cachedSprite = npcSpriteCache.get(sk);
               if (cachedSprite) {
                 npcSpriteCache.delete(sk);
@@ -3128,7 +3147,7 @@
           },
         });
         if (actor.isPlayer && act && perch) {
-          const joints = reshapeJoints(jointsFromPose(act.pose), body2D);
+          const joints = shaped(jointsFromPose(act.pose));
           const k = figureH / (1.68 * s);
           const facing = ((Math.round(actor.yawRad / (Math.PI / 2)) % 4) + 4) % 4;
           // Things are drawn square to the view, so turn the hands by whatever the body is off by.

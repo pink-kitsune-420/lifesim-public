@@ -2,6 +2,7 @@ import { paintSpills2D } from './spills-2d';
 import { limbEdgesAt, modelSheetFor, pelvisMidlineAt, type LimbSegment } from './model-sheet-2d';
 import { buildPelvisOcclusionBuffer, drawPelvisWrap2D } from './pelvis-wrap-2d';
 import type { VectorParts } from './vector-parts';
+import { chibiIllustrator } from './chibi-illustrator';
 import { illustrator, type Illustration } from './illustration';
 import type { ModelShape } from '@lifesim/images';
 // Modern Anime & Multi-Style 2D Skeletal Puppet Renderer (HTML5 Canvas 2D).
@@ -201,9 +202,12 @@ function renderSingleActor(
     const sheet = model?.torso ?? null;
     const garb = dressed && !skull && !actor.parts && palette.garb ? garbDrawing(ctx, frame, palette.garb, style, dampedZoomScale(zoom)) : null;
     const illustration = actor.illustration ?? (garb ? 'cel' : undefined);
-    const drawing = illustration
-      ? illustrator(ctx, frame, palette, style, illustration, species.hideBipedalLegs, actor.shape, actor.parts, zoom, sheet, garb)
-      : undefined;
+    const drawing =
+      frame.chibiRig && dressed
+        ? chibiIllustrator(ctx, frame, palette, frame.chibiRig)
+        : illustration
+          ? illustrator(ctx, frame, palette, style, illustration, species.hideBipedalLegs, actor.shape, actor.parts, zoom, sheet, garb)
+          : undefined;
     const atlas = useHybridTex ? getOrBakeRig2DAtlas(ctx, palette, style) : null;
     const skinBase = gradeHex(palette.skin, style.render);
     const hairBase = gradeHex(palette.hair, style.render);

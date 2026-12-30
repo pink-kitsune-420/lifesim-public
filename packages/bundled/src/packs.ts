@@ -1,6 +1,7 @@
 // Data-only mod packs (T-801): a JSON file adds places, people, items, texts and jobs to a setting, no code and no
 // build step. `packToMod` checks a pack and turns it into an ordinary mod. Its places and people arrive through
 // events when a new game's player is created, so replays and saves work like any other mod's.
+import { hash32 } from '@lifesim/images';
 import {
   placement,
   SLOTS,
@@ -22,6 +23,8 @@ import {
   type SettingValue,
 } from '@lifesim/engine';
 import {
+  readChibiLook,
+  type ChibiLook,
   applyPlayerCustomizations,
   GROUNDS,
   MONEY,
@@ -67,6 +70,13 @@ import { readLook, readPackLooks, registerPackLooks, type PackLooks } from './pa
 import { readPackMaking, registerPackMaking, type PackMaking } from './pack-making';
 import { GRAVE_FEVER, turnedFlags } from '@lifesim/mod-infection';
 export const PACK_FORMAT = 'lifesim-pack';
+
+/** Export exactly the previewed design. Different shapes can coexist even when their labels match. */
+export function chibiPack(look: ChibiLook) {
+  const { label, shape } = readChibiLook(look);
+  const id = 'chibi-' + hash32(JSON.stringify([label, shape])).toString(36);
+  return { format: PACK_FORMAT, id, name: label, version: '1.0.0', chibiShapes: [{ id: id + '.design', label, shape }] };
+}
 
 type Raw = Record<string, unknown>;
 export type PackResult = { ok: true; mod: ModDefinition; pack: Pack } | { ok: false; errors: string[] };
@@ -622,7 +632,13 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
     if (!body) err(`${where}.body`, 'needs lore body text');
     return { id: lid, title, category: str(raw.category) ?? 'Lore', body };
   });
-  const looks = readPackLooks(list(json.bodyTypes, 'bodyTypes', err), list(json.faceTypes, 'faceTypes', err), ownId, err);
+  const looks = readPackLooks(
+    list(json.bodyTypes, 'bodyTypes', err),
+    list(json.faceTypes, 'faceTypes', err),
+    ownId,
+    err,
+    list(json.chibiShapes, 'chibiShapes', err),
+  );
   for (const [key, all] of Object.entries(looks)) all.forEach((t: { id: string }, i: number) => unique(`${key}[${i}]`, t.id));
   const scenarios: PackScenario[] = list(json.scenarios, 'scenarios', err).map((raw, i) => {
     const where = `scenarios[${i}]`;

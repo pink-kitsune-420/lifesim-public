@@ -1,7 +1,16 @@
 // The parts of a pack about what people look like: `bodyTypes`, `faceTypes`, and the `look` a scenario starts with.
 import type { ModApi, ScenarioLook } from '@lifesim/engine';
 import { isArtStyleId } from '@lifesim/images';
-import { BODY_TYPE_LIMITS, FACE_TYPE_BASES, FACE_TYPE_PARTS, type BodyTypeDef, type FaceTypeBase, type FaceTypeDef } from '@lifesim/mod-core-life';
+import {
+  readChibiShape,
+  type ChibiPreset,
+  BODY_TYPE_LIMITS,
+  FACE_TYPE_BASES,
+  FACE_TYPE_PARTS,
+  type BodyTypeDef,
+  type FaceTypeBase,
+  type FaceTypeDef,
+} from '@lifesim/mod-core-life';
 
 type Raw = Record<string, unknown>;
 type Err = (where: string, what: string) => void;
@@ -29,17 +38,28 @@ function readShape(raw: unknown, where: string, limits: Readonly<Record<string, 
 const FACE_LIMITS = Object.fromEntries(FACE_TYPE_PARTS.map((key) => [key, [-1, 1] as const]));
 
 export interface PackLooks {
+  chibiShapes: ChibiPreset[];
   bodyTypes: BodyTypeDef[];
   faceTypes: FaceTypeDef[];
 }
 
-export function readPackLooks(bodies: readonly Raw[], faces: readonly Raw[], ownId: OwnId, err: Err): PackLooks {
+export function readPackLooks(bodies: readonly Raw[], faces: readonly Raw[], ownId: OwnId, err: Err, chibis: readonly Raw[] = []): PackLooks {
   const named = (raw: Raw, where: string) => {
     const label = text(raw.label, 40);
     if (!label) err(`${where}.label`, 'is required');
     return { id: ownId(where, raw.id), label, description: text(raw.description, 200) };
   };
   return {
+    chibiShapes: chibis.map((raw, i) => {
+      const where = `chibiShapes[${i}]`;
+      const { id, label } = named(raw, where);
+      try {
+        return { id, label, shape: readChibiShape(raw.shape) };
+      } catch (e) {
+        err(where + '.shape', (e as Error).message);
+        return { id, label, shape: {} };
+      }
+    }),
     bodyTypes: bodies.map((raw, i) => {
       const where = `bodyTypes[${i}]`;
       return { ...named(raw, where), shape: readShape(raw.shape, `${where}.shape`, BODY_TYPE_LIMITS, err) };
@@ -72,6 +92,7 @@ export function readLook(raw: unknown, where: string, prefix: string, looks: Pac
 }
 
 export function registerPackLooks(api: ModApi, looks: PackLooks): void {
+  for (const t of looks.chibiShapes ?? []) api.registry<ChibiPreset>('chibi-shapes').add(t);
   for (const t of looks.bodyTypes) api.registry<BodyTypeDef>('body-types').add(t);
   for (const t of looks.faceTypes) api.registry<FaceTypeDef>('face-types').add(t);
 }

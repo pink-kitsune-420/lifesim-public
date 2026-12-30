@@ -1,5 +1,9 @@
 # LifeSim Studio editing API
 
+## Rounded and Compact in 2D
+
+The two chibi designs use original paths drawn in code in `apps/web/src/lib/rig2d/chibi-illustrator.ts`. Rounded takes its silhouette from the game's own 3D chibi. Compact shortens the legs and broadens the shoes and body. Both use the moving joints of the character in the world. The editor draws the same paths on a canvas as you turn the preview. No downloaded pictures, textures or model weights are involved.
+
 ## Shared actions across body plans
 
 Request `seated`, `walk`, `jog` or `run` through `setAnimationState({ bodyLoop })`. The [movement profiles](../apps/web/src/lib/rig3d/body-motion.ts) use the fitted lower body, including character overrides. A custom quadruped uses the same support rules as a centaur. Direct requests for a specific gait keep that cycle. The three travel speeds vary the tempo of the native cycle.

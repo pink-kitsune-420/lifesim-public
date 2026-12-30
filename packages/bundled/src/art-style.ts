@@ -83,3 +83,17 @@ export function setWorldArtStyle(game: Game, setting: ArtStyleSetting | null): v
   const value = setting === null ? null : normalizeArtStyleSetting(setting);
   game.emit('world.art-style', { setting: value as unknown as Json });
 }
+
+export {
+  CHIBI_CONTROLS,
+  CHIBI_PRESETS,
+  chibiLook,
+  characterChibi,
+  readChibiLook,
+  readChibiShape,
+  setCharacterChibi,
+  chibiPresetsOf,
+  type ChibiPreset,
+  type ChibiLook,
+  type ChibiShape,
+} from '@lifesim/mod-core-life';
