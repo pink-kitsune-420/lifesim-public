@@ -2,6 +2,7 @@ import {
   clearActiveTabletopGame,
   dirtyDishesAt,
   interactionModeOf,
+  kitchenEraLabelsOf,
   kitchenLiveOf,
   openFridgeLive,
   startBedLive,
@@ -327,7 +328,9 @@ export function dispatchWorldStation(worldCtrl: WorldController | null, station:
         onOpenClassic: () => openClassicStation(station, opts),
       });
     }
-    opts.onNotice?.(`${station.label} — pick ingredients or follow a recipe (Esc to exit).`);
+    const openedStove = station.kind === 'cooking' && kitchenLiveOf(g.world, g.player.id)?.stage === 'stove';
+    const noticeLabel = openedStove ? station.label : kitchenEraLabelsOf(g.world).coldStorage;
+    opts.onNotice?.(`${noticeLabel} — pick ingredients or follow a recipe (Esc to exit).`);
     return;
   }
 

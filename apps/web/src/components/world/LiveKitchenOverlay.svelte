@@ -1,21 +1,26 @@
 <script lang="ts">
   import {
     acquireStepStool,
+    availableCookMethodsForWorld,
     carryPlateToTable,
     dirtyDishesAt,
     eatKitchenItem,
     eatPlatedMeal,
     economyRealismOf,
     fridgeShelvesOf,
+    isRawIllnessRiskItem,
     kitchenEraLabelsOf,
     kitchenLiveOf,
     kitchenReachOf,
     liveInteractionOf,
     plateKitchenMeal,
+    prepMethodsForWorld,
     qualityTierOf,
     recipesOf,
     selectKitchenRecipeGuide,
+    setKitchenCookMethod,
     setKitchenPortions,
+    setKitchenPrepMethod,
     sharePlatedMeal,
     startKitchenPrep,
     startKitchenStove,
@@ -23,10 +28,13 @@
     stepKitchenPrep,
     stepKitchenStove,
     takePlatedBite,
+    tickKitchenLiveHeat,
     toggleFridgePick,
     unpackGroceriesBag,
     washKitchenDishes,
+    type CookMethod,
     type MealPortions,
+    type PrepMethod,
   } from '@lifesim/bundled';
   import { session } from '../../lib/session.svelte';
   import { ui } from '../../lib/ui.svelte';
@@ -87,6 +95,26 @@
     }
   });
 
+  // Gentle real-time heat tick while cooking (paused safely when game clock is paused or in Cold Plate mode)
+  $effect(() => {
+    session.version;
+    const g = session.game;
+    if (!g) return;
+    const st = kitchenLiveOf(g.world, g.player.id);
+    if (!st || st.stage !== 'stove' || st.cookMethod === 'cold-plate') return;
+    const timer = setInterval(() => {
+      if (session.clockConfig.paused || document.hidden) return;
+      const curG = session.game;
+      if (!curG) return;
+      const curSt = kitchenLiveOf(curG.world, curG.player.id);
+      if (!curSt || curSt.stage !== 'stove' || curSt.cookMethod === 'cold-plate') return;
+      session.mutate((game) => {
+        tickKitchenLiveHeat(game, game.player.id, 1.5);
+      });
+    }, 1500);
+    return () => clearInterval(timer);
+  });
+
   const view = $derived.by(() => {
     session.version;
     const g = session.game;
@@ -94,6 +122,10 @@
     const state = kitchenLiveOf(g.world, g.player.id);
     if (!state) return null;
     const labels = kitchenEraLabelsOf(g.world);
+    const prepMethods = prepMethodsForWorld(g.world);
+    const cookMethods = availableCookMethodsForWorld(g.world);
+    const activePrep = prepMethods.find((m) => m.id === (state.prepMethod ?? 'cutting-board')) ?? prepMethods[0]!;
+    const activeCook = cookMethods.find((m) => m.id === (state.cookMethod ?? 'skillet')) ?? cookMethods[0]!;
     const shelves = fridgeShelvesOf(g, g.player.id);
     const recipes = recipesOf(g).slice(0, 14);
     const activeRecipe = state.recipeId ? recipes.find((r) => r.id === state.recipeId) : undefined;
@@ -101,6 +133,8 @@
     const realism = economyRealismOf(g);
     const tier = qualityTierOf(state.qualityScore);
     const dirtyCount = dirtyDishesAt(g, state.placeId);
+    const effectiveIds = state.pickedItems.length > 0 ? state.pickedItems : shelves.slice(0, 1).map((s) => s.itemId);
+    const hasRawRisk = effectiveIds.some((id) => isRawIllnessRiskItem(g, id));
     const is3dView = ui.worldViewMode === '3d' || ui.worldViewMode === '2.5d';
     const savedChibi = is3dView && typeof localStorage !== 'undefined' ? localStorage.getItem('lifesim.world.chibi3d') : null;
     const isChibiView = is3dView
@@ -115,17 +149,37 @@
       surfaceHeightM: state.stage === 'fridge' ? 0.96 : 0.91,
       isChibiView,
     });
-    const spiceHint =
-      state.donenessPct < 50
-        ? 'Raw / Undercooked!'
-        : state.heatPct > 105
-          ? 'Burning!'
-          : state.donenessPct >= 75 && state.seasoningIds.length >= 2 && state.qualityScore >= 85
-            ? 'Well-Cooked & Spiced!'
-            : state.seasoningIds.length === 0
-              ? 'Unseasoned'
-              : 'Cooking nicely';
-    return { state, labels, shelves, recipes, activeRecipe, neededIds, realism, tier, dirtyCount, spiceHint, reach };
+    const spiceHint = state.panScorched
+      ? 'SCORCHED!'
+      : state.cookMethod === 'cold-plate' && !hasRawRisk
+        ? 'Fresh & Safe Cold'
+        : state.donenessPct < 50 && hasRawRisk
+          ? 'Raw / Undercooked!'
+          : state.heatPct > 105
+            ? 'Burning!'
+            : state.donenessPct >= 75 && state.seasoningIds.length >= 2 && state.qualityScore >= 85
+              ? 'Well-Cooked & Spiced!'
+              : state.seasoningIds.length === 0
+                ? 'Unseasoned'
+                : 'Cooking nicely';
+    return {
+      state,
+      labels,
+      prepMethods,
+      cookMethods,
+      activePrep,
+      activeCook,
+      shelves,
+      recipes,
+      activeRecipe,
+      neededIds,
+      realism,
+      tier,
+      dirtyCount,
+      hasRawRisk,
+      spiceHint,
+      reach,
+    };
   });
 
   function say(msg: string, tone: 'ok' | 'warn' = 'ok') {
@@ -182,25 +236,49 @@
     atmosphereAudio.playFoley('complete');
   }
 
+  function pickPrepMethod(method: PrepMethod) {
+    session.mutate((g) => {
+      setKitchenPrepMethod(g, g.player.id, method);
+    });
+    atmosphereAudio.playFoley('clink');
+  }
+
+  function pickCookMethod(method: CookMethod) {
+    session.mutate((g) => {
+      setKitchenCookMethod(g, g.player.id, method);
+    });
+    atmosphereAudio.playFoley(method === 'cold-plate' ? 'clink' : 'sizzle');
+  }
+
   function toPrep() {
     session.mutate((g) => {
-      startKitchenPrep(g, g.player.id);
+      startKitchenPrep(g, g.player.id, view?.activePrep.id);
     });
     atmosphereAudio.playFoley('fridge-close');
   }
 
   function toStove() {
+    const cm = view?.activeCook.id ?? 'skillet';
+    if (cm === 'cold-plate') {
+      doPlate();
+      return;
+    }
     session.mutate((g) => {
-      startKitchenStove(g, g.player.id);
+      startKitchenStove(g, g.player.id, cm);
     });
-    atmosphereAudio.playFoley('sizzle');
+    atmosphereAudio.playFoley(cm === 'oven' ? 'clink' : 'sizzle');
   }
 
-  function doChop() {
+  function doPrepAction() {
+    const verb = view?.activePrep.verb ?? 'chop';
+    if (verb === 'plate-cold') {
+      doPlate();
+      return;
+    }
     session.mutate((g) => {
-      stepKitchenPrep(g, g.player.id, 'chop');
+      stepKitchenPrep(g, g.player.id, verb);
     });
-    atmosphereAudio.playFoley('chop');
+    atmosphereAudio.playFoley(verb === 'rinse' ? 'splash' : verb === 'mix' ? 'clink' : 'chop');
   }
 
   function doSeason(id: string) {
@@ -210,11 +288,11 @@
     atmosphereAudio.playFoley('clink');
   }
 
-  function doStove(act: 'heat' | 'stir' | 'flip') {
+  function doStove(act: 'heat' | 'stir' | 'flip' | 'toggle-oven-door') {
     session.mutate((g) => {
       stepKitchenStove(g, g.player.id, act);
     });
-    atmosphereAudio.playFoley(act === 'heat' ? 'sizzle' : 'boil');
+    atmosphereAudio.playFoley(act === 'toggle-oven-door' ? 'clink' : act === 'heat' ? 'sizzle' : 'boil');
   }
 
   function doPlate() {
@@ -281,20 +359,26 @@
   {@const st = view.state}
   <section class="ko-card" class:collapsed={dockCollapsed} aria-label="Live Kitchen" data-testid="live-kitchen-overlay">
     <div class="ko-head">
-      <strong>{view.labels[st.stage === 'fridge' ? 'coldStorage' : st.stage === 'eat' ? 'table' : st.stage]}</strong>
+      <strong>
+        {st.stage === 'prep'
+          ? view.activePrep.label
+          : st.stage === 'stove'
+            ? view.activeCook.label
+            : view.labels[st.stage === 'fridge' ? 'coldStorage' : st.stage === 'eat' ? 'table' : st.stage]}
+      </strong>
       <div class="ko-head-right">
         {#if !dockCollapsed}
           {#if st.stage === 'fridge'}
             <span class="ko-pill">{st.pickedItems.length}/5 picked</span>
           {:else if st.stage === 'prep'}
-            <span class="ko-pill">{st.chopsDone} chop(s) · {st.seasoningIds.length} spice(s) · {st.qualityScore} pts</span>
+            <span class="ko-pill">{st.chopsDone} prep · {st.seasoningIds.length} spice(s) · {st.qualityScore} pts</span>
           {:else if st.stage === 'stove'}
             <span
               class="ko-pill"
-              class:warn={st.donenessPct < 50 || st.heatPct > 105}
-              class:gold={st.donenessPct >= 75 && st.seasoningIds.length >= 2 && st.qualityScore >= 85}
+              class:warn={st.panScorched || (st.donenessPct < 50 && view.hasRawRisk) || st.heatPct > 105}
+              class:gold={st.donenessPct >= 75 && st.seasoningIds.length >= 2 && st.qualityScore >= 85 && !st.panScorched}
             >
-              {view.realism.toUpperCase()} · {view.spiceHint}
+              {view.realism === 'cozy' ? 'COZY (Safe)' : view.realism.toUpperCase()} · {view.spiceHint}
             </span>
           {:else if st.stage === 'plate'}
             <span class="ko-pill">{view.dirtyCount} dirty dish(es)</span>
@@ -366,37 +450,89 @@
           <p class="ko-muted">Empty shelves — you can still head to the stove or buy groceries.</p>
         {/if}
         <div class="ko-row">
+          <select
+            value={view.activePrep.id}
+            aria-label="Prep method"
+            data-testid="kitchen-prep-method-select"
+            onchange={(e) => pickPrepMethod((e.currentTarget as HTMLSelectElement).value as PrepMethod)}
+          >
+            {#each view.prepMethods as pm (pm.id)}
+              <option value={pm.id}>Prep: {pm.label}</option>
+            {/each}
+          </select>
+          <select
+            value={view.activeCook.id}
+            aria-label="Cooking method"
+            data-testid="kitchen-cook-method-select"
+            onchange={(e) => pickCookMethod((e.currentTarget as HTMLSelectElement).value as CookMethod)}
+          >
+            {#each view.cookMethods as cm (cm.id)}
+              <option value={cm.id}>Cook: {cm.shortLabel}</option>
+            {/each}
+          </select>
+        </div>
+        <div class="ko-row">
           <button type="button" class="primary" data-testid="kitchen-to-prep-btn" disabled={st.pickedItems.length === 0} onclick={toPrep}>
-            Carry to {view.labels.prep}
+            Prep: {view.activePrep.label}
           </button>
-          <button type="button" data-testid="kitchen-to-stove-btn" onclick={toStove}>Straight to {view.labels.stove}</button>
+          <button type="button" data-testid="kitchen-to-stove-btn" onclick={toStove}>
+            {view.activeCook.id === 'cold-plate' ? 'Plate Cold Meal' : `Cook: ${view.activeCook.shortLabel}`}
+          </button>
         </div>
       {:else if st.stage === 'prep'}
+        <div class="ko-row" role="group" aria-label="Prep method">
+          {#each view.prepMethods as pm (pm.id)}
+            <button type="button" class="ko-item" class:picked={view.activePrep.id === pm.id} onclick={() => pickPrepMethod(pm.id)}>
+              {pm.label}
+            </button>
+          {/each}
+        </div>
         <div class="ko-row">
-          <button type="button" class="primary" data-testid="kitchen-chop-btn" onclick={doChop}>Chop</button>
+          <button type="button" class="primary" data-testid="kitchen-chop-btn" onclick={doPrepAction}>{view.activePrep.actionLabel}</button>
           {#each SEASONINGS as s (s.id)}
             {@const on = st.seasoningIds.includes(s.id)}
             <button type="button" class="ko-item" class:picked={on} onclick={() => doSeason(s.id)}>{s.label}</button>
           {/each}
         </div>
         <div class="ko-row">
-          <button type="button" class="primary" data-testid="kitchen-to-stove-btn" onclick={toStove}>Move to {view.labels.stove}</button>
+          <button type="button" class="primary" data-testid="kitchen-to-stove-btn" onclick={toStove}>
+            {view.activeCook.id === 'cold-plate' ? 'Plate Cold Meal' : `Cook: ${view.activeCook.shortLabel}`}
+          </button>
         </div>
       {:else if st.stage === 'stove'}
-        <div class="ko-meters">
-          <div class="ko-meter" class:hot={st.heatPct > 100}>
-            <span>Heat {Math.round(st.heatPct)}%</span>
-            <div><i style="width:{Math.min(100, st.heatPct)}%"></i></div>
-          </div>
-          <div class="ko-meter">
-            <span>Doneness {Math.round(st.donenessPct)}%</span>
-            <div><i class="done" style="width:{Math.min(100, st.donenessPct)}%"></i></div>
-          </div>
+        <div class="ko-row" role="group" aria-label="Cooking method">
+          {#each view.cookMethods as cm (cm.id)}
+            <button type="button" class="ko-item" class:picked={view.activeCook.id === cm.id} onclick={() => pickCookMethod(cm.id)}>
+              {cm.shortLabel}
+            </button>
+          {/each}
         </div>
+        {#if view.activeCook.id !== 'cold-plate'}
+          <div class="ko-meters">
+            <div class="ko-meter" class:hot={st.heatPct > 100 || Boolean(st.panScorched)}>
+              <span>Heat {Math.round(st.heatPct)}%{st.panScorched ? ' · SCORCHED' : ''}</span>
+              <div><i style="width:{Math.min(100, st.heatPct)}%"></i></div>
+            </div>
+            <div class="ko-meter">
+              <span>Doneness {Math.round(st.donenessPct)}%</span>
+              <div><i class="done" style="width:{Math.min(100, st.donenessPct)}%"></i></div>
+            </div>
+          </div>
+        {:else}
+          <p class="ko-note" class:warn={view.hasRawRisk}>
+            {view.hasRawRisk ? 'Warning: raw meat/fish/egg needs cooking!' : 'No-cook cold plate — fresh, safe, zero burn risk.'}
+          </p>
+        {/if}
         <div class="ko-row">
-          <button type="button" data-testid="kitchen-heat-btn" onclick={() => doStove('heat')}>Add Heat</button>
-          <button type="button" data-testid="kitchen-stir-btn" onclick={() => doStove('stir')}>Stir Pan</button>
-          <button type="button" data-testid="kitchen-flip-btn" onclick={() => doStove('flip')}>Flip</button>
+          <button type="button" data-testid="kitchen-heat-btn" onclick={() => doStove('heat')}>{view.activeCook.actions[0]}</button>
+          <button type="button" data-testid="kitchen-stir-btn" onclick={() => doStove('stir')}>{view.activeCook.actions[1]}</button>
+          {#if view.activeCook.id === 'oven'}
+            <button type="button" data-testid="kitchen-oven-door-btn" onclick={() => doStove('toggle-oven-door')}>
+              {st.ovenDoorOpen === false ? 'Open Door' : 'Close Door'}
+            </button>
+          {:else}
+            <button type="button" data-testid="kitchen-flip-btn" onclick={() => doStove('flip')}>{view.activeCook.actions[2]}</button>
+          {/if}
           <select
             class="ko-portions"
             value={String(st.portions ?? 1)}
@@ -409,7 +545,7 @@
             <option value="4">×4</option>
           </select>
           <button type="button" class="primary" data-testid="kitchen-plate-btn" onclick={doPlate}>
-            {st.donenessPct < 50 ? 'Plate Raw' : 'Plate Meal'}
+            {st.donenessPct < 50 && view.hasRawRisk ? 'Plate Raw!' : 'Plate Meal'}
           </button>
         </div>
       {:else if st.stage === 'plate'}

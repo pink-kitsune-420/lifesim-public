@@ -41,8 +41,11 @@ export interface LivePickPayload {
     | 'board-square'
     | 'card-peek'
     | 'kitchen-chop'
+    | 'kitchen-mix'
+    | 'kitchen-rinse'
     | 'kitchen-season'
     | 'kitchen-stir'
+    | 'kitchen-oven-door'
     | 'kitchen-plate'
     | 'kitchen-bite'
     | 'fridge-pick'
@@ -226,7 +229,7 @@ export class LiveStation3DProps {
       : tt
         ? `c:${hasPerch}:${tt.gameKind}:${tt.moveCount}:${censorStyle}:${opts?.censorActive ? 1 : 0}`
         : kState
-          ? `k:${hasPerch}:${snappedTurns}:${kState.stage}:${kState.chopsDone}:${kState.donenessPct}:${kState.pickedItems.join(',')}:${kState.seasoningIds.join(',')}:${shelfCount}`
+          ? `k:${hasPerch}:${snappedTurns}:${kState.stage}:${kState.prepMethod ?? ''}:${kState.cookMethod ?? ''}:${kState.ovenDoorOpen ? 1 : 0}:${kState.panScorched ? 1 : 0}:${kState.rinsed ? 1 : 0}:${kState.mixed ? 1 : 0}:${kState.chopsDone}:${kState.donenessPct}:${kState.pickedItems.join(',')}:${kState.seasoningIds.join(',')}:${shelfCount}`
           : hState
             ? `h:${hasPerch}:${snappedTurns}:${hState.domain}:${hState.step}:${hState.doorOpen ? 1 : 0}:${hState.groomingActivity ?? ''}:${hState.laundryStage ?? ''}:${hState.couchProp ?? ''}:${hState.domain === 'tidy' ? roomClutterOf(game.world, hState.placeId, hState.roomId) : 0}:${hState.heldGarmentId ?? ''}`
             : wState
@@ -565,20 +568,82 @@ export class LiveStation3DProps {
         });
       }
     } else if (stage === 'prep') {
-      // Wooden cutting board + ingredient slices + 4 colorful Spice Shakers (Salt, Pepper, Herbs, Garlic)
-      addHotspot(new THREE.BoxGeometry(0.42, 0.03, 0.28), 0xc59259, -0.04, surfaceY + 0.02, 0, {
-        kind: 'kitchen-chop',
-        label: 'Click board to chop',
-      });
-      const sliceColors = [0xef4444, 0x22c55e, 0xf59e0b];
-      const count = Math.min(5, Math.max(2, kState.chopsDone + 1));
-      for (let i = 0; i < count; i++) {
-        const piece = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.032, 0.032, 0.018, 10),
-          new THREE.MeshStandardMaterial({ color: sliceColors[i % sliceColors.length], roughness: 0.45 }),
+      const prepMethod = kState.prepMethod ?? 'cutting-board';
+      if (prepMethod === 'mixing-bowl') {
+        // Cream ceramic mixing bowl + angled wooden whisk + tossed colorful ingredients
+        addHotspot(new THREE.CylinderGeometry(0.18, 0.11, 0.13, 18), 0xfef3c7, -0.04, surfaceY + 0.068, 0, {
+          kind: 'kitchen-mix',
+          label: 'Click bowl to whisk & toss',
+        });
+        const inner = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.145, 0.095, 0.04, 16),
+          new THREE.MeshStandardMaterial({ color: kState.mixed ? 0xfbbf24 : 0x86efac, roughness: 0.48 }),
         );
-        piece.position.set(-0.14 + i * 0.058, surfaceY + 0.045, i % 2 === 0 ? -0.03 : 0.04);
-        this.group.add(piece);
+        inner.position.set(-0.04, surfaceY + 0.115, 0);
+        const whisk = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.012, 0.016, 0.24, 8),
+          new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.72 }),
+        );
+        whisk.position.set(-0.1, surfaceY + 0.19, 0.04);
+        whisk.rotation.z = 0.45;
+        this.group.add(inner, whisk);
+      } else if (prepMethod === 'sink-rinse') {
+        // Perforated blue/silver colander + fresh produce + water droplet beads
+        addHotspot(new THREE.CylinderGeometry(0.17, 0.12, 0.1, 16), 0x38bdf8, -0.04, surfaceY + 0.055, 0, {
+          kind: 'kitchen-rinse',
+          label: 'Click colander to rinse',
+        });
+        const prodColors = [0x22c55e, 0xef4444, 0xf59e0b];
+        for (let i = 0; i < 3; i++) {
+          const v = new THREE.Mesh(
+            new THREE.SphereGeometry(0.036, 10, 8),
+            new THREE.MeshStandardMaterial({ color: prodColors[i], roughness: kState.rinsed ? 0.2 : 0.55 }),
+          );
+          v.position.set(-0.09 + i * 0.05, surfaceY + 0.11, i === 1 ? -0.03 : 0.03);
+          this.group.add(v);
+        }
+        if (kState.rinsed) {
+          for (let i = 0; i < 3; i++) {
+            const drop = new THREE.Mesh(
+              new THREE.SphereGeometry(0.016, 8, 6),
+              new THREE.MeshStandardMaterial({ color: 0xbae6fd, emissive: 0x38bdf8, emissiveIntensity: 0.4 }),
+            );
+            drop.position.set(-0.11 + i * 0.07, surfaceY + 0.145, 0.02);
+            this.group.add(drop);
+          }
+        }
+      } else if (prepMethod === 'cold-plate') {
+        // White serving platter with arranged fresh cold slices
+        addHotspot(new THREE.CylinderGeometry(0.19, 0.16, 0.022, 20), 0xf8fafc, -0.04, surfaceY + 0.015, 0, {
+          kind: 'kitchen-plate',
+          label: 'Assemble & plate cold meal',
+        });
+        const coldCols = [0xef4444, 0xfde047, 0x22c55e, 0xf59e0b];
+        for (let i = 0; i < 4; i++) {
+          const ang = (i * Math.PI) / 2;
+          const sl = new THREE.Mesh(
+            new THREE.BoxGeometry(0.068, 0.018, 0.052),
+            new THREE.MeshStandardMaterial({ color: coldCols[i], roughness: 0.45 }),
+          );
+          sl.position.set(-0.04 + Math.cos(ang) * 0.07, surfaceY + 0.034, Math.sin(ang) * 0.06);
+          this.group.add(sl);
+        }
+      } else {
+        // Wooden cutting board + ingredient slices
+        addHotspot(new THREE.BoxGeometry(0.42, 0.03, 0.28), 0xc59259, -0.04, surfaceY + 0.02, 0, {
+          kind: 'kitchen-chop',
+          label: 'Click board to chop',
+        });
+        const sliceColors = [0xef4444, 0x22c55e, 0xf59e0b];
+        const count = Math.min(5, Math.max(2, kState.chopsDone + 1));
+        for (let i = 0; i < count; i++) {
+          const piece = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.032, 0.032, 0.018, 10),
+            new THREE.MeshStandardMaterial({ color: sliceColors[i % sliceColors.length], roughness: 0.45 }),
+          );
+          piece.position.set(-0.14 + i * 0.058, surfaceY + 0.045, i % 2 === 0 ? -0.03 : 0.04);
+          this.group.add(piece);
+        }
       }
       const shakers: [string, number, string][] = [
         ['salt', 0xf8fafc, 'Salt'],
@@ -605,26 +670,150 @@ export class LiveStation3DProps {
         );
       });
     } else if (stage === 'stove') {
-      // Right-front burner (+0.14, +0.10) avoids overlapping the stove prop's built-in red pot on the left burner
+      const cookMethod = kState.cookMethod ?? 'skillet';
+      const scorched = Boolean(kState.panScorched);
       const bx = 0.14;
       const bz = 0.1;
-      const burner = new THREE.Mesh(
-        new THREE.TorusGeometry(0.115, 0.014, 8, 20),
-        new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0xea580c, emissiveIntensity: 0.72 }),
-      );
-      burner.rotation.x = Math.PI / 2;
-      burner.position.set(bx, surfaceY + 0.008, bz);
-      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.022, 0.17), new THREE.MeshStandardMaterial({ color: 0x5c3820, roughness: 0.7 }));
-      handle.position.set(bx, surfaceY + 0.055, bz + 0.16);
-      this.group.add(burner, handle);
-      addHotspot(new THREE.CylinderGeometry(0.135, 0.115, 0.065, 18), 0x334155, bx, surfaceY + 0.04, bz, {
-        kind: 'kitchen-stir',
-        label: 'Stir skillet',
-      });
-      addHotspot(new THREE.CylinderGeometry(0.11, 0.095, 0.02, 16), 0xf8fafc, -0.14, surfaceY + 0.016, -0.12, {
-        kind: 'kitchen-plate',
-        label: 'Plate meal',
-      });
+      if (cookMethod === 'oven') {
+        // Place roasting tray & warm amber oven glow PHYSICALLY INSIDE the hollow oven cavity (y = 0.16..0.62)
+        const glow = new THREE.Mesh(
+          new THREE.BoxGeometry(0.42, 0.025, 0.06),
+          new THREE.MeshStandardMaterial({ color: 0xfdba74, emissive: 0xea580c, emissiveIntensity: scorched ? 1.2 : 0.85, roughness: 0.35 }),
+        );
+        glow.position.set(0, 0.57, -0.04);
+        this.group.add(glow);
+        addHotspot(
+          new THREE.BoxGeometry(0.38, 0.036, 0.32),
+          scorched ? 0x1c1917 : 0x94a3b8,
+          0,
+          0.37,
+          0.04,
+          {
+            kind: 'kitchen-oven-door',
+            label: kState.ovenDoorOpen === false ? 'Open oven door' : 'Check / close oven door',
+          },
+          0.22,
+        );
+        const roast = new THREE.Mesh(
+          new THREE.BoxGeometry(0.24, 0.065, 0.18),
+          new THREE.MeshStandardMaterial({ color: scorched ? 0x292524 : 0xd97706, roughness: 0.65 }),
+        );
+        roast.position.set(0, 0.415, 0.04);
+        this.group.add(roast);
+        addHotspot(new THREE.CylinderGeometry(0.11, 0.095, 0.02, 16), 0xf8fafc, -0.14, surfaceY + 0.016, -0.12, {
+          kind: 'kitchen-plate',
+          label: 'Plate meal',
+        });
+      } else if (cookMethod === 'saucepan') {
+        const burner = new THREE.Mesh(
+          new THREE.TorusGeometry(0.11, 0.014, 8, 20),
+          new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0xea580c, emissiveIntensity: 0.68 }),
+        );
+        burner.rotation.x = Math.PI / 2;
+        burner.position.set(bx, surfaceY + 0.008, bz);
+        addHotspot(new THREE.CylinderGeometry(0.125, 0.115, 0.14, 18), scorched ? 0x1f2937 : 0x94a3b8, bx, surfaceY + 0.075, bz, {
+          kind: 'kitchen-stir',
+          label: 'Stir saucepan',
+        });
+        const broth = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.112, 0.112, 0.018, 16),
+          new THREE.MeshStandardMaterial({ color: scorched ? 0x292524 : 0xf59e0b, emissive: 0xb45309, emissiveIntensity: 0.25, roughness: 0.25 }),
+        );
+        broth.position.set(bx, surfaceY + 0.138, bz);
+        this.group.add(burner, broth);
+        addHotspot(new THREE.CylinderGeometry(0.11, 0.095, 0.02, 16), 0xf8fafc, -0.14, surfaceY + 0.016, -0.12, {
+          kind: 'kitchen-plate',
+          label: 'Plate meal',
+        });
+      } else if (cookMethod === 'kettle') {
+        const burner = new THREE.Mesh(
+          new THREE.TorusGeometry(0.1, 0.012, 8, 20),
+          new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.65 }),
+        );
+        burner.rotation.x = Math.PI / 2;
+        burner.position.set(bx, surfaceY + 0.008, bz);
+        addHotspot(new THREE.CylinderGeometry(0.085, 0.115, 0.17, 16), 0xcbd5e1, bx, surfaceY + 0.09, bz, {
+          kind: 'kitchen-stir',
+          label: 'Steep / pour kettle',
+        });
+        const spout = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.016, 0.024, 0.11, 8),
+          new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.55 }),
+        );
+        spout.position.set(bx + 0.1, surfaceY + 0.12, bz);
+        spout.rotation.z = -0.65;
+        this.group.add(burner, spout);
+        addHotspot(new THREE.CylinderGeometry(0.06, 0.052, 0.08, 12), 0xf8fafc, -0.12, surfaceY + 0.044, -0.1, {
+          kind: 'kitchen-plate',
+          label: 'Pour & plate',
+        });
+      } else if (cookMethod === 'microwave') {
+        const body = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.24, 0.28), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.42 }));
+        body.position.set(0.08, surfaceY + 0.125, -0.04);
+        this.group.add(body);
+        addHotspot(
+          new THREE.BoxGeometry(0.24, 0.16, 0.02),
+          scorched ? 0x450a0a : 0xfbbf24,
+          0.03,
+          surfaceY + 0.125,
+          0.105,
+          { kind: 'kitchen-stir', label: 'Stir / check microwave' },
+          0.55,
+        );
+        addHotspot(new THREE.CylinderGeometry(0.11, 0.095, 0.02, 16), 0xf8fafc, -0.18, surfaceY + 0.016, -0.08, {
+          kind: 'kitchen-plate',
+          label: 'Plate meal',
+        });
+      } else if (cookMethod === 'grill-hearth') {
+        const embers = new THREE.Mesh(
+          new THREE.BoxGeometry(0.34, 0.04, 0.26),
+          new THREE.MeshStandardMaterial({ color: 0xea580c, emissive: 0xdc2626, emissiveIntensity: 0.9, roughness: 0.85 }),
+        );
+        embers.position.set(bx - 0.02, surfaceY + 0.022, bz - 0.04);
+        this.group.add(embers);
+        addHotspot(new THREE.BoxGeometry(0.36, 0.022, 0.28), 0x1e293b, bx - 0.02, surfaceY + 0.06, bz - 0.04, {
+          kind: 'kitchen-stir',
+          label: 'Turn on grill',
+        });
+        const sear = new THREE.Mesh(
+          new THREE.BoxGeometry(0.16, 0.038, 0.12),
+          new THREE.MeshStandardMaterial({ color: scorched ? 0x1c1917 : 0x92400e, roughness: 0.72 }),
+        );
+        sear.position.set(bx - 0.02, surfaceY + 0.09, bz - 0.04);
+        this.group.add(sear);
+        addHotspot(new THREE.CylinderGeometry(0.11, 0.095, 0.02, 16), 0xf8fafc, -0.16, surfaceY + 0.016, -0.12, {
+          kind: 'kitchen-plate',
+          label: 'Plate meal',
+        });
+      } else if (cookMethod === 'cold-plate') {
+        addHotspot(new THREE.CylinderGeometry(0.17, 0.14, 0.024, 18), 0xf8fafc, 0, surfaceY + 0.018, 0, {
+          kind: 'kitchen-plate',
+          label: 'Plate cold meal',
+        });
+        const fresh = new THREE.Mesh(new THREE.SphereGeometry(0.062, 12, 8), new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.4 }));
+        fresh.scale.set(1.2, 0.55, 1.0);
+        fresh.position.set(0, surfaceY + 0.045, 0);
+        this.group.add(fresh);
+      } else {
+        // Right-front burner (+0.14, +0.10) avoids overlapping the stove prop's built-in red pot on the left burner
+        const burner = new THREE.Mesh(
+          new THREE.TorusGeometry(0.115, 0.014, 8, 20),
+          new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0xea580c, emissiveIntensity: scorched ? 1.1 : 0.72 }),
+        );
+        burner.rotation.x = Math.PI / 2;
+        burner.position.set(bx, surfaceY + 0.008, bz);
+        const handle = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.022, 0.17), new THREE.MeshStandardMaterial({ color: 0x5c3820, roughness: 0.7 }));
+        handle.position.set(bx, surfaceY + 0.055, bz + 0.16);
+        this.group.add(burner, handle);
+        addHotspot(new THREE.CylinderGeometry(0.135, 0.115, 0.065, 18), scorched ? 0x1c1917 : 0x334155, bx, surfaceY + 0.04, bz, {
+          kind: 'kitchen-stir',
+          label: 'Stir skillet',
+        });
+        addHotspot(new THREE.CylinderGeometry(0.11, 0.095, 0.02, 16), 0xf8fafc, -0.14, surfaceY + 0.016, -0.12, {
+          kind: 'kitchen-plate',
+          label: 'Plate meal',
+        });
+      }
     } else if (stage === 'eat' || stage === 'plate') {
       addHotspot(new THREE.CylinderGeometry(0.15, 0.125, 0.024, 18), 0xf8fafc, 0, surfaceY + 0.02, 0, {
         kind: 'kitchen-bite',
@@ -908,9 +1097,12 @@ export class LiveStation3DProps {
         if (payload.kind === 'fridge-pick' && payload.itemId) {
           toggleFridgePick(game, game.player.id, payload.itemId, kitchenLiveOf(game.world, game.player.id)?.recipeId);
         } else if (payload.kind === 'kitchen-chop') stepKitchenPrep(game, game.player.id, 'chop');
+        else if (payload.kind === 'kitchen-mix') stepKitchenPrep(game, game.player.id, 'mix');
+        else if (payload.kind === 'kitchen-rinse') stepKitchenPrep(game, game.player.id, 'rinse');
         else if (payload.kind === 'kitchen-season' && payload.seasoningId) {
           stepKitchenPrep(game, game.player.id, 'season', payload.seasoningId);
         } else if (payload.kind === 'kitchen-stir') stepKitchenStove(game, game.player.id, 'stir');
+        else if (payload.kind === 'kitchen-oven-door') stepKitchenStove(game, game.player.id, 'toggle-oven-door');
         else if (payload.kind === 'kitchen-plate') plateKitchenMeal(game, game.player.id);
         else if (payload.kind === 'kitchen-bite') takePlatedBite(game, game.player.id);
         else if (payload.kind === 'home-bed-step') stepBedLive(game, game.player.id);
@@ -953,28 +1145,49 @@ export function compute2DStationHotspots(
   const kState = kitchenLiveOf(game.world, game.player.id);
   if (kState) {
     if (kState.stage === 'prep') {
+      const pm = kState.prepMethod ?? 'cutting-board';
+      const label =
+        pm === 'mixing-bowl' ? 'Whisk bowl' : pm === 'sink-rinse' ? 'Rinse produce' : pm === 'cold-plate' ? 'Assemble plate' : 'Chop ingredients';
+      const kind =
+        pm === 'mixing-bowl' ? 'kitchen-mix' : pm === 'sink-rinse' ? 'kitchen-rinse' : pm === 'cold-plate' ? 'kitchen-plate' : 'kitchen-chop';
       return [
         {
           id: '2d-chop',
-          label: 'Chop ingredients',
+          label,
           x: anchor.x - 42,
           y: anchor.y - 38,
           w: 84,
           h: 44,
-          payload: { kind: 'kitchen-chop', label: 'Chop ingredients' },
+          payload: { kind, label },
         },
       ];
     }
     if (kState.stage === 'stove') {
+      const cm = kState.cookMethod ?? 'skillet';
+      const label =
+        cm === 'oven'
+          ? 'Check oven'
+          : cm === 'saucepan'
+            ? 'Stir pot'
+            : cm === 'kettle'
+              ? 'Steep kettle'
+              : cm === 'microwave'
+                ? 'Check microwave'
+                : cm === 'grill-hearth'
+                  ? 'Turn on grill'
+                  : cm === 'cold-plate'
+                    ? 'Plate cold meal'
+                    : 'Stir pan';
+      const kind = cm === 'oven' ? 'kitchen-oven-door' : cm === 'cold-plate' ? 'kitchen-plate' : 'kitchen-stir';
       return [
         {
           id: '2d-stir',
-          label: 'Stir pan',
+          label,
           x: anchor.x - 42,
           y: anchor.y - 44,
           w: 84,
           h: 48,
-          payload: { kind: 'kitchen-stir', label: 'Stir pan' },
+          payload: { kind, label },
         },
       ];
     }

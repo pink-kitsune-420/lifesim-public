@@ -2162,7 +2162,14 @@
       const openAppliance =
         liveCur && perch?.on && !approaching && kitchenCur?.stage === 'fridge'
           ? { x: perch.on.foot.x, z: perch.on.foot.z, kind: 'fridge' as const }
-          : null;
+          : liveCur &&
+              perch?.on &&
+              !approaching &&
+              kitchenCur?.stage === 'stove' &&
+              kitchenCur.cookMethod === 'oven' &&
+              kitchenCur.ovenDoorOpen !== false
+            ? { x: perch.on.foot.x, z: perch.on.foot.z, kind: 'oven' as const }
+            : null;
       if (worldMats)
         actProps3D.update(act, perch, player, playerRig?.getJointWorldPositions() ?? null, worldMats, animElapsed, {
           skipWorktop: liveStation3D.active,

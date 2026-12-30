@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import {
+    availableCookMethodsForWorld,
     availableTabletopGamesOf,
     cardCensorStyleOf,
     cardPrivacyOf,
@@ -18,13 +19,16 @@
     liveInteractionOf,
     mpTabletopPolicyOf,
     plateKitchenMeal,
+    prepMethodsForWorld,
     qualityTierOf,
     recipesOf,
     recordTabletopMove,
     selectKitchenRecipeGuide,
     setCardCensorStyle,
     setCardPrivacy,
+    setKitchenCookMethod,
     setKitchenPortions,
+    setKitchenPrepMethod,
     setLiveInteractionPov,
     sharePlatedMeal,
     startBoard,
@@ -42,7 +46,9 @@
     type BoardRules,
     type CardCensorStyle,
     type CardPrivacyMode,
+    type CookMethod,
     type MealPortions,
+    type PrepMethod,
     type TabletopGameEntry,
   } from '@lifesim/bundled';
   import { ADULT_AGE, SLOTS, type PanelBlock } from '@lifesim/engine';
@@ -89,6 +95,8 @@
     const tt = tabletopSessionForActor(g.world, g.player.id);
     const kState = kitchenLiveOf(g.world, g.player.id);
     const kLabels = kitchenEraLabelsOf(g.world);
+    const kPrepMethods = prepMethodsForWorld(g.world);
+    const kCookMethods = availableCookMethodsForWorld(g.world);
     const shelves = kState ? fridgeShelvesOf(g, g.player.id) : [];
     const recipes = kState ? recipesOf(g).slice(0, 12) : [];
     const games = tt ? availableTabletopGamesOf(g) : [];
@@ -130,6 +138,8 @@
       tt,
       kState,
       kLabels,
+      kPrepMethods,
+      kCookMethods,
       shelves,
       recipes,
       games,
@@ -545,34 +555,79 @@
                 {/each}
               </div>
               <div class="fpv2d-row">
+                <select
+                  value={ks.prepMethod ?? 'cutting-board'}
+                  aria-label="Prep method"
+                  onchange={(e) =>
+                    session.mutate((g) => setKitchenPrepMethod(g, g.player.id, (e.currentTarget as HTMLSelectElement).value as PrepMethod))}
+                >
+                  {#each vm.kPrepMethods as pm (pm.id)}
+                    <option value={pm.id}>Prep: {pm.label}</option>
+                  {/each}
+                </select>
+                <select
+                  value={ks.cookMethod ?? 'skillet'}
+                  aria-label="Cooking method"
+                  onchange={(e) =>
+                    session.mutate((g) => setKitchenCookMethod(g, g.player.id, (e.currentTarget as HTMLSelectElement).value as CookMethod))}
+                >
+                  {#each vm.kCookMethods as cm (cm.id)}
+                    <option value={cm.id}>Cook: {cm.shortLabel}</option>
+                  {/each}
+                </select>
+              </div>
+              <div class="fpv2d-row">
                 <button
                   type="button"
                   class="primary"
                   disabled={ks.pickedItems.length === 0}
                   onclick={() => {
-                    session.mutate((g) => startKitchenPrep(g, g.player.id));
+                    session.mutate((g) => startKitchenPrep(g, g.player.id, ks.prepMethod));
                     pulseHand();
                   }}
                 >
-                  Carry to {vm.kLabels.prep}
+                  Prep: {vm.kPrepMethods.find((m) => m.id === (ks.prepMethod ?? 'cutting-board'))?.label ?? vm.kLabels.prep}
                 </button>
-                <button type="button" onclick={() => session.mutate((g) => startKitchenStove(g, g.player.id))}>
-                  Straight to {vm.kLabels.stove}
+                <button
+                  type="button"
+                  onclick={() => {
+                    if (ks.cookMethod === 'cold-plate') session.mutate((g) => plateKitchenMeal(g, g.player.id));
+                    else session.mutate((g) => startKitchenStove(g, g.player.id, ks.cookMethod));
+                  }}
+                >
+                  {ks.cookMethod === 'cold-plate'
+                    ? 'Plate Cold Meal'
+                    : `Cook: ${vm.kCookMethods.find((m) => m.id === (ks.cookMethod ?? 'skillet'))?.shortLabel ?? vm.kLabels.stove}`}
                 </button>
               </div>
             </div>
           {:else if ks.stage === 'prep'}
+            {@const pm = vm.kPrepMethods.find((m) => m.id === (ks.prepMethod ?? 'cutting-board')) ?? vm.kPrepMethods[0]!}
             <div class="fpv2d-prep" data-testid="fpv2d-prep">
+              <div class="fpv2d-row">
+                {#each vm.kPrepMethods as m (m.id)}
+                  <button
+                    type="button"
+                    class="shaker"
+                    class:picked={pm.id === m.id}
+                    onclick={() => session.mutate((g) => setKitchenPrepMethod(g, g.player.id, m.id))}
+                  >
+                    {m.label}
+                  </button>
+                {/each}
+              </div>
               <button
                 type="button"
                 class="cutting-board"
                 onclick={() => {
-                  session.mutate((g) => stepKitchenPrep(g, g.player.id, 'chop'));
+                  const verb = pm.verb;
+                  if (verb === 'plate-cold') session.mutate((g) => plateKitchenMeal(g, g.player.id));
+                  else session.mutate((g) => stepKitchenPrep(g, g.player.id, verb));
                   pulseHand();
-                  atmosphereAudio.playFoley('chop');
+                  atmosphereAudio.playFoley(verb === 'rinse' ? 'splash' : verb === 'mix' ? 'clink' : 'chop');
                 }}
               >
-                <span class="cb-hint">Click Board to Chop ({ks.chopsDone} chops)</span>
+                <span class="cb-hint">Click to {pm.actionLabel} ({ks.chopsDone} prep)</span>
                 <div class="cb-items">
                   {#each ks.pickedItems as id, idx (id)}
                     <i class="cb-slice" style:background={['#ef4444', '#22c55e', '#f59e0b', '#38bdf8'][idx % 4]}></i>
@@ -598,49 +653,83 @@
                   </button>
                 {/each}
               </div>
-              <button type="button" class="primary" onclick={() => session.mutate((g) => startKitchenStove(g, g.player.id))}>
-                Move to {vm.kLabels.stove}
+              <button
+                type="button"
+                class="primary"
+                onclick={() => {
+                  if (ks.cookMethod === 'cold-plate') session.mutate((g) => plateKitchenMeal(g, g.player.id));
+                  else session.mutate((g) => startKitchenStove(g, g.player.id, ks.cookMethod));
+                }}
+              >
+                {ks.cookMethod === 'cold-plate'
+                  ? 'Plate Cold Meal'
+                  : `Move to ${vm.kCookMethods.find((m) => m.id === (ks.cookMethod ?? 'skillet'))?.label ?? vm.kLabels.stove}`}
               </button>
             </div>
           {:else if ks.stage === 'stove'}
+            {@const cm = vm.kCookMethods.find((m) => m.id === (ks.cookMethod ?? 'skillet')) ?? vm.kCookMethods[0]!}
             <div class="fpv2d-stove" data-testid="fpv2d-stove">
-              <div class="stove-deck" class:hot={ks.heatPct > 85}>
+              <div class="fpv2d-row">
+                {#each vm.kCookMethods as m (m.id)}
+                  <button
+                    type="button"
+                    class="shaker"
+                    class:picked={cm.id === m.id}
+                    onclick={() => session.mutate((g) => setKitchenCookMethod(g, g.player.id, m.id))}
+                  >
+                    {m.shortLabel}
+                  </button>
+                {/each}
+              </div>
+              <div class="stove-deck" class:hot={ks.heatPct > 85 && cm.id !== 'cold-plate'}>
                 <div class="burner-back" aria-hidden="true"></div>
-                <div class="burner-glow" style:opacity={Math.max(0.2, Math.min(1, ks.heatPct / 100))} aria-hidden="true"></div>
+                <div
+                  class="burner-glow"
+                  style:opacity={cm.id === 'cold-plate' ? 0 : Math.max(0.2, Math.min(1, ks.heatPct / 100))}
+                  aria-hidden="true"
+                ></div>
                 <div class="fpv-pan">
-                  <div class="steam" class:active={ks.heatPct > 25}><i></i><i></i><i></i></div>
+                  <div class="steam" class:active={ks.heatPct > 25 && cm.id !== 'cold-plate'}><i></i><i></i><i></i></div>
                   <div class="pan-wrap">
                     <div class="pan-bowl">
                       <span class="pan-food" style:opacity={Math.max(0.45, Math.min(1, ks.donenessPct / 95))}></span>
-                      <span class="pan-readout">{Math.round(ks.donenessPct)}% cooked</span>
+                      <span class="pan-readout">{cm.id === 'cold-plate' ? 'Cold Plate' : `${Math.round(ks.donenessPct)}% cooked`}</span>
                     </div>
                     <span class="pan-handle" aria-hidden="true"></span>
                   </div>
                 </div>
                 <div class="stove-knobs" aria-hidden="true"><i></i><i></i><i></i></div>
               </div>
-              <div class="fpv-meters">
-                <div><span>Heat {Math.round(ks.heatPct)}%</span><i style:width="{Math.min(100, ks.heatPct)}%"></i></div>
-                <div><span>Doneness {Math.round(ks.donenessPct)}%</span><i class="done" style:width="{Math.min(100, ks.donenessPct)}%"></i></div>
-              </div>
+              {#if cm.id !== 'cold-plate'}
+                <div class="fpv-meters">
+                  <div>
+                    <span>Heat {Math.round(ks.heatPct)}%{ks.panScorched ? ' · SCORCHED' : ''}</span><i style:width="{Math.min(100, ks.heatPct)}%"></i>
+                  </div>
+                  <div><span>Doneness {Math.round(ks.donenessPct)}%</span><i class="done" style:width="{Math.min(100, ks.donenessPct)}%"></i></div>
+                </div>
+              {/if}
               <div class="fpv2d-row">
                 <button
                   type="button"
                   onclick={() => (session.mutate((g) => stepKitchenStove(g, g.player.id, 'heat')), pulseHand(), atmosphereAudio.playFoley('sizzle'))}
                 >
-                  Add Heat
+                  {cm.actions[0]}
                 </button>
                 <button
                   type="button"
                   onclick={() => (session.mutate((g) => stepKitchenStove(g, g.player.id, 'stir')), pulseHand(), atmosphereAudio.playFoley('boil'))}
                 >
-                  Stir
+                  {cm.actions[1]}
                 </button>
                 <button
                   type="button"
-                  onclick={() => (session.mutate((g) => stepKitchenStove(g, g.player.id, 'flip')), pulseHand(), atmosphereAudio.playFoley('sizzle'))}
+                  onclick={() => (
+                    session.mutate((g) => stepKitchenStove(g, g.player.id, cm.id === 'oven' ? 'toggle-oven-door' : 'flip')),
+                    pulseHand(),
+                    atmosphereAudio.playFoley(cm.id === 'oven' ? 'clink' : 'sizzle')
+                  )}
                 >
-                  Flip
+                  {cm.id === 'oven' ? (ks.ovenDoorOpen === false ? 'Open Door' : 'Close Door') : cm.actions[2]}
                 </button>
                 <button
                   type="button"

@@ -103,9 +103,25 @@
   });
   const primaryBtnLabel = $derived.by(() => {
     if (kitchenLive) {
-      if (kitchenLive.stage === 'fridge') return 'Carry to Board';
-      if (kitchenLive.stage === 'prep') return kitchenLive.chopsDone < 2 ? 'Chop' : 'To Stove';
-      if (kitchenLive.stage === 'stove') return kitchenLive.donenessPct < 75 ? 'Stir Pan' : 'Plate Meal';
+      if (kitchenLive.stage === 'fridge') return kitchenLive.cookMethod === 'cold-plate' ? 'Assemble Cold' : 'Prep / Cook';
+      if (kitchenLive.stage === 'prep') {
+        const pm = kitchenLive.prepMethod ?? 'cutting-board';
+        if (pm === 'cold-plate') return 'Plate Cold';
+        if (pm === 'sink-rinse') return kitchenLive.rinsed ? (kitchenLive.cookMethod === 'cold-plate' ? 'Plate Cold' : 'Cook') : 'Rinse';
+        if (pm === 'mixing-bowl') return kitchenLive.chopsDone < 2 ? 'Whisk & Toss' : kitchenLive.cookMethod === 'cold-plate' ? 'Plate Cold' : 'Cook';
+        return kitchenLive.chopsDone < 2 ? 'Chop' : kitchenLive.cookMethod === 'cold-plate' ? 'Plate Cold' : 'Cook';
+      }
+      if (kitchenLive.stage === 'stove') {
+        const cm = kitchenLive.cookMethod ?? 'skillet';
+        if (cm === 'cold-plate') return 'Plate Cold';
+        if (kitchenLive.donenessPct >= 75) return 'Plate Meal';
+        if (cm === 'oven') return 'Baste';
+        if (cm === 'saucepan') return 'Simmer Stir';
+        if (cm === 'kettle') return 'Steep';
+        if (cm === 'microwave') return 'Zap 30s';
+        if (cm === 'grill-hearth') return 'Turn';
+        return 'Stir Pan';
+      }
       if (kitchenLive.stage === 'plate') return 'Carry to Table';
       if (kitchenLive.stage === 'eat') return 'Take Bite';
     }
@@ -261,13 +277,27 @@
             const first = fridgeShelvesOf(g, pid)[0];
             if (first) toggleFridgePick(g, pid, first.itemId, k.recipeId);
           }
-          startKitchenPrep(g, pid);
+          startKitchenPrep(g, pid, k.cookMethod === 'cold-plate' ? 'cold-plate' : k.prepMethod);
         } else if (k.stage === 'prep') {
-          if (k.chopsDone < 2) stepKitchenPrep(g, pid, 'chop');
-          else startKitchenStove(g, pid);
+          const pm = k.prepMethod ?? 'cutting-board';
+          if (pm === 'cold-plate') {
+            plateKitchenMeal(g, pid);
+          } else if (pm === 'sink-rinse' && !k.rinsed) {
+            stepKitchenPrep(g, pid, 'rinse');
+          } else if (pm === 'mixing-bowl' && k.chopsDone < 2) {
+            stepKitchenPrep(g, pid, 'mix');
+          } else if (pm === 'cutting-board' && k.chopsDone < 2) {
+            stepKitchenPrep(g, pid, 'chop');
+          } else if (k.cookMethod === 'cold-plate') {
+            plateKitchenMeal(g, pid);
+          } else {
+            startKitchenStove(g, pid, k.cookMethod);
+          }
         } else if (k.stage === 'stove') {
-          if (k.donenessPct < 75) stepKitchenStove(g, pid, 'stir');
-          else plateKitchenMeal(g, pid);
+          const cm = k.cookMethod ?? 'skillet';
+          if (cm === 'cold-plate' || k.donenessPct >= 75) plateKitchenMeal(g, pid);
+          else if (cm === 'microwave') stepKitchenStove(g, pid, 'heat');
+          else stepKitchenStove(g, pid, 'stir');
         } else if (k.stage === 'plate') {
           carryPlateToTable(g, pid);
         } else if (k.stage === 'eat') {

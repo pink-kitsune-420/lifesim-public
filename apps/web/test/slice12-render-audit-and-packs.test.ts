@@ -23,6 +23,8 @@ import {
   plateKitchenMeal,
   setCardCensorStyle,
   setCardPrivacy,
+  setKitchenCookMethod,
+  setKitchenPrepMethod,
   setMpTabletopPolicy,
   startBedLive,
   startDeskLive,
@@ -413,6 +415,52 @@ describe('Slice 12 — render audit fixes, 13-pack live sweep & MP parity', () =
     expect(tabletopSessionForActor(replayed.world, pid)?.gameKind).toBe('poker');
 
     leaveTabletopSession(game, pid);
+    cancelLiveInteraction(game, pid);
+  });
+
+  it('Slice 12c: builds distinct 3D props for optional prep and cooking methods (including hollow oven roasting tray inside cavity)', () => {
+    const { game } = makeDefaultGame(123);
+    const pid = game.player.id;
+    const scene = new THREE.Scene();
+    const liveProps = new LiveStation3DProps();
+    const stovePerch: Perch = {
+      x: 1.0,
+      z: 1.2,
+      yaw: Math.PI,
+      posture: 'stand',
+      on: { surface: 0.91, reach: { x: 0, z: 0 }, foot: { x: 1.0, z: 0.2, w: 0.66, d: 0.64 }, turns: 2 },
+    };
+
+    openFridgeLive(game, pid);
+    startKitchenPrep(game, pid, 'mixing-bowl');
+    let live = liveInteractionOf(game.world, pid)!;
+    liveProps.sync(scene, game, live, { x: 1.0, y: 0, z: 1.2, yawRad: Math.PI }, { perch: stovePerch });
+    const hasMix = liveProps.group.children.some((o) => o.userData?.livePick?.kind === 'kitchen-mix');
+    expect(hasMix).toBe(true);
+
+    setKitchenPrepMethod(game, pid, 'sink-rinse');
+    liveProps.sync(scene, game, live, { x: 1.0, y: 0, z: 1.2, yawRad: Math.PI }, { perch: stovePerch });
+    const hasRinse = liveProps.group.children.some((o) => o.userData?.livePick?.kind === 'kitchen-rinse');
+    expect(hasRinse).toBe(true);
+
+    // Oven baking tray sits physically INSIDE hollow oven cavity (y = 0.37, z = 0.04)
+    startKitchenStove(game, pid, 'oven');
+    live = liveInteractionOf(game.world, pid)!;
+    liveProps.sync(scene, game, live, { x: 1.0, y: 0, z: 1.2, yawRad: Math.PI }, { perch: stovePerch });
+    const tray = liveProps.group.children.find((o) => o.userData?.livePick?.kind === 'kitchen-oven-door');
+    expect(tray).toBeTruthy();
+    expect(tray!.position.y).toBeLessThan(0.6);
+    expect(tray!.position.z).toBeLessThan(0.15);
+
+    for (const cm of ['microwave', 'grill-hearth', 'cold-plate', 'saucepan', 'kettle'] as const) {
+      setKitchenCookMethod(game, pid, cm);
+      liveProps.sync(scene, game, live, { x: 1.0, y: 0, z: 1.2, yawRad: Math.PI }, { perch: stovePerch });
+      expect(liveProps.active).toBe(true);
+      expect(liveProps.group.children.length).toBeGreaterThanOrEqual(2);
+    }
+
+    liveProps.dispose(scene);
+    cancelKitchenLive(game, pid);
     cancelLiveInteraction(game, pid);
   });
 });
