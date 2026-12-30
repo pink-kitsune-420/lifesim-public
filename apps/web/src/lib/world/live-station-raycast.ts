@@ -4,19 +4,43 @@
 
 import * as THREE from 'three';
 import {
+  closetGarmentsOf,
+  homeLiveOf,
   kitchenLiveOf,
   plateKitchenMeal,
+  roomClutterOf,
+  setCouchProp,
+  stepBedLive,
+  stepGroomingLive,
   stepKitchenPrep,
   stepKitchenStove,
+  stepLaundryLive,
+  stepTidyLive,
   tabletopSessionForActor,
   takePlatedBite,
+  wearClosetItem,
   type CardCensorStyle,
+  type CouchPropKind,
+  type HomeLiveState,
   type LiveInteractionSession,
 } from '@lifesim/bundled';
 import { SLOTS, type Game, type PanelBlock } from '@lifesim/engine';
 
 export interface LivePickPayload {
-  kind: 'board-square' | 'card-peek' | 'kitchen-chop' | 'kitchen-stir' | 'kitchen-plate' | 'kitchen-bite' | 'fridge-pick';
+  kind:
+    | 'board-square'
+    | 'card-peek'
+    | 'kitchen-chop'
+    | 'kitchen-stir'
+    | 'kitchen-plate'
+    | 'kitchen-bite'
+    | 'fridge-pick'
+    | 'home-bed-step'
+    | 'home-groom-step'
+    | 'home-wardrobe-pick'
+    | 'home-laundry-step'
+    | 'home-tidy-sweep'
+    | 'home-couch-prop';
   index?: number;
   label: string;
 }
@@ -114,6 +138,7 @@ export class LiveStation3DProps {
 
     const tt = tabletopSessionForActor(game.world, game.player.id);
     const kState = kitchenLiveOf(game.world, game.player.id);
+    const hState = homeLiveOf(game.world, game.player.id);
     const board = tt && (tt.gameKind === 'chess' || tt.gameKind === 'checkers' || tt.gameKind === 'custom-board') ? boardBlockOf(game) : null;
     const censorStyle = opts?.censorStyle ?? 'classic-back';
     const nextSig = board
@@ -122,7 +147,9 @@ export class LiveStation3DProps {
         ? `c:${tt.gameKind}:${tt.moveCount}:${censorStyle}:${opts?.censorActive ? 1 : 0}`
         : kState
           ? `k:${kState.stage}:${kState.chopsDone}:${kState.donenessPct}`
-          : `s:${live.stationKind}:${live.stepIndex}`;
+          : hState
+            ? `h:${hState.domain}:${hState.step}:${hState.doorOpen ? 1 : 0}:${hState.groomingActivity ?? ''}:${hState.laundryStage ?? ''}:${hState.couchProp ?? ''}:${hState.domain === 'tidy' ? roomClutterOf(game.world, hState.placeId, hState.roomId) : 0}:${hState.heldGarmentId ?? ''}`
+            : `s:${live.stationKind}:${live.stepIndex}`;
 
     if (nextSig === this.signature) return;
     this.signature = nextSig;
@@ -136,6 +163,8 @@ export class LiveStation3DProps {
       this.buildCardTable(surfaceY, censorStyle);
     } else if (kState) {
       this.buildKitchenProps(kState.stage, surfaceY, kState.chopsDone);
+    } else if (hState) {
+      this.buildHomeProps(game, hState, surfaceY);
     }
   }
 
@@ -433,6 +462,131 @@ export class LiveStation3DProps {
     }
   }
 
+  private buildHomeProps(game: Game, hState: HomeLiveState, surfaceY: number): void {
+    const addHotspot = (geo: THREE.BufferGeometry, color: number, x: number, y: number, z: number, payload: LivePickPayload, emissive = 0.14) => {
+      const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: emissive, roughness: 0.48 }));
+      mesh.position.set(x, y, z);
+      mesh.userData.livePick = payload;
+      this.pickables.push(mesh);
+      this.group.add(mesh);
+    };
+
+    if (hState.domain === 'bed') {
+      const mattress = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.22, 1.35), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.78 }));
+      mattress.position.set(0, 0.34, 0);
+      const pillow = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.12, 0.28), new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.85 }));
+      pillow.position.set(0, 0.48, -0.48);
+      const clock = new THREE.Mesh(
+        new THREE.BoxGeometry(0.14, 0.08, 0.08),
+        new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.55 }),
+      );
+      clock.position.set(0.56, 0.56, -0.45);
+      this.group.add(mattress, pillow, clock);
+      addHotspot(new THREE.BoxGeometry(0.98, 0.12, 0.92), 0x64748b, 0, 0.48, 0.18, {
+        kind: 'home-bed-step',
+        label: 'Rest / Wake up',
+      });
+    } else if (hState.domain === 'grooming') {
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.76, 0.05), new THREE.MeshStandardMaterial({ color: 0x7c5333, roughness: 0.7 }));
+      frame.position.set(0, surfaceY + 0.42, -0.14);
+      const basin = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.09, 0.42), new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.45 }));
+      basin.position.set(0, surfaceY, 0.04);
+      this.group.add(frame, basin);
+      addHotspot(
+        new THREE.BoxGeometry(0.58, 0.66, 0.03),
+        hState.groomingActivity === 'shower' || hState.groomingActivity === 'bath' ? 0xbae6fd : 0xe0f2fe,
+        0,
+        surfaceY + 0.43,
+        -0.11,
+        { kind: 'home-groom-step', label: hState.groomingActivity === 'shower' ? 'Rinse & dry' : 'Freshen up' },
+        0.24,
+      );
+      if (hState.groomingActivity === 'shower' || hState.groomingActivity === 'bath') {
+        const dropGeo = new THREE.SphereGeometry(0.026, 8, 6);
+        const dropMat = new THREE.MeshStandardMaterial({ color: 0x7dd3fc, emissive: 0x38bdf8, emissiveIntensity: 0.3, roughness: 0.3 });
+        for (let i = 0; i < 4; i++) {
+          const drop = new THREE.Mesh(dropGeo, dropMat);
+          drop.position.set(-0.18 + i * 0.12, surfaceY + 0.22 + (i % 2) * 0.16, 0.04);
+          this.group.add(drop);
+        }
+      }
+    } else if (hState.domain === 'wardrobe') {
+      const open = hState.doorOpen !== false;
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.92, 1.48, 0.42), new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.78 }));
+      body.position.set(0, 0.74, -0.18);
+      const rod = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.018, 0.018, 0.84, 8),
+        new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.6 }),
+      );
+      rod.rotation.z = Math.PI / 2;
+      rod.position.set(0, 1.24, -0.02);
+      this.group.add(body, rod);
+      const doorMat = new THREE.MeshStandardMaterial({ color: 0x8a5d3b, roughness: 0.72 });
+      const leftDoor = new THREE.Mesh(new THREE.BoxGeometry(0.44, 1.4, 0.04), doorMat);
+      leftDoor.position.set(open ? -0.58 : -0.22, 0.72, open ? 0.12 : 0.04);
+      leftDoor.rotation.y = open ? -1.15 : 0;
+      const rightDoor = new THREE.Mesh(new THREE.BoxGeometry(0.44, 1.4, 0.04), doorMat);
+      rightDoor.position.set(open ? 0.58 : 0.22, 0.72, open ? 0.12 : 0.04);
+      rightDoor.rotation.y = open ? 1.15 : 0;
+      this.group.add(leftDoor, rightDoor);
+      const garments = closetGarmentsOf(game, hState.actorId).slice(0, 5);
+      garments.forEach((g, idx) => {
+        const hex = Number.parseInt(g.colorHex.replace('#', ''), 16) || 0x3b82f6;
+        const x = -((garments.length - 1) * 0.16) / 2 + idx * 0.16;
+        addHotspot(new THREE.BoxGeometry(0.12, 0.58, 0.08), hex, x, 0.92, 0.02, {
+          kind: 'home-wardrobe-pick',
+          index: idx,
+          label: `Wear: ${g.label}`,
+        });
+      });
+    } else if (hState.domain === 'laundry') {
+      const washer = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.72, 0.56), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.4 }));
+      washer.position.set(-0.22, 0.36, 0);
+      this.group.add(washer);
+      addHotspot(new THREE.CylinderGeometry(0.2, 0.2, 0.06, 16), 0x38bdf8, -0.22, 0.42, 0.28, {
+        kind: 'home-laundry-step',
+        label: hState.laundryStage === 'fold' ? 'Finish folding' : 'Next laundry step',
+      });
+      const foldStack = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.26), new THREE.MeshStandardMaterial({ color: 0x60a5fa, roughness: 0.7 }));
+      foldStack.position.set(0.28, 0.46, 0);
+      this.group.add(foldStack);
+    } else if (hState.domain === 'tidy') {
+      const clutter = roomClutterOf(game.world, hState.placeId, hState.roomId);
+      const count = Math.max(1, Math.round(clutter / 18));
+      const clutterColors = [0xf59e0b, 0x94a3b8, 0xf87171, 0x60a5fa];
+      for (let i = 0; i < count; i++) {
+        const piece = new THREE.Mesh(
+          new THREE.BoxGeometry(0.16, 0.06, 0.14),
+          new THREE.MeshStandardMaterial({ color: clutterColors[i % clutterColors.length], roughness: 0.7 }),
+        );
+        piece.position.set(-0.28 + i * 0.18, 0.05, i % 2 === 0 ? -0.1 : 0.12);
+        this.group.add(piece);
+      }
+      addHotspot(new THREE.BoxGeometry(0.36, 0.14, 0.12), 0xe3b93f, 0, 0.08, 0.22, {
+        kind: 'home-tidy-sweep',
+        label: `Sweep clutter (${clutter}%)`,
+      });
+    } else if (hState.domain === 'couch') {
+      const props: [CouchPropKind, number, string, number][] = [
+        ['tv', 0x60a5fa, 'Watch TV', -0.27],
+        ['mug', 0xf8fafc, 'Warm Mug', -0.09],
+        ['book', 0x4b6fa8, 'Read Book', 0.09],
+        ['phone', 0x38bdf8, 'Check Phone', 0.27],
+      ];
+      const table = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.05, 0.36), new THREE.MeshStandardMaterial({ color: 0x785032, roughness: 0.72 }));
+      table.position.set(0, surfaceY - 0.18, 0);
+      this.group.add(table);
+      props.forEach(([_kind, hex, label, x], idx) => {
+        const isActive = hState.couchProp === _kind;
+        addHotspot(new THREE.BoxGeometry(0.13, isActive ? 0.14 : 0.09, 0.12), hex, x, surfaceY - 0.1, 0, {
+          kind: 'home-couch-prop',
+          index: idx,
+          label,
+        });
+      });
+    }
+  }
+
   pick(raycaster: THREE.Raycaster): LivePickResult | null {
     if (!this.pickables.length) return null;
     const hits = raycaster.intersectObjects(this.pickables, false);
@@ -466,6 +620,17 @@ export class LiveStation3DProps {
         else if (payload.kind === 'kitchen-stir') stepKitchenStove(game, game.player.id, 'stir');
         else if (payload.kind === 'kitchen-plate') plateKitchenMeal(game, game.player.id);
         else if (payload.kind === 'kitchen-bite') takePlatedBite(game, game.player.id);
+        else if (payload.kind === 'home-bed-step') stepBedLive(game, game.player.id);
+        else if (payload.kind === 'home-groom-step') stepGroomingLive(game, game.player.id);
+        else if (payload.kind === 'home-wardrobe-pick') {
+          const entry = closetGarmentsOf(game, game.player.id)[payload.index ?? 0];
+          if (entry) wearClosetItem(game, game.player.id, entry.id, entry.slot);
+        } else if (payload.kind === 'home-laundry-step') stepLaundryLive(game, game.player.id);
+        else if (payload.kind === 'home-tidy-sweep') stepTidyLive(game, game.player.id);
+        else if (payload.kind === 'home-couch-prop') {
+          const propOrder: readonly CouchPropKind[] = ['tv', 'mug', 'book', 'phone'];
+          setCouchProp(game, game.player.id, propOrder[payload.index ?? 0] ?? 'tv');
+        }
       },
     };
   }
@@ -541,6 +706,88 @@ export function compute2DStationHotspots(
         payload: { kind: 'card-peek', label: 'Peek cards' },
       },
     ];
+  }
+  const hState = homeLiveOf(game.world, game.player.id);
+  if (hState) {
+    if (hState.domain === 'bed') {
+      return [
+        {
+          id: '2d-home-bed',
+          label: 'Rest / Wake',
+          x: anchor.x - 46,
+          y: anchor.y - 36,
+          w: 92,
+          h: 42,
+          payload: { kind: 'home-bed-step', label: 'Rest / Wake' },
+        },
+      ];
+    }
+    if (hState.domain === 'grooming') {
+      return [
+        {
+          id: '2d-home-groom',
+          label: hState.groomingActivity === 'shower' ? 'Rinse & dry' : 'Freshen up',
+          x: anchor.x - 44,
+          y: anchor.y - 54,
+          w: 88,
+          h: 48,
+          payload: { kind: 'home-groom-step', label: 'Freshen up' },
+        },
+      ];
+    }
+    if (hState.domain === 'wardrobe') {
+      return [
+        {
+          id: '2d-home-wardrobe',
+          label: 'Pick outfit',
+          x: anchor.x - 46,
+          y: anchor.y - 62,
+          w: 92,
+          h: 58,
+          payload: { kind: 'home-wardrobe-pick', index: 0, label: 'Pick outfit' },
+        },
+      ];
+    }
+    if (hState.domain === 'laundry') {
+      return [
+        {
+          id: '2d-home-laundry',
+          label: 'Laundry step',
+          x: anchor.x - 44,
+          y: anchor.y - 46,
+          w: 88,
+          h: 44,
+          payload: { kind: 'home-laundry-step', label: 'Laundry step' },
+        },
+      ];
+    }
+    if (hState.domain === 'tidy') {
+      const clutter = roomClutterOf(game.world, hState.placeId, hState.roomId);
+      return [
+        {
+          id: '2d-home-tidy',
+          label: `Sweep (${clutter}%)`,
+          x: anchor.x - 44,
+          y: anchor.y - 34,
+          w: 88,
+          h: 40,
+          payload: { kind: 'home-tidy-sweep', label: `Sweep (${clutter}%)` },
+        },
+      ];
+    }
+    if (hState.domain === 'couch') {
+      return [
+        {
+          id: '2d-home-couch',
+          label: 'Switch prop',
+          x: anchor.x - 44,
+          y: anchor.y - 38,
+          w: 88,
+          h: 40,
+          payload: { kind: 'home-couch-prop', index: 1, label: 'Switch prop' },
+        },
+      ];
+    }
   }
   return [];
 }

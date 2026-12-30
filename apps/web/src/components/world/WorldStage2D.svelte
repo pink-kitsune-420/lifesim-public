@@ -9,19 +9,28 @@
   import {
     artStyleForCharacter,
     asWorn,
+    cancelHomeLive,
     cancelKitchenLive,
     clearActiveTabletopGame,
+    closetGarmentsOf,
     figureKeyOf,
     isAdultHooksAllowed,
     leaveTabletopSession,
     liveInteractionOf,
     resolveCharacterStyle,
     roomsOfPlace,
+    setCouchProp,
+    stepBedLive,
+    stepGroomingLive,
     stepKitchenPrep,
     stepKitchenStove,
+    stepLaundryLive,
+    stepTidyLive,
     takePlatedBite,
     treeId,
+    wearClosetItem,
     type ArtStylePreset,
+    type CouchPropKind,
   } from '@lifesim/bundled';
   import { ADULT_AGE } from '@lifesim/engine';
   import { currentArtStyle } from '../../lib/art-style.svelte';
@@ -607,7 +616,28 @@
         if (spot.payload.kind === 'kitchen-chop') session.mutate((g) => stepKitchenPrep(g, g.player.id, 'chop'));
         else if (spot.payload.kind === 'kitchen-stir') session.mutate((g) => stepKitchenStove(g, g.player.id, 'stir'));
         else if (spot.payload.kind === 'kitchen-bite') session.mutate((g) => takePlatedBite(g, g.player.id));
-        atmosphereAudio.playFoley(spot.payload.kind === 'card-peek' ? 'card-riffle' : 'chop');
+        else if (spot.payload.kind === 'home-bed-step') session.mutate((g) => stepBedLive(g, g.player.id));
+        else if (spot.payload.kind === 'home-groom-step') session.mutate((g) => stepGroomingLive(g, g.player.id));
+        else if (spot.payload.kind === 'home-wardrobe-pick')
+          session.mutate((g) => {
+            const entry = closetGarmentsOf(g, g.player.id)[spot.payload.index ?? 0];
+            if (entry) wearClosetItem(g, g.player.id, entry.id, entry.slot);
+          });
+        else if (spot.payload.kind === 'home-laundry-step') session.mutate((g) => stepLaundryLive(g, g.player.id));
+        else if (spot.payload.kind === 'home-tidy-sweep') session.mutate((g) => stepTidyLive(g, g.player.id));
+        else if (spot.payload.kind === 'home-couch-prop') {
+          const props: readonly CouchPropKind[] = ['tv', 'mug', 'book', 'phone'];
+          session.mutate((g) => setCouchProp(g, g.player.id, props[spot.payload.index ?? 0] ?? 'tv'));
+        }
+        atmosphereAudio.playFoley(
+          spot.payload.kind === 'card-peek'
+            ? 'card-riffle'
+            : spot.payload.kind === 'home-tidy-sweep'
+              ? 'broom-sweep'
+              : spot.payload.kind === 'home-groom-step'
+                ? 'splash'
+                : 'chop',
+        );
         window.dispatchEvent(new CustomEvent('lifesim:live-hotspot', { detail: spot.payload.kind }));
         dirty = true;
         return;
@@ -731,6 +761,7 @@
     const live = session.game ? liveInteractionOf(session.game.world, session.game.player.id) : null;
     if (isMove && live) {
       session.mutate((g) => {
+        cancelHomeLive(g, g.player.id);
         cancelKitchenLive(g, g.player.id);
         if (live.stationKind === 'tabletop-game') clearActiveTabletopGame(g);
         leaveTabletopSession(g, g.player.id);

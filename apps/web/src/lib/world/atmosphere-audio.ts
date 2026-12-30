@@ -13,6 +13,10 @@ const FOLEY_CAPTIONS: Readonly<Record<LiveFoleyCue, string>> = {
   'piece-clack': 'Wooden piece clacks on the board',
   'card-riffle': 'Cards riffle softly',
   'craft-tap': 'Steady work taps',
+  'broom-sweep': 'Soft broom bristles sweeping the floor',
+  'shower-water': 'Warm rushing water and steam',
+  'door-creak': 'Wooden doors swinging open',
+  'alarm-chime': 'Gentle alarm chime',
   complete: 'Step complete',
 };
 
@@ -327,6 +331,18 @@ export class WorldAtmosphereAudio {
           break;
         case 'craft-tap':
           tone(310, 140, 0.075, 'triangle', 0.6);
+          break;
+        case 'broom-sweep':
+          burst(1150, 0.22, 0.42);
+          break;
+        case 'shower-water':
+          burst(1950, 0.34, 0.48);
+          break;
+        case 'door-creak':
+          tone(180, 110, 0.2, 'sawtooth', 0.18);
+          break;
+        case 'alarm-chime':
+          tone(880, 1174.66, 0.22, 'sine', 0.42);
           break;
         case 'complete':
           tone(523.25, 659.25, 0.18, 'sine', 0.45);

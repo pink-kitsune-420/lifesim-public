@@ -30,7 +30,13 @@ export type RigPropKind =
   | 'creative-easel'
   | 'fridge-door'
   | 'tabletop-board'
-  | 'plate-utensil';
+  | 'plate-utensil'
+  | 'bed-blanket'
+  | 'mirror-vanity'
+  | 'wardrobe-doors'
+  | 'lounge-mug'
+  | 'lounge-phone'
+  | 'lounge-tv';
 
 /** Something being prepared: its colours, and whether it's done. */
 export interface ActItem {
@@ -90,6 +96,12 @@ const PLACES: Partial<Record<RigPropKind, ActPlace>> = {
   'fridge-door': { tags: ['cook', 'fridge'], kinds: ['kitchen-unit'], side: 'front', posture: 'stand', motion: 'reaching' },
   'tabletop-board': { ...DESK, tags: ['sit', 'table'], motion: 'working' },
   'plate-utensil': { ...DESK, tags: ['sit', 'cook'], motion: 'eating-drinking' },
+  'bed-blanket': { tags: ['bed', 'sleep'], kinds: ['bed'], side: 'on', posture: 'stand', motion: 'sleeping' },
+  'mirror-vanity': { tags: ['vanity', 'groom', 'hygiene', 'shower'], kinds: ['sink'], side: 'front', posture: 'stand', motion: 'reaching' },
+  'wardrobe-doors': { tags: ['clothes', 'wardrobe'], kinds: ['wardrobe'], side: 'front', posture: 'stand', motion: 'reaching' },
+  'lounge-mug': { tags: ['sofa', 'sit'], kinds: ['sofa', 'armchair', 'bench', 'chair'], side: 'on', posture: 'sit', motion: 'eating-drinking' },
+  'lounge-phone': { tags: ['sofa', 'sit'], kinds: ['sofa', 'armchair', 'bench', 'chair'], side: 'on', posture: 'sit', motion: 'lounging' },
+  'lounge-tv': { tags: ['sofa', 'tv', 'sit'], kinds: ['sofa', 'armchair', 'bench', 'chair'], side: 'on', posture: 'sit', motion: 'lounging' },
 };
 
 export const actPlaceFor = (prop: RigPropKind): ActPlace => PLACES[prop] ?? ANYWHERE;

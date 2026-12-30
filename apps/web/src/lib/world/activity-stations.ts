@@ -27,6 +27,10 @@ export type ActivityStationKind =
   | 'solitaire'
   | 'minigame'
   | 'grooming'
+  | 'wardrobe'
+  | 'laundry'
+  | 'couch'
+  | 'tidy'
   | 'clinic-hair'
   | 'shop'
   | 'course'
@@ -81,6 +85,13 @@ const MEDIEVAL_LABELS: Record<string, string | null> = {
   'breath-bed': 'Lie down and breathe',
   'desk-study': 'Read by candlelight',
   'vanity-grooming': 'Basin and razor',
+  bed: 'Straw mattress',
+  wardrobe: 'Clothes chest',
+  'shower-bath': 'Washtub & pitcher',
+  'hamper-laundry': 'Laundry hamper',
+  'laundry-station': 'Washtub & line',
+  'home-tidy': 'Sweep hearth & floor',
+  'living-focus': 'Sit by the hearth',
   'clinic-hair-suite': null,
   'bench-observe': 'Sit and watch the world',
   'shop-counter': 'See what’s for sale',
@@ -228,6 +239,28 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
     });
   } else if (kind === 'bedroom') {
     add({
+      id: `${room.id}:bed`,
+      label: 'Bed & Alarm',
+      kind: 'sleep',
+      furnitureType: 'bed',
+      x: w * 0.24,
+      z: -d * 0.14,
+      radiusM: 1.5,
+      posture: 'lie',
+      seats: 1,
+    });
+    add({
+      id: `${room.id}:wardrobe`,
+      label: 'Wardrobe & Closet',
+      kind: 'wardrobe',
+      furnitureType: 'console',
+      x: -w * 0.34,
+      z: 0.12,
+      radiusM: 1.45,
+      posture: 'stand',
+      seats: 1,
+    });
+    add({
       id: `${room.id}:breath-bed`,
       label: 'Rest & Mindful Breathing',
       kind: 'minigame',
@@ -264,6 +297,40 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
       radiusM: 1.35,
       posture: 'stand',
       seats: 1,
+    });
+    add({
+      id: `${room.id}:shower-bath`,
+      label: 'Shower & Bath',
+      kind: 'wash',
+      furnitureType: 'sink',
+      x: w * 0.22,
+      z: -d * 0.22,
+      radiusM: 1.4,
+      posture: 'stand',
+      seats: 1,
+    });
+    add({
+      id: `${room.id}:hamper-laundry`,
+      label: 'Laundry Hamper',
+      kind: 'laundry',
+      furnitureType: 'console',
+      x: w * 0.22,
+      z: d * 0.18,
+      radiusM: 1.35,
+      posture: 'stand',
+      seats: 1,
+    });
+  } else if (kind === 'laundry') {
+    add({
+      id: `${room.id}:laundry-station`,
+      label: 'Laundry & Folding',
+      kind: 'laundry',
+      furnitureType: 'console',
+      x: 0,
+      z: -d * 0.18,
+      radiusM: 1.5,
+      posture: 'stand',
+      seats: 2,
     });
   } else if (kind === 'clinic-exam' || kind === 'clinic-waiting' || place.kind === 'clinic' || place.kind === 'hospital') {
     add({
@@ -422,12 +489,34 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
     // Games are played wherever a set has been put on a table: see `tableGames`.
     add({
       id: `${room.id}:couch-lounge`,
-      label: 'Couch Focus & Observation',
-      kind: 'minigame',
+      label: 'Living Room Couch',
+      kind: 'couch',
       furnitureType: 'couch',
       x: 0,
       z: -d * 0.24,
       radiusM: 1.45,
+      posture: 'sit',
+      seats: 2,
+    });
+    add({
+      id: `${room.id}:home-tidy`,
+      label: 'Tidy & Sweep',
+      kind: 'tidy',
+      furnitureType: 'mat',
+      x: -w * 0.28,
+      z: d * 0.18,
+      radiusM: 1.35,
+      posture: 'stand',
+      seats: 1,
+    });
+    add({
+      id: `${room.id}:living-focus`,
+      label: 'Couch Focus & Observation',
+      kind: 'minigame',
+      furnitureType: 'desk',
+      x: w * 0.28,
+      z: d * 0.18,
+      radiusM: 1.35,
       posture: 'sit',
       mechanic: 'focus',
       minigameSpec: minigameForMechanic('focus'),

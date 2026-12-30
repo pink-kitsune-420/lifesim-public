@@ -135,8 +135,8 @@ describe('Slice 10 — live home living, grooming, wardrobe, laundry & chores', 
     // Replay & compaction parity
     const replayed = Game.replay(content, g.log);
     expect(replayed.world).toEqual(g.world);
-    const compactedSave = g.compact() ?? g.save();
-    const compacted = Game.load(content, compactedSave).game;
+    g.compact();
+    const compacted = Game.load(content, g.save()).game;
     expect(compacted.world).toEqual(g.world);
   });
 

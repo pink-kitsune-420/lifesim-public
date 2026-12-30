@@ -1,0 +1,482 @@
+<script lang="ts">
+  import {
+    closetGarmentsOf,
+    homeEraLabelsOf,
+    homeLiveOf,
+    homeSpeciesFitOf,
+    liveInteractionOf,
+    roomClutterOf,
+    setBedAlarm,
+    setBedMode,
+    setCouchProp,
+    setGroomingActivity,
+    stepBedLive,
+    stepCouchLive,
+    stepGroomingLive,
+    stepLaundryLive,
+    stepTidyLive,
+    toggleWardrobeDoors,
+    wearClosetItem,
+    type BedMode,
+    type CouchPropKind,
+    type GroomingActivity,
+    type LaundryStage,
+  } from '@lifesim/bundled';
+  import { session } from '../../lib/session.svelte';
+  import { ui } from '../../lib/ui.svelte';
+  import { atmosphereAudio } from '../../lib/world/atmosphere-audio';
+  import { peekLiveSessionHooks } from './world-station-dispatch';
+
+  const ALARM_HOURS = [5, 6, 7, 8, 9, 10] as const;
+  const LAUNDRY_STAGES: readonly { id: LaundryStage; label: string }[] = [
+    { id: 'hamper', label: 'Hamper' },
+    { id: 'wash', label: 'Wash' },
+    { id: 'fold', label: 'Fold' },
+  ];
+
+  let notice = $state('');
+  let dockCollapsed = $state(false);
+  let lastAutoCollapse3d = false;
+
+  $effect(() => {
+    session.version;
+    const g = session.game;
+    const in3dFpv = Boolean(g && liveInteractionOf(g.world, g.player.id)?.firstPerson && ui.worldViewMode === '3d');
+    if (in3dFpv !== lastAutoCollapse3d) {
+      lastAutoCollapse3d = in3dFpv;
+      dockCollapsed = in3dFpv;
+    }
+  });
+
+  const view = $derived.by(() => {
+    session.version;
+    const g = session.game;
+    if (!g) return null;
+    const home = homeLiveOf(g.world, g.player.id);
+    if (!home) return null;
+    const live = liveInteractionOf(g.world, g.player.id);
+    const labels = homeEraLabelsOf(g.world);
+    const fit = homeSpeciesFitOf(g, g.player.id, home.domain);
+    const closet = home.domain === 'wardrobe' ? closetGarmentsOf(g, g.player.id) : [];
+    const clutter = home.domain === 'tidy' ? roomClutterOf(g.world, home.placeId, home.roomId) : 0;
+    const hasHairHook = Boolean(live && peekLiveSessionHooks(live.id)?.onHairStation);
+    const domainTitle =
+      home.domain === 'bed'
+        ? labels.bed
+        : home.domain === 'grooming'
+          ? home.groomingActivity === 'bath'
+            ? labels.bath
+            : home.groomingActivity === 'shower'
+              ? labels.shower
+              : home.groomingActivity === 'toilet'
+                ? 'Restroom'
+                : labels.mirror
+          : home.domain === 'wardrobe'
+            ? labels.wardrobe
+            : home.domain === 'laundry'
+              ? labels.laundry
+              : home.domain === 'tidy'
+                ? labels.tidy
+                : labels.couch;
+    return { home, live, labels, fit, closet, clutter, hasHairHook, domainTitle };
+  });
+
+  function pickBedMode(mode: BedMode) {
+    session.mutate((g) => {
+      setBedMode(g, g.player.id, mode);
+    });
+    notice = '';
+  }
+
+  function pickAlarm(e: Event) {
+    const hour = Number((e.currentTarget as HTMLSelectElement).value);
+    session.mutate((g) => {
+      setBedAlarm(g, g.player.id, hour);
+    });
+    atmosphereAudio.playFoley('alarm-chime');
+    notice = `Alarm set for ${String(hour).padStart(2, '0')}:00.`;
+  }
+
+  function advanceBed(finish = false) {
+    session.mutate((g) => {
+      const res = stepBedLive(g, g.player.id, { finish });
+      notice = res.message;
+    });
+    atmosphereAudio.playFoley('alarm-chime');
+  }
+
+  function pickGroom(act: GroomingActivity) {
+    session.mutate((g) => {
+      setGroomingActivity(g, g.player.id, act);
+    });
+    atmosphereAudio.playFoley(act === 'shower' || act === 'bath' ? 'shower-water' : 'splash');
+    notice = '';
+  }
+
+  function advanceGroom(finish = false) {
+    session.mutate((g) => {
+      const res = stepGroomingLive(g, g.player.id, { finish });
+      notice = res.message;
+    });
+    atmosphereAudio.playFoley('splash');
+  }
+
+  function openHairCare() {
+    const id = view?.live?.id;
+    if (id) peekLiveSessionHooks(id)?.onHairStation?.();
+  }
+
+  function toggleDoors() {
+    session.mutate((g) => {
+      toggleWardrobeDoors(g, g.player.id);
+    });
+    atmosphereAudio.playFoley('door-creak');
+  }
+
+  function equipGarment(itemId: string, slot: string) {
+    session.mutate((g) => {
+      const res = wearClosetItem(g, g.player.id, itemId, slot);
+      notice = res.message;
+    });
+    atmosphereAudio.playFoley('clink');
+  }
+
+  function advanceLaundry(finish = false) {
+    session.mutate((g) => {
+      const res = stepLaundryLive(g, g.player.id, { finish });
+      notice = res.message;
+    });
+    atmosphereAudio.playFoley('splash');
+  }
+
+  function sweepRoom(finish = false) {
+    session.mutate((g) => {
+      const res = stepTidyLive(g, g.player.id, { finish });
+      notice = res.message;
+    });
+    atmosphereAudio.playFoley('broom-sweep');
+  }
+
+  function pickCouchProp(prop: CouchPropKind) {
+    session.mutate((g) => {
+      setCouchProp(g, g.player.id, prop);
+    });
+    atmosphereAudio.playFoley(prop === 'mug' ? 'clink' : 'complete');
+    notice = '';
+  }
+
+  function relaxCouch() {
+    session.mutate((g) => {
+      const res = stepCouchLive(g, g.player.id);
+      notice = res.message;
+    });
+    atmosphereAudio.playFoley('complete');
+  }
+</script>
+
+{#if view}
+  <aside class="home-dock" class:collapsed={dockCollapsed} aria-label={view.domainTitle} data-testid="live-home-overlay">
+    <div class="hd-head">
+      <button type="button" class="hd-toggle" onclick={() => (dockCollapsed = !dockCollapsed)} aria-expanded={!dockCollapsed}>
+        <strong>{view.domainTitle}</strong>
+        <span>{dockCollapsed ? 'Expand' : 'Hide'}</span>
+      </button>
+    </div>
+
+    {#if !dockCollapsed}
+      <div class="hd-body">
+        <div class="hd-fit" title="Ergonomic furniture fit for your character">
+          {view.fit.note}
+        </div>
+
+        {#if view.home.domain === 'bed'}
+          <div class="hd-pills" role="group" aria-label="Rest mode">
+            <button type="button" class:active={view.home.bedMode === 'nap'} onclick={() => pickBedMode('nap')}>Nap 1h</button>
+            <button type="button" class:active={view.home.bedMode === 'sleep'} onclick={() => pickBedMode('sleep')}>Full Sleep</button>
+            <button type="button" class:active={view.home.bedMode === 'breathe'} onclick={() => pickBedMode('breathe')}>Wind Down</button>
+          </div>
+          <label class="hd-row">
+            <span>{view.labels.alarm}</span>
+            <select value={view.home.alarmHour ?? 7} onchange={pickAlarm} aria-label="Alarm hour">
+              {#each ALARM_HOURS as hr}
+                <option value={hr}>{String(hr).padStart(2, '0')}:00</option>
+              {/each}
+            </select>
+          </label>
+          <div class="hd-actions">
+            <button type="button" class="primary" onclick={() => advanceBed(false)}>
+              {view.home.step >= 2 ? 'Wake Up' : 'Next Rest Step'}
+            </button>
+            <button type="button" onclick={() => advanceBed(true)}>Wake Now</button>
+          </div>
+        {:else if view.home.domain === 'grooming'}
+          <div class="hd-pills" role="group" aria-label="Bathroom activity">
+            <button type="button" class:active={view.home.groomingActivity === 'mirror'} onclick={() => pickGroom('mirror')}>Mirror</button>
+            <button type="button" class:active={view.home.groomingActivity === 'shower'} onclick={() => pickGroom('shower')}>Shower</button>
+            <button type="button" class:active={view.home.groomingActivity === 'bath'} onclick={() => pickGroom('bath')}>Bath</button>
+            <button type="button" class:active={view.home.groomingActivity === 'toilet'} onclick={() => pickGroom('toilet')}>Toilet</button>
+          </div>
+          <div class="hd-meta">
+            {#if view.home.groomingActivity === 'shower' || view.home.groomingActivity === 'bath'}
+              Rising steam &amp; warm water
+            {:else if view.home.groomingActivity === 'toilet'}
+              Quick freshen up
+            {:else}
+              Face wash, brush &amp; mirror check
+            {/if}
+          </div>
+          <div class="hd-actions">
+            <button type="button" class="primary" onclick={() => advanceGroom(false)}>
+              {view.home.step >= 1 ? 'Finish' : 'Next Step'}
+            </button>
+            {#if view.hasHairHook}
+              <button type="button" onclick={openHairCare}>Hair &amp; Razor</button>
+            {/if}
+          </div>
+        {:else if view.home.domain === 'wardrobe'}
+          <div class="hd-actions">
+            <button type="button" class="primary" onclick={toggleDoors}>
+              {view.home.doorOpen !== false ? 'Close Doors' : 'Open Doors'}
+            </button>
+            <button type="button" onclick={() => ui.open('storage', null, { id: 'closet' })}>Closet Storage</button>
+          </div>
+          {#if view.home.doorOpen !== false}
+            <ul class="hd-closet" aria-label="Hanging garments">
+              {#each view.closet as item}
+                <li>
+                  <span class="hd-swatch" style="background:{item.colorHex};border-color:{item.accentHex}" aria-hidden="true"></span>
+                  <div class="hd-item-info">
+                    <strong>{item.label}</strong>
+                    <small>{item.slot}</small>
+                  </div>
+                  <button type="button" class:active={item.worn} onclick={() => equipGarment(item.id, item.slot)}>
+                    {item.worn ? 'Wearing' : 'Wear'}
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          {:else}
+            <p class="hd-meta">Doors closed — open the wardrobe to browse outfits.</p>
+          {/if}
+        {:else if view.home.domain === 'laundry'}
+          <div class="hd-pills" role="status" aria-label="Laundry stage">
+            {#each LAUNDRY_STAGES as st}
+              <span class="hd-stage" class:active={view.home.laundryStage === st.id}>{st.label}</span>
+            {/each}
+          </div>
+          <div class="hd-actions">
+            <button type="button" class="primary" onclick={() => advanceLaundry(false)}>
+              {view.home.laundryStage === 'fold' ? 'Finish Laundry' : 'Next Laundry Step'}
+            </button>
+            <button type="button" onclick={() => advanceLaundry(true)}>Quick Finish</button>
+          </div>
+        {:else if view.home.domain === 'tidy'}
+          <div class="hd-row">
+            <span>Room clutter</span>
+            <strong>{view.clutter}%</strong>
+          </div>
+          <div class="hd-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={view.clutter}>
+            <i style="width:{view.clutter}%"></i>
+          </div>
+          <div class="hd-actions">
+            <button type="button" class="primary" onclick={() => sweepRoom(false)}>Sweep Floor</button>
+            <button type="button" onclick={() => sweepRoom(true)}>Tidy All</button>
+          </div>
+        {:else if view.home.domain === 'couch'}
+          <div class="hd-pills" role="group" aria-label="Lounge prop">
+            <button type="button" class:active={view.home.couchProp === 'tv'} onclick={() => pickCouchProp('tv')}>{view.labels.tv}</button>
+            <button type="button" class:active={view.home.couchProp === 'mug'} onclick={() => pickCouchProp('mug')}>{view.labels.mug}</button>
+            <button type="button" class:active={view.home.couchProp === 'book'} onclick={() => pickCouchProp('book')}>{view.labels.book}</button>
+            <button type="button" class:active={view.home.couchProp === 'phone'} onclick={() => pickCouchProp('phone')}>{view.labels.phone}</button>
+          </div>
+          <div class="hd-actions">
+            <button type="button" class="primary" onclick={relaxCouch}>Relax &amp; Unwind</button>
+          </div>
+        {/if}
+
+        {#if notice}
+          <p class="hd-notice" aria-live="polite">{notice}</p>
+        {/if}
+      </div>
+    {/if}
+  </aside>
+{/if}
+
+<style>
+  .home-dock {
+    position: fixed;
+    top: 4.5rem;
+    right: 0.9rem;
+    z-index: 36;
+    width: min(286px, calc(100vw - 1.5rem));
+    max-height: calc(100vh - 12rem);
+    overflow-y: auto;
+    border-radius: 12px;
+    border: 1px solid rgba(240, 196, 106, 0.55);
+    background: rgba(15, 23, 42, 0.9);
+    backdrop-filter: blur(8px);
+    color: #f1f5f9;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.42);
+    pointer-events: auto;
+  }
+  .home-dock.collapsed {
+    width: auto;
+    max-width: 15rem;
+    overflow: hidden;
+  }
+  .hd-head {
+    padding: 0.42rem 0.65rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  }
+  .home-dock.collapsed .hd-head {
+    border-bottom: none;
+  }
+  .hd-toggle {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.65rem;
+    background: none;
+    border: none;
+    color: inherit;
+    font-size: 0.8rem;
+    padding: 0;
+    cursor: pointer;
+  }
+  .hd-toggle span {
+    font-size: 0.68rem;
+    color: #f0c46a;
+  }
+  .hd-body {
+    padding: 0.55rem 0.65rem 0.68rem;
+    display: grid;
+    gap: 0.45rem;
+  }
+  .hd-fit {
+    font-size: 0.68rem;
+    color: #cbd5e1;
+    padding: 0.22rem 0.45rem;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.06);
+  }
+  .hd-meta {
+    margin: 0;
+    font-size: 0.72rem;
+    color: #94a3b8;
+  }
+  .hd-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+  }
+  .hd-pills button,
+  .hd-stage,
+  .hd-actions button,
+  .hd-closet button,
+  .hd-row select {
+    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(255, 255, 255, 0.07);
+    color: #f1f5f9;
+    font-size: 0.72rem;
+    padding: 0.24rem 0.5rem;
+  }
+  .hd-pills button,
+  .hd-actions button,
+  .hd-closet button,
+  .hd-row select {
+    cursor: pointer;
+  }
+  .hd-pills button.active,
+  .hd-stage.active,
+  .hd-closet button.active {
+    border-color: #38bdf8;
+    background: rgba(56, 189, 248, 0.22);
+    color: #e0f2fe;
+    font-weight: 700;
+  }
+  .hd-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+  .hd-actions button.primary {
+    border-color: transparent;
+    background: var(--sodium, #f0c46a);
+    color: #111827;
+    font-weight: 700;
+  }
+  .hd-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.74rem;
+  }
+  .hd-bar {
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.12);
+    overflow: hidden;
+  }
+  .hd-bar i {
+    display: block;
+    height: 100%;
+    background: #f59e0b;
+    transition: width 180ms ease;
+  }
+  .hd-closet {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.32rem;
+    max-height: 13rem;
+    overflow-y: auto;
+  }
+  .hd-closet li {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.28rem 0.38rem;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.05);
+  }
+  .hd-swatch {
+    width: 14px;
+    height: 22px;
+    border-radius: 4px;
+    border: 2px solid transparent;
+  }
+  .hd-item-info {
+    display: grid;
+    line-height: 1.15;
+    font-size: 0.72rem;
+  }
+  .hd-item-info small {
+    font-size: 0.64rem;
+    color: #94a3b8;
+    text-transform: capitalize;
+  }
+  .hd-notice {
+    margin: 0;
+    font-size: 0.7rem;
+    color: #fde68a;
+  }
+  @media (max-width: 640px) {
+    .home-dock {
+      top: auto;
+      bottom: 8.6rem;
+      right: 0.6rem;
+      width: min(260px, calc(100vw - 1.2rem));
+      max-height: 46vh;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .hd-bar i {
+      transition: none;
+    }
+  }
+</style>

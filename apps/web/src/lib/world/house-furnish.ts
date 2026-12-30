@@ -341,10 +341,19 @@ export function furnishHouse(
           d: 1.9,
           slot: 'bed',
           wall: 'n',
-          station: { label: 'Rest on bed', kind: 'minigame', furnitureType: 'bed', posture: 'lie' },
+          station: { label: 'Rest on bed', kind: 'sleep', furnitureType: 'bed', posture: 'lie' },
         });
       defaults.push({ id: 'nightstand', shape: 'nightstand', w: 0.5, d: 0.45, slot: 'side', wall: 'n' });
-      if (!coveredSlots.has('storage')) defaults.push({ id: 'wardrobe', shape: 'wardrobe', w: 1.05, d: 0.55, slot: 'storage', wall: 'w' });
+      if (!coveredSlots.has('storage'))
+        defaults.push({
+          id: 'wardrobe',
+          shape: 'wardrobe',
+          w: 1.05,
+          d: 0.55,
+          slot: 'storage',
+          wall: 'w',
+          station: { label: 'Wardrobe & Closet', kind: 'wardrobe', furnitureType: 'console', posture: 'stand' },
+        });
     } else if (r.kind === 'kitchen') {
       defaults.push({
         id: 'stove',
@@ -373,7 +382,20 @@ export function furnishHouse(
       if (wired && kit !== 'ruined' && kit !== 'primitive')
         defaults.push({ id: 'fridge', shape: 'fridge', w: 0.7, d: 0.66, slot: 'fridge', wall: 'e' });
     } else if (r.kind === 'bathroom') {
-      defaults.push({ id: 'bath', shape: kit === 'medieval' || kit === 'primitive' ? 'bath' : 'shower', w: 1.05, d: 0.76, slot: 'bath', wall: 'n' });
+      defaults.push({
+        id: 'bath',
+        shape: kit === 'medieval' || kit === 'primitive' ? 'bath' : 'shower',
+        w: 1.05,
+        d: 0.76,
+        slot: 'bath',
+        wall: 'n',
+        station: {
+          label: kit === 'medieval' || kit === 'primitive' ? 'Washtub' : 'Shower & Bath',
+          kind: 'wash',
+          furnitureType: 'sink',
+          posture: 'stand',
+        },
+      });
       defaults.push({
         id: 'sink',
         shape: 'sink',
@@ -414,7 +436,7 @@ export function furnishHouse(
           d: 0.82,
           slot: 'seating',
           wall: 'n',
-          station: { label: 'Relax on sofa', kind: 'minigame', furnitureType: 'couch', posture: 'sit' },
+          station: { label: 'Relax on sofa', kind: 'couch', furnitureType: 'couch', posture: 'sit' },
         });
       defaults.push({ id: 'coffee', shape: 'coffee-table', w: 0.96, d: 0.56, slot: 'table', wall: 'center' });
       if (wired && !coveredSlots.has('tv')) defaults.push({ id: 'tv', shape: 'tv', w: 1.05, d: 0.38, slot: 'tv', wall: 'e' });

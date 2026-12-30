@@ -34,17 +34,31 @@ export function computeLiveFocusTarget(
   if (!session || (!session.focusCamera && !session.firstPerson)) return INACTIVE_TARGET;
   const firstPerson = Boolean(session.firstPerson) && viewKind === '3d';
   const zoomScale =
-    session.stationKind === 'tabletop-game' || session.stationKind === 'kitchen-fridge'
+    session.stationKind === 'tabletop-game' || session.stationKind === 'kitchen-fridge' || session.stationKind === 'grooming'
       ? viewKind === '3d'
         ? 1.28
         : 1.22
-      : viewKind === '3d'
-        ? 1.18
-        : 1.14;
+      : session.stationKind === 'wardrobe'
+        ? viewKind === '3d'
+          ? 1.24
+          : 1.18
+        : viewKind === '3d'
+          ? 1.18
+          : 1.14;
+  const fpvPitchRad =
+    session.stationKind === 'grooming'
+      ? -0.08
+      : session.stationKind === 'wardrobe'
+        ? -0.16
+        : session.stationKind === 'kitchen-fridge'
+          ? -0.18
+          : session.stationKind === 'laundry' || session.stationKind === 'tidy'
+            ? -0.38
+            : -0.52;
   return {
     active: true,
     firstPerson,
-    fpvPitchRad: session.stationKind === 'kitchen-fridge' ? -0.18 : -0.52,
+    fpvPitchRad,
     x: session.x,
     y: session.y + (viewKind === '3d' ? 0.9 : 0.75),
     z: session.z,

@@ -224,6 +224,69 @@ export function actProps(act: PlayerAct, hands: { l: V; r: V }, perch: Perch | n
       );
       break;
     }
+    case 'bed-blanket': {
+      const breathe = Math.sin(seconds * 1.4) * 0.018;
+      worktop.push(
+        box(wx, 0.28, wz, 1.35, 0.18, 1.85, '#e2e8f0'),
+        box(wx, 0.48, wz - 0.65, 0.85, 0.14, 0.36, '#f8fafc'),
+        box(wx, 0.47 + breathe, wz + 0.18, 1.38, 0.12 + Math.max(0, breathe), 1.32, '#64748b'),
+        // Bedside alarm clock glow
+        box(wx + 0.84, 0.56, wz - 0.62, 0.14, 0.1, 0.08, '#0f172a'),
+        box(wx + 0.84, 0.59, wz - 0.57, 0.09, 0.04, 0.015, '#38bdf8', true),
+      );
+      break;
+    }
+    case 'mirror-vanity': {
+      const steam = (seconds * 0.5) % 1;
+      worktop.push(
+        box(wx, 0.82, wz + 0.05, 0.72, 0.08, 0.42, '#f1f5f9'),
+        cyl(wx, 0.88, wz - 0.04, 0.05, 0.16, STEEL),
+        box(wx, 1.18, wz + 0.22, 0.64, 0.72, 0.04, '#8b5e3c'),
+        box(wx, 1.21, wz + 0.19, 0.54, 0.62, 0.02, '#e0f2fe', true),
+        cyl(wx - 0.12, 1.02 + steam * 0.24, wz + 0.04, 0.03, 0.06, '#e2e8f0'),
+      );
+      // Toothbrush / wash towel in right hand
+      held.push(box(r.x, r.y + 0.02, r.z + 0.06, 0.016, 0.016, 0.15, '#38bdf8'), box(r.x, r.y + 0.03, r.z + 0.12, 0.024, 0.02, 0.03, '#f8fafc'));
+      break;
+    }
+    case 'wardrobe-doors': {
+      const swing = Math.min(1, Math.max(0.2, act.value));
+      const colors = act.items.length ? act.items.slice(0, 4).map((i) => i.color) : ['#3b82f6', '#ef4444', '#10b981', '#f59e0b'];
+      worktop.push(
+        box(wx, 0.04, wz + 0.18, 1.06, 1.88, 0.44, '#6b472d'),
+        box(wx, 0.12, wz + 0.06, 0.94, 1.72, 0.22, '#2d241c'),
+        box(wx, 1.56, wz + 0.02, 0.92, 0.03, 0.03, STEEL),
+        box(wx - 0.48 - swing * 0.34, 0.06, wz - 0.14 - swing * 0.22, 0.05, 1.84, 0.48, '#8a5d3b'),
+        box(wx + 0.48 + swing * 0.34, 0.06, wz - 0.14 - swing * 0.22, 0.05, 1.84, 0.48, '#8a5d3b'),
+      );
+      colors.forEach((hex, idx) => {
+        worktop.push(box(wx - 0.3 + idx * 0.2, 0.78, wz + 0.02, 0.14, 0.72, 0.1, hex));
+      });
+      held.push(box(mid.x, mid.y - 0.05, mid.z + 0.06, 0.34, 0.22, 0.06, colors[0]!));
+      break;
+    }
+    case 'lounge-mug': {
+      const lift = Math.max(0, Math.sin(act.value * Math.PI)) * 0.12;
+      const steamK = (seconds * 0.65) % 1;
+      held.push(
+        cyl(r.x, r.y - 0.02 + lift, r.z + 0.06, 0.085, 0.095, '#f8fafc'),
+        cyl(r.x, r.y + 0.072 + lift, r.z + 0.06, 0.072, 0.008, '#78350f'),
+        cyl(r.x, r.y + 0.11 + lift + steamK * 0.14, r.z + 0.06, 0.014, 0.05, '#e2e8f0'),
+      );
+      break;
+    }
+    case 'lounge-phone': {
+      held.push(
+        box(mid.x, mid.y + 0.02, mid.z + 0.08, 0.09, 0.15, 0.016, '#0f172a'),
+        box(mid.x, mid.y + 0.025, mid.z + 0.069, 0.076, 0.128, 0.004, '#38bdf8', true),
+      );
+      break;
+    }
+    case 'lounge-tv': {
+      worktop.push(box(wx, 0.48, wz + 0.75, 1.15, 0.68, 0.05, '#0f172a'), box(wx, 0.52, wz + 0.72, 1.04, 0.58, 0.02, '#60a5fa', true));
+      held.push(box(r.x, r.y - 0.01, r.z + 0.07, 0.04, 0.022, 0.14, '#1e293b'));
+      break;
+    }
   }
   return { held, worktop };
 }

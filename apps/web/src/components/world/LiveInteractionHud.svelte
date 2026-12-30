@@ -8,9 +8,12 @@
   import {
     advanceLiveInteraction,
     autoFpvOf,
+    cancelHomeLive,
     cancelKitchenLive,
     cancelLiveInteraction,
     clearActiveTabletopGame,
+    closetGarmentsOf,
+    homeLiveOf,
     interactionModeOf,
     kitchenItemColors,
     kitchenLiveOf,
@@ -19,7 +22,13 @@
     setAutoFpv,
     setInteractionMode,
     setLiveInteractionPov,
+    stepBedLive,
+    stepCouchLive,
+    stepGroomingLive,
+    stepLaundryLive,
+    stepTidyLive,
     type InteractionPlayMode,
+    type LivePoseClipId,
   } from '@lifesim/bundled';
   import { session } from '../../lib/session.svelte';
   import { poseForLiveClip } from '../../lib/world/acting';
@@ -27,6 +36,7 @@
   import { playerAct, type RigPropKind } from '../../lib/world/player-act';
   import { ui } from '../../lib/ui.svelte';
   import LiveFirstPerson2D from './LiveFirstPerson2D.svelte';
+  import LiveHomeOverlay from './LiveHomeOverlay.svelte';
   import LiveKitchenOverlay from './LiveKitchenOverlay.svelte';
   import LiveTabletopOverlay from './LiveTabletopOverlay.svelte';
   import { peekLiveSessionHooks, takeLiveSessionHooks } from './world-station-dispatch';
@@ -102,18 +112,52 @@
       const elapsed = reduced ? 0 : (performance.now() - startMs) / 1000;
       const val = (Math.sin(elapsed * 2.2) + 1) / 2;
       const kState = session.game ? kitchenLiveOf(session.game.world, session.game.player.id) : null;
+      const hState = session.game ? homeLiveOf(session.game.world, session.game.player.id) : null;
       const items = kState
         ? kState.pickedItems.map((id) => {
             const c = kitchenItemColors(id);
             return { color: c.colorHex, accent: c.accentHex, done: kState.chopsDone > 0 || kState.stage === 'stove' || kState.stage === 'eat' };
           })
-        : [];
-      const clip = kState?.stage === 'eat' ? 'eat-utensil' : step.clip;
-      const effectiveProp = kState?.stage === 'eat' ? ('plate-utensil' as RigPropKind) : propKind;
+        : hState?.domain === 'wardrobe' && session.game
+          ? closetGarmentsOf(session.game, session.game.player.id)
+              .slice(0, 4)
+              .map((g) => ({ color: g.colorHex, accent: g.accentHex, done: g.worn }))
+          : [];
+      let clip: LivePoseClipId = kState?.stage === 'eat' ? 'eat-utensil' : step.clip;
+      let effectiveProp: RigPropKind = kState?.stage === 'eat' ? ('plate-utensil' as RigPropKind) : propKind;
+      if (hState) {
+        if (hState.domain === 'bed') {
+          clip = hState.step >= 2 ? 'sit-lean' : 'lie-down';
+          effectiveProp = 'bed-blanket';
+        } else if (hState.domain === 'grooming') {
+          clip = hState.groomingActivity === 'bath' ? 'lie-down' : hState.groomingActivity === 'toilet' ? 'sit-lean' : 'shower-wash';
+          effectiveProp = hState.groomingActivity === 'shower' || hState.groomingActivity === 'bath' ? 'shower-booth' : 'mirror-vanity';
+        } else if (hState.domain === 'wardrobe') {
+          clip = hState.doorOpen === false ? 'open-door' : 'fold-laundry';
+          effectiveProp = 'wardrobe-doors';
+        } else if (hState.domain === 'laundry') {
+          clip = hState.laundryStage === 'wash' ? 'wash-scrub' : 'fold-laundry';
+          effectiveProp = 'laundry-station';
+        } else if (hState.domain === 'tidy') {
+          clip = 'sweep-floor';
+          effectiveProp = 'broom';
+        } else if (hState.domain === 'couch') {
+          clip = hState.couchProp === 'mug' ? 'lounge-sip' : hState.couchProp === 'phone' ? 'type-desk' : 'sit-lean';
+          effectiveProp =
+            hState.couchProp === 'tv'
+              ? 'lounge-tv'
+              : hState.couchProp === 'mug'
+                ? 'lounge-mug'
+                : hState.couchProp === 'phone'
+                  ? 'lounge-phone'
+                  : 'couch-lounge';
+        }
+      }
+      const effectiveVal = hState?.domain === 'wardrobe' ? (hState.doorOpen === false ? 0.15 : 0.92) : val;
       playerAct.show({
         pose: poseForLiveClip(clip, elapsed),
         prop: effectiveProp,
-        value: val,
+        value: effectiveVal,
         active: true,
         items,
       });
@@ -140,6 +184,19 @@
     const isTabletop = active.stationKind === 'tabletop-game';
     let finished = false;
     session.mutate((g) => {
+      const h = homeLiveOf(g.world, g.player.id);
+      if (h) {
+        if (h.domain === 'bed') finished = stepBedLive(g, g.player.id).done;
+        else if (h.domain === 'grooming') finished = stepGroomingLive(g, g.player.id).done;
+        else if (h.domain === 'laundry') finished = stepLaundryLive(g, g.player.id).done;
+        else if (h.domain === 'tidy') finished = stepTidyLive(g, g.player.id).done;
+        else if (h.domain === 'couch') finished = stepCouchLive(g, g.player.id).done;
+        else {
+          finished = advanceLiveInteraction(g, g.player.id).done;
+          if (finished) cancelHomeLive(g, g.player.id);
+        }
+        return;
+      }
       const res = advanceLiveInteraction(g, g.player.id);
       finished = res.done;
       if (finished && isTabletop) {
@@ -159,6 +216,19 @@
     const sid = active.id;
     const isTabletop = active.stationKind === 'tabletop-game';
     session.mutate((g) => {
+      const h = homeLiveOf(g.world, g.player.id);
+      if (h) {
+        if (h.domain === 'bed') stepBedLive(g, g.player.id, { finish: true });
+        else if (h.domain === 'grooming') stepGroomingLive(g, g.player.id, { finish: true });
+        else if (h.domain === 'laundry') stepLaundryLive(g, g.player.id, { finish: true });
+        else if (h.domain === 'tidy') stepTidyLive(g, g.player.id, { finish: true });
+        else if (h.domain === 'couch') stepCouchLive(g, g.player.id, { finish: true });
+        else {
+          cancelHomeLive(g, g.player.id);
+          advanceLiveInteraction(g, g.player.id, { finishAll: true });
+        }
+        return;
+      }
       advanceLiveInteraction(g, g.player.id, { finishAll: true });
       if (isTabletop) {
         clearActiveTabletopGame(g);
@@ -175,6 +245,7 @@
     const sid = active.id;
     const open = peekLiveSessionHooks(sid)?.onOpenClassic;
     session.mutate((g) => {
+      cancelHomeLive(g, g.player.id);
       if (active.stationKind === 'tabletop-game') leaveTabletopSession(g, g.player.id);
       cancelLiveInteraction(g, g.player.id);
     });
@@ -187,6 +258,7 @@
     if (!active) return;
     const sid = active.id;
     session.mutate((g) => {
+      cancelHomeLive(g, g.player.id);
       cancelKitchenLive(g, g.player.id);
       if (active.stationKind === 'tabletop-game') clearActiveTabletopGame(g);
       leaveTabletopSession(g, g.player.id);
@@ -240,6 +312,7 @@
   {#if zoomOverlayOpen}
     <LiveFirstPerson2D />
   {:else}
+    <LiveHomeOverlay />
     <LiveKitchenOverlay />
     <LiveTabletopOverlay />
   {/if}

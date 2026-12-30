@@ -4,9 +4,16 @@ import {
   interactionModeOf,
   kitchenLiveOf,
   openFridgeLive,
+  startBedLive,
+  startCouchLive,
+  startGroomingLive,
   startKitchenStove,
+  startLaundryLive,
   startLiveInteraction,
   startTabletopSession,
+  startTidyLive,
+  startWardrobeLive,
+  stepTidyLive,
   washKitchenDishes,
   type LiveStationKind,
   type TabletopGameKind,
@@ -27,6 +34,7 @@ export interface DispatchWorldStationOptions {
 interface LiveSessionHooks {
   onFinish?: () => void;
   onOpenClassic?: () => void;
+  onHairStation?: () => void;
 }
 
 const sessionHooks = new Map<string, LiveSessionHooks>();
@@ -109,6 +117,25 @@ function openClassicStation(station: ActivityStation, opts: DispatchWorldStation
   }
   if (station.kind === 'course') {
     if (!tryPerformStationAction(/\b(study|read|write|course|learn|research)\b/i)) ui.open('act', null);
+    return;
+  }
+  if (station.kind === 'wardrobe') {
+    ui.open('storage', null, { id: 'closet' });
+    return;
+  }
+  if (station.kind === 'laundry') {
+    if (!tryPerformStationAction(/\b(laundry|wash clothes|fold)\b/i)) ui.open('act', null);
+    return;
+  }
+  if (station.kind === 'couch') {
+    if (!tryPerformStationAction(/\b(unwind|watch tv|tv|relax)\b/i)) ui.open('act', null);
+    return;
+  }
+  if (station.kind === 'tidy') {
+    session.mutate((game) => {
+      stepTidyLive(game, game.player.id, { finish: true });
+    });
+    opts.onNotice?.('Room swept tidy.');
   }
 }
 
@@ -150,13 +177,80 @@ export function dispatchWorldStation(worldCtrl: WorldController | null, station:
     ui.open('shop', null);
     return;
   }
-  if (station.kind === 'grooming' || station.kind === 'clinic-hair') {
+  if (station.kind === 'clinic-hair') {
     if (opts.onHairStation) opts.onHairStation(station.kind);
     else ui.open('health', null);
     return;
   }
 
   const mode = interactionModeOf(g);
+
+  // Slice 10: Home Living, Grooming, Wardrobe, Laundry, Tidy & Couch In-World
+  const isHomeDomain =
+    station.kind === 'sleep' ||
+    station.kind === 'wash' ||
+    station.kind === 'toilet' ||
+    station.kind === 'grooming' ||
+    station.kind === 'wardrobe' ||
+    station.kind === 'laundry' ||
+    station.kind === 'tidy' ||
+    station.kind === 'couch';
+  if (isHomeDomain) {
+    if (station.kind === 'grooming' && mode === 'classic') {
+      if (opts.onHairStation) opts.onHairStation('grooming');
+      else ui.open('health', null);
+      return;
+    }
+    if (mode === 'classic') {
+      openClassicStation(station, opts);
+      return;
+    }
+    if (mode === 'quick') {
+      if (station.kind === 'sleep') {
+        if (!tryPerformStationAction(/\b(sleep|nap|bed|rest)\b/i)) openClassicStation(station, opts);
+      } else if (station.kind === 'wash') {
+        if (!tryPerformStationAction(/\b(shower|wash|bath|hygiene|freshen)\b/i)) openClassicStation(station, opts);
+      } else if (station.kind === 'toilet') {
+        if (!tryPerformStationAction(/\b(toilet|bathroom|relief|latrine|privy)\b/i)) openClassicStation(station, opts);
+      } else if (station.kind === 'grooming') {
+        if (!tryPerformStationAction(/\b(groom|freshen|get ready)\b/i)) opts.onHairStation?.('grooming');
+      } else {
+        openClassicStation(station, opts);
+      }
+      return;
+    }
+    const player = worldCtrl.getPlayer();
+    const coords = {
+      x: station.x,
+      y: player.y,
+      z: station.z,
+      ...(station.yaw !== undefined ? { yaw: station.yaw } : {}),
+      ...(player.roomId ? { roomId: player.roomId } : {}),
+    };
+    session.mutate((game) => {
+      if (station.kind === 'sleep') startBedLive(game, game.player.id, coords);
+      else if (station.kind === 'wash') startGroomingLive(game, game.player.id, { ...coords, activity: 'shower' });
+      else if (station.kind === 'toilet') startGroomingLive(game, game.player.id, { ...coords, activity: 'toilet' });
+      else if (station.kind === 'grooming') startGroomingLive(game, game.player.id, { ...coords, activity: 'mirror' });
+      else if (station.kind === 'wardrobe') startWardrobeLive(game, game.player.id, coords);
+      else if (station.kind === 'laundry') startLaundryLive(game, game.player.id, coords);
+      else if (station.kind === 'tidy') startTidyLive(game, game.player.id, coords);
+      else if (station.kind === 'couch') startCouchLive(game, game.player.id, coords);
+    });
+    const started = g.world.flags.liveInteractions as Record<string, { id: string }> | undefined;
+    const liveId = started?.[g.player.id]?.id;
+    if (liveId) {
+      sessionHooks.set(liveId, {
+        onOpenClassic: () => {
+          if (station.kind === 'grooming' && opts.onHairStation) opts.onHairStation('grooming');
+          else openClassicStation(station, opts);
+        },
+        ...(station.kind === 'grooming' && opts.onHairStation ? { onHairStation: () => opts.onHairStation!('grooming') } : {}),
+      });
+    }
+    opts.onNotice?.(`${station.label} — Live mode (Esc to exit).`);
+    return;
+  }
 
   // Hero Kitchen & Food loop: live Fridge/Larder shelf picking -> Prep -> Stove -> Plate -> Eat -> Sink
   if (station.kind === 'fridge' || station.kind === 'cooking') {

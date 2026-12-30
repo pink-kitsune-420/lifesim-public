@@ -244,7 +244,7 @@ export function homeSpeciesFitOf(game: Game, actorId: Id, domain: HomeDomain): H
       note: 'Wide multi-limb floor clearance',
     };
   }
-  if (profile.bodyPlan === 'aquatic') {
+  if (profile.bodyPlan === 'aquatic-fin' || profile.needs.includes('aquatic')) {
     return {
       tradition: 'aquatic',
       scaleFactor,
@@ -515,7 +515,15 @@ function groomingStepsFor(activity: GroomingActivity, labels: HomeEraLabels): Li
   }
   if (activity === 'bath') {
     return [
-      { id: 'soak', label: `Warm ${labels.bath.toLowerCase()} soak`, clip: 'lie-down', propKind: 'shower-booth', foley: 'shower-water', vfx: 'steam', minutes: 18 },
+      {
+        id: 'soak',
+        label: `Warm ${labels.bath.toLowerCase()} soak`,
+        clip: 'lie-down',
+        propKind: 'shower-booth',
+        foley: 'shower-water',
+        vfx: 'steam',
+        minutes: 18,
+      },
       { id: 'dry', label: 'Towel dry', clip: 'fold-laundry', propKind: 'shower-booth', foley: 'complete', vfx: 'shimmer', minutes: 4 },
     ];
   }
@@ -680,7 +688,15 @@ export function startWardrobeLive(game: Game, actorId: Id = game.player.id, opts
       ...(opts.yaw !== undefined ? { yaw: opts.yaw } : {}),
       steps: [
         { id: 'open', label: 'Open doors', clip: 'open-door', propKind: 'wardrobe-doors', foley: 'door-creak', vfx: 'none', minutes: 1 },
-        { id: 'change', label: 'Pick & wear outfit', clip: 'fold-laundry', propKind: 'wardrobe-doors', foley: 'complete', vfx: 'shimmer', minutes: 3 },
+        {
+          id: 'change',
+          label: 'Pick & wear outfit',
+          clip: 'fold-laundry',
+          propKind: 'wardrobe-doors',
+          foley: 'complete',
+          vfx: 'shimmer',
+          minutes: 3,
+        },
       ],
     });
   }

@@ -55,7 +55,7 @@ export type LivePoseClipId =
   | 'lounge-sip';
 
 export type LiveFoleyCue =
-  'fridge-open'
+  | 'fridge-open'
   | 'fridge-close'
   | 'chop'
   | 'sizzle'

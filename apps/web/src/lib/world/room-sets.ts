@@ -145,6 +145,8 @@ const DISHES: FurnStation = { label: 'Sink', kind: 'dishwash', furnitureType: 's
 const WASH: FurnStation = { label: 'Wash up', kind: 'wash', furnitureType: 'sink', posture: 'stand' };
 const SHOWER: FurnStation = { label: 'Shower / Wash up', kind: 'wash', furnitureType: 'sink', posture: 'stand' };
 const TOILET: FurnStation = { label: 'Use Toilet', kind: 'toilet', furnitureType: 'sink', posture: 'sit' };
+const WARDROBE: FurnStation = { label: 'Wardrobe & Closet', kind: 'wardrobe', furnitureType: 'console', posture: 'stand' };
+const LAUNDRY: FurnStation = { label: 'Laundry & Folding', kind: 'laundry', furnitureType: 'console', posture: 'stand' };
 
 const CHAIR = 0.46;
 /** Chairs along both long sides of a table, `each` to a side, and at its ends if there is more than one pair. */
@@ -454,7 +456,7 @@ function baseWishesFor(r: RoomNeeds): Wish[] | null {
   if (r.kind === 'appliances')
     return [
       ...(['washer', 'fridge', 'stove'] as const).map((shape): Wish => [
-        single(shape, shape, 0.8, 0.7, ['back', 'right', 'left'], { front: 0.8, upTo: many(16, 4) }),
+        single(shape, shape, 0.8, 0.7, ['back', 'right', 'left'], { front: 0.8, upTo: many(16, 4) }, shape === 'washer' ? LAUNDRY : undefined),
       ]),
       [single('display', 'display-table', 1.7, 0.85, 'middle', { upTo: many(20, 3), gap: [1.3, 1.2] })],
       plant(),
@@ -763,8 +765,8 @@ function baseWishesFor(r: RoomNeeds): Wish[] | null {
     return [
       bed,
       [
-        single('wardrobe', 'wardrobe', 1.6, 0.6, ['left', 'right', 'back'], { corner: true, front: 0.7 }),
-        single('wardrobe', 'wardrobe', 1.05, 0.55, ['left', 'right', 'back', 'front'], { corner: true, front: 0.5 }),
+        single('wardrobe', 'wardrobe', 1.6, 0.6, ['left', 'right', 'back'], { corner: true, front: 0.7 }, WARDROBE),
+        single('wardrobe', 'wardrobe', 1.05, 0.55, ['left', 'right', 'back', 'front'], { corner: true, front: 0.5 }, WARDROBE),
       ],
       [writing('desk', ['right', 'left', 'back'], DESK), single('desk', 'desk', 1.05, 0.56, ANY, { front: 0.5 }, DESK)],
       ...(area > 22 ? [nook('bookcase')] : []),
