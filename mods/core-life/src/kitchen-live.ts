@@ -1,12 +1,13 @@
 // Hero live Kitchen & Food loop engine (`kitchen-live`).
 // Drives openable Fridge/Larder shelves -> guided or improvised Prep -> Live Stove/Hearth
-// -> Plate -> Eat -> Live Sink across 2D Side, 2.5D, and 3D with era-adapted labels and NPC parity.
+// -> Plate (Solo / Share x2 / Family Feast x4) -> Carry to Table & Animated Eating -> Share -> Sink.
+// Models spice/doneness joy & fulfillment vs burnt/raw/unseasoned meals + raw food illness risk.
 // Setting-free, zero cross-mod imports, sparse/pruned flags, and zero `game.rng` mutation.
 
-import type { Game, Id, ItemDef, Json, ModApi, RecipeDef, World } from '@lifesim/engine';
+import { ADULT_AGE, type Game, type Id, type ItemDef, type Json, type ModApi, type RecipeDef, type World } from '@lifesim/engine';
 import { containerContents, homeContainerId, syncEncumbrance } from './carry';
-import { buildSingleItemRecipe, executeCookRecipe, isReadyToEatItem, matchRecipeForIngredients, qualityTierOf, recipesOf } from './cooking';
-import { freshnessOf } from './food-health';
+import { buildSingleItemRecipe, executeCookRecipe, isReadyToEatItem, matchRecipeForIngredients, recipesOf } from './cooking';
+import { freshnessOf, triggerSpoiledFoodReaction } from './food-health';
 import { diceFor } from './lines';
 import { cancelLiveInteraction, startLiveInteraction } from './live-interactions';
 import { economyRealismOf } from './processes';
@@ -14,7 +15,9 @@ import { resolveWorldProfile } from './world-profile';
 
 export const KITCHEN_LIVE_FLAG = 'kitchenLive';
 
-export type KitchenStage = 'fridge' | 'prep' | 'stove' | 'plate' | 'sink';
+export type KitchenStage = 'fridge' | 'prep' | 'stove' | 'plate' | 'eat' | 'sink';
+export type MealQualityKind = 'raw' | 'burnt' | 'bland' | 'tasty' | 'spiced-feast';
+export type MealPortions = 1 | 2 | 4;
 
 export interface KitchenEraLabels {
   coldStorage: string;
@@ -22,6 +25,7 @@ export interface KitchenEraLabels {
   stove: string;
   sink: string;
   plate: string;
+  table: string;
 }
 
 export interface FridgeShelfItem {
@@ -38,8 +42,17 @@ export interface FridgeShelfItem {
 export interface PlatedMealSummary {
   title: string;
   foodGain: number;
+  funGain: number;
+  energyGain: number;
   score: number;
   tierLabel: string;
+  qualityKind: MealQualityKind;
+  rawRisk: boolean;
+  portions: MealPortions;
+  servingsLeft: number;
+  bitesLeft: number;
+  illnessTriggered?: boolean;
+  sharedWith?: string[];
 }
 
 export interface KitchenLiveState {
@@ -49,6 +62,7 @@ export interface KitchenLiveState {
   pickedItems: Id[];
   recipeId?: Id;
   recipeTitle?: string;
+  portions: MealPortions;
   heatPct: number;
   donenessPct: number;
   chopsDone: number;
@@ -68,6 +82,8 @@ const SHELF_PALETTE: readonly [string, string][] = [
   ['#14b8a6', '#99f6e4'],
   ['#f97316', '#fdba74'],
 ];
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
 
 function hashIndex(s: string, mod: number): number {
   let h = 2166136261;
@@ -100,6 +116,7 @@ export function kitchenEraLabelsOf(world: World): KitchenEraLabels {
       stove: 'Hearth & Cauldron',
       sink: 'Washbasin',
       plate: 'Wooden Trencher',
+      table: 'Trestle Table',
     };
   }
   if (era === 'industrial' || kit === 'steampunk' || kit === 'industrial') {
@@ -109,6 +126,7 @@ export function kitchenEraLabelsOf(world: World): KitchenEraLabels {
       stove: 'Cast-Iron Range',
       sink: 'Scullery Sink',
       plate: 'Ceramic Plate',
+      table: 'Kitchen Table',
     };
   }
   if (era === 'scifi' || kit === 'station' || kit === 'sci-fi') {
@@ -118,6 +136,7 @@ export function kitchenEraLabelsOf(world: World): KitchenEraLabels {
       stove: 'Induction Cooktop',
       sink: 'Hydro-Sink',
       plate: 'Thermal Tray',
+      table: 'Mess Table',
     };
   }
   return {
@@ -126,6 +145,7 @@ export function kitchenEraLabelsOf(world: World): KitchenEraLabels {
     stove: 'Stove & Skillet',
     sink: 'Kitchen Sink',
     plate: 'Dinner Plate',
+    table: 'Dining Table',
   };
 }
 
@@ -251,6 +271,7 @@ export function openFridgeLive(game: Game, actorId: Id = game.player.id, placeId
     pickedItems: prev ? [...prev.pickedItems] : [],
     ...(prev?.recipeId ? { recipeId: prev.recipeId } : {}),
     ...(prev?.recipeTitle ? { recipeTitle: prev.recipeTitle } : {}),
+    portions: prev?.portions ?? 1,
     heatPct: 0,
     donenessPct: 0,
     chopsDone: 0,
@@ -270,6 +291,15 @@ export function openFridgeLive(game: Game, actorId: Id = game.player.id, placeId
     });
   }
   return state;
+}
+
+/** Set meal batch size (`1` Solo, `2` Share for Two, `4` Family Feast). */
+export function setKitchenPortions(game: Game, actorId: Id, portions: MealPortions): KitchenLiveState | null {
+  const cur = kitchenLiveOf(game.world, actorId) ?? openFridgeLive(game, actorId);
+  const clean: MealPortions = portions === 4 ? 4 : portions === 2 ? 2 : 1;
+  const next: KitchenLiveState = { ...cur, portions: clean };
+  writeState(game, next);
+  return next;
 }
 
 /** Select or clear a Recipe Guide inside the open fridge (highlights needed shelf items). */
@@ -407,7 +437,52 @@ export function stepKitchenStove(game: Game, actorId: Id, action: 'heat' | 'stir
   return next;
 }
 
-/** Plate the cooked meal, consume real ingredients, award cooking XP, and dirty a dish for live washing. */
+/** Evaluate joy, energy, food multiplier, and raw illness risk from doneness, heat, and seasoning. */
+function evaluateMealQuality(game: Game, cur: KitchenLiveState, effectiveIds: readonly Id[]) {
+  const hasRawIngredient = effectiveIds.some((id) => {
+    const def = game.content.items.get(id);
+    if (!def) return id === 'groceries';
+    return !isReadyToEatItem(def);
+  });
+  const rawRisk = cur.donenessPct < 50 && hasRawIngredient;
+  const score = Math.max(10, Math.min(100, Math.round(cur.qualityScore)));
+  const isBurnt = cur.heatPct > 105 || score < 35;
+
+  if (rawRisk) {
+    return {
+      qualityKind: 'raw' as MealQualityKind,
+      tierLabel: 'Raw / Undercooked',
+      foodMult: 0.65,
+      funGain: -4,
+      energyGain: -2,
+      score,
+      rawRisk: true,
+    };
+  }
+  if (isBurnt) {
+    return { qualityKind: 'burnt' as MealQualityKind, tierLabel: 'Burnt', foodMult: 0.6, funGain: -8, energyGain: -4, score, rawRisk: false };
+  }
+  if (score >= 85 && cur.seasoningIds.length >= 2 && cur.donenessPct >= 75) {
+    return {
+      qualityKind: 'spiced-feast' as MealQualityKind,
+      tierLabel: 'Spiced Chef-Grade Feast',
+      foodMult: 1.35,
+      funGain: 16,
+      energyGain: 6,
+      score,
+      rawRisk: false,
+    };
+  }
+  if (score >= 70 && cur.seasoningIds.length >= 1) {
+    return { qualityKind: 'tasty' as MealQualityKind, tierLabel: 'Delicious', foodMult: 1.18, funGain: 9, energyGain: 3, score, rawRisk: false };
+  }
+  return { qualityKind: 'bland' as MealQualityKind, tierLabel: 'Unseasoned', foodMult: 1.0, funGain: 1, energyGain: 0, score, rawRisk: false };
+}
+
+/**
+ * Plate the cooked (or undercooked/raw!) meal, consume real ingredients, award cooking XP,
+ * and dirty dishes scaled by batch size. Food/fun fulfillment & raw-food illness trigger when eaten.
+ */
 export function plateKitchenMeal(game: Game, actorId: Id = game.player.id): { ok: boolean; summary?: PlatedMealSummary; notice: string } {
   const cur = kitchenLiveOf(game.world, actorId);
   if (!cur) return { ok: false, notice: 'No active cooking session.' };
@@ -421,43 +496,260 @@ export function plateKitchenMeal(game: Game, actorId: Id = game.player.id): { ok
     return { ok: false, notice: 'Grab at least one ingredient before plating.' };
   }
 
-  const score = Math.max(10, Math.min(100, Math.round(cur.qualityScore)));
-  const outcome = executeCookRecipe(game, actorId, recipe, score, 'freestyle', { skipAdvance: true });
-  let summary: PlatedMealSummary;
+  const evalQ = evaluateMealQuality(game, cur, effectiveIds);
+  const baseFood = recipe.food || 42;
+  const foodGain = Math.round(baseFood * evalQ.foodMult);
+  const portions: MealPortions = cur.portions ?? 1;
+  const baseTitle = portions === 4 ? `Family ${recipe.label}` : portions === 2 ? `Shared ${recipe.label}` : recipe.label;
 
-  if (outcome.ok) {
-    summary = { title: recipe.label, foodGain: outcome.foodGain, score: outcome.score, tierLabel: outcome.tierLabel };
-  } else {
-    // Graceful Day-1 fallback when using starter generic `groceries` (or non-stovetop pack item).
-    const actor = game.world.characters[actorId];
-    if (actor && (actor.inventory.groceries ?? 0) > 0) {
-      game.give(actorId, 'groceries', -1);
-    } else if (actor && effectiveIds[0] && (actor.inventory[effectiveIds[0]] ?? 0) > 0) {
-      game.give(actorId, effectiveIds[0], -1);
+  // Consume ingredients cleanly (preferring `executeCookRecipe` only for inventory bookkeeping without pre-eating the meal).
+  const actor = game.world.characters[actorId];
+  const extraNeeded = portions > 1 ? Math.ceil(portions / 2) : 1;
+  let consumed = false;
+  if (actor) {
+    for (const id of effectiveIds) {
+      const qty = actor.inventory[id] ?? 0;
+      if (qty > 0) {
+        game.give(actorId, id, -Math.min(qty, extraNeeded));
+        consumed = true;
+      }
     }
-    const { label: tierLabel, mult } = qualityTierOf(score);
-    const foodGain = Math.round(42 * mult);
-    game.addStats(actorId, { 'need.food': foodGain, 'need.fun': 8, 'skill.cooking': 2.5 });
-    game.emit('kitchen.dishes', { place: cur.placeId, delta: 1 });
-    syncEncumbrance(game, actorId);
-    summary = { title: recipe.label, foodGain, score, tierLabel };
+    if (!consumed && (actor.inventory.groceries ?? 0) > 0) {
+      game.give(actorId, 'groceries', -Math.min(actor.inventory.groceries, extraNeeded));
+      consumed = true;
+    }
+  }
+  if (!consumed) {
+    // Also check Home Fridge/Pantry via `executeCookRecipe` (if available) as a last resort before free fallback.
+    const outcome = executeCookRecipe(game, actorId, recipe, evalQ.score, 'freestyle', { skipAdvance: true });
+    if (outcome.ok) {
+      const summary: PlatedMealSummary = {
+        title: baseTitle,
+        foodGain,
+        funGain: evalQ.funGain,
+        energyGain: evalQ.energyGain,
+        score: evalQ.score,
+        tierLabel: evalQ.tierLabel,
+        qualityKind: evalQ.qualityKind,
+        rawRisk: evalQ.rawRisk,
+        portions,
+        servingsLeft: portions,
+        bitesLeft: 3,
+      };
+      writeState(game, { ...cur, stage: 'plate', platedMeal: summary });
+      return {
+        ok: true,
+        summary,
+        notice: `Plated ${summary.title} (${summary.tierLabel}${summary.rawRisk ? ' · raw illness risk!' : ''}).`,
+      };
+    }
   }
 
-  const next: KitchenLiveState = { ...cur, stage: 'plate', platedMeal: summary };
-  writeState(game, next);
-  return { ok: true, summary, notice: `Plated ${summary.title} (${summary.tierLabel}, +${summary.foodGain} food).` };
+  game.addStats(actorId, { 'skill.cooking': portions === 4 ? 3.5 : portions === 2 ? 2.8 : 2.2 });
+  game.emit('kitchen.dishes', { place: cur.placeId, delta: portions === 4 ? 2 : 1 });
+  syncEncumbrance(game, actorId);
+
+  const summary: PlatedMealSummary = {
+    title: baseTitle,
+    foodGain,
+    funGain: evalQ.funGain,
+    energyGain: evalQ.energyGain,
+    score: evalQ.score,
+    tierLabel: evalQ.tierLabel,
+    qualityKind: evalQ.qualityKind,
+    rawRisk: evalQ.rawRisk,
+    portions,
+    servingsLeft: portions,
+    bitesLeft: 3,
+  };
+
+  writeState(game, { ...cur, stage: 'plate', platedMeal: summary });
+  const riskTag = summary.rawRisk ? ' · raw illness risk!' : '';
+  return { ok: true, summary, notice: `Plated ${summary.title} (${summary.tierLabel}, +${summary.foodGain} food${riskTag}).` };
 }
 
-/** Finish eating the plated meal, grant comfort bonus, and prune active kitchen flags cleanly. */
-export function eatPlatedMeal(game: Game, actorId: Id = game.player.id): { ok: boolean; notice: string } {
+/** Carry the plated meal to the dining/trestle/mess table and begin animated seated eating. */
+export function carryPlateToTable(game: Game, actorId: Id = game.player.id): KitchenLiveState | null {
+  const cur = kitchenLiveOf(game.world, actorId);
+  if (!cur || !cur.platedMeal) return null;
+  const labels = kitchenEraLabelsOf(game.world);
+  const next: KitchenLiveState = {
+    ...cur,
+    stage: 'eat',
+    platedMeal: { ...cur.platedMeal, bitesLeft: Math.max(1, cur.platedMeal.bitesLeft || 3) },
+  };
+  writeState(game, next);
+  if (actorId === game.player.id) {
+    startLiveInteraction(game, {
+      actorId,
+      stationKind: 'couch',
+      stationId: `${cur.placeId}:table`,
+      label: labels.table,
+      placeId: cur.placeId,
+      focusCamera: true,
+      steps: [
+        { id: 'sit', label: `Carry to ${labels.table}`, clip: 'carry-tray', propKind: 'plate-utensil', foley: 'clink', vfx: 'steam', minutes: 1 },
+        { id: 'eat', label: `Eat ${cur.platedMeal.title}`, clip: 'eat-utensil', propKind: 'plate-utensil', foley: 'clink', vfx: 'none', minutes: 8 },
+      ],
+    });
+  }
+  return next;
+}
+
+function applyRawIllnessCheck(game: Game, actorId: Id, meal: PlatedMealSummary): boolean {
+  if (!meal.rawRisk || meal.illnessTriggered) return false;
+  if (game.option('health.spoilage') === false) return false;
+  const roll = diceFor(game, `raw-meal:${game.world.time}:${actorId}`).next();
+  if (roll >= 0.55) return false;
+  triggerSpoiledFoodReaction(game, actorId, `undercooked ${meal.title}`);
+  if (game.content.conditions.has('upset-stomach') && !game.hasCondition(actorId, 'upset-stomach')) {
+    game.addCondition(actorId, 'upset-stomach', 6);
+  }
+  return true;
+}
+
+/** Take one animated bite at the table, applying proportional food/joy and checking raw food illness on bite 1. */
+export function takePlatedBite(
+  game: Game,
+  actorId: Id = game.player.id,
+): { ok: boolean; done: boolean; sick: boolean; bitesLeft: number; notice: string } {
   const cur = kitchenLiveOf(game.world, actorId);
   const meal = cur?.platedMeal;
-  if (meal && meal.score >= 70) {
-    game.addStats(actorId, { 'need.fun': 4 });
+  if (!cur || !meal) return { ok: false, done: true, sick: false, bitesLeft: 0, notice: 'No plated meal.' };
+
+  const bitesNow = Math.max(1, meal.bitesLeft);
+  const foodSlice = round1(meal.foodGain / 3);
+  const funSlice = round1(meal.funGain / 3);
+  const energySlice = round1(meal.energyGain / 3);
+  game.addStats(actorId, {
+    'need.food': foodSlice,
+    'need.fun': funSlice,
+    ...(energySlice !== 0 ? { 'need.energy': energySlice } : {}),
+  });
+
+  const sick = applyRawIllnessCheck(game, actorId, meal);
+  const bitesLeft = bitesNow - 1;
+  const illnessTriggered = meal.illnessTriggered || sick;
+
+  if (bitesLeft <= 0) {
+    const servingsLeft = Math.max(0, meal.servingsLeft - 1);
+    if (servingsLeft <= 0) {
+      clearState(game, actorId);
+      cancelLiveInteraction(game, actorId);
+      return {
+        ok: true,
+        done: true,
+        sick,
+        bitesLeft: 0,
+        notice: sick ? `Finished ${meal.title}, but the undercooked food upset your stomach!` : `Finished ${meal.title} (${meal.tierLabel}).`,
+      };
+    }
+    writeState(game, {
+      ...cur,
+      platedMeal: { ...meal, bitesLeft: 3, servingsLeft, ...(illnessTriggered ? { illnessTriggered: true } : {}) },
+    });
+    return {
+      ok: true,
+      done: false,
+      sick,
+      bitesLeft: 3,
+      notice: `Finished a serving! ${servingsLeft} serving(s) left to share or store.`,
+    };
+  }
+
+  writeState(game, {
+    ...cur,
+    platedMeal: { ...meal, bitesLeft, ...(illnessTriggered ? { illnessTriggered: true } : {}) },
+  });
+  return {
+    ok: true,
+    done: false,
+    sick,
+    bitesLeft,
+    notice: sick
+      ? `Ugh — undercooked ${meal.title} made your stomach turn! (${bitesLeft} bite(s) left)`
+      : `Took a bite of ${meal.title} (+${foodSlice} food, ${funSlice >= 0 ? '+' : ''}${funSlice} fun · ${bitesLeft} left).`,
+  };
+}
+
+/**
+ * Share extra servings of a bigger meal (`portions: 2 | 4`) with present adult NPCs
+ * (boosting affection, familiarity & social need) and store any leftover servings in Home Fridge.
+ */
+export function sharePlatedMeal(
+  game: Game,
+  actorId: Id = game.player.id,
+): { ok: boolean; sharedWith: string[]; leftoversStored: number; notice: string } {
+  const cur = kitchenLiveOf(game.world, actorId);
+  const meal = cur?.platedMeal;
+  if (!cur || !meal || meal.servingsLeft <= 1) {
+    return { ok: false, sharedWith: [], leftoversStored: 0, notice: 'Cook a Share (×2) or Feast (×4) meal to share servings.' };
+  }
+
+  const spare = meal.servingsLeft - 1;
+  const guests = Object.values(game.world.characters)
+    .filter((c) => c.id !== actorId && c.location === cur.placeId && (c.age ?? ADULT_AGE) >= ADULT_AGE)
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .slice(0, spare);
+
+  const sharedWith: string[] = [];
+  for (const guest of guests) {
+    game.addStats(guest.id, { 'need.food': meal.foodGain, 'need.fun': meal.funGain });
+    const affBoost = meal.qualityKind === 'spiced-feast' ? 5 : meal.qualityKind === 'raw' || meal.qualityKind === 'burnt' ? -2 : 3;
+    game.relate(actorId, guest.id, { affection: affBoost, familiarity: 3 });
+    game.addStats(actorId, { 'need.social': 8, 'need.fun': 4 });
+    sharedWith.push(guest.name);
+  }
+
+  const leftoversStored = spare - guests.length;
+  if (leftoversStored > 0) {
+    const ch = game.world.characters[actorId];
+    if (ch?.homeId && ch.location === ch.homeId && game.content.items.has('leftover-meal')) {
+      const fridgeId = homeContainerId(ch.homeId, 'fridge');
+      game.emit('storage.adjust', { container: fridgeId, item: 'leftover-meal', delta: leftoversStored });
+    } else if (game.content.items.has('leftover-meal')) {
+      game.give(actorId, 'leftover-meal', leftoversStored);
+    }
+  }
+
+  const updated: PlatedMealSummary = {
+    ...meal,
+    servingsLeft: 1,
+    sharedWith: [...(meal.sharedWith ?? []), ...sharedWith],
+  };
+  writeState(game, { ...cur, platedMeal: updated });
+
+  const parts: string[] = [];
+  if (sharedWith.length) parts.push(`Shared with ${sharedWith.join(', ')}`);
+  if (leftoversStored > 0) parts.push(`saved ${leftoversStored} leftover(s)`);
+  return { ok: true, sharedWith, leftoversStored, notice: `${parts.join(' and ')}!` };
+}
+
+/** Finish eating the plated meal in one step, granting all remaining food/joy + raw illness check. */
+export function eatPlatedMeal(game: Game, actorId: Id = game.player.id): { ok: boolean; sick: boolean; notice: string } {
+  const cur = kitchenLiveOf(game.world, actorId);
+  const meal = cur?.platedMeal;
+  let sick = false;
+  if (meal) {
+    const frac = Math.max(1, meal.bitesLeft) / 3;
+    game.addStats(actorId, {
+      'need.food': round1(meal.foodGain * frac),
+      'need.fun': round1(meal.funGain * frac),
+      ...(meal.energyGain !== 0 ? { 'need.energy': round1(meal.energyGain * frac) } : {}),
+    });
+    sick = applyRawIllnessCheck(game, actorId, meal);
   }
   clearState(game, actorId);
   cancelLiveInteraction(game, actorId);
-  return { ok: true, notice: meal ? `Enjoyed ${meal.title}!` : 'Finished meal.' };
+  return {
+    ok: true,
+    sick,
+    notice: sick
+      ? `Ugh — undercooked ${meal?.title ?? 'meal'} upset your stomach!`
+      : meal
+        ? `Enjoyed ${meal.title} (${meal.tierLabel})!`
+        : 'Finished meal.',
+  };
 }
 
 /** Cancel active kitchen session and prune flags back to zero bytes. */
@@ -497,6 +789,10 @@ export function npcCookKitchenStep(game: Game, npcId: Id): KitchenStage | null {
     }
     return 'plate';
   }
+  if (cur.stage === 'plate') {
+    carryPlateToTable(game, npcId);
+    return 'eat';
+  }
   eatPlatedMeal(game, npcId);
   return null;
 }
@@ -511,7 +807,14 @@ export function registerKitchenLive(api: ModApi): void {
           ...d.state,
           pickedItems: [...d.state.pickedItems],
           seasoningIds: [...d.state.seasoningIds],
-          ...(d.state.platedMeal ? { platedMeal: { ...d.state.platedMeal } } : {}),
+          ...(d.state.platedMeal
+            ? {
+                platedMeal: {
+                  ...d.state.platedMeal,
+                  ...(d.state.platedMeal.sharedWith ? { sharedWith: [...d.state.platedMeal.sharedWith] } : {}),
+                },
+              }
+            : {}),
         },
       };
       world.flags[KITCHEN_LIVE_FLAG] = next as unknown as Json;

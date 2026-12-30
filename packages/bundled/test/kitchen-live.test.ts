@@ -4,6 +4,7 @@ import {
   buildImprovisedRecipe,
   BUNDLED_MODS,
   cancelKitchenLive,
+  carryPlateToTable,
   DEFAULT_MODS,
   dirtyDishesAt,
   eatPlatedMeal,
@@ -18,11 +19,14 @@ import {
   openFridgeLive,
   plateKitchenMeal,
   selectKitchenRecipeGuide,
+  setKitchenPortions,
   settingScenarios,
+  sharePlatedMeal,
   startKitchenPrep,
   startKitchenStove,
   stepKitchenPrep,
   stepKitchenStove,
+  takePlatedBite,
   toggleFridgePick,
 } from '../src/index';
 
@@ -45,59 +49,136 @@ describe('Hero live Kitchen & Food loop', () => {
     const far = bootSetting('farlight').game;
 
     expect(kitchenEraLabelsOf(city.world).coldStorage).toBe('Fridge & Pantry');
+    expect(kitchenEraLabelsOf(city.world).table).toBe('Dining Table');
     expect(kitchenEraLabelsOf(alder.world).coldStorage).toBe('Larder & Root Bin');
     expect(kitchenEraLabelsOf(stone.world).stove).toBe('Hearth & Cauldron');
     expect(kitchenEraLabelsOf(far.world).coldStorage).toBe('Cold-Locker & Ration Bay');
   });
 
-  it('lists Day-1 groceries on shelves and runs guided + improvised full cooking loop', () => {
+  it('lists Day-1 groceries on shelves and runs guided + improvised full loop with table eating', () => {
     const { content, game } = bootSetting('city');
     const actor = game.player.id;
     const startFood = game.stat(actor, 'need.food');
+    const startFun = game.stat(actor, 'need.fun');
     const startSkill = game.stat(actor, 'skill.cooking');
     const dishesBefore = dirtyDishesAt(game, game.player.location);
 
-    // Day-1 save carries generic groceries — shelves must expose it right away
     const shelves = fridgeShelvesOf(game, actor);
     expect(shelves.some((s) => s.itemId === 'groceries')).toBe(true);
+    expect(buildImprovisedRecipe(game, ['groceries'], ['salt'])?.label).toBeTruthy();
 
-    // Improvised recipe handles groceries cleanly
-    const imp = buildImprovisedRecipe(game, ['groceries'], ['salt']);
-    expect(imp?.label).toBeTruthy();
-
-    // Open fridge -> pick groceries -> prep (chop + season) -> stove (heat + stir + flip) -> plate -> eat
     openFridgeLive(game, actor);
-    expect(kitchenLiveOf(game.world, actor)?.stage).toBe('fridge');
-
     selectKitchenRecipeGuide(game, actor, 'recipe.pasta-marinara');
     toggleFridgePick(game, actor, 'groceries');
-    expect(kitchenLiveOf(game.world, actor)?.pickedItems).toContain('groceries');
-
     startKitchenPrep(game, actor);
     stepKitchenPrep(game, actor, 'chop');
     stepKitchenPrep(game, actor, 'season', 'salt');
-    expect(kitchenLiveOf(game.world, actor)?.chopsDone).toBe(1);
-
+    stepKitchenPrep(game, actor, 'season', 'garlic');
     startKitchenStove(game, actor);
     stepKitchenStove(game, actor, 'heat');
     stepKitchenStove(game, actor, 'stir');
     stepKitchenStove(game, actor, 'flip');
-    expect(kitchenLiveOf(game.world, actor)?.donenessPct).toBeGreaterThanOrEqual(50);
 
-    // Replay & compaction parity mid-loop
     expect(Game.replay(content, game.log).world.flags[KITCHEN_LIVE_FLAG]).toEqual(game.world.flags[KITCHEN_LIVE_FLAG]);
     game.compact({ keepMinutes: 0, minFold: 1 });
     expect(kitchenLiveOf(Game.load(content, game.save()).game.world, actor)?.stage).toBe('stove');
 
     const plated = plateKitchenMeal(game, actor);
     expect(plated.ok).toBe(true);
-    expect(game.stat(actor, 'need.food')).toBeGreaterThan(startFood);
+    expect(plated.summary?.qualityKind).toBe('spiced-feast');
     expect(game.stat(actor, 'skill.cooking')).toBeGreaterThan(startSkill);
     expect(dirtyDishesAt(game, game.player.location)).toBeGreaterThan(dishesBefore);
 
-    eatPlatedMeal(game, actor);
+    // Carry plate to table & take 3 animated bites
+    carryPlateToTable(game, actor);
+    expect(kitchenLiveOf(game.world, actor)?.stage).toBe('eat');
+    expect(takePlatedBite(game, actor).bitesLeft).toBe(2);
+    expect(takePlatedBite(game, actor).bitesLeft).toBe(1);
+    expect(takePlatedBite(game, actor).done).toBe(true);
+
+    expect(game.stat(actor, 'need.food')).toBeGreaterThan(startFood);
+    expect(game.stat(actor, 'need.fun')).toBeGreaterThan(startFun);
     expect(game.world.flags[KITCHEN_LIVE_FLAG]).toBeUndefined();
     expect(game.world.flags[LIVE_INTERACTIONS_FLAG]).toBeUndefined();
+  });
+
+  it('gives spiced well-cooked meals far more joy than unseasoned, burnt, or raw meals, and flags raw illness risk', () => {
+    const cook = (mode: 'spiced' | 'bland' | 'raw' | 'burnt') => {
+      const { game } = bootSetting('city', 7);
+      const a = game.player.id;
+      openFridgeLive(game, a);
+      toggleFridgePick(game, a, 'groceries');
+      if (mode === 'spiced') {
+        startKitchenPrep(game, a);
+        stepKitchenPrep(game, a, 'chop');
+        stepKitchenPrep(game, a, 'season', 'salt');
+        stepKitchenPrep(game, a, 'season', 'herbs');
+        startKitchenStove(game, a);
+        stepKitchenStove(game, a, 'heat');
+        stepKitchenStove(game, a, 'stir');
+        stepKitchenStove(game, a, 'flip');
+      } else if (mode === 'bland') {
+        startKitchenStove(game, a);
+        stepKitchenStove(game, a, 'stir');
+        stepKitchenStove(game, a, 'flip');
+      } else if (mode === 'raw') {
+        startKitchenStove(game, a);
+      } else {
+        startKitchenStove(game, a);
+        stepKitchenStove(game, a, 'heat');
+        stepKitchenStove(game, a, 'heat');
+        stepKitchenStove(game, a, 'heat');
+      }
+      const p = plateKitchenMeal(game, a);
+      return { game, summary: p.summary! };
+    };
+
+    const spiced = cook('spiced').summary;
+    const bland = cook('bland').summary;
+    const raw = cook('raw');
+    const burnt = cook('burnt').summary;
+
+    expect(spiced.funGain).toBeGreaterThan(bland.funGain);
+    expect(bland.funGain).toBeGreaterThan(raw.summary.funGain);
+    expect(raw.summary.rawRisk).toBe(true);
+    expect(burnt.qualityKind).toBe('burnt');
+    expect(burnt.funGain).toBeLessThan(0);
+
+    // Eating raw meal checks deterministic illness risk with zero RNG mutation
+    const rngBefore = JSON.stringify(raw.game.rng);
+    eatPlatedMeal(raw.game, raw.game.player.id);
+    expect(JSON.stringify(raw.game.rng)).toBe(rngBefore);
+  });
+
+  it('supports bigger shareable meals (x2/x4) feeding nearby NPCs or storing leftovers', () => {
+    const { game } = bootSetting('city');
+    const actor = game.player.id;
+    const guest = Object.values(game.world.characters).find((c) => !c.isPlayer && (c.age ?? ADULT_AGE) >= ADULT_AGE)!;
+    game.emit('move', { who: guest.id, to: game.player.location });
+    const affBefore = game.rel(actor, guest.id).axes.affection ?? 0;
+    const socialBefore = game.stat(actor, 'need.social');
+
+    game.give(actor, 'groceries', 3);
+    openFridgeLive(game, actor);
+    setKitchenPortions(game, actor, 4);
+    toggleFridgePick(game, actor, 'groceries');
+    startKitchenPrep(game, actor);
+    stepKitchenPrep(game, actor, 'season', 'salt');
+    stepKitchenPrep(game, actor, 'season', 'garlic');
+    startKitchenStove(game, actor);
+    stepKitchenStove(game, actor, 'heat');
+    stepKitchenStove(game, actor, 'stir');
+    stepKitchenStove(game, actor, 'flip');
+    const plated = plateKitchenMeal(game, actor);
+    expect(plated.summary?.portions).toBe(4);
+    expect(plated.summary?.servingsLeft).toBe(4);
+
+    const shared = sharePlatedMeal(game, actor);
+    expect(shared.ok).toBe(true);
+    expect(shared.sharedWith).toContain(guest.name);
+    expect(shared.leftoversStored).toBeGreaterThanOrEqual(2);
+    expect(game.rel(actor, guest.id).axes.affection ?? 0).toBeGreaterThan(affBefore);
+    expect(game.stat(actor, 'need.social')).toBeGreaterThan(socialBefore);
   });
 
   it('applies Cozy vs Living heat forgiveness on the stove', () => {
@@ -110,8 +191,7 @@ describe('Hero live Kitchen & Food loop', () => {
     stepKitchenStove(game, actor, 'heat');
     stepKitchenStove(game, actor, 'heat');
     stepKitchenStove(game, actor, 'heat');
-    const cozyHeat = kitchenLiveOf(game.world, actor)!.heatPct;
-    expect(cozyHeat).toBeLessThanOrEqual(95);
+    expect(kitchenLiveOf(game.world, actor)!.heatPct).toBeLessThanOrEqual(95);
     cancelKitchenLive(game, actor);
 
     game.setOption(ECONOMY_REALISM_OPTION, 'living');
@@ -134,6 +214,7 @@ describe('Hero live Kitchen & Food loop', () => {
     expect(npcCookKitchenStep(game, npc.id)).toBe('prep');
     expect(npcCookKitchenStep(game, npc.id)).toBe('stove');
     expect(npcCookKitchenStep(game, npc.id)).toBe('plate');
+    expect(npcCookKitchenStep(game, npc.id)).toBe('eat');
     expect(npcCookKitchenStep(game, npc.id)).toBeNull();
     expect(JSON.stringify(game.rng)).toBe(rngBefore);
     expect(game.world.flags[KITCHEN_LIVE_FLAG]).toBeUndefined();

@@ -901,7 +901,7 @@ place for, such as `["transport", "firearms"]`.
 ### Hero Live Kitchen & Food Loop (`kitchen-live`)
 
 - **`kitchen-live` state machine & era adaptation:** Replayable `world.kitchen.state` / `world.kitchen.clear` events store sparse state under `world.flags.kitchenLive` (pruned when idle or after eating). `kitchenEraLabelsOf(world)` adapts cold storage, prep, stove, sink, and plate labels across modern, medieval, primitive, industrial, arcane, and sci-fi packs.
-- **Guided + improvised loop & NPC parity:** `fridgeShelvesOf`, `selectKitchenRecipeGuide`, `toggleFridgePick`, `buildImprovisedRecipe`, `startKitchenPrep`, `stepKitchenPrep`, `startKitchenStove`, `stepKitchenStove` (with `Cozy`/`Living` heat forgiveness), `plateKitchenMeal`, `eatPlatedMeal`, and deterministic `npcCookKitchenStep` drive the in-world `LiveKitchenOverlay` across `2D Side`, `2.5D`, and `3D` while reusing `cooking.ts` recipes, freshness, and dirty dishes.
+- **Guided + improvised loop & NPC parity:** `fridgeShelvesOf`, `selectKitchenRecipeGuide`, `setKitchenPortions` (`1 | 2 | 4`), `toggleFridgePick`, `buildImprovisedRecipe`, `startKitchenPrep`, `stepKitchenPrep`, `startKitchenStove`, `stepKitchenStove` (with `Cozy`/`Living` heat forgiveness), `plateKitchenMeal` (spice/doneness quality tiers: `spiced-feast`, `tasty`, `bland`, `burnt`, `raw`), `carryPlateToTable`, `takePlatedBite` (deterministic raw food illness check via `diceFor`), `sharePlatedMeal` (feeds present NPCs + stores leftovers), `eatPlatedMeal`, and deterministic `npcCookKitchenStep` drive the in-world `LiveKitchenOverlay` across `2D Side`, `2.5D`, and `3D`.
 
 ### Testing
 

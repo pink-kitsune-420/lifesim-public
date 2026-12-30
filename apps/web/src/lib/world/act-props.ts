@@ -186,13 +186,31 @@ export function actProps(act: PlayerAct, hands: { l: V; r: V }, perch: Perch | n
       held.push(box(r.x, r.y, r.z + 0.04, 0.055, 0.08, 0.008, '#f8fafc'));
       break;
     }
-    case 'plate-utensil':
+    case 'plate-utensil': {
+      // Plate / feast platter resting on the table surface + colored food portions + steam + rising fork!
+      const isFeast = act.items.length >= 3;
+      const plateW = isFeast ? 0.36 : 0.26;
+      worktop.push(cyl(wx, top, wz, plateW, 0.022, '#f7f4ec'));
+      const foodColors = act.items.length ? act.items : [{ color: '#d98a4a', accent: '#fde68a', done: true }];
+      foodColors.slice(0, 4).forEach((it, idx) => {
+        const angle = (idx / Math.max(1, foodColors.length)) * Math.PI * 2;
+        const rad = foodColors.length === 1 ? 0 : plateW * 0.22;
+        worktop.push(ball(wx + Math.cos(angle) * rad, top + 0.028, wz + Math.sin(angle) * rad, isFeast ? 0.08 : 0.07, it.color));
+      });
+      // Soft rising steam while fresh
+      for (let i = 0; i < 2; i++) {
+        const k = (seconds * 0.55 + i * 0.5) % 1;
+        worktop.push(cyl(wx - 0.04 + i * 0.08, top + 0.08 + k * 0.16, wz, 0.012, 0.04 + k * 0.05, '#e2e8f0'));
+      }
+      // Animated utensil lifting from the plate toward the mouth on each bite cycle
+      const lift = Math.max(0, Math.sin(act.value * Math.PI)) * 0.12;
       held.push(
-        cyl(mid.x, mid.y - 0.01, mid.z + 0.07, 0.24, 0.02, '#f7f4ec'),
-        ball(mid.x, mid.y + 0.02, mid.z + 0.07, 0.09, '#d98a4a'),
-        box(r.x, r.y + 0.01, r.z + 0.08, 0.014, 0.014, 0.16, STEEL),
+        cyl(mid.x, mid.y - 0.02, mid.z + 0.06, 0.22, 0.018, '#f7f4ec'),
+        box(r.x, r.y + 0.01 + lift, r.z + 0.06, 0.014, 0.014, 0.17, STEEL),
+        box(r.x, r.y + 0.014 + lift, r.z + 0.145, 0.032, 0.01, 0.04, STEEL),
       );
       break;
+    }
   }
   return { held, worktop };
 }

@@ -67,12 +67,14 @@
       const items = kState
         ? kState.pickedItems.map((id) => {
             const c = kitchenItemColors(id);
-            return { color: c.colorHex, accent: c.accentHex, done: kState.chopsDone > 0 || kState.stage === 'stove' };
+            return { color: c.colorHex, accent: c.accentHex, done: kState.chopsDone > 0 || kState.stage === 'stove' || kState.stage === 'eat' };
           })
         : [];
+      const clip = kState?.stage === 'eat' ? 'eat-utensil' : step.clip;
+      const effectiveProp = kState?.stage === 'eat' ? ('plate-utensil' as RigPropKind) : propKind;
       playerAct.show({
-        pose: poseForLiveClip(step.clip, elapsed),
-        prop: propKind,
+        pose: poseForLiveClip(clip, elapsed),
+        prop: effectiveProp,
         value: val,
         active: true,
         items,

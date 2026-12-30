@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    carryPlateToTable,
     dirtyDishesAt,
     eatKitchenItem,
     eatPlatedMeal,
@@ -11,13 +12,17 @@
     qualityTierOf,
     recipesOf,
     selectKitchenRecipeGuide,
+    setKitchenPortions,
+    sharePlatedMeal,
     startKitchenPrep,
     startKitchenStove,
     startLiveInteraction,
     stepKitchenPrep,
     stepKitchenStove,
+    takePlatedBite,
     toggleFridgePick,
     washKitchenDishes,
+    type MealPortions,
   } from '@lifesim/bundled';
   import { session } from '../../lib/session.svelte';
   import { atmosphereAudio } from '../../lib/world/atmosphere-audio';
@@ -30,6 +35,7 @@
   ];
 
   let notice = $state('');
+  let noticeTone = $state<'ok' | 'warn'>('ok');
 
   const view = $derived.by(() => {
     session.version;
@@ -45,8 +51,23 @@
     const realism = economyRealismOf(g);
     const tier = qualityTierOf(state.qualityScore);
     const dirtyCount = dirtyDishesAt(g, state.placeId);
-    return { state, labels, shelves, recipes, activeRecipe, neededIds, realism, tier, dirtyCount };
+    const spiceHint =
+      state.donenessPct < 50
+        ? 'Raw / Undercooked!'
+        : state.heatPct > 105
+          ? 'Burning!'
+          : state.donenessPct >= 75 && state.seasoningIds.length >= 2 && state.qualityScore >= 85
+            ? 'Well-Cooked & Spiced!'
+            : state.seasoningIds.length === 0
+              ? 'Unseasoned'
+              : 'Cooking nicely';
+    return { state, labels, shelves, recipes, activeRecipe, neededIds, realism, tier, dirtyCount, spiceHint };
   });
+
+  function say(msg: string, tone: 'ok' | 'warn' = 'ok') {
+    notice = msg;
+    noticeTone = tone;
+  }
 
   function pickRecipe(e: Event) {
     const id = (e.currentTarget as HTMLSelectElement).value || null;
@@ -54,7 +75,16 @@
       selectKitchenRecipeGuide(g, g.player.id, id, { autoPick: !!id });
     });
     atmosphereAudio.playFoley('clink');
-    notice = id ? 'Recipe guide highlighted on shelves.' : '';
+    say(id ? 'Recipe guide highlighted on shelves.' : '');
+  }
+
+  function pickPortions(e: Event) {
+    const val = Number((e.currentTarget as HTMLSelectElement).value);
+    const p: MealPortions = val === 4 ? 4 : val === 2 ? 2 : 1;
+    session.mutate((g) => {
+      setKitchenPortions(g, g.player.id, p);
+    });
+    say(p === 4 ? 'Batch set: Family Feast (×4 servings).' : p === 2 ? 'Batch set: Share for Two (×2 servings).' : 'Batch set: Solo (×1).');
   }
 
   function toggleItem(itemId: string) {
@@ -67,7 +97,7 @@
   function quickEat(itemId: string) {
     session.mutate((g) => {
       const res = eatKitchenItem(g, g.player.id, itemId);
-      notice = res.message;
+      say(res.message, res.message.includes('spoiled') ? 'warn' : 'ok');
     });
     atmosphereAudio.playFoley('complete');
   }
@@ -110,15 +140,39 @@
   function doPlate() {
     session.mutate((g) => {
       const res = plateKitchenMeal(g, g.player.id);
-      notice = res.notice;
+      say(res.notice, res.summary?.rawRisk || res.summary?.qualityKind === 'burnt' ? 'warn' : 'ok');
     });
     atmosphereAudio.playFoley('clink');
+  }
+
+  function toTable() {
+    session.mutate((g) => {
+      carryPlateToTable(g, g.player.id);
+    });
+    atmosphereAudio.playFoley('clink');
+    say(`Carried plate to ${view?.labels.table ?? 'the table'}.`);
+  }
+
+  function doBite() {
+    session.mutate((g) => {
+      const res = takePlatedBite(g, g.player.id);
+      say(res.notice, res.sick ? 'warn' : 'ok');
+    });
+    atmosphereAudio.playFoley('clink');
+  }
+
+  function doShare() {
+    session.mutate((g) => {
+      const res = sharePlatedMeal(g, g.player.id);
+      say(res.notice, res.ok ? 'ok' : 'warn');
+    });
+    atmosphereAudio.playFoley('complete');
   }
 
   function doEat() {
     session.mutate((g) => {
       const res = eatPlatedMeal(g, g.player.id);
-      notice = res.notice;
+      say(res.notice, res.sick ? 'warn' : 'ok');
     });
     atmosphereAudio.playFoley('complete');
   }
@@ -158,6 +212,17 @@
             <option value={r.id}>Guide: {r.label}</option>
           {/each}
         </select>
+        <select
+          class="ko-portions"
+          value={String(st.portions ?? 1)}
+          onchange={pickPortions}
+          aria-label="Meal portions"
+          data-testid="kitchen-portions-select"
+        >
+          <option value="1">Solo ×1</option>
+          <option value="2">Share ×2</option>
+          <option value="4">Feast ×4</option>
+        </select>
       </div>
       {#if view.shelves.length > 0}
         <div class="ko-shelves">
@@ -195,7 +260,7 @@
     {:else if st.stage === 'prep'}
       <div class="ko-head">
         <strong>{view.labels.prep}</strong>
-        <span class="ko-pill">{st.chopsDone} chop(s) · {view.tier.label} ({st.qualityScore})</span>
+        <span class="ko-pill">{st.chopsDone} chop(s) · {st.seasoningIds.length} spice(s) · {st.qualityScore} pts</span>
       </div>
       <div class="ko-row">
         <button type="button" class="primary" data-testid="kitchen-chop-btn" onclick={doChop}>Chop</button>
@@ -210,7 +275,13 @@
     {:else if st.stage === 'stove'}
       <div class="ko-head">
         <strong>{view.labels.stove}</strong>
-        <span class="ko-pill">{view.realism.toUpperCase()} · {view.tier.label} ({st.qualityScore})</span>
+        <span
+          class="ko-pill"
+          class:warn={st.donenessPct < 50 || st.heatPct > 105}
+          class:gold={st.donenessPct >= 75 && st.seasoningIds.length >= 2 && st.qualityScore >= 85}
+        >
+          {view.realism.toUpperCase()} · {view.spiceHint}
+        </span>
       </div>
       <div class="ko-meters">
         <div class="ko-meter" class:hot={st.heatPct > 100}>
@@ -226,24 +297,66 @@
         <button type="button" data-testid="kitchen-heat-btn" onclick={() => doStove('heat')}>Add Heat</button>
         <button type="button" data-testid="kitchen-stir-btn" onclick={() => doStove('stir')}>Stir Pan</button>
         <button type="button" data-testid="kitchen-flip-btn" onclick={() => doStove('flip')}>Flip</button>
-        <button type="button" class="primary" data-testid="kitchen-plate-btn" disabled={st.donenessPct < 50} onclick={doPlate}> Plate Meal </button>
+        <select
+          class="ko-portions"
+          value={String(st.portions ?? 1)}
+          onchange={pickPortions}
+          aria-label="Meal portions"
+          data-testid="kitchen-portions-select"
+        >
+          <option value="1">×1</option>
+          <option value="2">×2</option>
+          <option value="4">×4</option>
+        </select>
+        <button type="button" class="primary" data-testid="kitchen-plate-btn" onclick={doPlate}>
+          {st.donenessPct < 50 ? 'Plate Raw' : 'Plate Meal'}
+        </button>
       </div>
     {:else if st.stage === 'plate'}
+      {@const meal = st.platedMeal}
       <div class="ko-head">
         <strong>{view.labels.plate}</strong>
         <span class="ko-pill">{view.dirtyCount} dirty dish(es)</span>
       </div>
-      {#if st.platedMeal}
-        <p class="ko-meal">
-          <strong>{st.platedMeal.title}</strong> · {st.platedMeal.tierLabel} ({st.platedMeal.score}) · +{st.platedMeal.foodGain} food
+      {#if meal}
+        <p class="ko-meal" class:warn={meal.rawRisk || meal.qualityKind === 'burnt'}>
+          <strong>{meal.title}</strong> · {meal.tierLabel} · +{meal.foodGain} food, {meal.funGain >= 0 ? '+' : ''}{meal.funGain} fun
+          {#if meal.portions > 1}· {meal.servingsLeft}/{meal.portions} serving(s){/if}
+          {#if meal.rawRisk}· raw illness risk!{/if}
         </p>
       {/if}
       <div class="ko-row">
-        <button type="button" class="primary" data-testid="kitchen-eat-btn" onclick={doEat}>Sit &amp; Eat</button>
+        <button type="button" class="primary" data-testid="kitchen-carry-table-btn" onclick={toTable}>
+          Carry to {view.labels.table} &amp; Eat
+        </button>
+        {#if meal && meal.servingsLeft > 1}
+          <button type="button" data-testid="kitchen-share-btn" onclick={doShare}>Share Meal (×{meal.servingsLeft})</button>
+        {/if}
+        <button type="button" data-testid="kitchen-to-sink-btn" onclick={toSink}>Wash at {view.labels.sink}</button>
+      </div>
+    {:else if st.stage === 'eat'}
+      {@const meal = st.platedMeal}
+      <div class="ko-head">
+        <strong>At {view.labels.table}</strong>
+        {#if meal}<span class="ko-pill">{meal.bitesLeft}/3 bites · {meal.tierLabel}</span>{/if}
+      </div>
+      {#if meal}
+        <p class="ko-meal" class:warn={meal.rawRisk || meal.qualityKind === 'burnt'}>
+          <strong>{meal.title}</strong>
+          {#if meal.sharedWith?.length}· Shared with {meal.sharedWith.join(', ')}{/if}
+          {#if meal.illnessTriggered}· Stomach upset!{/if}
+        </p>
+      {/if}
+      <div class="ko-row">
+        <button type="button" class="primary" data-testid="kitchen-bite-btn" onclick={doBite}>Take Bite</button>
+        {#if meal && meal.servingsLeft > 1}
+          <button type="button" data-testid="kitchen-share-btn" onclick={doShare}>Share Extra (×{meal.servingsLeft - 1})</button>
+        {/if}
+        <button type="button" data-testid="kitchen-eat-btn" onclick={doEat}>Finish Eating</button>
         <button type="button" data-testid="kitchen-to-sink-btn" onclick={toSink}>Wash at {view.labels.sink}</button>
       </div>
     {/if}
-    {#if notice}<p class="ko-note" role="status">{notice}</p>{/if}
+    {#if notice}<p class="ko-note" class:warn={noticeTone === 'warn'} role="status">{notice}</p>{/if}
   </section>
 {/if}
 
@@ -253,7 +366,7 @@
     display: grid;
     gap: 0.42rem;
     min-width: min(94vw, 24rem);
-    max-width: min(96vw, 42rem);
+    max-width: min(96vw, 44rem);
     padding: 0.58rem 0.78rem;
     border-radius: 11px;
     border: 1px solid rgba(255, 255, 255, 0.22);
@@ -280,8 +393,16 @@
     border: 1px solid rgba(255, 255, 255, 0.2);
     color: var(--muted, #9aa4b2);
   }
+  .ko-pill.warn {
+    color: #fca5a5;
+    border-color: rgba(252, 165, 165, 0.55);
+  }
+  .ko-pill.gold {
+    color: #fde68a;
+    border-color: rgba(253, 230, 138, 0.55);
+  }
   .ko-row select {
-    flex: 1 1 200px;
+    flex: 1 1 180px;
     min-width: 0;
     padding: 0.22rem 0.45rem;
     border-radius: 7px;
@@ -289,6 +410,10 @@
     background: rgba(255, 255, 255, 0.08);
     color: inherit;
     font-size: 0.74rem;
+  }
+  .ko-row select.ko-portions {
+    flex: 0 0 auto;
+    width: auto;
   }
   .ko-chip-group {
     display: inline-flex;
@@ -373,6 +498,10 @@
   .ko-muted {
     margin: 0;
     font-size: 0.72rem;
+  }
+  .ko-meal.warn,
+  .ko-note.warn {
+    color: #fca5a5;
   }
   .ko-note {
     color: #86efac;
