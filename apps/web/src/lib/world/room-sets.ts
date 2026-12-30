@@ -401,7 +401,7 @@ export function wishesFor(r: RoomNeeds): Wish[] | null {
   if (!r.inclusive && (!fits || !fits.some((t) => t === 'quadruped' || t === 'serpentine' || t === 'winged' || t === 'aquatic'))) {
     return base;
   }
-  const has = (tag: FurnitureFitTag) => !!r.inclusive || !!fits?.includes(tag);
+  const has = (tag: FurnitureFitTag) => (fits?.length ? fits.includes(tag) : !!r.inclusive);
   const k = useOf(r);
   const extras: Wish[] = [];
   const social = ['living', 'hall', 'lounge', 'cafe', 'bar', 'common', 'parlour', 'cottage'].includes(k);
@@ -417,7 +417,7 @@ export function wishesFor(r: RoomNeeds): Wish[] | null {
     }
   }
   if (social) {
-    if (has('tailed') || has('winged')) {
+    if (has('tailed') || has('winged') || has('aquatic')) {
       extras.push([single('backless-bench', 'backless-bench', 1.6, 0.56, BACK, { front: 0.55 })]);
     }
     if (has('winged')) {
@@ -427,10 +427,10 @@ export function wishesFor(r: RoomNeeds): Wish[] | null {
   if (working && (r.inclusive || has('quadruped'))) {
     extras.push([single('standing-desk', 'standing-desk', 1.15, 0.62, BACK, { front: 0.6 }, DESK)]);
   }
-  if (wet && has('aquatic')) {
+  if ((wet && has('aquatic')) || ((social || sleeping) && !r.inclusive && has('aquatic'))) {
     extras.push([single('water-basin', 'water-basin', 1.8, 1.3, BACK, { corner: true, front: 0.6 }, WASH)]);
   }
-  return extras.length ? [...base, ...extras] : base;
+  return extras.length ? [...extras, ...base] : base;
 }
 
 function baseWishesFor(r: RoomNeeds): Wish[] | null {

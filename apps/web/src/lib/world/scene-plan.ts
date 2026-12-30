@@ -961,12 +961,12 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     !theme.bare &&
     (input.inclusive || input.acceptedFits?.some((t) => t === 'quadruped' || t === 'serpentine' || t === 'winged' || t === 'aquatic'))
   ) {
-    const has = (tag: FurnitureFitTag) => !!input.inclusive || !!input.acceptedFits?.includes(tag);
+    const has = (tag: FurnitureFitTag) => (input.acceptedFits?.length ? input.acceptedFits.includes(tag) : !!input.inclusive);
     if (has('quadruped')) fitNear('resting-stall', minX + W * 0.25, minZ + D * 0.65, 1.9, 1.25);
-    if (has('tailed') || has('winged')) fitNear('backless-bench', minX + W * 0.72, minZ + D * 0.68, 1.5, 0.55);
+    if (has('tailed') || has('winged') || has('aquatic')) fitNear('backless-bench', minX + W * 0.72, minZ + D * 0.68, 1.5, 0.55);
     if (has('serpentine')) fitNear('coil-cushion', minX + W * 0.18, minZ + D * 0.35, 1.2, 1.2);
     if (has('winged')) fitNear('wide-perch', minX + W * 0.82, minZ + D * 0.35, 1.25, 0.65);
-    if (has('aquatic') && templateKind === 'bathroom') fitNear('water-basin', minX + W * 0.5, minZ + D * 0.55, 1.7, 1.2);
+    if (has('aquatic') && (templateKind === 'bathroom' || !input.inclusive)) fitNear('water-basin', minX + W * 0.5, minZ + D * 0.55, 1.7, 1.2);
     if ((input.inclusive || has('quadruped')) && ['study', 'office', 'library'].includes(templateKind))
       fitNear('standing-desk', minX + W * 0.5, minZ + D * 0.42, 1.15, 0.6);
   }

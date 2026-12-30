@@ -14,6 +14,94 @@ export type UniverseTone = 'grounded' | 'adventurous' | 'mythic' | 'hard-scifi' 
 export type StarPreset = 'earth-like' | 'frontier' | 'arcane-spheres' | 'binary-exotic';
 export type UniverseMagicThemeId = 'plain' | 'hearth' | 'circuit' | 'arcane-guild' | 'astral';
 export type BodyKind = 'homeworld' | 'lunar' | 'arid' | 'garden' | 'ice' | 'station' | 'arcane-sphere';
+export type SpeciesEnclaveId = 'centaur-village' | 'harpy-roost' | 'serpentine-hollow' | 'aquatic-cove' | 'chibi-quarter' | 'giant-hearth';
+
+export interface SpeciesSettlementsConfig {
+  mode: 'off' | 'auto' | 'custom';
+  hubTradition?: Id;
+  enclaves?: SpeciesEnclaveId[];
+}
+
+export interface SpeciesEnclaveSpec {
+  id: SpeciesEnclaveId;
+  label: string;
+  scaleTradition: Id;
+  speciesIds: readonly string[];
+  layout?: string;
+  districtNames: readonly string[];
+  hallName: string;
+  marketName: string;
+  description: string;
+}
+
+export const SPECIES_ENCLAVES: readonly SpeciesEnclaveSpec[] = [
+  {
+    id: 'centaur-village',
+    label: 'Centaur Pasture',
+    scaleTradition: 'centaur-open',
+    speciesIds: ['centaur'],
+    layout: 'village',
+    districtNames: ['Hoofmeadow', 'Bridlerun', 'Pasturegate'],
+    hallName: 'Long-Eaves Commons',
+    marketName: 'Saddler & Grain Loft',
+    description: 'An open-plan plain village with wide doorways, smooth ramps, resting stalls, and backless benches.',
+  },
+  {
+    id: 'harpy-roost',
+    label: 'Harpy Roost',
+    scaleTradition: 'avian-roost',
+    speciesIds: ['harpy-avian', 'anthro-avian'],
+    layout: 'village',
+    districtNames: ['Galeperch', 'Windspire', 'Highroost'],
+    hallName: 'Aeriel Roost Hall',
+    marketName: 'Plume & Fletcher Stall',
+    description: 'A breezy cliffside roost hamlet with tall wingspan doorways, wide perches, and backless benches.',
+  },
+  {
+    id: 'serpentine-hollow',
+    label: 'Serpentine Hollow',
+    scaleTradition: 'serpentine-den',
+    speciesIds: ['lamia-naga'],
+    layout: 'village',
+    districtNames: ['Coilhollow', 'Sunstone Den', 'Scalegrove'],
+    hallName: 'Warmstone Lounge',
+    marketName: 'Silk & Spice Vault',
+    description: 'A sheltered den with smooth ramps, low tables, soft coil cushions, and backless benches.',
+  },
+  {
+    id: 'aquatic-cove',
+    label: 'Aquatic Cove',
+    scaleTradition: 'aquatic-basin',
+    speciesIds: ['merfolk', 'cecaelia'],
+    layout: 'village',
+    districtNames: ['Tidebasin', 'Pearlreach', 'Saltmere'],
+    hallName: 'Springwater Hall',
+    marketName: 'Kelp & Coral Market',
+    description: 'A damp basin settlement with smooth ramps, resting water basins, and backless benches.',
+  },
+  {
+    id: 'chibi-quarter',
+    label: 'Chibi Quarter',
+    scaleTradition: 'chibi',
+    speciesIds: ['human', 'gnome'],
+    layout: 'village',
+    districtNames: ['Buttonlane', 'Thimbleford', 'Teacup Green'],
+    hallName: 'Low-Hearth Cafe',
+    marketName: 'Corner Haberdashery',
+    description: 'A cozy compact quarter with fitted doors, lower counters, shallower seats, and gentle steps.',
+  },
+  {
+    id: 'giant-hearth',
+    label: 'Giant Hearth',
+    scaleTradition: 'tall-giant',
+    speciesIds: ['giant'],
+    layout: 'village',
+    districtNames: ['Highgable', 'Timberreach', 'Stonehearth'],
+    hallName: 'Tall-Beam Great Hall',
+    marketName: 'Anvil & Timber Yard',
+    description: 'A lofty settlement built with high doorways, deep seating, and tall workbenches.',
+  },
+];
 
 export interface UniverseBlueprint {
   id?: string;
@@ -41,6 +129,8 @@ export interface UniverseBlueprint {
   tone: UniverseTone;
   /** Default physical scale tradition for generated worlds (`'standard'`, `'chibi'`, `'species-driven'`, `'cosmopolitan'`, or custom). */
   scaleTradition?: string;
+  /** Optional multi-species village/enclave generation alongside the main landing hub. */
+  speciesSettlements?: SpeciesSettlementsConfig;
 }
 
 export interface GeneratedBody {
@@ -112,6 +202,7 @@ export interface CompiledUniverse {
     ageId: Id;
     timelineId: Id;
     dropInLabel: string;
+    districtTraditions: { id: string; name: string; scaleTradition: Id; enclaveId?: SpeciesEnclaveId }[];
   };
 }
 
@@ -457,12 +548,16 @@ export function generateStarSystem(bp: UniverseBlueprint): GeneratedStarSystem {
         ? kind === 'station'
           ? 'cosmopolitan'
           : kind === 'arcane-sphere'
-            ? 'chibi'
+            ? 'avian-roost'
             : kind === 'garden'
               ? 'centaur-open'
-              : kind === 'ice' || kind === 'arid'
-                ? 'tall-giant'
-                : 'standard'
+              : kind === 'ice'
+                ? 'aquatic-basin'
+                : kind === 'arid'
+                  ? 'serpentine-den'
+                  : kind === 'lunar'
+                    ? 'tall-giant'
+                    : 'cosmopolitan'
         : bp.scaleTradition && bp.scaleTradition !== 'standard'
           ? bp.scaleTradition
           : undefined;
@@ -735,6 +830,39 @@ export function snapshotHistoryAt(chronicle: HistoryChronicle, rawYear: number):
   };
 }
 
+// ---- Multi-Species Enclave Selection -----------------------------------------------------------
+
+export function resolveSelectedEnclaves(bp: UniverseBlueprint): readonly SpeciesEnclaveSpec[] {
+  const cfg = bp.speciesSettlements;
+  if (cfg?.mode === 'off') return [];
+  if (cfg?.mode === 'custom') {
+    const wanted = new Set<SpeciesEnclaveId>(cfg.enclaves ?? []);
+    return SPECIES_ENCLAVES.filter((e) => wanted.has(e.id));
+  }
+  const autoEnabled = cfg?.mode === 'auto' || (!cfg && (bp.scaleTradition === 'species-driven' || bp.scaleTradition === 'cosmopolitan'));
+  if (!autoEnabled) return [];
+
+  const enclaveRng = makeRng((bp.seed ^ 0x7f4a7c15) >>> 0);
+  let pool: SpeciesEnclaveId[];
+  if (bp.tone === 'cozy') {
+    pool = ['chibi-quarter', 'centaur-village', 'harpy-roost', 'aquatic-cove', 'serpentine-hollow', 'giant-hearth'];
+  } else if (bp.tone === 'mythic' || bp.worldKit === 'medieval') {
+    pool = ['centaur-village', 'harpy-roost', 'serpentine-hollow', 'aquatic-cove', 'giant-hearth', 'chibi-quarter'];
+  } else if (bp.tone === 'hard-scifi' || bp.worldKit === 'sci-fi' || bp.worldKit === 'station') {
+    pool = ['harpy-roost', 'aquatic-cove', 'serpentine-hollow', 'centaur-village', 'chibi-quarter', 'giant-hearth'];
+  } else {
+    pool = ['centaur-village', 'harpy-roost', 'serpentine-hollow', 'aquatic-cove', 'chibi-quarter', 'giant-hearth'];
+  }
+  // Shuffle deterministically within the prioritized pool so tone/kit biases the top choices.
+  const ranked = pool
+    .map((id, idx) => ({ id, score: idx * 0.35 + enclaveRng() }))
+    .sort((a, b) => a.score - b.score)
+    .map((item) => item.id);
+  const count = 2 + Math.floor(enclaveRng() * 2); // 2 or 3 enclaves
+  const picked = new Set(ranked.slice(0, count));
+  return SPECIES_ENCLAVES.filter((e) => picked.has(e.id));
+}
+
 // ---- Universe -> lifesim-pack JSON Compiler ----------------------------------------------------
 
 export function compileUniversePack(bp: UniverseBlueprint): CompiledUniverse {
@@ -742,6 +870,9 @@ export function compileUniversePack(bp: UniverseBlueprint): CompiledUniverse {
   const chronicle = simulateHistory(bp, starSystem);
   const snapshot = snapshotHistoryAt(chronicle, bp.dropInYear ?? bp.calendarStartYear);
   const rng = makeRng((bp.seed ^ 0x2545f491) >>> 0);
+  const selectedEnclaves = resolveSelectedEnclaves(bp);
+  const enclaveRng = makeRng((bp.seed ^ 0x3c6ef372) >>> 0);
+  const hasSpeciesMix = selectedEnclaves.length > 0 || bp.scaleTradition === 'cosmopolitan' || bp.scaleTradition === 'species-driven';
 
   const baseSlug = slugify(bp.id || bp.name || 'custom-world', 'universe').slice(0, 20);
   const packId = `u-${baseSlug}-${Math.abs(Math.round(bp.seed)) % 10000}`;
@@ -763,6 +894,11 @@ export function compileUniversePack(bp: UniverseBlueprint): CompiledUniverse {
   if (bp.magicLevel !== 'none') requires.magic = '^0.1.0';
 
   const layout = bp.worldKit === 'medieval' ? 'village' : undefined;
+  const hubTradition: Id | undefined =
+    selectedEnclaves.length > 0
+      ? (bp.speciesSettlements?.hubTradition ??
+        (bp.scaleTradition === 'cosmopolitan' || bp.scaleTradition === 'species-driven' ? 'cosmopolitan' : (bp.scaleTradition ?? 'standard')))
+      : startBody.scaleTradition;
   const districts: Record<string, unknown>[] = [
     {
       id: startBody.districtId,
@@ -771,6 +907,7 @@ export function compileUniversePack(bp: UniverseBlueprint): CompiledUniverse {
       y: 0,
       ...(layout ? { layout } : {}),
       ...(isMultiBody ? { ground: startBody.ground.id } : {}),
+      ...(hubTradition ? { scaleTradition: hubTradition } : {}),
       description: startBody.ground.about,
     },
     ...starSystem.bodies
@@ -781,9 +918,145 @@ export function compileUniversePack(bp: UniverseBlueprint): CompiledUniverse {
         x: (i + 1) * 2.5,
         y: 0.5,
         ...(isMultiBody ? { ground: b.ground.id } : {}),
+        ...(b.scaleTradition ? { scaleTradition: b.scaleTradition } : {}),
         description: b.ground.about,
       })),
   ];
+
+  const districtTraditions: CompiledUniverse['summary']['districtTraditions'] = districts.map((d) => ({
+    id: String(d.id),
+    name: String(d.name),
+    scaleTradition: typeof d.scaleTradition === 'string' ? d.scaleTradition : 'standard',
+  }));
+
+  const ENCLAVE_OFFSETS: readonly (readonly [number, number])[] = [
+    [1.4, 0],
+    [-1.4, 0],
+    [0, 1.4],
+    [1.4, 1.4],
+    [-1.4, 1.4],
+    [0, -1.4],
+  ];
+  const enclaveDistrictIds: string[] = [];
+  const enclavePlaces: Record<string, unknown>[] = [];
+  const enclavePeople: Record<string, unknown>[] = [];
+  const enclaveTies: { a: string; b: string; familiarity: number; affection: number }[] = [];
+
+  selectedEnclaves.forEach((enclave, idx) => {
+    const [ox, oy] = ENCLAVE_OFFSETS[idx % ENCLAVE_OFFSETS.length]!;
+    const distId = `${startBody.districtId}-${enclave.id}`;
+    const distName = enclave.districtNames[Math.floor(enclaveRng() * enclave.districtNames.length)] ?? enclave.label;
+    enclaveDistrictIds.push(distId);
+    districts.push({
+      id: distId,
+      name: distName,
+      x: ox,
+      y: oy,
+      ...(enclave.layout || layout ? { layout: enclave.layout ?? layout } : {}),
+      ...(isMultiBody ? { ground: startBody.ground.id } : {}),
+      scaleTradition: enclave.scaleTradition,
+      description: enclave.description,
+    });
+    districtTraditions.push({
+      id: distId,
+      name: distName,
+      scaleTradition: enclave.scaleTradition,
+      enclaveId: enclave.id,
+    });
+
+    const slug = enclave.id;
+    const hallId = `${packId}.${slug}-hall`;
+    const marketId = `${packId}.${slug}-market`;
+    const homesId = `${packId}.${slug}-homes`;
+    enclavePlaces.push(
+      {
+        id: hallId,
+        name: enclave.hallName,
+        district: distId,
+        kind: 'cafe',
+        viewpoint: 'interior',
+        tags: ['cafe', 'bar', 'shop:groceries'],
+        description: enclave.description,
+        hours: { open: '06:00', close: '23:00', days: 'daily' },
+        public: true,
+        rooms: [
+          {
+            id: 'main',
+            name: enclave.hallName,
+            kind: 'cafe',
+            description: enclave.description,
+            tags: ['cafe', 'bar'],
+          },
+          {
+            id: 'upper',
+            name: 'Upper Gallery',
+            kind: 'lounge',
+            level: 1,
+            stairs: 'main',
+            description: `An upper floor shaped for ${enclave.label.toLowerCase()} visitors.`,
+            tags: ['lounge'],
+          },
+        ],
+      },
+      {
+        id: marketId,
+        name: enclave.marketName,
+        district: distId,
+        kind: 'shop',
+        viewpoint: 'interior',
+        tags: ['shop:gear', 'workshop'],
+        description: `Tools, seating, and crafts built for ${enclave.label.toLowerCase()} residents.`,
+        hours: { open: '07:00', close: '19:00', days: 'daily' },
+        public: true,
+      },
+      {
+        id: homesId,
+        name: `${distName} Homes`,
+        district: distId,
+        kind: 'home',
+        tags: ['home'],
+        description: `Homes across ${distName}.`,
+        public: false,
+        hidden: true,
+      },
+    );
+
+    const rIds: string[] = [];
+    for (let j = 0; j < 2; j++) {
+      const sp = enclave.speciesIds[j % enclave.speciesIds.length]!;
+      const rId = `${packId}.${slug}-r${j + 1}`;
+      rIds.push(rId);
+      const first = FIRST_NAMES[(Math.floor(enclaveRng() * FIRST_NAMES.length) + j) % FIRST_NAMES.length]!;
+      const last = LAST_NAMES[(Math.floor(enclaveRng() * LAST_NAMES.length) + idx) % LAST_NAMES.length]!;
+      enclavePeople.push({
+        id: rId,
+        name: `${first} ${last}`,
+        descriptor: `a ${enclave.label.toLowerCase()} resident of ${distName}`,
+        pronouns: (['she', 'he', 'they'] as const)[(idx + j) % 3]!,
+        age: 22 + Math.floor(enclaveRng() * 28),
+        traits: [enclaveRng() > 0.5 ? 'warm' : 'curious'],
+        home: homesId,
+        bio: `Lives in ${distName}, a ${enclave.label.toLowerCase()} settlement neighbouring ${startBody.name}.`,
+        facts: [`Makes their home in ${distName}`],
+        secrets: [],
+        money: { income: 140 + j * 15, rent: 30, savings: 250 + j * 40 },
+        speciesModel: sp,
+        ...(enclave.scaleTradition === 'chibi' && sp === 'human' ? { scaleTradition: 'chibi' } : {}),
+        routine: [
+          {
+            days: 'daily',
+            from: '07:00',
+            to: '21:00',
+            at: j === 0 ? hallId : marketId,
+            doing: j === 0 ? 'welcoming visitors in the hall' : 'tending the local stall',
+          },
+        ],
+      });
+    }
+    if (rIds.length === 2) {
+      enclaveTies.push({ a: rIds[0]!, b: rIds[1]!, familiarity: 70, affection: 55 });
+    }
+  });
 
   const passageDistrict = `${packId}-orbit`;
   if (isMultiBody) {
@@ -870,6 +1143,7 @@ export function compileUniversePack(bp: UniverseBlueprint): CompiledUniverse {
       public: false,
       hidden: true,
     },
+    ...enclavePlaces,
     ...starSystem.bodies
       .filter((b) => b.id !== startBody.id)
       .map((b) => ({
@@ -920,6 +1194,7 @@ export function compileUniversePack(bp: UniverseBlueprint): CompiledUniverse {
   const people: Record<string, unknown>[] = [];
   const usedPeople = new Set<string>();
   const spots = [archivePlace, tavernPlace, marketPlace, ruinPlace, tavernPlace];
+  const HUB_MIX_SPECIES = ['human', 'elf', 'human', 'kemonomimi', 'elf'] as const;
   for (let i = 0; i < 5; i++) {
     const full = `${pick(rng, FIRST_NAMES)} ${pick(rng, LAST_NAMES)}`;
     const pid = `${packId}.p${i + 1}`;
@@ -937,14 +1212,17 @@ export function compileUniversePack(bp: UniverseBlueprint): CompiledUniverse {
       facts: [`Remembers the events of ${snapshot.eraLabel}`, `Can point you toward ${snapshot.ruins[0]?.name ?? 'the archive'}`],
       secrets: [],
       money: { income: 140 + i * 20, rent: 30, savings: 240 + i * 50 },
+      ...(hasSpeciesMix ? { speciesModel: HUB_MIX_SPECIES[i % HUB_MIX_SPECIES.length]! } : {}),
       routine: [{ days: 'daily', from: '08:00', to: '18:00', at: spots[i]!, doing: 'attending local duties' }],
     });
   }
+  people.push(...enclavePeople);
 
   const ties = [
     { a: `${packId}.p1`, b: `${packId}.p2`, familiarity: 60, affection: 50 },
     { a: `${packId}.p2`, b: `${packId}.p3`, familiarity: 50, affection: 45 },
     { a: `${packId}.p3`, b: `${packId}.p4`, familiarity: 55, affection: 40 },
+    ...enclaveTies,
   ];
 
   // Factions & governing area (using only surviving factions at dropInYear).
@@ -972,7 +1250,7 @@ export function compileUniversePack(bp: UniverseBlueprint): CompiledUniverse {
           name: `${startBody.name} Charter`,
           level: bp.worldKit === 'medieval' ? 'realm' : isMultiBody ? 'colony' : 'city',
           about: `Governing body of ${startBody.name} in ${formatYear(snapshot.dropInYear, bp.calendarEraSuffix)}.`,
-          districts: [startBody.districtId],
+          districts: [startBody.districtId, ...enclaveDistrictIds],
           government: factions[0]!.id,
           chosen: 'vote',
           laws: { tax: 'fair', works: 'some', order: 'fair', arms: 'fair', curfew: 'none', relief: 'none' },
@@ -1127,6 +1405,7 @@ export function compileUniversePack(bp: UniverseBlueprint): CompiledUniverse {
       ageId: snapshot.ageId,
       timelineId: bp.techTimeline,
       dropInLabel: formatYear(snapshot.dropInYear, bp.calendarEraSuffix),
+      districtTraditions,
     },
   };
 }

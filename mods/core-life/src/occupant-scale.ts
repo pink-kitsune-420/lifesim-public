@@ -163,6 +163,85 @@ export const BUILTIN_SCALE_TRADITIONS: readonly ScaleTraditionDef[] = [
     },
   },
   {
+    id: 'avian-roost',
+    label: 'Avian / Harpy Roost (~1.70 m)',
+    description: 'Tall wide doorways for wingspan clearance, lofty storeys, wide perches, and backless benches.',
+    occupant: {
+      heightM: 1.7,
+      widthM: 0.62,
+      depthM: 0.44,
+      seatHeightM: 0.48,
+      elbowHeightM: 1.04,
+      reachM: 0.74,
+      strideScale: 1.02,
+      bodyPlan: 'digitigrade',
+      needs: ['biped', 'winged', 'tailed'],
+    },
+    acceptedFits: ['winged', 'tailed', 'biped', 'universal'],
+    visualDefault: 'regular',
+    architecture: {
+      doorHeightM: 2.55,
+      doorWidthM: 1.35,
+      storeyHeightM: 3.35,
+      needsRamp: false,
+    },
+  },
+  {
+    id: 'serpentine-den',
+    label: 'Serpentine Den (~1.70 m)',
+    description: 'Smooth ramps, lower seating and tables, floor coil cushions, and backless benches.',
+    occupant: {
+      heightM: 1.7,
+      widthM: 0.56,
+      depthM: 1.1,
+      seatHeightM: 0.22,
+      elbowHeightM: 1.0,
+      reachM: 0.72,
+      strideScale: 0.85,
+      bodyPlan: 'serpentine',
+      needs: ['serpentine', 'tailed'],
+    },
+    acceptedFits: ['serpentine', 'tailed', 'universal', 'biped'],
+    visualDefault: 'regular',
+    architecture: {
+      needsRamp: true,
+      doorWidthM: 1.15,
+      doorHeightM: 2.15,
+      storeyHeightM: 2.85,
+      seatHeightM: 0.22,
+      seatDepthM: 1.15,
+      counterHeightM: 0.82,
+      tableHeightM: 0.52,
+    },
+  },
+  {
+    id: 'aquatic-basin',
+    label: 'Aquatic Basin (~1.70 m)',
+    description: 'Smooth ramps, resting water basins, wide doors, and backless benches for aquatic residents.',
+    occupant: {
+      heightM: 1.7,
+      widthM: 0.52,
+      depthM: 0.5,
+      seatHeightM: 0.34,
+      elbowHeightM: 1.02,
+      reachM: 0.72,
+      strideScale: 0.92,
+      bodyPlan: 'aquatic-fin',
+      needs: ['aquatic'],
+    },
+    acceptedFits: ['aquatic', 'universal', 'biped'],
+    visualDefault: 'regular',
+    architecture: {
+      needsRamp: true,
+      doorWidthM: 1.25,
+      doorHeightM: 2.2,
+      storeyHeightM: 2.95,
+      seatHeightM: 0.34,
+      counterHeightM: 0.86,
+      tableHeightM: 0.64,
+    },
+  },
+  {
     id: 'cosmopolitan',
     label: 'Cosmopolitan (Multi-species)',
     description: 'Inclusive clearances, ramps, wide doors, and mixed seating accommodating any scale or body plan.',
@@ -415,6 +494,9 @@ export function registerScaleTraditions(api: ModApi): void {
       { value: 'cosmopolitan', label: 'Cosmopolitan (Multi-species)' },
       { value: 'tall-giant', label: 'Tall / Giant (~2.25 m)' },
       { value: 'centaur-open', label: 'Centaur / Quadruped' },
+      { value: 'avian-roost', label: 'Avian / Harpy Roost' },
+      { value: 'serpentine-den', label: 'Serpentine Den' },
+      { value: 'aquatic-basin', label: 'Aquatic Basin' },
     ],
   });
 
@@ -469,27 +551,60 @@ export function worldScaleModeOf(game: Game | null | undefined): string {
   return typeof v === 'string' && v ? v : 'standard';
 }
 
-function deriveSpeciesTraditionIdForWorld(world: Game['world'], districtId: Id): string {
+function speciesModelOf(ch: Game['world']['characters'][string] | undefined): string | undefined {
+  if (!ch) return undefined;
+  if (typeof ch.flags.speciesModel === 'string' && ch.flags.speciesModel) return ch.flags.speciesModel;
+  const vl = ch.flags.visualLook;
+  if (vl && typeof vl === 'object' && !Array.isArray(vl)) {
+    const sp = (vl as { speciesModel?: unknown }).speciesModel;
+    if (typeof sp === 'string' && sp) return sp;
+  }
+  return undefined;
+}
+
+/**
+ * Pure deterministic mapping from a species id to its matching architecture tradition id.
+ * Never draws RNG; falls back to `'standard'` if the species is unknown or the tradition is absent from `traditions`.
+ */
+export function traditionIdForSpecies(
+  speciesId: string | undefined | null,
+  traditions: readonly ScaleTraditionDef[] = BUILTIN_SCALE_TRADITIONS,
+): string {
+  const entry = speciesId ? getSpeciesEntry(speciesId) : undefined;
+  if (!entry) return 'standard';
+  const pickIf = (id: string) => (traditions.some((t) => t.id === id) ? id : 'standard');
+  const bp = entry.recipe.bodyPlan;
+  if (bp === 'quadruped' || bp === 'arachnid') return pickIf('centaur-open');
+  if (bp === 'serpentine') return pickIf('serpentine-den');
+  if (bp === 'aquatic-fin' || bp === 'cecaelia-tentacles' || entry.capabilities.aquaticRespiration) return pickIf('aquatic-basin');
+  if (entry.bodyPlan.wingPairs > 0) return pickIf('avian-roost');
+  const h = entry.stature?.height ?? 1;
+  const leg = entry.stature?.leg ?? 1;
+  if (h <= 0.88 || (h <= 0.92 && leg <= 0.9)) return pickIf('chibi');
+  if (h >= 1.1) return pickIf('tall-giant');
+  return 'standard';
+}
+
+function deriveSpeciesTraditionIdForWorld(
+  world: Game['world'],
+  districtId: Id,
+  traditions: readonly ScaleTraditionDef[] = BUILTIN_SCALE_TRADITIONS,
+): string {
   const counts = new Map<string, number>();
   const tally = (speciesModel: string | undefined) => {
-    const entry = speciesModel ? getSpeciesEntry(speciesModel) : undefined;
-    if (!entry) return;
-    let tid = 'standard';
-    if (entry.recipe.bodyPlan === 'quadruped' || entry.recipe.bodyPlan === 'arachnid') tid = 'centaur-open';
-    else if ((entry.stature?.height ?? 1) >= 1.2) tid = 'tall-giant';
-    else if ((entry.stature?.height ?? 1) <= 0.85) tid = 'chibi';
+    if (!speciesModel || !getSpeciesEntry(speciesModel)) return;
+    const tid = traditionIdForSpecies(speciesModel, traditions);
     counts.set(tid, (counts.get(tid) ?? 0) + 1);
   };
   for (const ch of Object.values(world.characters)) {
     const home = ch.homeId ? world.places[ch.homeId] : undefined;
     if (home?.district !== districtId) continue;
-    tally(typeof ch.flags.speciesModel === 'string' ? ch.flags.speciesModel : undefined);
+    tally(speciesModelOf(ch));
   }
   if (!counts.size) {
-    const p = world.characters[world.playerId];
-    tally(typeof p?.flags.speciesModel === 'string' ? p.flags.speciesModel : undefined);
+    tally(speciesModelOf(world.characters[world.playerId]));
   }
-  if (counts.size > 1) return 'cosmopolitan';
+  if (counts.size > 1) return traditions.some((t) => t.id === 'cosmopolitan') ? 'cosmopolitan' : 'standard';
   return counts.keys().next().value ?? 'standard';
 }
 
@@ -502,7 +617,7 @@ export function resolveDistrictTraditionForWorld(
   const override = stateOf(world).districts[districtId];
   if (override) return scaleTraditionFromList(traditions, override);
   const mode = worldScaleModeFromWorld(world);
-  if (mode === 'species-driven') return scaleTraditionFromList(traditions, deriveSpeciesTraditionIdForWorld(world, districtId));
+  if (mode === 'species-driven') return scaleTraditionFromList(traditions, deriveSpeciesTraditionIdForWorld(world, districtId, traditions));
   return scaleTraditionFromList(traditions, mode);
 }
 
@@ -557,7 +672,7 @@ export function occupantProfileForCharacter(game: Game | null | undefined, chara
   if (!game) return STANDARD_OCCUPANT;
   const ch = characterId ? game.world.characters[characterId] : game.player;
   if (!ch) return STANDARD_OCCUPANT;
-  const speciesModel = typeof ch.flags.speciesModel === 'string' ? ch.flags.speciesModel : undefined;
+  const speciesModel = speciesModelOf(ch);
   const heightScale = typeof ch.flags.heightScale === 'number' ? ch.flags.heightScale : undefined;
   const buildScale = typeof ch.flags.buildScale === 'number' ? ch.flags.buildScale : undefined;
   const isHuman = !speciesModel || speciesModel === 'human';

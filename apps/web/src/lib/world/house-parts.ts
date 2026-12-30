@@ -11,6 +11,7 @@ import {
   type ExtraSlot,
   type Fitting,
   type Frame,
+  type FurnitureFitTag,
   type House,
   type HouseSide,
   type Placed,
@@ -52,6 +53,8 @@ export interface HouseLook {
   openDoors?: ReadonlySet<string>;
   /** Non-standard occupant architecture metrics (omitted for `'standard'` so legacy houses stay bit-for-bit identical). */
   architecture?: ArchitectureMetrics;
+  /** Non-standard accepted furniture fits (omitted for `'standard'`). */
+  acceptedFits?: readonly FurnitureFitTag[];
 }
 
 /** Storey height for a house under its scale tradition (exact `STOREY` for `'standard'`). */

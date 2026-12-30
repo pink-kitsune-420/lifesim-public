@@ -3160,6 +3160,7 @@ export class OpenWorld implements ChunkStreamer {
   private look: Look | null = null;
   private scaleFlagRef: unknown = undefined;
   private scaleModeRef: string = 'standard';
+  private scaleSeen = false;
   version = 0;
   private id: string | null = null;
   /** Parked cars and the like, kept up to date by whoever moves them. */
@@ -3289,14 +3290,15 @@ export class OpenWorld implements ChunkStreamer {
     }
     const scaleModeNow = worldScaleModeFromWorld(this.world);
     const scaleFlagNow = this.world.flags[SCALE_TRADITIONS_FLAG];
-    if (scaleModeNow !== this.scaleModeRef || scaleFlagNow !== this.scaleFlagRef) {
-      const had = this.scaleFlagRef !== undefined || this.scaleModeRef !== 'standard';
+    if (!this.scaleSeen) {
+      this.scaleSeen = true;
       this.scaleModeRef = scaleModeNow;
       this.scaleFlagRef = scaleFlagNow;
-      if (had) {
-        this.forget();
-        this.version++;
-      }
+    } else if (scaleModeNow !== this.scaleModeRef || scaleFlagNow !== this.scaleFlagRef) {
+      this.scaleModeRef = scaleModeNow;
+      this.scaleFlagRef = scaleFlagNow;
+      this.forget();
+      this.version++;
     }
     this.clearTrees();
     this.checkHouses();

@@ -28,7 +28,10 @@ import {
   type CharacterDesign,
   type ChibiLook,
   applyPlayerCustomizations,
+  BUILTIN_SCALE_TRADITIONS,
+  currentSpeciesId,
   GROUNDS,
+  hasSpeciesEntry,
   MONEY,
   pay,
   registerCivicLawExtension,
@@ -36,6 +39,7 @@ import {
   registerExternalMovieReel,
   registerExternalScreenChannel,
   routineSpot,
+  SCALE_TRADITIONS_FLAG,
   startingMoney,
   TECH_TRACKS,
   WORLD_BINDINGS_FLAG,
@@ -46,6 +50,7 @@ import {
   type Ground,
   type MediaGenreSpec,
   type MovieReel,
+  type ScaleTraditionsState,
   type TechAge,
   type TechTimeline,
   type TechTrack,
@@ -231,6 +236,8 @@ export interface Pack {
   mediaGenres?: MediaGenreSpec[];
   /** Optional featured MovieReels playable on in-world screens. */
   movieReels?: MovieReel[];
+  /** Optional explicit scale tradition overrides for districts and places declared in this pack. */
+  scaleTraditionSeeds?: ScaleTraditionsState;
   /** Grave fever is about from the first day (see the infection mod). */
   outbreak: boolean;
 }
@@ -248,6 +255,10 @@ export interface PackPerson {
   secrets: string[];
   money: { income: number; rent: number; savings: number };
   routine: RoutineBlock[];
+  /** Optional species model id from the species registry (kept consistent across rendering and physical profile). */
+  speciesModel?: string;
+  /** Optional explicit scale tradition id for human characters (e.g. `'chibi'` in a chibi enclave). */
+  scaleTradition?: string;
   /** Turned, this many days before the life begins. */
   lost?: number;
 }
@@ -369,6 +380,10 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
       }
   }
 
+  const rawDistrictScales: { where: string; districtId: string; traditionId: string }[] = [];
+  const rawPlaceScales: { where: string; placeId: string; traditionId: string }[] = [];
+  const rawPersonScales: { where: string; person: PackPerson; traditionId: string }[] = [];
+
   const places: Place[] = list(json.places, 'places', err).map((raw, i) => {
     const where = `places[${i}]`;
     const p: Place = {
@@ -381,6 +396,11 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
       public: raw.public === undefined ? true : raw.public === true,
     };
     unique(where, p.id);
+    if (raw.scaleTradition !== undefined) {
+      const tid = str(raw.scaleTradition);
+      if (!tid) err(`${where}.scaleTradition`, 'must be a scale tradition id');
+      else rawPlaceScales.push({ where: `${where}.scaleTradition`, placeId: p.id, traditionId: tid });
+    }
     if (!p.name) err(where, 'needs a name');
     if (!p.district) err(where, 'needs a district (one the setting has, like "oldtown")');
     if (raw.viewpoint === 'interior' || raw.viewpoint === 'exterior' || raw.viewpoint === 'mixed') p.viewpoint = raw.viewpoint;
@@ -479,6 +499,16 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
         };
       }),
     };
+    if (raw.speciesModel !== undefined) {
+      const sp = str(raw.speciesModel);
+      if (!sp || !hasSpeciesEntry(sp)) err(`${where}.speciesModel`, `unknown species "${String(raw.speciesModel)}"`);
+      else person.speciesModel = currentSpeciesId(sp);
+    }
+    if (raw.scaleTradition !== undefined) {
+      const tid = str(raw.scaleTradition);
+      if (!tid) err(`${where}.scaleTradition`, 'must be a scale tradition id');
+      else rawPersonScales.push({ where: `${where}.scaleTradition`, person, traditionId: tid });
+    }
     if (raw.lost !== undefined) {
       const ago = num(raw.lost, 0, 365);
       if (ago === undefined) err(`${where}.lost`, 'must be how many days ago they turned, from 0 to 365');
@@ -619,6 +649,11 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
     const y = num(raw.y, -100, 100) ?? 0;
     const layout = str(raw.layout);
     const ground = str(raw.ground);
+    if (raw.scaleTradition !== undefined) {
+      const tid = str(raw.scaleTradition);
+      if (!tid) err(`${where}.scaleTradition`, 'must be a scale tradition id');
+      else rawDistrictScales.push({ where: `${where}.scaleTradition`, districtId: did, traditionId: tid });
+    }
     return {
       id: did,
       name: dname,
@@ -649,6 +684,25 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
     list(json.scaleTraditions, 'scaleTraditions', err),
   );
   for (const [key, all] of Object.entries(looks)) all.forEach((t: { id: string }, i: number) => unique(`${key}[${i}]`, t.id));
+  const validTraditions = new Set<string>([...BUILTIN_SCALE_TRADITIONS.map((t) => t.id), ...looks.scaleTraditions.map((t) => t.id)]);
+  const seedDistricts: Record<string, string> = {};
+  const seedBuildings: Record<string, string> = {};
+  for (const entry of rawDistrictScales) {
+    if (!validTraditions.has(entry.traditionId)) err(entry.where, `unknown scale tradition "${entry.traditionId}"`);
+    else seedDistricts[entry.districtId] = entry.traditionId;
+  }
+  for (const entry of rawPlaceScales) {
+    if (!validTraditions.has(entry.traditionId)) err(entry.where, `unknown scale tradition "${entry.traditionId}"`);
+    else seedBuildings[entry.placeId] = entry.traditionId;
+  }
+  for (const entry of rawPersonScales) {
+    if (!validTraditions.has(entry.traditionId)) err(entry.where, `unknown scale tradition "${entry.traditionId}"`);
+    else entry.person.scaleTradition = entry.traditionId;
+  }
+  const scaleTraditionSeeds: ScaleTraditionsState | undefined =
+    Object.keys(seedDistricts).length > 0 || Object.keys(seedBuildings).length > 0
+      ? { districts: seedDistricts, buildings: seedBuildings }
+      : undefined;
   const scenarios: PackScenario[] = list(json.scenarios, 'scenarios', err).map((raw, i) => {
     const where = `scenarios[${i}]`;
     const sid = ownId(where, raw.id);
@@ -1150,6 +1204,7 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
     looks,
     factions,
     areas,
+    ...(scaleTraditionSeeds ? { scaleTraditionSeeds } : {}),
     outbreak,
   };
   return { ok: true, pack, mod: modOf(pack) };
@@ -1298,6 +1353,14 @@ function modOf(pack: Pack): ModDefinition {
               if (clone.id === sc.homePlace) clone.owner = 'player';
               game.emit('place.add', { place: clone });
             }
+            if (pack.scaleTraditionSeeds) {
+              for (const [districtId, traditionId] of Object.entries(pack.scaleTraditionSeeds.districts).sort(([a], [b]) => a.localeCompare(b))) {
+                if (game.world.districts[districtId]) game.emit('world.district-tradition', { districtId, traditionId });
+              }
+              for (const [placeId, traditionId] of Object.entries(pack.scaleTraditionSeeds.buildings).sort(([a], [b]) => a.localeCompare(b))) {
+                if (game.world.places[placeId]) game.emit('world.building-tradition', { placeId, traditionId });
+              }
+            }
             const startAt = game.world.places[sc.startPlace] ? sc.startPlace : (Object.keys(game.world.places)[0] ?? sc.startPlace);
             const homeAt = game.world.places[sc.homePlace] ? sc.homePlace : startAt;
             const pc: Character = {
@@ -1346,6 +1409,19 @@ function addToWorld(game: Game, pack: Pack): void {
     }
     game.emit('place.add', { place: structuredClone(p) });
   }
+  if (pack.scaleTraditionSeeds) {
+    const existing = w.flags[SCALE_TRADITIONS_FLAG] as Partial<ScaleTraditionsState> | undefined;
+    for (const [districtId, traditionId] of Object.entries(pack.scaleTraditionSeeds.districts).sort(([a], [b]) => a.localeCompare(b))) {
+      if (w.districts[districtId] && existing?.districts?.[districtId] !== traditionId) {
+        game.emit('world.district-tradition', { districtId, traditionId });
+      }
+    }
+    for (const [placeId, traditionId] of Object.entries(pack.scaleTraditionSeeds.buildings).sort(([a], [b]) => a.localeCompare(b))) {
+      if (w.places[placeId] && existing?.buildings?.[placeId] !== traditionId) {
+        game.emit('world.building-tradition', { placeId, traditionId });
+      }
+    }
+  }
   for (const n of pack.people) {
     if (w.characters[n.id]) continue;
     const missing = [n.home, ...n.routine.map((b) => b.at)].find((at) => !w.places[at]);
@@ -1368,7 +1444,13 @@ function addToWorld(game: Game, pack: Pack): void {
       conditions: {},
       traits: n.traits.filter((t) => game.content.traits.get(t)),
       routine: structuredClone(n.routine),
-      flags: { facts: [...n.facts], ...(n.secrets.length ? { secrets: [...n.secrets] } : {}), budget: budget as never },
+      flags: {
+        facts: [...n.facts],
+        ...(n.secrets.length ? { secrets: [...n.secrets] } : {}),
+        ...(n.speciesModel ? { speciesModel: n.speciesModel, visualLook: { speciesModel: n.speciesModel } } : {}),
+        ...(n.scaleTradition ? { scaleTradition: n.scaleTradition } : {}),
+        budget: budget as never,
+      },
       bio: n.bio,
     };
     c.location = routineSpot(c, w.time)?.at ?? n.home;

@@ -5,33 +5,40 @@ import {
   DEFAULT_MODS,
   STOREY as HOUSE_STOREY,
   WORLD_SCALE_OPTION_ID,
+  UNIVERSE_TEMPLATES,
   altered,
   architectureForTradition,
   blueprintFor,
   canClimbNarrowAccess,
+  compileUniversePack,
   doorClearanceFor,
   draftOfHouse,
   frameId,
   furnitureFitsOccupant,
   houseScaleTraditionOf,
+  modsForSetting,
   newHouse,
   occupantProfileForCharacter,
   occupantProfileFromSpecies,
+  packToMod,
   resolveBuildingTraditionForWorld,
   resolveDistrictTraditionForWorld,
   scaleTraditionById,
+  scaleTraditionsOf,
   setBuildingTradition,
   setDistrictTradition,
+  settingsIn,
   type FurnitureFitTag,
   type Placed,
 } from '@lifesim/bundled';
 import { buildModularInterior, modularDoorSpecs } from '../src/lib/world/modular-building';
+import { OpenWorld } from '../src/lib/world/open-world';
 import { flightIn, floorIn, shiftBetween, stairPieces, STOREY } from '../src/lib/world/stairs';
 import { carDeck, carKey, carParts } from '../src/lib/world/car-parts';
 import { canFitInDeck } from '../src/lib/world/decks';
 import { seatLift } from '../src/lib/world/chibi-figure';
 import { furnishHouse, roomListOfHouse } from '../src/lib/world/house-furnish';
-import { frameParts, houseGeometry, houseStorey, plinthOf } from '../src/lib/world/house-parts';
+import { frameParts, houseGeometry, houseStorey, plinthOf, type HouseLook } from '../src/lib/world/house-parts';
 import { usualBook } from '../src/lib/world/house-scene';
 import {
   buildProp,
@@ -433,7 +440,7 @@ describe('Phase 2 Slice C: multi-species furniture, ramps, and player houses', (
     const game = start();
     game.player.flags.speciesModel = 'centaur';
     const ctrl = new WorldController(game);
-    ctrl.outside.active = true;
+    (ctrl as unknown as { outside: { active: boolean } }).outside.active = true;
     const ladderSpec = {
       id: 'lad:test',
       houseId: 'h1',
@@ -449,7 +456,7 @@ describe('Phase 2 Slice C: multi-species furniture, ramps, and player houses', (
     const climbed = ctrl.climbLadder(ladderSpec);
     expect(climbed).toBe(false);
     expect(ctrl.onLadder).toBeNull();
-    expect(ctrl.height.notice).toContain('too narrow');
+    expect((ctrl as unknown as { height: { notice: string | null } }).height.notice).toContain('too narrow');
 
     // Seat-fit check rejects narrow biped-only chairs and accepts inclusive stall/bench stations
     const baseStation = {
@@ -457,7 +464,7 @@ describe('Phase 2 Slice C: multi-species furniture, ramps, and player houses', (
       roomId: 'r1',
       label: 'Seat',
       kind: 'minigame' as const,
-      furnitureType: 'chair' as const,
+      furnitureType: 'couch' as const,
       x: 0,
       y: 0,
       z: 0,
@@ -496,7 +503,7 @@ describe('Phase 2 Slice C: multi-species furniture, ramps, and player houses', (
     expect(hAltered.scaleTradition).toBe('standard');
 
     // Geometry, storey heights, ramps, and inclusive furnishings for centaur-open vs chibi vs standard
-    const stdLook = { part: usualBook.part, fall: 0, windows: 'glass' as const, light: null, seed: 1 };
+    const stdLook: HouseLook = { part: usualBook.part, fall: 0, windows: 'glass' as const, light: null, seed: 1 };
     const chibiArch = architectureForTradition(scaleTraditionById(content, 'chibi'));
     const centaurArch = architectureForTradition(scaleTraditionById(content, 'centaur-open'));
     const chibiLook = { ...stdLook, architecture: chibiArch };
@@ -542,5 +549,169 @@ describe('Phase 2 Slice C: multi-species furniture, ramps, and player houses', (
     }
     const furnStd = furnishHouse(stdGame.world, hStdBuilt, stdLook, 0);
     expect(furnStd.stations.some((s) => s.label === 'Rest in stall')).toBe(false);
+  });
+});
+
+describe('Multi-species settlements, traditions & enclave worlds', () => {
+  it('stocks species-matched ergonomic furniture without leaking unrelated shapes', () => {
+    const baseNeeds = {
+      kind: 'hall',
+      w: 7,
+      d: 6,
+      tags: [] as string[],
+      category: 'venue',
+      archetype: 'legacy-box',
+      placeKind: 'cafe',
+      storeys: 1,
+      others: [] as string[],
+      alone: true,
+      electric: true,
+      hearth: false,
+    };
+
+    const shapesFor = (tradId: string) => {
+      const trad = scaleTraditionById(content, tradId);
+      const wishes = wishesFor({ ...baseNeeds, acceptedFits: trad.acceptedFits, inclusive: trad.inclusive })!;
+      return wishes.flatMap((w) => w.flatMap((s) => s.pieces.map((p) => p.shape)));
+    };
+
+    const centaurShapes = shapesFor('centaur-open');
+    expect(centaurShapes).toContain('resting-stall');
+    expect(centaurShapes).toContain('backless-bench');
+    expect(centaurShapes).not.toContain('coil-cushion');
+    expect(centaurShapes).not.toContain('wide-perch');
+
+    const avianShapes = shapesFor('avian-roost');
+    expect(avianShapes).toContain('wide-perch');
+    expect(avianShapes).toContain('backless-bench');
+    expect(avianShapes).not.toContain('resting-stall');
+
+    const serpShapes = shapesFor('serpentine-den');
+    expect(serpShapes).toContain('coil-cushion');
+    expect(serpShapes).toContain('backless-bench');
+    expect(serpShapes).not.toContain('wide-perch');
+
+    const aquaShapes = shapesFor('aquatic-basin');
+    expect(aquaShapes).toContain('water-basin');
+    expect(aquaShapes).toContain('backless-bench');
+    expect(aquaShapes).not.toContain('resting-stall');
+
+    // ScenePlan also respects per-tradition acceptedFits cleanly
+    const game = start();
+    const place = game.world.places[game.player.location]!;
+    const room = { id: 'main', name: 'Main Hall', kind: 'hall', description: '', tags: [] };
+    for (const [tradId, expected] of [
+      ['avian-roost', 'wide-perch'],
+      ['serpentine-den', 'coil-cushion'],
+      ['aquatic-basin', 'water-basin'],
+    ] as const) {
+      const trad = scaleTraditionById(content, tradId);
+      const plan = buildScenePlan({
+        place,
+        room,
+        bounds: { minX: -4, maxX: 4, minZ: -3.5, maxZ: 3.5 },
+        portals: [],
+        stations: [],
+        fixtures: [],
+        architecture: architectureForTradition(trad),
+        acceptedFits: trad.acceptedFits,
+        inclusive: trad.inclusive,
+      });
+      expect(
+        plan.props.some((p) => p.kind === expected),
+        `${tradId} stocks ${expected}`,
+      ).toBe(true);
+    }
+
+    // OpenWorld.refresh() invalidates chunks when transitioning from undefined to seeded traditions
+    const open = new OpenWorld(game.world, undefined, usualBook, scaleTraditionsOf(content));
+    open.refresh(); // initial layout bind
+    const v0 = open.version;
+    expect(open.refresh()).toBe(false);
+    setDistrictTradition(game, place.district, 'avian-roost');
+    open.refresh();
+    expect(open.version).toBeGreaterThan(v0);
+    expect(open.traditionFor(place.district).id).toBe('avian-roost');
+  });
+
+  it('resolves distinct metrics, ramps, furniture, and resident profiles across generated enclaves while keeping player stature constant', () => {
+    const base = UNIVERSE_TEMPLATES.find((t) => t.id === 'aetherium')!;
+    const compiled = compileUniversePack({
+      ...base,
+      name: 'Sanctuary Reach',
+      scaleTradition: 'cosmopolitan',
+      speciesSettlements: {
+        mode: 'custom',
+        enclaves: ['centaur-village', 'harpy-roost', 'serpentine-hollow', 'aquatic-cove', 'chibi-quarter'],
+      },
+    });
+    const built = packToMod(
+      compiled.packJson,
+      settingsIn(BUNDLED_MODS).map((m) => m.id),
+    );
+    expect(built.ok, built.ok ? '' : built.errors.join(' | ')).toBe(true);
+    if (!built.ok) return;
+
+    const all = [...BUNDLED_MODS, built.mod];
+    const wContent = loadMods(all, modsForSetting(all, built.mod.id, DEFAULT_MODS, DEFAULT_MODS)).content;
+    const game = Game.create(wContent, `${built.mod.id}.start`, { seed: 742, player: { name: 'Rowan', age: 27, pronouns: 'she' } });
+    const open = new OpenWorld(game.world, undefined, usualBook, scaleTraditionsOf(wContent));
+    const startDist = compiled.starSystem.bodies[0]!.districtId;
+
+    const centaurTrad = open.traditionFor(`${startDist}-centaur-village`);
+    const avianTrad = open.traditionFor(`${startDist}-harpy-roost`);
+    const serpTrad = open.traditionFor(`${startDist}-serpentine-hollow`);
+    const aquaTrad = open.traditionFor(`${startDist}-aquatic-cove`);
+    const chibiTrad = open.traditionFor(`${startDist}-chibi-quarter`);
+
+    expect(centaurTrad.id).toBe('centaur-open');
+    expect(avianTrad.id).toBe('avian-roost');
+    expect(serpTrad.id).toBe('serpentine-den');
+    expect(aquaTrad.id).toBe('aquatic-basin');
+    expect(chibiTrad.id).toBe('chibi');
+
+    const aCentaur = architectureForTradition(centaurTrad);
+    const aAvian = architectureForTradition(avianTrad);
+    const aSerp = architectureForTradition(serpTrad);
+    const aAqua = architectureForTradition(aquaTrad);
+    const aChibi = architectureForTradition(chibiTrad);
+
+    expect(aCentaur.needsRamp).toBe(true);
+    expect(aAvian.needsRamp).toBe(false);
+    expect(aSerp.needsRamp).toBe(true);
+    expect(aAqua.needsRamp).toBe(true);
+    expect(aChibi.doorHeightM).toBeLessThan(aAvian.doorHeightM);
+
+    const interiorFor = (id: string, trad: typeof centaurTrad, arch: typeof aCentaur) =>
+      buildModularInterior(
+        blueprintFor({
+          id,
+          category: 'venue',
+          placeKind: 'cafe',
+          kit: 'medieval',
+          w: 11,
+          d: 9,
+          storeys: 2,
+          scaleTraditionId: trad.id,
+          architecture: arch,
+          acceptedFits: trad.acceptedFits,
+          inclusive: trad.inclusive,
+        }),
+        0,
+        0,
+        0,
+      );
+
+    expect(interiorFor('c-hall', centaurTrad, aCentaur).parts.length).toBeGreaterThan(0);
+    expect(interiorFor('a-hall', avianTrad, aAvian).parts.length).toBeGreaterThan(0);
+    expect(interiorFor('s-hall', serpTrad, aSerp).parts.length).toBeGreaterThan(0);
+    expect(interiorFor('q-hall', aquaTrad, aAqua).parts.length).toBeGreaterThan(0);
+
+    // Player keeps their exact stature while travelling through every enclave
+    const startHeight = occupantProfileForCharacter(game, game.player.id).heightM;
+    for (const slug of ['centaur-village', 'harpy-roost', 'serpentine-hollow', 'aquatic-cove', 'chibi-quarter']) {
+      game.emit('move', { who: game.player.id, to: `${compiled.packId}.${slug}-hall` });
+      expect(occupantProfileForCharacter(game, game.player.id).heightM).toBe(startHeight);
+    }
   });
 });

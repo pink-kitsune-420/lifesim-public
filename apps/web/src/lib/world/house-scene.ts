@@ -132,6 +132,7 @@ function lookOfHouse(world: World, h: House, book: Book, openDoors?: ReadonlySet
   const { low, high } = lieOfHouse(world, h);
   const trad = houseScaleTraditionOf(world, h);
   const architecture = isStandardTradition(trad) ? undefined : architectureForTradition(trad);
+  const acceptedFits = isStandardTradition(trad) ? undefined : trad.acceptedFits;
   return {
     part: (id) => book.part(id),
     ...(h.fittings ? { fittings: h.fittings } : {}),
@@ -143,6 +144,7 @@ function lookOfHouse(world: World, h: House, book: Book, openDoors?: ReadonlySet
     unfinished: workRemaining(h) > 0,
     ...(openDoors ? { openDoors } : {}),
     ...(architecture ? { architecture } : {}),
+    ...(acceptedFits ? { acceptedFits } : {}),
   };
 }
 

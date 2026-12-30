@@ -12,6 +12,7 @@ import {
   STOREY,
   underFlight,
   worldKitOf,
+  type FurnitureFitTag,
   type House,
 } from '@lifesim/bundled';
 import type { World } from '@lifesim/engine';
@@ -419,7 +420,9 @@ export function furnishHouse(
       if (wired && !coveredSlots.has('tv')) defaults.push({ id: 'tv', shape: 'tv', w: 1.05, d: 0.38, slot: 'tv', wall: 'e' });
       if (look.light && !coveredSlots.has('lighting'))
         defaults.push({ id: 'lamp', shape: 'floor-lamp', w: 0.42, d: 0.42, slot: 'lighting', wall: 'w' });
-      if (look.architecture?.needsRamp) {
+      const fits = look.acceptedFits;
+      const hasFit = (tag: FurnitureFitTag) => (fits?.length ? fits.includes(tag) : !!look.architecture?.needsRamp);
+      if (hasFit('quadruped')) {
         defaults.push({
           id: 'resting-stall',
           shape: 'resting-stall',
@@ -429,6 +432,36 @@ export function furnishHouse(
           wall: 's',
           station: { label: 'Rest in stall', kind: 'sleep', furnitureType: 'bed', posture: 'lie' },
         });
+      }
+      if (hasFit('serpentine') && fits?.includes('serpentine')) {
+        defaults.push({
+          id: 'coil-cushion',
+          shape: 'coil-cushion',
+          w: 1.25,
+          d: 1.25,
+          slot: 'seating',
+          wall: 's',
+          station: { label: 'Coil on cushion', kind: 'sleep', furnitureType: 'bed', posture: 'lie' },
+        });
+      }
+      if (hasFit('winged') && fits?.includes('winged')) {
+        defaults.push({
+          id: 'wide-perch',
+          shape: 'wide-perch',
+          w: 1.3,
+          d: 0.68,
+          slot: 'seat',
+          wall: 'e',
+          station: { label: 'Rest on perch', kind: 'minigame', furnitureType: 'couch', posture: 'sit' },
+        });
+      }
+      if (hasFit('aquatic') && fits?.includes('aquatic')) {
+        defaults.push({ id: 'water-basin', shape: 'water-basin', w: 1.7, d: 1.2, slot: 'table', wall: 's' });
+      }
+      if (
+        (fits?.length && (fits.includes('tailed') || fits.includes('winged') || fits.includes('aquatic'))) ||
+        (!fits?.length && look.architecture?.needsRamp)
+      ) {
         defaults.push({ id: 'backless-bench', shape: 'backless-bench', w: 1.5, d: 0.55, slot: 'seat', wall: 'w' });
       }
     }

@@ -27,6 +27,7 @@ export {
   scaleTraditionsOf,
   setBuildingTradition,
   setDistrictTradition,
+  traditionIdForSpecies,
   worldScaleModeFromWorld,
   worldScaleModeOf,
   type ArchitectureMetrics,

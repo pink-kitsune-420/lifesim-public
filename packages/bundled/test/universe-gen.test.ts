@@ -8,7 +8,10 @@ import {
   generateStarSystem,
   groundsOf,
   modsForSetting,
+  occupantProfileForCharacter,
   packToMod,
+  resolveDistrictTradition,
+  SCALE_TRADITIONS_FLAG,
   settingsIn,
   simulateHistory,
   snapshotHistoryAt,
@@ -113,5 +116,77 @@ describe('Universe Builder, deterministic history & procedural star systems', ()
     expect(g.world.flags.magicTheme).toBe('astral');
     expect((g.world.flags.techTracks as Record<string, string>)?.power).toBe('electric');
     expect(g.runtimeProblems).toEqual([]);
+  });
+
+  it('keeps legacy templates free of scaleTraditions overrides and generates deterministic multi-species enclaves', () => {
+    const settingIds = settingsIn(BUNDLED_MODS).map((m) => m.id);
+    for (const tpl of UNIVERSE_TEMPLATES) {
+      const c = compileUniversePack(tpl);
+      const districts = c.packJson.districts as { scaleTradition?: string }[];
+      expect(
+        districts.every((d) => d.scaleTradition === undefined),
+        `${tpl.id} omits scaleTradition`,
+      ).toBe(true);
+      const built = packToMod(c.packJson, settingIds);
+      expect(built.ok).toBe(true);
+      if (!built.ok) continue;
+      expect(built.pack.scaleTraditionSeeds).toBeUndefined();
+      const all = [...BUNDLED_MODS, built.mod];
+      const { content } = loadMods(all, modsForSetting(all, built.mod.id, DEFAULT_MODS, DEFAULT_MODS));
+      const g = Game.create(content, `${built.mod.id}.start`, { seed: tpl.seed, player });
+      expect(g.world.flags[SCALE_TRADITIONS_FLAG]).toBeUndefined();
+    }
+
+    const base = UNIVERSE_TEMPLATES.find((t) => t.id === 'aetherium')!;
+    const autoA = compileUniversePack({ ...base, name: 'Mixed Realms', scaleTradition: 'species-driven' });
+    const autoB = compileUniversePack({ ...base, name: 'Mixed Realms', scaleTradition: 'species-driven' });
+    expect(autoA.packJson).toEqual(autoB.packJson);
+    expect(autoA.summary.districtTraditions.filter((d) => d.enclaveId).length).toBeGreaterThanOrEqual(2);
+    // Multi-body scaleTradition is wired directly onto off-world districts[]
+    for (const body of autoA.starSystem.bodies.slice(1)) {
+      const dist = (autoA.packJson.districts as { id: string; scaleTradition?: string }[]).find((d) => d.id === body.districtId);
+      expect(dist?.scaleTradition).toBe(body.scaleTradition);
+    }
+
+    const custom = compileUniversePack({
+      ...base,
+      name: 'Five Peoples',
+      scaleTradition: 'cosmopolitan',
+      speciesSettlements: {
+        mode: 'custom',
+        enclaves: ['centaur-village', 'harpy-roost', 'serpentine-hollow', 'aquatic-cove', 'chibi-quarter'],
+      },
+    });
+    const built = packToMod(custom.packJson, settingIds);
+    expect(built.ok, built.ok ? '' : built.errors.join(' | ')).toBe(true);
+    if (!built.ok) return;
+
+    const all = [...BUNDLED_MODS, built.mod];
+    const { content } = loadMods(all, modsForSetting(all, built.mod.id, DEFAULT_MODS, DEFAULT_MODS));
+    const g = Game.create(content, `${built.mod.id}.start`, { seed: base.seed, player });
+    g.advance(60);
+    expect(g.runtimeProblems).toEqual([]);
+
+    const startBodyId = custom.starSystem.bodies[0]!.districtId;
+    expect(resolveDistrictTradition(g, startBodyId).id).toBe('cosmopolitan');
+    expect(resolveDistrictTradition(g, `${startBodyId}-centaur-village`).id).toBe('centaur-open');
+    expect(resolveDistrictTradition(g, `${startBodyId}-harpy-roost`).id).toBe('avian-roost');
+    expect(resolveDistrictTradition(g, `${startBodyId}-serpentine-hollow`).id).toBe('serpentine-den');
+    expect(resolveDistrictTradition(g, `${startBodyId}-aquatic-cove`).id).toBe('aquatic-basin');
+    expect(resolveDistrictTradition(g, `${startBodyId}-chibi-quarter`).id).toBe('chibi');
+
+    // Enclave residents match their founding species & physical profile; hub residents are mixed
+    expect(g.world.characters[`${custom.packId}.p2`]!.flags.speciesModel).toBe('elf');
+    expect(occupantProfileForCharacter(g, `${custom.packId}.centaur-village-r1`).bodyPlan).toBe('quadruped');
+    expect(occupantProfileForCharacter(g, `${custom.packId}.harpy-roost-r1`).needs).toContain('winged');
+    expect(occupantProfileForCharacter(g, `${custom.packId}.serpentine-hollow-r1`).bodyPlan).toBe('serpentine');
+    expect(occupantProfileForCharacter(g, `${custom.packId}.aquatic-cove-r1`).needs).toContain('aquatic');
+    expect(occupantProfileForCharacter(g, `${custom.packId}.chibi-quarter-r1`).heightM).toBeCloseTo(1.33, 2);
+
+    // Every enclave has real walkable places (hall + market + hidden residences)
+    expect(g.world.places[`${custom.packId}.centaur-village-hall`]?.rooms?.length).toBe(2);
+    expect(g.world.places[`${custom.packId}.harpy-roost-market`]).toBeTruthy();
+
+    expect(Game.replay(content, g.log).world).toEqual(g.world);
   });
 });

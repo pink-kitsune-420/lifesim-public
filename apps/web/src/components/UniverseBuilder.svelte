@@ -7,10 +7,13 @@
     settingsIn,
     simulateHistory,
     snapshotHistoryAt,
+    SPECIES_ENCLAVES,
     TECH_AGES,
     TECH_TIMELINES,
     TECH_TRACKS,
     UNIVERSE_TEMPLATES,
+    type SpeciesEnclaveId,
+    type SpeciesSettlementsConfig,
     type StarPreset,
     type TechTrack,
     type UniverseBlueprint,
@@ -83,6 +86,35 @@
     if (!value) delete next[track];
     else next[track] = value;
     bp.techTracks = Object.keys(next).length ? next : undefined;
+  }
+
+  function settlementModeValue(): 'default' | SpeciesSettlementsConfig['mode'] {
+    return bp.speciesSettlements?.mode ?? 'default';
+  }
+
+  function setSettlementMode(mode: string) {
+    if (mode === 'default') bp.speciesSettlements = undefined;
+    else if (mode === 'off') bp.speciesSettlements = { mode: 'off' };
+    else if (mode === 'auto') bp.speciesSettlements = { mode: 'auto' };
+    else if (mode === 'custom') {
+      bp.speciesSettlements = {
+        mode: 'custom',
+        enclaves: bp.speciesSettlements?.enclaves?.length
+          ? [...bp.speciesSettlements.enclaves]
+          : ['centaur-village', 'harpy-roost', 'serpentine-hollow'],
+      };
+    }
+  }
+
+  function toggleEnclave(id: SpeciesEnclaveId) {
+    const current = new Set<SpeciesEnclaveId>(bp.speciesSettlements?.enclaves ?? []);
+    if (current.has(id)) current.delete(id);
+    else current.add(id);
+    bp.speciesSettlements = { mode: 'custom', enclaves: [...current] };
+  }
+
+  function traditionLabel(id: string): string {
+    return availableTraditions.find((t) => t.id === id)?.label ?? id;
   }
 
   function fmtYr(y: number): string {
@@ -241,6 +273,19 @@
               </select>
             </label>
             <label>
+              <span>Species settlements &amp; enclaves</span>
+              <select
+                value={settlementModeValue()}
+                onchange={(e) => setSettlementMode((e.currentTarget as HTMLSelectElement).value)}
+                data-testid="ub-settlement-mode"
+              >
+                <option value="default">Auto (from world scale)</option>
+                <option value="auto">Hub + auto species enclaves</option>
+                <option value="custom">Pick species enclaves…</option>
+                <option value="off">Single scale only</option>
+              </select>
+            </label>
+            <label>
               <span>Calendar year</span>
               <input
                 type="number"
@@ -255,6 +300,37 @@
               <input type="text" maxlength="8" bind:value={bp.calendarEraSuffix} placeholder="CE / TA / GC" />
             </label>
           </div>
+          {#if bp.speciesSettlements?.mode === 'custom'}
+            <div class="ub-enclave-picker" role="group" aria-label="Choose species settlements">
+              {#each SPECIES_ENCLAVES as enclave (enclave.id)}
+                {@const active = bp.speciesSettlements.enclaves?.includes(enclave.id) ?? false}
+                <button
+                  type="button"
+                  class="ub-enclave-btn"
+                  class:on={active}
+                  aria-pressed={active}
+                  data-testid="ub-enclave-{enclave.id}"
+                  onclick={() => toggleEnclave(enclave.id)}
+                >
+                  <strong>{enclave.label}</strong>
+                  <span class="ub-pill">{enclave.scaleTradition}</span>
+                </button>
+              {/each}
+            </div>
+          {/if}
+          {#if compiled.summary.districtTraditions.length > 1 || compiled.summary.districtTraditions.some((d) => d.scaleTradition !== 'standard')}
+            <div class="ub-dist-preview" data-testid="ub-district-traditions">
+              <h3>Districts &amp; architecture traditions</h3>
+              <ul class="ub-dist-list">
+                {#each compiled.summary.districtTraditions as d (d.id)}
+                  <li>
+                    <strong>{d.name}</strong>
+                    <span class="ub-pill">{traditionLabel(d.scaleTradition)}</span>
+                  </li>
+                {/each}
+              </ul>
+            </div>
+          {/if}
         </section>
       {:else if step === 'tech'}
         <section class="ub-section">
@@ -445,6 +521,18 @@
             <div><small>Chronicle entries</small><strong>{compiled.summary.loreCount}</strong></div>
             <div><small>Drop-in year</small><strong>{compiled.summary.dropInLabel}</strong></div>
           </div>
+
+          {#if compiled.summary.districtTraditions.length > 0}
+            <h3>Districts &amp; architecture traditions</h3>
+            <ul class="ub-dist-list" data-testid="ub-launch-district-traditions">
+              {#each compiled.summary.districtTraditions as d (d.id)}
+                <li>
+                  <strong>{d.name}</strong>
+                  <span class="ub-pill">{traditionLabel(d.scaleTradition)}</span>
+                </li>
+              {/each}
+            </ul>
+          {/if}
 
           {#if !validation.ok}
             <p class="ub-err" role="alert">Validation errors: {validation.errors.join(' · ')}</p>
@@ -799,5 +887,48 @@
     flex-wrap: wrap;
     gap: 0.6rem;
     margin-top: 0.75rem;
+  }
+  .ub-enclave-picker {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin: 0.25rem 0 0.75rem;
+  }
+  .ub-enclave-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.35rem 0.6rem;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    background: var(--raised);
+    color: var(--paper);
+    font-size: var(--t-xs);
+    cursor: pointer;
+  }
+  .ub-enclave-btn.on {
+    border-color: var(--sodium);
+    background: color-mix(in srgb, var(--sodium) 18%, var(--raised));
+  }
+  .ub-dist-preview {
+    margin-top: 0.35rem;
+  }
+  .ub-dist-list {
+    list-style: none;
+    margin: 0 0 0.75rem;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 0.5rem;
+  }
+  .ub-dist-list li {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.28rem 0.55rem;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    background: var(--raised);
+    font-size: var(--t-xs);
   }
 </style>
