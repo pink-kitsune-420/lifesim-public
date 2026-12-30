@@ -687,6 +687,13 @@ function faceShapeOf(shape: Readonly<Record<string, number>>, from: (typeof FACE
   return out;
 }
 
+export function faceControlValue(
+  like: ResolvedFaceArchetype | undefined,
+  key: 'eyesSize' | 'eyesHeight' | 'eyesTilt' | 'jawWidth' | 'chinWidth' | 'chinHeight',
+) {
+  return FACE_ARCHETYPE_DELTAS[like ?? 'modern-anime'][key];
+}
+
 /** How a chosen face type differs from the modern anime one, which is what the 2D heads are drawn after. Null while none is chosen. */
 export function faceDifference(
   face: ArtStyleRender['face'],

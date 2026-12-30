@@ -213,3 +213,43 @@ test('two players can choose different chibi proportions and see both choices', 
     await context.close();
   }
 });
+
+test('two players can choose different regular 2D designs and see both choices', async ({ page, browser }) => {
+  await serve();
+  const context = await browser.newContext();
+  const other = await context.newPage();
+  await fakeModel(other);
+  const choose = async (at: Page, label: string, waist: string) => {
+    await at.locator('[data-hub-btn="settings"]').click();
+    await at.getByRole('button', { name: 'Regular character designer', exact: true }).click();
+    const editor = at.getByRole('dialog', { name: 'Regular character designer' });
+    await expect(editor.getByLabel('Regular character').locator('option')).toHaveCount(1);
+    await editor.getByLabel('Design name').fill(label);
+    await editor.getByLabel('Waist', { exact: true }).fill(waist);
+    await editor.getByRole('button', { name: 'Apply to character' }).click();
+    await editor.getByRole('button', { name: 'Done', exact: true }).click();
+    await at.getByRole('button', { name: 'Back to the world' }).click();
+  };
+  try {
+    await enter(page, 'Wren');
+    await enter(other, 'Ada');
+    const ids = [(await look(page)).id!, (await look(other)).id!];
+    await choose(page, 'Wren Look', '96');
+    await choose(other, 'Ada Look', '112');
+    for (const client of [page, other]) {
+      await expect
+        .poll(() =>
+          client.evaluate((ids) => {
+            const people = (globalThis as any).lifesim.session.game.world.characters;
+            return ids.map((id) => [people[id]?.flags.figure2D?.label, people[id]?.flags.figure2D?.body.waist]);
+          }, ids),
+        )
+        .toEqual([
+          ['Wren Look', 0.96],
+          ['Ada Look', 1.12],
+        ]);
+    }
+  } finally {
+    await context.close();
+  }
+});

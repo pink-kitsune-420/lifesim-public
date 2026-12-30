@@ -3,6 +3,8 @@ import type { ModApi, ScenarioLook } from '@lifesim/engine';
 import { isArtStyleId } from '@lifesim/images';
 import {
   readChibiShape,
+  readCharacterDesign,
+  type DesignPreset,
   type ChibiPreset,
   BODY_TYPE_LIMITS,
   FACE_TYPE_BASES,
@@ -39,17 +41,35 @@ const FACE_LIMITS = Object.fromEntries(FACE_TYPE_PARTS.map((key) => [key, [-1, 1
 
 export interface PackLooks {
   chibiShapes: ChibiPreset[];
+  characterDesigns: DesignPreset[];
   bodyTypes: BodyTypeDef[];
   faceTypes: FaceTypeDef[];
 }
 
-export function readPackLooks(bodies: readonly Raw[], faces: readonly Raw[], ownId: OwnId, err: Err, chibis: readonly Raw[] = []): PackLooks {
+export function readPackLooks(
+  bodies: readonly Raw[],
+  faces: readonly Raw[],
+  ownId: OwnId,
+  err: Err,
+  chibis: readonly Raw[] = [],
+  designs: readonly Raw[] = [],
+): PackLooks {
   const named = (raw: Raw, where: string) => {
     const label = text(raw.label, 40);
     if (!label) err(`${where}.label`, 'is required');
     return { id: ownId(where, raw.id), label, description: text(raw.description, 200) };
   };
   return {
+    characterDesigns: designs.flatMap((raw, i) => {
+      const where = 'characterDesigns[' + i + ']';
+      const id = ownId(where, raw.id);
+      try {
+        return [{ id, ...readCharacterDesign({ ...raw, format: 'lifesim.character.v1' }) }];
+      } catch (e) {
+        err(where, (e as Error).message);
+        return [];
+      }
+    }),
     chibiShapes: chibis.map((raw, i) => {
       const where = `chibiShapes[${i}]`;
       const { id, label } = named(raw, where);
@@ -92,6 +112,7 @@ export function readLook(raw: unknown, where: string, prefix: string, looks: Pac
 }
 
 export function registerPackLooks(api: ModApi, looks: PackLooks): void {
+  for (const t of looks.characterDesigns ?? []) api.registry<DesignPreset>('character-designs').add(t);
   for (const t of looks.chibiShapes ?? []) api.registry<ChibiPreset>('chibi-shapes').add(t);
   for (const t of looks.bodyTypes) api.registry<BodyTypeDef>('body-types').add(t);
   for (const t of looks.faceTypes) api.registry<FaceTypeDef>('face-types').add(t);

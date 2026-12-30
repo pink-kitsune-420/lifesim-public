@@ -10,7 +10,7 @@
     type CharacterVisualSpec,
   } from '@lifesim/bundled';
   import FigurePicker from './FigurePicker.svelte';
-  import ChibiDesigner from './ChibiDesigner.svelte';
+  import CharacterDesigner from './CharacterDesigner.svelte';
   import { chooseArtStyle, currentArtStyle, lifeHasOwnArtStyle } from '../lib/art-style.svelte';
   import { session } from '../lib/session.svelte';
   import { listRenderStyles, renderStyleIdFromArtSetting, renderStyleToArtSetting } from '../lib/rig3d/render-styles';
@@ -139,7 +139,7 @@
         {/if}
       </p>
       <FigurePicker hints />
-      <ChibiDesigner />
+      <CharacterDesigner />
       <p class="hint">Body and face types are for everyone in the world. Each person's own height, build and features still count.</p>
       <details>
         <summary>Share style with Scene Studio</summary>

@@ -24,6 +24,8 @@ import {
 } from '@lifesim/engine';
 import {
   readChibiLook,
+  readCharacterDesign,
+  type CharacterDesign,
   type ChibiLook,
   applyPlayerCustomizations,
   GROUNDS,
@@ -70,6 +72,11 @@ import { readLook, readPackLooks, registerPackLooks, type PackLooks } from './pa
 import { readPackMaking, registerPackMaking, type PackMaking } from './pack-making';
 import { GRAVE_FEVER, turnedFlags } from '@lifesim/mod-infection';
 export const PACK_FORMAT = 'lifesim-pack';
+export function characterDesignPack(design: CharacterDesign) {
+  const clean = readCharacterDesign(design);
+  const id = 'figure-' + hash32(JSON.stringify(clean)).toString(36);
+  return { format: PACK_FORMAT, id, name: clean.label, version: '1.0.0', characterDesigns: [{ id: id + '.design', ...clean }] };
+}
 
 /** Export exactly the previewed design. Different shapes can coexist even when their labels match. */
 export function chibiPack(look: ChibiLook) {
@@ -638,6 +645,7 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
     ownId,
     err,
     list(json.chibiShapes, 'chibiShapes', err),
+    list(json.characterDesigns, 'characterDesigns', err),
   );
   for (const [key, all] of Object.entries(looks)) all.forEach((t: { id: string }, i: number) => unique(`${key}[${i}]`, t.id));
   const scenarios: PackScenario[] = list(json.scenarios, 'scenarios', err).map((raw, i) => {

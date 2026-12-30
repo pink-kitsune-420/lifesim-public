@@ -6,6 +6,16 @@ import { BODY_TYPES, FACE_TYPES, MATCH_ART_STYLE, type BodyTypeDef, type FaceTyp
 import { activeArtStyleSetting, normalizeArtStyleSetting, resolveArtStyle, type ArtStylePreset, type ArtStyleSetting } from '@lifesim/images';
 
 export {
+  DESIGN_HAIR,
+  DESIGN_GLASSES,
+  characterDesignsOf,
+  characterDesign,
+  readCharacterDesign,
+  setCharacterDesign,
+  type CharacterDesign,
+  type DesignPreset,
+  type DesignDetails,
+  type FaceTypeBase,
   BODY_TYPE_LIMITS,
   BODY_TYPES,
   FACE_TYPE_PARTS,

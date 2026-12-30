@@ -282,6 +282,25 @@ In a game, open **Settings → Display & Gameplay → 2D chibi designer**. Choos
 
 All values are whole percentages. `compact` blends from Rounded (0, the default) to Compact (100). Other controls default to 100. Both `head` and `width` accept 85–115, `eyes` accepts 75–120, and `arms`, `legs` and `feet` accept 80–120. Unknown controls and out-of-range values fail validation.
 
+### Regular character designs for individual 2D characters
+
+Next to the chibi designer, **Settings → Display & Gameplay → Regular character designer** lets players edit an individual clothed human character's regular 2D appearance across Body, Limbs, Face and Details (with a face close-up). Like chibi designs, shared play offers only your own character, **Restore usual look** removes the choice, and physical scale, age and 3D appearance stay unchanged. Applying a chibi temporarily covers a regular design; removing the chibi reveals it again. Applying a regular design replaces an active chibi look.
+
+**Export JSON** saves a single `lifesim.character.v1` design (at most 8 KB):
+
+```json
+{
+  "format": "lifesim.character.v1",
+  "label": "Iris",
+  "body": { "waist": 1.08, "hips": 1.1, "legs": 1.04 },
+  "face": { "eyesTilt": 0.15 },
+  "like": "soft-moe",
+  "details": { "hairStyle": "bob", "glassesStyle": "none", "hair": "#3b405f", "eyeColor": "#338577" }
+}
+```
+
+**Export mod pack** wraps the design in a loadable data pack under `characterDesigns`. Code mods can register the same entries in the `character-designs` registry provided by `core-life`. Body values follow `BODY_TYPE_LIMITS`, face values are clamped to `-1..1` across `FACE_TYPE_PARTS`, `like` must be one of the built-in face bases (`modern-anime`, `soft-moe`, `sharp-cool`, `classic-90s`, `manhwa`, `realistic`), `hairStyle` uses `short | side-part | bob | wavy | long | curly | bun | braids | buzz`, `glassesStyle` uses `none | round | rectangular | wire | sunglasses`, and `hair`, `eyeColor` and `skin` are six-digit hex colours. Unknown keys and out-of-range values fail validation.
+
 ### The walkable world
 
 Every view draws one world that the engine keeps. A mod changes it through events and actions, never through a view.

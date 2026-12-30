@@ -1,3 +1,4 @@
+import { trouserFit } from './regular-figure';
 import type { GarbDrawing } from './garb-2d';
 import { surfaceLight } from './surface-light';
 import { eyeProjection } from './eye-projection';
@@ -423,6 +424,13 @@ export function illustrator(
    * A garment shell from the model sheet, in the body() frame: origin at the shoulder midpoint, rotated so +y runs
    * to the hips, scaled sx per x unit and sy per y unit (in `unit`s). The neckline and shoulder slope stay drawn.
    */
+  function tailoredFit() {
+    if (f.tailoredWaist === undefined || !vector || alternate || garb) return null;
+    const cap = (f.bones.lThigh!.radiusStart / unit) * (1.05 + 0.16 * shape.taper);
+    const root = Math.hypot(j.lHip.x - j.rHip.x, j.lHip.y - j.rHip.y) / (2 * unit);
+    return { ...trouserFit(root, cap, (f.hipWidthPx * 0.55) / unit), cap, waist: f.tailoredWaist };
+  }
+  const tailor = tailoredFit();
   function sheetShell(table: TorsoSheet, ox: number, oy: number, angle: number, sx: number, sy: number, centre: number) {
     const hp = j.hips,
       nk = j.neck;
@@ -453,7 +461,17 @@ export function illustrator(
       return [local(bx + px * (l - ease) * k, by + py * (l - ease) * k)[0], local(bx + px * (r + ease) * k, by + py * (r + ease) * k)[0]];
     };
     const ys = [3, 8, 13, 18, 23, 28, 33, 38, 43, 48];
-    const rows = ys.map((y) => [y, ...edgesAtY(y)] as const);
+    const rows = ys.map((y) => {
+      const [left, right] = edgesAtY(y);
+      if (!tailor || y <= 18) return [y, left, right] as const;
+      const t = (y - 18) / 30;
+      const blend = t * t * (3 - 2 * t);
+      const mid = (left + right) * 0.5 * (1 - 0.82 * blend);
+      const target = tailor.span / sx;
+      const contour = 1.1 * Math.abs(Math.sin(f.viewYawRad)) + (tailor.waist - 1) * target;
+      const half = (right - left) * 0.5 * (1 - blend) + target * blend + Math.sin(Math.PI * t) * contour;
+      return [y, mid - half, mid + half] as const;
+    });
     const [, l0, r0] = rows[0]!;
     const [, lB, rB] = rows[rows.length - 1]!;
     const mid = (l0 + r0) / 2;
@@ -524,7 +542,23 @@ export function illustrator(
     const upright = Math.abs(trunkAngle) < 0.6 && !!sheet && trunkPx > sheet.hipNeckM * f.pxPerMetre * 0.8 * Math.sqrt(1 - tilt ** 2);
     // The garment's centre line (buttons, lapels, neckline), in shell units.
     const centre = garmentCentreLinePx(f, vector && upright ? sheet : null) / (unit * (w / 16));
-    const fitted = vector && sheet && upright ? sheetShell(sheet, shoulderX, shoulderY, trunkAngle, w / 16, h / 50, centre) : null;
+    function drawnShell(fit: NonNullable<typeof tailor>) {
+      const bottom = (fit.span * 16) / w;
+      const rib = Math.max(12.7, bottom * 0.86);
+      const waist = Math.max(rib, bottom) * 0.82 * 0.96 * fit.waist + 1.45;
+      const bulge = 2.65 * Math.sin(f.viewYawRad) * (f.flipX ? -1 : 1);
+      const d = `M-5 -4 Q-10 -4 -12.25 -2
+        C-13.75 4 ${-rib + bulge} 13 ${-rib + bulge} 21
+        C${-rib + bulge} 27 ${-waist} 29 ${-waist} 35
+        C${-waist} 41 ${-bottom} 44 ${-bottom} 50
+        Q0 54 ${bottom} 50
+        C${bottom} 44 ${waist} 41 ${waist} 35
+        C${waist} 29 ${rib + bulge} 27 ${rib + bulge} 21
+        C${rib + bulge} 13 13.75 4 12.25 -2 Q10 -4 5 -4 Q0 5 -5 -4Z`;
+      return { d, hipMid: 0, hipHalf: bottom, belt: [-waist, waist] as const, seat: [-bottom, bottom] as const };
+    }
+    const fitted =
+      vector && sheet && upright ? sheetShell(sheet, shoulderX, shoulderY, trunkAngle, w / 16, h / 50, centre) : tailor ? drawnShell(tailor) : null;
     place(shoulderX, shoulderY, trunkAngle);
     if (!alternate) {
       if (isSkirt) {
@@ -542,7 +576,11 @@ export function illustrator(
           );
         }
       } else if (!garb) {
-        oval(fitted?.hipMid ?? 0, h, fitted ? fitted.hipHalf * (w / 16) : b, 6, shade(pants, 0.25));
+        if (tailor) {
+          const rx = tailor.bridge,
+            ry = tailor.cap * 0.76;
+          if (rx > 0) path(`M${-rx} ${h - ry * 0.66} H${rx} V${h + ry * 0.34} Q0 ${h + ry * 1.5} ${-rx} ${h + ry * 0.34}Z`, shade(pants, 0.055));
+        } else oval(fitted?.hipMid ?? 0, h, fitted ? fitted.hipHalf * (w / 16) : b, 6, shade(pants, 0.25));
       }
     }
 
@@ -594,7 +632,8 @@ export function illustrator(
     } else {
       path('M-20 13 Q-11 24 6 21 Q-10 30 -16 26Z M17 30 Q9 38 -6 38 L17 34Z M-16 35 Q-5 43 4 44 Q-11 44 -16 41Z', alpha(ink, r.shading * 0.32));
       line('M-12 32 Q-10 38 -1 40 M4 23 Q10 22 14 18 M-11 47 Q-4 49 10 47', alpha(rim, 0.26 * r.rimLight), 0.54 * zScale);
-      line(`M-16 46 Q-1 ${51 + 20 * tilt} 16 46`, shade(top, 0.53), 1.85 * zScale);
+      if (tailor && fitted) line(`M${-fitted.hipHalf} 47 Q0 51 ${fitted.hipHalf} 47`, shade(top, 0.42), zScale);
+      else line(`M-16 46 Q-1 ${51 + 20 * tilt} 16 46`, shade(top, 0.53), 1.85 * zScale);
     }
     if (garb) {
       garb.torso(centre, bodyOutline);
@@ -616,7 +655,7 @@ export function illustrator(
       return;
     }
     if (sailor) line('M-16 42 Q0 46 16 42 M-16 39 Q0 43 16 39', cream, 0.8 * zScale);
-    if (hoodie) path('M-18 46 Q0 50 18 46 V56 H-18Z', shade(top, 0.52));
+    if (hoodie) path(tailor ? 'M-40 45 Q0 51 40 45 V60 H-40Z' : 'M-18 46 Q0 50 18 46 V56 H-18Z', shade(top, 0.52));
     c.translate(centre, 7 * tilt);
     if (vector) c.scale(1 - 0.31 * Math.abs(yaw), 1);
     if (hoodie && !back) {
