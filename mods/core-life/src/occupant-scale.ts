@@ -521,6 +521,32 @@ export function registerScaleTraditions(api: ModApi): void {
       world.flags[SCALE_TRADITIONS_FLAG] = { districts: { ...cur.districts }, buildings };
     },
   });
+
+  api.event<{ who: Id; scaleTradition?: string | null; heightScale?: number | null; buildScale?: number | null }>({
+    id: 'character.stature.set',
+    reduce(world, d) {
+      const c = world.characters[d.who];
+      if (!c) return;
+      if (d.scaleTradition !== undefined) {
+        if (d.scaleTradition === null || !d.scaleTradition.trim()) delete c.flags.scaleTradition;
+        else c.flags.scaleTradition = d.scaleTradition.trim();
+      }
+      if (d.heightScale !== undefined) {
+        if (d.heightScale === null || !Number.isFinite(d.heightScale) || Math.abs(d.heightScale - 1) < 0.005) {
+          delete c.flags.heightScale;
+        } else {
+          c.flags.heightScale = round3(clamp(d.heightScale, 0.55, 2.5));
+        }
+      }
+      if (d.buildScale !== undefined) {
+        if (d.buildScale === null || !Number.isFinite(d.buildScale) || Math.abs(d.buildScale - 1) < 0.005) {
+          delete c.flags.buildScale;
+        } else {
+          c.flags.buildScale = round3(clamp(d.buildScale, 0.65, 2.2));
+        }
+      }
+    },
+  });
 }
 
 export function scaleTraditionsOf(content: Content | null | undefined): readonly ScaleTraditionDef[] {
@@ -663,6 +689,107 @@ function scaleOccupantProfile(base: OccupantProfile, heightScale?: number, build
   };
 }
 
+function pctOverrideScale(raw: unknown, min: number, max: number): number | undefined {
+  if (typeof raw !== 'string' && typeof raw !== 'number') return undefined;
+  const trimmed = typeof raw === 'string' ? raw.trim() : String(raw);
+  if (!trimmed || trimmed === '100') return undefined;
+  const n = Number(trimmed);
+  if (!Number.isFinite(n) || Math.abs(n - 100) < 0.5) return undefined;
+  return round3(clamp(n / 100, min, max));
+}
+
+function applyVisualBodyPlanOverrides(base: OccupantProfile, vl: Record<string, unknown> | null): OccupantProfile {
+  if (!vl) return base;
+  let nextPlan = base.bodyPlan;
+  let changedPlan = false;
+  if (typeof vl.lowerBody === 'string' && vl.lowerBody !== 'auto' && BODY_PLANS.includes(vl.lowerBody as SpeciesLowerBodyId)) {
+    const chosen = vl.lowerBody as SpeciesLowerBodyId;
+    if (chosen !== base.bodyPlan) {
+      nextPlan = chosen;
+      changedPlan = true;
+    }
+  }
+  const hasWingOverride = vl.wingPairs === '1' || vl.wingPairs === '2' || vl.wingPairs === 1 || vl.wingPairs === 2;
+  const hasTailOverride = typeof vl.tailStyle === 'string' && vl.tailStyle !== '' && vl.tailStyle !== 'auto' && vl.tailStyle !== 'none';
+  if (!changedPlan && !hasWingOverride && !hasTailOverride) return base;
+
+  const needs = new Set<FurnitureFitTag>(base.needs);
+  if (changedPlan) needs.add(bodyPlanNeed(nextPlan));
+  if (hasWingOverride) needs.add('winged');
+  if (hasTailOverride) needs.add('tailed');
+
+  let widthM = base.widthM;
+  let depthM = base.depthM;
+  let seatHeightM = base.seatHeightM;
+  if (changedPlan) {
+    if (nextPlan === 'quadruped') {
+      widthM = Math.max(widthM, 0.76);
+      depthM = Math.max(depthM, 1.45);
+      seatHeightM = Math.max(seatHeightM, 0.85);
+    } else if (nextPlan === 'arachnid') {
+      widthM = Math.max(widthM, 1.15);
+      depthM = Math.max(depthM, 1.35);
+    } else if (nextPlan === 'serpentine') {
+      widthM = Math.max(widthM, 0.56);
+      depthM = Math.max(depthM, 1.1);
+      seatHeightM = Math.min(seatHeightM, 0.22);
+    } else if (nextPlan === 'aquatic-fin' || nextPlan === 'cecaelia-tentacles') {
+      seatHeightM = Math.min(seatHeightM, 0.34);
+    }
+  }
+
+  return {
+    ...base,
+    bodyPlan: nextPlan,
+    widthM,
+    depthM,
+    seatHeightM,
+    needs: [...needs],
+  };
+}
+
+export interface CharacterStatureOverride {
+  scaleTradition?: string;
+  heightScale?: number;
+  buildScale?: number;
+}
+
+export function characterStatureOf(game: Game | null | undefined, who: Id): CharacterStatureOverride {
+  const ch = game?.world.characters[who];
+  if (!ch) return {};
+  const out: CharacterStatureOverride = {};
+  if (typeof ch.flags.scaleTradition === 'string' && ch.flags.scaleTradition.trim()) {
+    out.scaleTradition = ch.flags.scaleTradition.trim();
+  }
+  if (typeof ch.flags.heightScale === 'number' && Number.isFinite(ch.flags.heightScale) && Math.abs(ch.flags.heightScale - 1) >= 0.005) {
+    out.heightScale = round3(clamp(ch.flags.heightScale, 0.55, 2.5));
+  }
+  if (typeof ch.flags.buildScale === 'number' && Number.isFinite(ch.flags.buildScale) && Math.abs(ch.flags.buildScale - 1) >= 0.005) {
+    out.buildScale = round3(clamp(ch.flags.buildScale, 0.65, 2.2));
+  }
+  return out;
+}
+
+export function setCharacterStature(
+  game: Game,
+  who: Id,
+  patch: { scaleTradition?: string | null; heightScale?: number | null; buildScale?: number | null },
+): void {
+  if (!Object.hasOwn(game.world.characters, who)) throw Error('Choose an existing character.');
+  if (patch.scaleTradition !== undefined && patch.scaleTradition !== null && patch.scaleTradition.trim() !== '') {
+    const id = patch.scaleTradition.trim();
+    if (!scaleTraditionsOf(game.content).some((t) => t.id === id)) {
+      throw Error(`Unknown scale tradition "${id}".`);
+    }
+  }
+  game.emit('character.stature.set', {
+    who,
+    ...(patch.scaleTradition !== undefined ? { scaleTradition: patch.scaleTradition } : {}),
+    ...(patch.heightScale !== undefined ? { heightScale: patch.heightScale } : {}),
+    ...(patch.buildScale !== undefined ? { buildScale: patch.buildScale } : {}),
+  });
+}
+
 /**
  * Derive an adult character's physical `OccupantProfile` (kept constant as they travel).
  * Non-human species keep their species body plan & stature. Human characters carry any explicit
@@ -672,28 +799,37 @@ export function occupantProfileForCharacter(game: Game | null | undefined, chara
   if (!game) return STANDARD_OCCUPANT;
   const ch = characterId ? game.world.characters[characterId] : game.player;
   if (!ch) return STANDARD_OCCUPANT;
+  const vl =
+    ch.flags.visualLook && typeof ch.flags.visualLook === 'object' && !Array.isArray(ch.flags.visualLook)
+      ? (ch.flags.visualLook as Record<string, unknown>)
+      : null;
   const speciesModel = speciesModelOf(ch);
-  const heightScale = typeof ch.flags.heightScale === 'number' ? ch.flags.heightScale : undefined;
-  const buildScale = typeof ch.flags.buildScale === 'number' ? ch.flags.buildScale : undefined;
+  const explicitHeight = typeof ch.flags.heightScale === 'number' ? ch.flags.heightScale : undefined;
+  const explicitBuild = typeof ch.flags.buildScale === 'number' ? ch.flags.buildScale : undefined;
+  const heightScale = explicitHeight ?? pctOverrideScale(vl?.heightPct, 0.82, 1.18);
+  const buildScale = explicitBuild ?? pctOverrideScale(vl?.buildPct, 0.75, 1.35);
   const isHuman = !speciesModel || speciesModel === 'human';
 
   if (isHuman) {
     const explicitTrad = typeof ch.flags.scaleTradition === 'string' ? ch.flags.scaleTradition : undefined;
+    let base: OccupantProfile;
     if (explicitTrad) {
       const t = scaleTraditionById(game.content, explicitTrad);
-      return scaleOccupantProfile(t.occupant, heightScale, buildScale);
+      base = scaleOccupantProfile(t.occupant, heightScale, buildScale);
+    } else {
+      const homeTrad = ch.homeId ? resolveBuildingTradition(game, ch.homeId) : scaleTraditionById(game.content, worldScaleModeOf(game));
+      base = !isStandardTradition(homeTrad)
+        ? scaleOccupantProfile(homeTrad.occupant, heightScale, buildScale)
+        : scaleOccupantProfile(STANDARD_OCCUPANT, heightScale, buildScale);
     }
-    const homeTrad = ch.homeId ? resolveBuildingTradition(game, ch.homeId) : scaleTraditionById(game.content, worldScaleModeOf(game));
-    if (!isStandardTradition(homeTrad)) {
-      return scaleOccupantProfile(homeTrad.occupant, heightScale, buildScale);
-    }
-    return scaleOccupantProfile(STANDARD_OCCUPANT, heightScale, buildScale);
+    return applyVisualBodyPlanOverrides(base, vl);
   }
 
-  return occupantProfileFromSpecies(speciesModel, {
+  const base = occupantProfileFromSpecies(speciesModel, {
     ...(heightScale !== undefined ? { heightScale } : {}),
     ...(buildScale !== undefined ? { buildScale } : {}),
   });
+  return applyVisualBodyPlanOverrides(base, vl);
 }
 
 export function setDistrictTradition(game: Game, districtId: Id, traditionId: Id | null): void {

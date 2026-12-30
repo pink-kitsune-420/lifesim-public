@@ -5,6 +5,7 @@
 import { inWindow, minuteOfDay, routineAt, weekdayOf, type Character, type Game, type Id, type ModApi } from '@lifesim/engine';
 import { tripOf } from './living';
 import { DIFFICULTY, difficultyOf, MONEY, NEEDS } from './index';
+import { sandboxRulesOf } from './sandbox-rules';
 
 /** Weekly money for a resident, in the setting's currency (set by a setting mod in `flags.budget`). */
 export type Budget = {
@@ -141,6 +142,7 @@ const keys = () => (packed ??= [...NEEDS.map((n) => n.id), MONEY]);
 const r2 = (x: number) => Math.round(x * 100) / 100;
 /** A quarter-hour of needs wearing down, for someone the player controls. */
 export function playerNeedTick(game: Game, c: Character): Record<string, number> {
+  if (sandboxRulesOf(game).freezeNeeds) return {};
   const d: Record<string, number> = {};
   const pace = DIFFICULTY[difficultyOf(game)].needs;
   // Traits & active conditions scale need wear declaratively (the tick is a life row, not addStats).

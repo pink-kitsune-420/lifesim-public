@@ -39,6 +39,8 @@
   } from '@lifesim/bundled';
   import { attributeEffects, conditionEffects, traitEffects } from '../lib/character-effects';
   import { previewAvatar } from '../lib/hosted-art';
+  import { passports } from '../lib/passports.svelte';
+  import { snapshotCharacterCard } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
   import type { Component } from 'svelte';
@@ -50,7 +52,14 @@
   import Stats from './Stats.svelte';
 
   let lookStudioOpen = $state(false);
-  let LookStudioComp = $state<Component<{ onClose: () => void }> | null>(null);
+  let passportSavedNote = $state('');
+  let LookStudioComp = $state<Component<{ onClose: () => void; who?: string }> | null>(null);
+  function savePlayerPassport() {
+    const g = session.game;
+    if (!g) return;
+    const res = passports.save(snapshotCharacterCard(g, g.player.id, { includeWriting: true }));
+    passportSavedNote = res.note ?? `Saved “${res.entry.card.player.name}” to OC Passports.`;
+  }
   $effect(() => {
     if (lookStudioOpen && !LookStudioComp) {
       import('./LookStudioModal.svelte').then((m) => (LookStudioComp = m.default));
@@ -255,9 +264,11 @@
       </p>
     {/each}
     <p class="mood"><small>{v.identitySummary} · Voice: {v.voiceProfile.label}</small></p>
-    <div style="margin-top: 0.4rem;">
+    <div style="margin-top: 0.4rem; display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center;">
       <button type="button" class="hub-ghost-btn" onclick={() => (lookStudioOpen = true)}>Edit Body &amp; Outfit</button>
+      <button type="button" class="hub-ghost-btn" data-testid="you-save-passport" onclick={savePlayerPassport}>Save OC Passport</button>
     </div>
+    {#if passportSavedNote}<p class="mood" role="status"><small>{passportSavedNote}</small></p>{/if}
   </div>
 </div>
 {#if lookStudioOpen}

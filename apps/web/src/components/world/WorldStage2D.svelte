@@ -1547,9 +1547,15 @@
           const actor = regular ? { ...sourceActor, palette: regularPalette(sourceActor.palette, regular.details) } : sourceActor;
           const actorStyle = regular?.style ?? actorArt;
           const actorChibi = rig || forceRegular ? 0 : chibi;
-          const physScale = !rig && actor.physicalHeightM !== undefined ? Math.max(0.55, Math.min(2.2, actor.physicalHeightM / 1.7)) : 1;
+          const physScale = !custom && actor.physicalHeightM !== undefined ? Math.max(0.55, Math.min(2.2, actor.physicalHeightM / 1.7)) : 1;
           const hasPhysScale = Math.abs(physScale - 1) >= 0.015;
-          const tall = rig ? (figureH * rig.height) / 1.68 : hasPhysScale ? figureH * physScale : defaultTall;
+          const tall = custom
+            ? (figureH * custom.height) / 1.68
+            : regular
+              ? ((figureH * regular.height) / 1.68) * (hasPhysScale ? physScale : 1)
+              : hasPhysScale
+                ? figureH * physScale
+                : defaultTall;
           const on = actor.rides?.spec;
           if (on?.seatY === null) continue;
           const at = spun(spin, actor.x, actor.z);
@@ -2912,9 +2918,15 @@
         const actor = regular ? { ...sourceActor, palette: regularPalette(sourceActor.palette, regular.details) } : sourceActor;
         const actorStyle = regular?.style ?? actorArt;
         const actorChibi = rig || forceRegular ? 0 : chibi;
-        const physScale = !rig && actor.physicalHeightM !== undefined ? Math.max(0.55, Math.min(2.2, actor.physicalHeightM / 1.7)) : 1;
+        const physScale = !custom && actor.physicalHeightM !== undefined ? Math.max(0.55, Math.min(2.2, actor.physicalHeightM / 1.7)) : 1;
         const hasPhysScale = Math.abs(physScale - 1) >= 0.015;
-        const tall = rig ? (figureH * rig.height) / 1.68 : hasPhysScale ? figureH * physScale : defaultTall;
+        const tall = custom
+          ? (figureH * custom.height) / 1.68
+          : regular
+            ? ((figureH * regular.height) / 1.68) * (hasPhysScale ? physScale : 1)
+            : hasPhysScale
+              ? figureH * physScale
+              : defaultTall;
         const on = actor.rides?.spec;
         if (on?.seatY === null) continue;
         const at = spun(spin, actor.x, actor.z);

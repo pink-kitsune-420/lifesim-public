@@ -87,6 +87,8 @@
   import CharacterEditorTabs from './character/CharacterEditorTabs.svelte';
   import type { CharacterEditorTabId } from '../lib/studio/sections';
   import { currentArtStyle } from '../lib/art-style.svelte';
+  import { passports } from '../lib/passports.svelte';
+  import { scaleTraditionsOf, snapshotCharacterCard } from '@lifesim/bundled';
 
   interface BackgroundChoice {
     id: string;
@@ -218,8 +220,54 @@
   let portrait = $state<string>(seed.initial.portrait ?? '');
   let charStyleFigure = $state<string>(seed.initial.characterStyle?.figure ?? '');
   let charStyleArt = $state<string>(seed.initial.characterStyle?.artStyle ?? '');
+  let scaleTradition = $state<string>(seed.initial.scaleTradition ?? '');
+  let heightScale = $state<number>(seed.initial.heightScale ?? 1);
+  let buildScale = $state<number>(seed.initial.buildScale ?? 1);
+  let passportChibi2D = $state<PlayerSpec['chibi2D']>(seed.initial.chibi2D);
+  let passportFigure2D = $state<PlayerSpec['figure2D']>(seed.initial.figure2D);
+  let passportNotice = $state('');
   const wizardChibiPresets = $derived(chibiPresetsOf(content).filter((p) => p.id !== 'rounded' && p.id !== 'compact'));
   const wizardDesignPresets = $derived(characterDesignsOf(content));
+  const wizardScaleTraditions = $derived(scaleTraditionsOf(content));
+  const STATURE_PRESETS = [
+    { value: '', label: 'Follow world / species', trad: '', scale: 1 },
+    { value: 'chibi', label: 'Chibi (~1.33 m)', trad: 'chibi', scale: 1 },
+    { value: 'petite', label: 'Petite (~1.50 m)', trad: '', scale: 0.88 },
+    { value: 'standard', label: 'Standard (~1.70 m)', trad: 'standard', scale: 1 },
+    { value: 'tall', label: 'Tall (~1.95 m)', trad: '', scale: 1.15 },
+    { value: 'tall-giant', label: 'Giant (~2.25 m)', trad: 'tall-giant', scale: 1 },
+  ] as const;
+  const staturePresetValue = $derived.by(() => {
+    if (scaleTradition === 'chibi' && Math.abs(heightScale - 1) < 0.02) return 'chibi';
+    if (scaleTradition === 'standard' && Math.abs(heightScale - 1) < 0.02) return 'standard';
+    if (scaleTradition === 'tall-giant' && Math.abs(heightScale - 1) < 0.02) return 'tall-giant';
+    if (!scaleTradition && Math.abs(heightScale - 0.88) < 0.02) return 'petite';
+    if (!scaleTradition && Math.abs(heightScale - 1.15) < 0.02) return 'tall';
+    if (!scaleTradition && Math.abs(heightScale - 1) < 0.02) return '';
+    return 'custom';
+  });
+  function applyStaturePreset(val: string) {
+    const p = STATURE_PRESETS.find((s) => s.value === val);
+    if (!p) return;
+    scaleTradition = p.trad;
+    heightScale = p.scale;
+  }
+  const estimatedHeightCm = $derived.by(() => {
+    const base = scaleTradition === 'chibi' ? 133 : scaleTradition === 'tall-giant' ? 225 : scaleTradition === 'centaur-open' ? 215 : 170;
+    const pct = Number(visualLook.heightPct ?? 100);
+    return Math.round(base * heightScale * (Number.isFinite(pct) && pct > 0 ? pct / 100 : 1));
+  });
+  function saveToPassports() {
+    const card = wizardCard(buildPlayerSpec(), { setting, scenario: selectedScenario?.id }, true, !!portrait);
+    const res = passports.save(card);
+    passportNotice = res.note ?? `Saved “${res.entry.card.player.name}” to your OC Passports!`;
+  }
+  function loadPassport(id: string) {
+    const found = passports.entries.find((e) => e.id === id);
+    if (!found) return;
+    applyDraft(found.card.player);
+    passportNotice = `Loaded OC Passport “${found.card.player.name}”.`;
+  }
   let generatingPortrait = $state(false);
   let optionValues = $state<Record<string, SettingValue>>({ ...seed.initialOptions });
 
@@ -442,7 +490,15 @@
     if (p.characterStyle) {
       charStyleFigure = p.characterStyle.figure ?? '';
       charStyleArt = p.characterStyle.artStyle ?? '';
+    } else {
+      charStyleFigure = '';
+      charStyleArt = '';
     }
+    scaleTradition = p.scaleTradition ?? '';
+    heightScale = typeof p.heightScale === 'number' && Number.isFinite(p.heightScale) ? p.heightScale : 1;
+    buildScale = typeof p.buildScale === 'number' && Number.isFinite(p.buildScale) ? p.buildScale : 1;
+    passportChibi2D = p.chibi2D;
+    passportFigure2D = p.figure2D;
     if (p.sandbox !== undefined) sandbox = !!p.sandbox;
     if (typeof p.startingMoney === 'number') startingMoney = p.startingMoney;
     const bg = backgrounds.find((b) => b.id === (p.background ?? backgroundId)) ?? backgrounds[0];
@@ -590,6 +646,11 @@
             },
           }
         : {}),
+      ...(scaleTradition ? { scaleTradition } : {}),
+      ...(Math.abs(heightScale - 1) >= 0.005 ? { heightScale: Math.round(heightScale * 1000) / 1000 } : {}),
+      ...(Math.abs(buildScale - 1) >= 0.005 ? { buildScale: Math.round(buildScale * 1000) / 1000 } : {}),
+      ...(passportChibi2D ? { chibi2D: passportChibi2D } : {}),
+      ...(passportFigure2D ? { figure2D: passportFigure2D } : {}),
     };
   }
 
@@ -727,6 +788,17 @@
           {#if drafting}Drafting…{:else}{hasAI ? 'Draft with AI' : 'Draft from prompt'}{/if}
         </button>
       </form>{/if}
+    {#if step === 0 && passports.entries.length}
+      <div class="passport-strip" data-testid="wizard-passport-list" aria-label="Saved OC Passports">
+        <span class="passport-label">OC Passports:</span>
+        {#each passports.entries.slice(0, 8) as oc (oc.id)}
+          <button type="button" class="passport-chip" onclick={() => loadPassport(oc.id)}>
+            {oc.card.player.name}
+          </button>
+        {/each}
+      </div>
+    {/if}
+    {#if passportNotice}<p class="notice" role="status">{passportNotice}</p>{/if}
     {#if draftNotice}<p class="notice" role="status">{draftNotice}</p>{/if}
     {#if importError}<p class="err" role="alert">{importError}</p>{/if}
 
@@ -1201,6 +1273,59 @@
               onExportLook={exportLook}
               onOptionChange={(id, val) => (optionValues[id] = val)}
             />
+            <section class="wiz-card-style" aria-label="Physical stature and scale">
+              <h4>Physical stature &amp; scale</h4>
+              <div class="wiz-style-grid">
+                <label>
+                  <span>Stature preset</span>
+                  <select
+                    value={staturePresetValue}
+                    data-testid="wizard-stature-preset"
+                    onchange={(e) => {
+                      const val = e.currentTarget.value;
+                      if (val !== 'custom') applyStaturePreset(val);
+                    }}
+                  >
+                    {#each STATURE_PRESETS as sp (sp.value)}
+                      <option value={sp.value}>{sp.label}</option>
+                    {/each}
+                    {#if wizardScaleTraditions.some((t) => !['standard', 'chibi', 'tall-giant'].includes(t.id))}
+                      <optgroup label="World traditions">
+                        {#each wizardScaleTraditions.filter((t) => !['standard', 'chibi', 'tall-giant'].includes(t.id)) as tr (tr.id)}
+                          <option value={tr.id}>{tr.label}</option>
+                        {/each}
+                      </optgroup>
+                    {/if}
+                    {#if staturePresetValue === 'custom'}
+                      <option value="custom">Custom ({heightScale.toFixed(2)}×)</option>
+                    {/if}
+                  </select>
+                </label>
+                <label>
+                  <span>Custom height ({heightScale.toFixed(2)}× · ~{estimatedHeightCm} cm)</span>
+                  <input type="range" min="0.6" max="2.0" step="0.02" bind:value={heightScale} data-testid="wizard-height-scale" />
+                </label>
+              </div>
+              <div class="passport-actions">
+                <button type="button" class="ghost" data-testid="wizard-save-passport" onclick={saveToPassports}> Save to OC Passports </button>
+                {#if passports.entries.length}
+                  <select
+                    aria-label="Load saved OC Passport"
+                    onchange={(e) => {
+                      if (e.currentTarget.value) {
+                        loadPassport(e.currentTarget.value);
+                        e.currentTarget.value = '';
+                      }
+                    }}
+                  >
+                    <option value="">Load saved OC Passport…</option>
+                    {#each passports.entries as oc (oc.id)}
+                      <option value={oc.id}>{oc.card.player.name}</option>
+                    {/each}
+                  </select>
+                {/if}
+              </div>
+            </section>
             <section class="wiz-card-style" aria-label="Character style (interdimensional)">
               <h4>Character style (works in any game pack)</h4>
               <div class="wiz-style-grid">
@@ -2089,5 +2214,47 @@
     border-radius: var(--r-sm);
     padding: 0.4rem 0.55rem;
     font-size: var(--t-sm);
+  }
+  .passport-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.4rem 1.2rem;
+    border-bottom: 1px solid var(--line);
+    background: var(--raised);
+  }
+  .passport-label {
+    font-size: var(--t-xs);
+    color: var(--muted);
+    font-weight: 650;
+  }
+  .passport-chip {
+    padding: 0.2rem 0.6rem;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    color: var(--paper);
+    font: inherit;
+    font-size: var(--t-xs);
+    cursor: pointer;
+  }
+  .passport-chip:hover {
+    border-color: var(--sodium);
+  }
+  .passport-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+    margin-top: 0.55rem;
+  }
+  .passport-actions select {
+    background: var(--sunken);
+    color: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    padding: 0.35rem 0.5rem;
+    font-size: var(--t-xs);
   }
 </style>

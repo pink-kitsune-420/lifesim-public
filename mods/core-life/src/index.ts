@@ -20,13 +20,15 @@ import { aircraftModes, registerAircraft } from './aircraft';
 import { boatModes, registerBoats } from './boats';
 import { registerBreathing } from './breathing';
 import { diveMode, registerDiving } from './diving';
-import { registerCharacterDesigns } from './character-design';
+import { readCharacterDesign, registerCharacterDesigns, setCharacterDesign } from './character-design';
 export * from './character-design';
-import { registerScaleTraditions } from './occupant-scale';
+import { registerScaleTraditions, setCharacterStature } from './occupant-scale';
 export * from './occupant-scale';
 import { readCharacterStyle, registerCastStyles, setCharacterStyle } from './cast-style';
 export * from './cast-style';
-import { registerChibis } from './chibi';
+import { registerSandboxRules, sandboxRulesOf } from './sandbox-rules';
+export * from './sandbox-rules';
+import { chibiLook, registerChibis, setCharacterChibi } from './chibi';
 import { registerFigureTypes } from './figure-types';
 import { registerTradeGoods } from './trade-goods';
 import { labourModes, registerStrength } from './strength';
@@ -355,6 +357,33 @@ export function applyPlayerCustomizations(game: Game, who: Id, player: PlayerSpe
       // Ignore malformed optional override cleanly so new games still start.
     }
   }
+  const vlSpecies = typeof player.visualLook?.speciesModel === 'string' ? player.visualLook.speciesModel.trim() : '';
+  if (vlSpecies && vlSpecies !== 'human') game.setFlag(who, 'speciesModel', vlSpecies);
+  if (player.scaleTradition !== undefined || player.heightScale !== undefined || player.buildScale !== undefined) {
+    try {
+      setCharacterStature(game, who, {
+        ...(player.scaleTradition !== undefined ? { scaleTradition: player.scaleTradition } : {}),
+        ...(player.heightScale !== undefined ? { heightScale: player.heightScale } : {}),
+        ...(player.buildScale !== undefined ? { buildScale: player.buildScale } : {}),
+      });
+    } catch {
+      // Ignore unknown tradition id cleanly so new games still start.
+    }
+  }
+  if (player.chibi2D) {
+    try {
+      setCharacterChibi(game, who, chibiLook(player.chibi2D.label, player.chibi2D.shape));
+    } catch {
+      // Ignore malformed optional chibi look cleanly.
+    }
+  }
+  if (player.figure2D) {
+    try {
+      setCharacterDesign(game, who, readCharacterDesign(player.figure2D));
+    } catch {
+      // Ignore malformed optional regular design cleanly.
+    }
+  }
   ensureStarterPocketDevice(game, who);
 }
 
@@ -386,6 +415,10 @@ export function setPlayerVisualLook(game: Game, visualLook: object, opts: { appe
   }
   if (priorStarts || Object.keys(starts).length) game.setFlag(who, 'skinMarkStarts', starts);
   game.setFlag(who, 'visualLook', clean);
+  if (clean.speciesModel) {
+    if (clean.speciesModel === 'human') game.setFlag(who, 'speciesModel', null);
+    else game.setFlag(who, 'speciesModel', clean.speciesModel);
+  }
   if (opts.appearanceNote !== undefined) {
     game.setFlag(who, 'appearanceNote', opts.appearanceNote.trim().slice(0, 200));
   }
@@ -619,6 +652,7 @@ export interface PriceModifier {
 
 /** Effective shop price after all registered `price-modifiers` (clamped 0.4..2.5, rounded to cents). */
 export function effectiveItemPrice(game: Game, place: Id, item: ItemDef): number {
+  if (sandboxRulesOf(game).freeShopping) return 0;
   const base = item.price ?? 0;
   if (base <= 0) return 0;
   const mods = game.content.customRegistry<PriceModifier>('price-modifiers')?.all() ?? [];
@@ -933,6 +967,7 @@ export const coreLife: ModDefinition = {
     registerCharacterDesigns(api);
     registerScaleTraditions(api);
     registerCastStyles(api);
+    registerSandboxRules(api);
     registerBoats(api);
     registerAircraft(api);
     registerLiving(api);
@@ -1873,7 +1908,7 @@ export const coreLife: ModDefinition = {
         const bulkyCar = parkedBulkyVehicle(ctx.game, ctx.actor.id, ctx.place.id);
         const homePlace = ctx.actor.homeId ? ctx.game.world.places[ctx.actor.homeId] : undefined;
         const canDeliver = !!homePlace && !homePlace.tags.includes('dorm');
-        const sandbox = !!ctx.actor.flags.sandbox;
+        const sandbox = !!ctx.actor.flags.sandbox || sandboxRulesOf(ctx.game).freeShopping;
         return ctx.game.content.items
           .all()
           .filter((it) => it.price !== undefined && it.tags.some((t) => cats.includes(t)) && ofThisAge(ctx.game, it))
@@ -1905,7 +1940,8 @@ export const coreLife: ModDefinition = {
         const bulkyCar = isBulky ? parkedBulkyVehicle(ctx.game, ctx.actor.id, ctx.place.id) : undefined;
         const homePlace = ctx.actor.homeId ? ctx.game.world.places[ctx.actor.homeId] : undefined;
         const canDeliver = !!homePlace && !homePlace.tags.includes('dorm');
-        const deliveryFee = isBulky && !bulkyCar && canDeliver && !ctx.actor.flags.sandbox ? BULKY_DELIVERY_FEE : 0;
+        const deliveryFee =
+          isBulky && !bulkyCar && canDeliver && !ctx.actor.flags.sandbox && !sandboxRulesOf(ctx.game).freeShopping ? BULKY_DELIVERY_FEE : 0;
         const unitPrice = effectiveItemPrice(ctx.game, ctx.place.id, item);
         const totalCost = unitPrice + deliveryFee;
 
@@ -1942,7 +1978,8 @@ export const coreLife: ModDefinition = {
         const bulkyCar = isBulky ? parkedBulkyVehicle(g, ctx.actor.id, ctx.place.id) : undefined;
         const homePlace = ctx.actor.homeId ? g.world.places[ctx.actor.homeId] : undefined;
         const canDeliver = !!homePlace && !homePlace.tags.includes('dorm');
-        const deliveryFee = isBulky && !bulkyCar && canDeliver && !ctx.actor.flags.sandbox ? BULKY_DELIVERY_FEE : 0;
+        const deliveryFee =
+          isBulky && !bulkyCar && canDeliver && !ctx.actor.flags.sandbox && !sandboxRulesOf(g).freeShopping ? BULKY_DELIVERY_FEE : 0;
         const unitPrice = effectiveItemPrice(g, ctx.place.id, item);
         moveMoney(
           g,

@@ -130,6 +130,29 @@ export type CharacterCardResult = { ok: true; card: CharacterCard } | { ok: fals
 
 const PRONOUNS = new Set<Pronouns>(['she', 'he', 'they']);
 
+const SAFE_TOKEN_RE = /^[a-z0-9._-]+$/i;
+
+function sanitizeFigure2D(raw: unknown): Record<string, unknown> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  if (obj.format !== 'lifesim.character.v1') return undefined;
+  const cleanLeaf = (v: unknown, depth: number): unknown => {
+    if (v === null || typeof v === 'boolean') return v;
+    if (typeof v === 'number') return Number.isFinite(v) ? v : undefined;
+    if (typeof v === 'string') return v.trim().slice(0, 64);
+    if (depth >= 2 || !v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+    const out: Record<string, unknown> = {};
+    for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+      if (!k || k === '__proto__' || k === 'constructor' || k === 'prototype' || k.length > 48) continue;
+      const cleaned = cleanLeaf(val, depth + 1);
+      if (cleaned !== undefined) out[k] = cleaned;
+    }
+    return out;
+  };
+  const out = cleanLeaf(obj, 0);
+  return out && typeof out === 'object' && !Array.isArray(out) ? (out as Record<string, unknown>) : undefined;
+}
+
 /** Validate and normalize a parsed Character Card JSON object. */
 export function parseCharacterCard(raw: unknown): CharacterCardResult {
   const errors: string[] = [];
@@ -165,6 +188,39 @@ export function parseCharacterCard(raw: unknown): CharacterCardResult {
   const stringList = (v: unknown): string[] | undefined =>
     Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((x) => x.trim()) : undefined;
 
+  let characterStyle: PlayerSpec['characterStyle'];
+  if (pl.characterStyle && typeof pl.characterStyle === 'object' && !Array.isArray(pl.characterStyle)) {
+    const cs = pl.characterStyle as Record<string, unknown>;
+    const fig = typeof cs.figure === 'string' ? cs.figure.trim() : '';
+    const art = typeof cs.artStyle === 'string' ? cs.artStyle.trim() : '';
+    const out: { figure?: string; artStyle?: string } = {};
+    if (fig && fig.length <= 64 && SAFE_TOKEN_RE.test(fig) && fig !== 'match-art') out.figure = fig;
+    if (art && art.length <= 48 && SAFE_TOKEN_RE.test(art)) out.artStyle = art;
+    if (out.figure || out.artStyle) characterStyle = out;
+  }
+
+  const rawTrad = typeof pl.scaleTradition === 'string' ? pl.scaleTradition.trim() : '';
+  const scaleTradition = rawTrad && rawTrad.length <= 64 && SAFE_TOKEN_RE.test(rawTrad) ? rawTrad : undefined;
+
+  const heightScale =
+    typeof pl.heightScale === 'number' && Number.isFinite(pl.heightScale) && Math.abs(pl.heightScale - 1) >= 0.005
+      ? Math.round(Math.min(2.5, Math.max(0.55, pl.heightScale)) * 1000) / 1000
+      : undefined;
+  const buildScale =
+    typeof pl.buildScale === 'number' && Number.isFinite(pl.buildScale) && Math.abs(pl.buildScale - 1) >= 0.005
+      ? Math.round(Math.min(2.2, Math.max(0.65, pl.buildScale)) * 1000) / 1000
+      : undefined;
+
+  let chibi2D: PlayerSpec['chibi2D'];
+  if (pl.chibi2D && typeof pl.chibi2D === 'object' && !Array.isArray(pl.chibi2D)) {
+    const c2 = pl.chibi2D as Record<string, unknown>;
+    const label = typeof c2.label === 'string' ? c2.label.trim().slice(0, 36) : '';
+    const shape = numRecord(c2.shape, -100, 200);
+    if (label && shape) chibi2D = { label, shape };
+  }
+
+  const figure2D = sanitizeFigure2D(pl.figure2D);
+
   const player: PlayerSpec = {
     name,
     pronouns,
@@ -188,6 +244,12 @@ export function parseCharacterCard(raw: unknown): CharacterCardResult {
     (pl.portrait.startsWith('data:image/') || pl.portrait.startsWith('./') || pl.portrait.startsWith('https://'))
       ? { portrait: pl.portrait }
       : {}),
+    ...(characterStyle ? { characterStyle } : {}),
+    ...(scaleTradition ? { scaleTradition } : {}),
+    ...(heightScale !== undefined ? { heightScale } : {}),
+    ...(buildScale !== undefined ? { buildScale } : {}),
+    ...(chibi2D ? { chibi2D } : {}),
+    ...(figure2D ? { figure2D } : {}),
     ...(pl.sandbox === true ? { sandbox: true } : {}),
   };
 

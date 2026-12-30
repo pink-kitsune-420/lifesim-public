@@ -5,21 +5,30 @@
   import { onDestroy, untrack } from 'svelte';
   import {
     BUILTIN_POSES,
+    CHARACTER_ART_STYLE_OPTIONS,
     CHARACTER_BODY_OPTIONS,
     CHARACTER_VISUAL_OPTIONS,
     activeEditionAddon,
     anatomyExtensionsOf,
     bodyHairOf,
+    characterDesignsOf,
+    characterStatureOf,
+    characterStyleOf,
+    chibiPresetsOf,
     defaultBodyHairProfile,
     identityAnatomyOf,
     isAdultHooksAllowed,
     onEditionChange,
     rigPaletteFromVisualSpec,
     resolveModularHair,
+    scaleTraditionsOf,
     setBodyHairEnabled,
     setBodyHairPreset,
+    setCharacterStature,
+    setCharacterStyle,
     setIdentityAnatomy,
     setPlayerVisualLook,
+    snapshotCharacterCard,
     garmentPieces,
     outerwearPath,
     planStudioGarment,
@@ -36,6 +45,8 @@
   } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
   import { loadMeasureUnit } from '../lib/units';
+  import { passports } from '../lib/passports.svelte';
+  import { downloadJson } from '../lib/studio/download';
   import { createStudio } from '../lib/studio/session.svelte';
   import { timed } from '../lib/studio/profile';
   import { onOuterwearChange, onAnatomyChange } from '@lifesim/bundled';
@@ -49,30 +60,83 @@
   import StudioStage3D from './StudioStage3D.svelte';
   import { EDITOR_FRAMINGS } from '../lib/studio/framing';
 
-  let { onClose }: { onClose: () => void } = $props();
+  let { onClose, who = undefined }: { onClose: () => void; who?: string } = $props();
 
   let stageExpanded = $state(false);
 
   const snapshot = untrack(() => {
     const g = session.game!;
-    const spec = visualSpecFromCharacter(g.player);
-    const idProf = identityAnatomyOf(g, g.player.id);
+    const targetId = !session.shared && who && Object.hasOwn(g.world.characters, who) ? who : g.player.id;
+    const ch = g.world.characters[targetId] ?? g.player;
+    const spec = visualSpecFromCharacter(ch);
+    const idProf = identityAnatomyOf(g, targetId);
+    const stature = characterStatureOf(g, targetId);
+    const style = characterStyleOf(g, targetId);
     return {
-      name: g.player.name,
-      biologyProfile: g.player.flags.biologyProfile,
+      targetId,
+      isPlayer: targetId === g.player.id,
+      name: ch.name,
+      biologyProfile: ch.flags.biologyProfile,
       time: g.world.time,
-      starts: (g.player.flags.skinMarkStarts ?? {}) as Record<string, number>,
+      starts: (ch.flags.skinMarkStarts ?? {}) as Record<string, number>,
       spec,
       bodyFrame: idProf.bodyFrame,
       chestTrait: idProf.chestTrait,
       pronouns: idProf.pronounDisplay,
       facialHair: idProf.facialHair,
-      age: g.player.age,
+      age: ch.age,
       customAnatomy: idProf.customAnatomy,
-      bodyHair: bodyHairOf(g, g.player.id),
-      note: typeof g.player.flags.appearanceNote === 'string' ? g.player.flags.appearanceNote : '',
+      bodyHair: bodyHairOf(g, targetId),
+      note: typeof ch.flags.appearanceNote === 'string' ? ch.flags.appearanceNote : '',
+      scaleTradition: stature.scaleTradition ?? '',
+      heightScale: stature.heightScale ?? 1,
+      charStyleFigure: style?.figure ?? '',
+      charStyleArt: style?.artStyle ?? '',
     };
   });
+
+  let scaleTradition = $state<string>(snapshot.scaleTradition);
+  let heightScale = $state<number>(snapshot.heightScale);
+  let charStyleFigure = $state<string>(snapshot.charStyleFigure);
+  let charStyleArt = $state<string>(snapshot.charStyleArt);
+  let passportNotice = $state('');
+  const studioChibiPresets = $derived(
+    session.game ? chibiPresetsOf(session.game.content).filter((p) => p.id !== 'rounded' && p.id !== 'compact') : [],
+  );
+  const studioDesignPresets = $derived(session.game ? characterDesignsOf(session.game.content) : []);
+  const studioTraditions = $derived(session.game ? scaleTraditionsOf(session.game.content) : []);
+  function saveStudioPassport() {
+    const g = session.game;
+    if (!g) return;
+    const card = snapshotCharacterCard(g, snapshot.targetId, { includeWriting: true });
+    card.player.visualLook = { ...visualLook, ...(makeupConfig?.style ? { makeupStyle: makeupConfig.style } : {}) };
+    card.player.scaleTradition = scaleTradition || undefined;
+    card.player.heightScale = Math.abs(heightScale - 1) >= 0.005 ? heightScale : undefined;
+    card.player.characterStyle =
+      charStyleFigure || charStyleArt
+        ? { ...(charStyleFigure ? { figure: charStyleFigure } : {}), ...(charStyleArt ? { artStyle: charStyleArt } : {}) }
+        : undefined;
+    const res = passports.save(card);
+    passportNotice = res.note ?? `Saved “${res.entry.card.player.name}” to OC Passports!`;
+  }
+  function loadStudioPassport(id: string) {
+    const found = passports.entries.find((e) => e.id === id);
+    if (!found) return;
+    const p = found.card.player;
+    if (p.visualLook) visualLook = { ...visualLook, ...(p.visualLook as Partial<CharacterVisualSpec>) };
+    scaleTradition = p.scaleTradition ?? '';
+    heightScale = typeof p.heightScale === 'number' ? p.heightScale : 1;
+    charStyleFigure = p.characterStyle?.figure ?? '';
+    charStyleArt = p.characterStyle?.artStyle ?? '';
+    if (p.appearanceNote !== undefined) appearanceNote = p.appearanceNote;
+    passportNotice = `Loaded “${p.name}” into preview — click Save Look to apply.`;
+  }
+  function downloadStudioPassport() {
+    const g = session.game;
+    if (!g) return;
+    const card = snapshotCharacterCard(g, snapshot.targetId, { includeWriting: true, includePortrait: true });
+    downloadJson(`${snapshot.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'character'}-passport.json`, JSON.stringify(card, null, 2));
+  }
 
   let visualLook = $state<CharacterVisualSpec>({ ...snapshot.spec });
   let bodyFrame = $state<BodyFrameTrait>(snapshot.bodyFrame);
@@ -100,11 +164,11 @@
   onDestroy(() => offEdition());
   const activeAddon = $derived.by(() => {
     addonTick;
-    return activeEditionAddon(session.game?.player.age);
+    return activeEditionAddon(snapshot.age);
   });
   const anatomyExts = $derived.by(() => {
     addonTick;
-    return anatomyExtensionsOf({ includeAdult: isAdultHooksAllowed(session.game?.player.age) });
+    return anatomyExtensionsOf({ includeAdult: isAdultHooksAllowed(snapshot.age) });
   });
   const extraModes = $derived(activeAddon?.extraWearModes ?? []);
 
@@ -164,6 +228,10 @@
     bodyHairEnabled = snapshot.bodyHair.enabled;
     customAnatomy = { ...(snapshot.customAnatomy ?? {}) };
     appearanceNote = snapshot.note;
+    scaleTradition = snapshot.scaleTradition;
+    heightScale = snapshot.heightScale;
+    charStyleFigure = snapshot.charStyleFigure;
+    charStyleArt = snapshot.charStyleArt;
     makeupConfig = snapshot.spec.makeupStyle ? { style: snapshot.spec.makeupStyle } : undefined;
   }
 
@@ -173,6 +241,7 @@
   const proposal = $derived.by(() => {
     void session.version;
     void addonTick;
+    if (!snapshot.isPlayer) return undefined;
     const path = outerwearPath(visualLook.topStyle);
     if (session.game && path && !studio.track.preview)
       return planStudioGarment(session.game, path.item, visualLook.topLayer !== 'removed', studio.view.floorStyle === path.style);
@@ -185,6 +254,8 @@
     if (pending || linked) return true;
     if (bodyFrame !== snapshot.bodyFrame || chestTrait !== snapshot.chestTrait || facialHair !== snapshot.facialHair) return true;
     if (bodyHairPreset !== snapshot.bodyHair.preset || bodyHairEnabled !== snapshot.bodyHair.enabled) return true;
+    if (scaleTradition !== snapshot.scaleTradition || Math.abs(heightScale - snapshot.heightScale) >= 0.005) return true;
+    if (charStyleFigure !== snapshot.charStyleFigure || charStyleArt !== snapshot.charStyleArt) return true;
     if (appearanceNote.trim() !== snapshot.note.trim()) return true;
     if ((makeupConfig?.style ?? '') !== (snapshot.spec.makeupStyle ?? '')) return true;
     if (JSON.stringify(visualLook) !== JSON.stringify(snapshot.spec)) return true;
@@ -227,10 +298,21 @@
         }
       }
       const cleanNote = appearanceNote.trim().slice(0, 180);
-      setPlayerVisualLook(g, { ...visualLook, makeupStyle: makeupConfig?.style || undefined }, { appearanceNote: cleanNote });
-      setIdentityAnatomy(g, g.player.id, { bodyFrame, chestTrait, facialHair, customAnatomy: { ...customAnatomy } });
-      if (bodyHairPreset !== snapshot.bodyHair.preset) setBodyHairPreset(g, g.player.id, bodyHairPreset);
-      if (bodyHairEnabled !== snapshot.bodyHair.enabled) setBodyHairEnabled(g, g.player.id, bodyHairEnabled);
+      setPlayerVisualLook(g, { ...visualLook, makeupStyle: makeupConfig?.style || undefined }, { who: snapshot.targetId, appearanceNote: cleanNote });
+      setIdentityAnatomy(g, snapshot.targetId, { bodyFrame, chestTrait, facialHair, customAnatomy: { ...customAnatomy } });
+      if (bodyHairPreset !== snapshot.bodyHair.preset) setBodyHairPreset(g, snapshot.targetId, bodyHairPreset);
+      if (bodyHairEnabled !== snapshot.bodyHair.enabled) setBodyHairEnabled(g, snapshot.targetId, bodyHairEnabled);
+      setCharacterStature(g, snapshot.targetId, {
+        scaleTradition: scaleTradition || null,
+        heightScale: Math.abs(heightScale - 1) >= 0.005 ? heightScale : null,
+      });
+      setCharacterStyle(
+        g,
+        snapshot.targetId,
+        charStyleFigure || charStyleArt
+          ? { ...(charStyleFigure ? { figure: charStyleFigure } : {}), ...(charStyleArt ? { artStyle: charStyleArt } : {}) }
+          : null,
+      );
       saved = true;
     });
     if (saved) onClose();
@@ -278,11 +360,37 @@
   <div class="look-modal" role="dialog" aria-modal="true" aria-label="Body & Outfit Studio">
     <header class="look-head">
       <div>
-        <h2>Body &amp; Outfit Studio</h2>
-        <p class="sub">Changes update your 2D rig across minigames, portraits, and AI cutscenes.</p>
+        <h2>{snapshot.isPlayer ? 'Body & Outfit Studio' : `Customize ${snapshot.name}`}</h2>
+        <p class="sub">
+          {snapshot.isPlayer
+            ? 'Changes update your rig, portraits, stature, and interdimensional style across all views.'
+            : 'Edit this character’s species, stature, look, and interdimensional art style.'}
+        </p>
       </div>
-      <button type="button" class="close-btn" onclick={requestClose}>Close</button>
+      <div class="head-btns">
+        <button type="button" class="seg-btn" onclick={saveStudioPassport}>Save Passport</button>
+        <button type="button" class="seg-btn" onclick={downloadStudioPassport}>Download JSON</button>
+        {#if passports.entries.length}
+          <select
+            class="passport-select"
+            aria-label="Load OC Passport"
+            onchange={(e) => {
+              if (e.currentTarget.value) {
+                loadStudioPassport(e.currentTarget.value);
+                e.currentTarget.value = '';
+              }
+            }}
+          >
+            <option value="">Load OC…</option>
+            {#each passports.entries as oc (oc.id)}
+              <option value={oc.id}>{oc.card.player.name}</option>
+            {/each}
+          </select>
+        {/if}
+        <button type="button" class="close-btn" onclick={requestClose}>Close</button>
+      </div>
     </header>
+    {#if passportNotice}<p class="passport-note" role="status">{passportNotice}</p>{/if}
 
     <StudioWorkspace page="look" editing openEditor={() => {}}>
       {#snippet viewport()}
@@ -334,6 +442,39 @@
         </aside>
       {/snippet}
       <div class="look-controls" data-studio-scroll>
+        <section class="studio-stature-bar" data-testid="studio-stature-style" aria-label="Stature and interdimensional style">
+          <label>
+            <span>Scale</span>
+            <select bind:value={scaleTradition}>
+              <option value="">Follow world / species</option>
+              {#each studioTraditions as tr (tr.id)}
+                <option value={tr.id}>{tr.label}</option>
+              {/each}
+            </select>
+          </label>
+          <label>
+            <span>Height ({heightScale.toFixed(2)}×)</span>
+            <input type="range" min="0.6" max="2.0" step="0.02" bind:value={heightScale} />
+          </label>
+          <label>
+            <span>Figure</span>
+            <select bind:value={charStyleFigure}>
+              <option value="">Follow cast</option>
+              <option value="regular">Regular</option>
+              <option value="chibi-rounded">Chibi · Rounded</option>
+              <option value="chibi-compact">Chibi · Compact</option>
+              {#each studioChibiPresets as cp (cp.id)}<option value={cp.id}>{cp.label}</option>{/each}
+              {#each studioDesignPresets as dp (dp.id)}<option value={dp.id}>{dp.label}</option>{/each}
+            </select>
+          </label>
+          <label>
+            <span>Art / shading</span>
+            <select bind:value={charStyleArt}>
+              <option value="">Follow world</option>
+              {#each CHARACTER_ART_STYLE_OPTIONS as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+            </select>
+          </label>
+        </section>
         <CharacterEditorTabs
           look={visualLook}
           palette={liveRigPalette}
@@ -431,6 +572,45 @@
     gap: 1rem;
     padding: 0.9rem 1.2rem;
     border-bottom: 1px solid var(--line);
+    flex-wrap: wrap;
+  }
+  .head-btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    align-items: center;
+  }
+  .passport-select {
+    font-size: var(--t-xs);
+    padding: 0.25rem 0.45rem;
+  }
+  .passport-note {
+    margin: 0;
+    padding: 0.35rem 1.2rem;
+    font-size: var(--t-xs);
+    color: var(--sodium);
+    border-bottom: 1px solid var(--line);
+  }
+  .studio-stature-bar {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+    gap: 0.5rem;
+    padding: 0.55rem 0.65rem;
+    margin-bottom: 0.65rem;
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    background: var(--raised);
+  }
+  .studio-stature-bar label {
+    display: grid;
+    gap: 0.2rem;
+    font-size: var(--t-xs);
+    color: var(--muted);
+  }
+  .studio-stature-bar select,
+  .studio-stature-bar input[type='range'] {
+    width: 100%;
+    min-width: 0;
   }
   .look-head h2 {
     margin: 0;

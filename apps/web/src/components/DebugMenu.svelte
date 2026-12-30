@@ -156,6 +156,7 @@
         {v.sandbox ? 'Disable Sandbox on save' : 'Enable Sandbox on save'}
       </button>
       <button type="button" onclick={(e) => ui.openPause('pictures', e.currentTarget)}>Game Asset Generator ›</button>
+      <button type="button" onclick={(e) => ui.openHub('settings', 'settings', e.currentTarget)}>OC Passports &amp; Sandbox Rules ›</button>
     </div>
 
     <form

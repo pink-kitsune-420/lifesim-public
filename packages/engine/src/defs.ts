@@ -487,6 +487,16 @@ export interface PlayerSpec {
   startingConditions?: string[];
   /** Optional interdimensional per-character figure and art/shading style override. */
   characterStyle?: { figure?: string; artStyle?: string };
+  /** Optional physical scale tradition override ('chibi', 'standard', 'tall-giant', etc.). */
+  scaleTradition?: string;
+  /** Optional explicit physical height multiplier (0.55..2.5). */
+  heightScale?: number;
+  /** Optional explicit physical build/width multiplier (0.65..2.2). */
+  buildScale?: number;
+  /** Optional custom 2D chibi designer look carried on a Character Passport. */
+  chibi2D?: { label: string; shape: Record<string, number> };
+  /** Optional custom 2D regular character designer look carried on a Character Passport. */
+  figure2D?: Record<string, unknown>;
   /** True when created with Sandbox mode unlocked. */
   sandbox?: boolean;
 }

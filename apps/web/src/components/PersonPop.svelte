@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { careForNpc, npcWellbeingView, type NpcCareActionId } from '@lifesim/bundled';
+  import { careForNpc, npcWellbeingView, snapshotCharacterCard, type NpcCareActionId } from '@lifesim/bundled';
+  import type { Component } from 'svelte';
+  import { passports } from '../lib/passports.svelte';
   import { previewAvatar } from '../lib/hosted-art';
   import { SLOTS } from '@lifesim/engine';
   import type { ActionView } from '../lib/shortcuts';
@@ -12,6 +14,20 @@
 
   let { id, view }: { id: string; view: ActionView } = $props();
   let careNote = $state('');
+  let passportNote = $state('');
+  let studioOpen = $state(false);
+  let LookStudioComp = $state<Component<{ onClose: () => void; who?: string }> | null>(null);
+  $effect(() => {
+    if (studioOpen && !LookStudioComp) {
+      import('./LookStudioModal.svelte').then((m) => (LookStudioComp = m.default));
+    }
+  });
+  function saveNpcPassport() {
+    const g = session.game;
+    if (!g) return;
+    const res = passports.save(snapshotCharacterCard(g, id, { includeWriting: true }));
+    passportNote = res.note ?? `Saved “${res.entry.card.player.name}” to OC Passports.`;
+  }
 
   const v = $derived.by(() => {
     session.version;
@@ -109,6 +125,14 @@
       </section>
     {/if}
 
+    {#if !session.shared}
+      <div class="npc-passport-row">
+        <button type="button" class="wb-btn" onclick={() => (studioOpen = true)}>Customize Look</button>
+        <button type="button" class="wb-btn" onclick={saveNpcPassport}>Save as Passport</button>
+      </div>
+      {#if passportNote}<p class="wb-note" role="status">{passportNote}</p>{/if}
+    {/if}
+
     {#if v.panels.length}
       <details class="more">
         <summary>More about {v.title.split(' ')[0]}</summary>
@@ -116,6 +140,9 @@
       </details>
     {/if}
   </Pop>
+  {#if studioOpen && LookStudioComp}
+    <LookStudioComp who={id} onClose={() => (studioOpen = false)} />
+  {/if}
 {/if}
 
 <style>
@@ -223,6 +250,12 @@
   .wb-btn:disabled {
     opacity: 0.5;
     cursor: default;
+  }
+  .npc-passport-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-top: 0.65rem;
   }
   .more {
     margin-top: 0.9rem;

@@ -1,4 +1,5 @@
 export * from './character-options';
+export * from './character-passport';
 export * from './skin-marks';
 // The mods that ship with the game. A future loader adds user mods from disk next to these.
 import { visualRequestDirector } from './visual-bible';

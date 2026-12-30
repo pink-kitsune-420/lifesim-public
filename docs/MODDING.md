@@ -988,3 +988,21 @@ Off-world grounds and `world.flags.worldHistory.ruins[]` automatically project d
 - **NPC `living-acts` & background ticks:**
   - `mods/farming/src/index.ts` registers `farming.npc-garden` (`motion: 'gardening'`) and exports `npcTendPublicBeds(game)` (`farming.npc-tend`, daily), strictly skipping player-owned homes, places, and beds (`bed.own`, `bed.home`, or `bed.by` matching a player).
   - `mods/foraging/src/index.ts` registers `foraging.npc-gather` (`motion: 'gardening'`) and exports `npcForageTick(game)` (`foraging.npc-gather-tick`, every 360 min during calm daytime), using `diceFor` to grant 1 edible seasonal item without modifying `world.flags.foraged`.
+
+### Character Passports (`lifesim-character` v1), per-character stature & sandbox rules
+
+`exportCharacterCard` / `parseCharacterCard` keep `format: "lifesim-character", version: 1` backward-compatible while preserving optional strictly additive fields on `player`:
+
+- `scaleTradition?: string` — building/physical scale tradition ID (e.g. `"chibi"`, `"standard"`, `"tall-giant"`, or a registered custom tradition).
+- `heightScale?: number` (`0.55..2.5`) and `buildScale?: number` (`0.65..2.2`) — explicit physical multipliers (omitted when `1`).
+- `characterStyle?: { figure?: string; artStyle?: string }` — per-character interdimensional figure and art/shading style override.
+- `chibi2D?: { label: string; shape: Record<string, number> }` — custom 2D chibi designer look.
+- `figure2D?: Record<string, unknown>` — custom 2D regular designer look (`format: "lifesim.character.v1"`).
+
+Private `identityAnatomy` and chronic health settings stay excluded from portable cards.
+
+Replayable events and helpers (re-exported via `@lifesim/bundled`):
+
+- `character.stature.set` (`setCharacterStature`, `characterStatureOf`) — stores per-character `scaleTradition`, `heightScale`, and `buildScale` flags without touching `game.rng`. `occupantProfileForCharacter` also honours non-default `visualLook.heightPct`/`buildPct` and custom `lowerBody`, `wingPairs`, and `tailStyle` overrides while keeping default `100%` standard characters unchanged.
+- `snapshotCharacterCard(game, who, opts?)`, `applyPassportToCharacter(game, who, card, opts?)`, and `summonPassportVisitor(game, card, opts?)` — snapshot any live character, apply a passport to an existing character, or summon a saved OC as a non-player visitor or settled resident with a deterministic `passport.<slug>` ID (`isPlayer: false`, `ADULT_AGE = 18` enforced, multiplayer `host.ts` safe, zero RNG draws).
+- `sandbox.rules.set` (`sandboxRulesOf`, `setSandboxRules`, `bringNpcHere`) — default-off roleplay toggles stored under `world.flags.sandboxRules` (`freezeNeeds`, `freeShopping`). When off, standard gameplay and replays are unchanged.

@@ -939,8 +939,9 @@
     if (!scene || !worldCtrl || (figure === 'anime' && !worldMats)) return;
     const p = worldCtrl.getPlayer();
     const basePal = resolveActorPaletteForWorld(session.game, p, activeWear, adultAllowed);
+    const baseH = (basePal.heightScale ?? 1) * 1.7;
     const pal =
-      !useChibiFor(basePal) && p.physicalHeightM !== undefined && Math.abs(p.physicalHeightM - 1.7) >= 0.02 && basePal.heightScale === undefined
+      !useChibiFor(basePal) && p.physicalHeightM !== undefined && Math.abs(p.physicalHeightM - baseH) >= 0.02
         ? { ...basePal, heightScale: Math.max(0.55, Math.min(2.2, p.physicalHeightM / 1.7)) }
         : basePal;
     const key = figureKey(p, pal);
@@ -1033,11 +1034,9 @@
     let cullCount = 0;
     for (const actor of drawn) {
       const basePal = palettes.of(session.game, session.version, actor, undefined, adultAllowed);
+      const baseH = (basePal.heightScale ?? 1) * 1.7;
       const pal =
-        !useChibiFor(basePal) &&
-        actor.physicalHeightM !== undefined &&
-        Math.abs(actor.physicalHeightM - 1.7) >= 0.02 &&
-        basePal.heightScale === undefined
+        !useChibiFor(basePal) && actor.physicalHeightM !== undefined && Math.abs(actor.physicalHeightM - baseH) >= 0.02
           ? { ...basePal, heightScale: Math.max(0.55, Math.min(2.2, actor.physicalHeightM / 1.7)) }
           : basePal;
       const key = figureKey(actor, pal);

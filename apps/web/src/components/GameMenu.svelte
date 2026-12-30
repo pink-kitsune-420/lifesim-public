@@ -12,6 +12,7 @@
   import WorldRules from './WorldRules.svelte';
   import PhoneAccess from './PhoneAccess.svelte';
   import DebugMenu from './DebugMenu.svelte';
+  import SandboxRoleplayPanel from './SandboxRoleplayPanel.svelte';
   import ModelSetupWizard from './ModelSetupWizard.svelte';
   import { ui } from '../lib/ui.svelte';
 
@@ -114,6 +115,11 @@
         <PhoneAccess />
       </section>
     {/if}
+
+    <section class="settings-card" aria-label="OC Passports and Roleplay Sandbox">
+      <h3 id="settings-passports" tabindex="-1">OC Passports &amp; Roleplay Sandbox</h3>
+      <SandboxRoleplayPanel />
+    </section>
 
     <section class="settings-card" aria-label="Display and gameplay options">
       <WorldRules />
