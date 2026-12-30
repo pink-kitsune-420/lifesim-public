@@ -6,6 +6,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+## [0.11.0-alpha] - 2026-12-30
+
 ### Added
 
 - Give individual characters a chibi look in 2D. Start with Rounded or Compact, turn the preview as you adjust the proportions, and share a design as a file or mod pack. Find the 2D chibi designer in Settings under Display & Gameplay.
@@ -117,11 +119,24 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Walking around in 3D draws about half as many separate things: lamps, poles, wires and meters are joined per block, glasses are two pieces, and animals out of sight are left alone.
 - Rain and snow no longer look up every roof for every drop, and the views no longer stop to check their shaders.
 - Money no longer overlaps the Multiplayer button when two needs are low.
+- Car roofs in 3D now open cleanly when viewing the driver from behind or above, and seated driver heads stay clear of low car roofs.
+- Bumping or colliding vehicles plays an impact sound (respecting audio settings) and adds visible chassis wear using the vehicle wear system.
+- Towed vehicle hitches now persist across saves and reloads without affecting older saves.
+- Omnibuses now stop cleanly when you stand in their path instead of driving through you.
+- Multiplayer now shows other players' custom vehicle paint, wear, and upgrades instead of the default look.
+- City buses now place the steering wheel and passenger door on the right-hand-traffic sides.
+- Vehicle shaders now warm up early to prevent first-draw stutters when new vehicles enter view.
+- Long character name tags no longer cut off awkwardly (`"tired-looking wo…"`).
+- Parked cars, bushes, and foreground houses no longer cover the prison front in 2D Side.
+- Power-station chimney and cooling-tower smoke plumes in 3D now rise cleanly above their rims.
+- Reduced per-frame transit calculations and batched IndexedDB save reads into a single transaction.
+- Improved Settings accessibility and contrast: labelled the hidden OC Passport import input, enlarged mobile checkboxes for easier tapping, and raised text and button contrast on dark surfaces.
 
 ### Checks
 
 - We now check that you can answer an unfinished story by keyboard after importing a month-old save, then open Settings and search with larger text.
 - The chess check now walks straight to the dining table and confirms you can put the set there after you stop walking.
+- Added regression checks covering Phase 3 vehicle fixes (`vehicles-phase3.test.ts`, `hitch-and-wear.test.ts`, multiplayer `ride.look` sanitization) and world polish fixes (`world-polish-v011.test.ts`).
 
 ## [0.10.0-alpha.8.1] - 2026-12-27
 
