@@ -364,12 +364,10 @@
       Rides{#if data.ownedVehicles.length}
         · {data.ownedVehicles.length}{/if}
     </button>
-    {#if data.hasIndustry}
-      <button type="button" role="tab" aria-selected={tab === 'businesses'} onclick={() => (tab = 'businesses')}>
-        Businesses{#if data.ownedBusinesses.length}
-          · {data.ownedBusinesses.length}{/if}
-      </button>
-    {/if}
+    <button type="button" role="tab" aria-selected={tab === 'businesses'} onclick={() => (tab = 'businesses')}>
+      {data.hasIndustry ? 'Businesses' : 'Workshops'}{#if data.ownedBusinesses.length}
+        · {data.ownedBusinesses.length}{/if}
+    </button>
   </div>
 
   {#if note}<p class="note" role="status">{note}</p>{/if}
