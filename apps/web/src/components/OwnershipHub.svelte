@@ -753,7 +753,6 @@
           </div>
         </div>
       {/if}
-      <StructuresFleetPanel />
     </div>
   {:else if tab === 'businesses'}
     <div class="pane" data-testid="businesses-tab">
@@ -1020,6 +1019,7 @@
         <p class="muted">On foot for now. Visit a bike shop or used car dealer to pick up wheels.</p>
       {/if}
       <p class="muted">{data.hasLicence ? 'Driving licence on file.' : 'No driving licence yet (Driving School unlocks cars & mopeds).'}</p>
+      <StructuresFleetPanel />
     </div>
   {/if}
 </section>
