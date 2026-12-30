@@ -161,7 +161,7 @@ export class Height {
       return false;
     }
     if (this.state === 'leap') this.peakY = Math.max(this.peakY, this.y);
-    const wet = floor < ground;
+    const wet = floor < ground && (open?.depthAt(x, z) ?? 0) > 0.04;
     // Nobody who can't swim comes down in the water.
     const barred = wet && !this.swims;
     const surface = Math.max(ground, floor);

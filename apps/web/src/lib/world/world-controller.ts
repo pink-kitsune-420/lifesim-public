@@ -467,7 +467,7 @@ function openOutside(game: Game): OutsideState {
           : null;
   // If something stands there now, step aside.
   const up = spec ? 0 : (saved.up ?? 0);
-  const free = up > 0 && !out.open.blocked(saved.x, saved.z, 0.3, out.open.groundAt(saved.x, saved.z) + up, saved.flying ? 'air' : 'foot');
+  const free = up !== 0 && !out.open.blocked(saved.x, saved.z, 0.3, out.open.groundAt(saved.x, saved.z) + up, saved.flying ? 'air' : 'foot');
   if (saved.deep && !spec) {
     const y = out.open.groundAt(saved.x, saved.z) - AFLOAT - saved.deep;
     if (!out.open.blocked(saved.x, saved.z, 0.3, y, 'dive') && y > out.open.bedAt(saved.x, saved.z, y) - 0.3) {
@@ -488,7 +488,7 @@ function openOutside(game: Game): OutsideState {
   let keptUp = free ? up : 0;
   let keptFly = free && !!saved.flying;
   let at = free || flown ? { x: saved.x, z: saved.z } : out.open.nearestFree(saved.x, saved.z, spec ? spec.radius : 0.34, by);
-  if (!free && up > 0 && !spec) {
+  if (!free && up !== 0 && !spec) {
     const baseY = out.open.groundAt(saved.x, saved.z) + up;
     const atUp = out.open.nearestFree(saved.x, saved.z, 0.34, by, baseY);
     if (!out.open.blocked(atUp.x, atUp.z, 0.3, baseY, by) && (saved.flying || out.open.floorAt(atUp.x, atUp.z, baseY) >= baseY - 0.5)) {
@@ -564,7 +564,7 @@ export function recordWorldPosition(game: Game): void {
         ? { up: round(out.up), loose: true as const, line: out.line }
         : out.ride?.state.y !== undefined
           ? { up: round(Math.max(0.1, out.ride.state.y - out.open.groundAt(out.x, out.z))) }
-          : !out.ride && out.up > 0.3
+          : !out.ride && (out.up > 0.3 || out.up < -0.3)
             ? { up: round(out.up), ...(out.flying ? { flying: true } : {}), ...(out.tree ? { tree: out.tree } : {}) }
             : {}),
       ...(out.beside.length ? { beside: out.beside } : {}),
