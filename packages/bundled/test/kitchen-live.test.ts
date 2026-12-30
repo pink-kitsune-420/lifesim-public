@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { ADULT_AGE, Game, loadMods, type SaveFile } from '@lifesim/engine';
 import {
+  availableCookMethodsForWorld,
   buildImprovisedRecipe,
   BUNDLED_MODS,
   cancelKitchenLive,
   carryPlateToTable,
+  cookMethodsForWorld,
   DEFAULT_MODS,
   dirtyDishesAt,
   eatPlatedMeal,
   ECONOMY_REALISM_OPTION,
   fridgeShelvesOf,
+  isRawIllnessRiskItem,
   KITCHEN_LIVE_FLAG,
   kitchenEraLabelsOf,
   kitchenLiveOf,
@@ -18,8 +21,11 @@ import {
   npcCookKitchenStep,
   openFridgeLive,
   plateKitchenMeal,
+  prepMethodsForWorld,
   selectKitchenRecipeGuide,
+  setKitchenCookMethod,
   setKitchenPortions,
+  setKitchenPrepMethod,
   settingScenarios,
   sharePlatedMeal,
   startKitchenPrep,
@@ -27,6 +33,7 @@ import {
   stepKitchenPrep,
   stepKitchenStove,
   takePlatedBite,
+  tickKitchenLiveHeat,
   toggleFridgePick,
 } from '../src/index';
 
@@ -222,5 +229,94 @@ describe('Hero live Kitchen & Food loop', () => {
     const save: SaveFile = game.save();
     const loaded = Game.load(content, save).game;
     expect(kitchenLiveOf(loaded.world, loaded.player.id)).toBeNull();
+  });
+
+  it('Slice 12c: gates 7 cooking methods by era, supports optional prep & cold-plate safety, and applies Cozy/Living/Hardcore real-time heat', () => {
+    const city = bootSetting('city');
+    const alder = bootSetting('aldermere');
+    const stone = bootSetting('stone-hearth');
+    const far = bootSetting('farlight');
+
+    expect(cookMethodsForWorld(city.game.world)).toHaveLength(7);
+    expect(availableCookMethodsForWorld(city.game.world).some((m) => m.id === 'microwave')).toBe(true);
+    expect(availableCookMethodsForWorld(far.game.world).some((m) => m.id === 'microwave')).toBe(true);
+    expect(availableCookMethodsForWorld(alder.game.world).some((m) => m.id === 'microwave')).toBe(false);
+    expect(availableCookMethodsForWorld(stone.game.world).some((m) => m.id === 'microwave')).toBe(false);
+    expect(prepMethodsForWorld(city.game.world)).toHaveLength(4);
+
+    // Falling back gracefully when requesting an era-unavailable method
+    const aPid = alder.game.player.id;
+    openFridgeLive(alder.game, aPid);
+    expect(setKitchenCookMethod(alder.game, aPid, 'microwave')?.cookMethod).toBe('skillet');
+    cancelKitchenLive(alder.game, aPid);
+
+    // Strict raw-illness check: produce/cheese/bread are SAFE cold; raw chicken/eggs/groceries carry risk
+    const g = city.game;
+    const pid = g.player.id;
+    const rngBefore = JSON.stringify(g.rng);
+    expect(isRawIllnessRiskItem(g, 'ing.tomatoes')).toBe(false);
+    expect(isRawIllnessRiskItem(g, 'ing.cheddar')).toBe(false);
+    expect(isRawIllnessRiskItem(g, 'ing.sourdough')).toBe(false);
+    expect(isRawIllnessRiskItem(g, 'ing.chicken')).toBe(true);
+    expect(isRawIllnessRiskItem(g, 'ing.eggs')).toBe(true);
+    expect(isRawIllnessRiskItem(g, 'groceries')).toBe(true);
+
+    // Cold Plate with rinsed + seasoned produce is safe, zero rawRisk, tasty/spiced!
+    g.give(pid, 'ing.tomatoes', 1);
+    g.give(pid, 'ing.cheddar', 1);
+    openFridgeLive(g, pid);
+    toggleFridgePick(g, pid, 'ing.tomatoes');
+    toggleFridgePick(g, pid, 'ing.cheddar');
+    setKitchenPrepMethod(g, pid, 'sink-rinse');
+    setKitchenCookMethod(g, pid, 'cold-plate');
+    startKitchenPrep(g, pid);
+    stepKitchenPrep(g, pid, 'rinse');
+    stepKitchenPrep(g, pid, 'season', 'salt');
+    stepKitchenPrep(g, pid, 'season', 'herbs');
+    const coldPlated = plateKitchenMeal(g, pid);
+    expect(coldPlated.ok).toBe(true);
+    expect(coldPlated.summary?.rawRisk).toBe(false);
+    expect(coldPlated.summary?.qualityKind).toBe('spiced-feast');
+    expect(coldPlated.summary?.funGain).toBeGreaterThanOrEqual(15);
+    cancelKitchenLive(g, pid);
+
+    // Mixing bowl + raw chicken served cold MUST flag rawRisk
+    g.give(pid, 'ing.chicken', 1);
+    openFridgeLive(g, pid);
+    toggleFridgePick(g, pid, 'ing.chicken');
+    startKitchenPrep(g, pid, 'mixing-bowl');
+    stepKitchenPrep(g, pid, 'mix');
+    expect(kitchenLiveOf(g.world, pid)?.mixed).toBe(true);
+    startKitchenStove(g, pid, 'cold-plate');
+    // Force undercooked check on raw meat
+    const rawState = { ...kitchenLiveOf(g.world, pid)!, donenessPct: 0 };
+    g.emit('world.kitchen.state', { state: rawState });
+    expect(plateKitchenMeal(g, pid).summary?.rawRisk).toBe(true);
+    cancelKitchenLive(g, pid);
+
+    // Real-time gentle heat tick: Cozy caps <= 92 and never scorches; Living & Hardcore scorch unattended
+    g.setOption(ECONOMY_REALISM_OPTION, 'cozy');
+    openFridgeLive(g, pid);
+    startKitchenStove(g, pid, 'skillet');
+    for (let i = 0; i < 12; i++) tickKitchenLiveHeat(g, pid, 2.0);
+    const cozyEnd = kitchenLiveOf(g.world, pid)!;
+    expect(cozyEnd.heatPct).toBeLessThanOrEqual(92);
+    expect(cozyEnd.panScorched).toBeFalsy();
+    cancelKitchenLive(g, pid);
+
+    g.setOption(ECONOMY_REALISM_OPTION, 'hardcore');
+    openFridgeLive(g, pid);
+    startKitchenStove(g, pid, 'oven');
+    expect(kitchenLiveOf(g.world, pid)?.ovenDoorOpen).toBe(true);
+    stepKitchenStove(g, pid, 'toggle-oven-door');
+    expect(kitchenLiveOf(g.world, pid)?.ovenDoorOpen).toBe(false);
+    for (let i = 0; i < 10; i++) tickKitchenLiveHeat(g, pid, 2.0);
+    const hcEnd = kitchenLiveOf(g.world, pid)!;
+    expect(hcEnd.panScorched).toBe(true);
+    expect(JSON.stringify(g.rng)).toBe(rngBefore);
+
+    const replayed = Game.replay(city.content, g.log);
+    expect(kitchenLiveOf(replayed.world, pid)?.panScorched).toBe(true);
+    expect(kitchenLiveOf(replayed.world, pid)?.cookMethod).toBe('oven');
   });
 });

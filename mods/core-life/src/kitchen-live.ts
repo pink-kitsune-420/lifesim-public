@@ -20,6 +20,26 @@ export const KITCHEN_LIVE_FLAG = 'kitchenLive';
 export type KitchenStage = 'fridge' | 'prep' | 'stove' | 'plate' | 'eat' | 'sink';
 export type MealQualityKind = 'raw' | 'burnt' | 'bland' | 'tasty' | 'spiced-feast';
 export type MealPortions = 1 | 2 | 4;
+export type PrepMethod = 'cutting-board' | 'mixing-bowl' | 'sink-rinse' | 'cold-plate';
+export type CookMethod = 'cold-plate' | 'skillet' | 'saucepan' | 'oven' | 'kettle' | 'microwave' | 'grill-hearth';
+
+export interface PrepMethodSpec {
+  id: PrepMethod;
+  label: string;
+  actionLabel: string;
+  verb: 'chop' | 'mix' | 'rinse' | 'plate-cold';
+}
+
+export interface CookMethodSpec {
+  id: CookMethod;
+  label: string;
+  shortLabel: string;
+  actions: readonly [string, string, string];
+  heatRate: number;
+  donenessRate: number;
+  scorchRisk: boolean;
+  eraAvailable: boolean;
+}
 
 export interface KitchenEraLabels {
   coldStorage: string;
@@ -65,6 +85,12 @@ export interface KitchenLiveState {
   recipeId?: Id;
   recipeTitle?: string;
   portions: MealPortions;
+  prepMethod?: PrepMethod;
+  cookMethod?: CookMethod;
+  rinsed?: boolean;
+  mixed?: boolean;
+  ovenDoorOpen?: boolean;
+  panScorched?: boolean;
   heatPct: number;
   donenessPct: number;
   chopsDone: number;
@@ -149,6 +175,133 @@ export function kitchenEraLabelsOf(world: World): KitchenEraLabels {
     plate: 'Dinner Plate',
     table: 'Dining Table',
   };
+}
+
+/** Era-adapted optional prep methods across all 13 built-in packs. */
+export function prepMethodsForWorld(world: World): PrepMethodSpec[] {
+  const kit = String(world.flags.worldKit ?? '');
+  const era = resolveWorldProfile(world).eraFamily;
+  const labels = kitchenEraLabelsOf(world);
+  const primitiveOrMedieval = kit === 'primitive' || era === 'medieval' || era === 'arcane';
+  const scifi = era === 'scifi' || kit === 'station' || kit === 'sci-fi';
+  return [
+    { id: 'cutting-board', label: labels.prep, actionLabel: 'Chop', verb: 'chop' },
+    { id: 'mixing-bowl', label: primitiveOrMedieval ? 'Wooden Trencher Bowl' : 'Mixing Bowl', actionLabel: 'Whisk & Toss', verb: 'mix' },
+    {
+      id: 'sink-rinse',
+      label: scifi ? 'Hydro-Rinse' : primitiveOrMedieval ? 'Washbasin Rinse' : 'Sink Rinse',
+      actionLabel: 'Rinse Fresh',
+      verb: 'rinse',
+    },
+    { id: 'cold-plate', label: 'Cold Plate (No Cook)', actionLabel: 'Assemble Plate', verb: 'plate-cold' },
+  ];
+}
+
+/** Era-adapted 7 cooking methods across all 13 built-in packs (`microwave` restricted to modern/solarpunk/scifi). */
+export function cookMethodsForWorld(world: World): CookMethodSpec[] {
+  const kit = String(world.flags.worldKit ?? '');
+  const era = resolveWorldProfile(world).eraFamily;
+  const primitiveOrMedieval = kit === 'primitive' || era === 'medieval' || era === 'arcane';
+  const industrial = era === 'industrial' || kit === 'steampunk' || kit === 'industrial';
+  const scifi = era === 'scifi' || kit === 'station' || kit === 'sci-fi';
+  const hasElectric = !primitiveOrMedieval && !industrial;
+
+  return [
+    {
+      id: 'cold-plate',
+      label: 'Cold / No-Cook Plate',
+      shortLabel: 'Cold Plate',
+      actions: ['Arrange', 'Toss', 'Garnish'],
+      heatRate: 0,
+      donenessRate: 100,
+      scorchRisk: false,
+      eraAvailable: true,
+    },
+    {
+      id: 'skillet',
+      label: scifi ? 'Induction Skillet' : industrial ? 'Cast-Iron Skillet' : primitiveOrMedieval ? 'Hearth Skillet' : 'Stovetop Skillet',
+      shortLabel: 'Skillet',
+      actions: ['Add Heat', 'Stir Pan', 'Flip'],
+      heatRate: 20,
+      donenessRate: 28,
+      scorchRisk: true,
+      eraAvailable: true,
+    },
+    {
+      id: 'saucepan',
+      label: scifi ? 'Thermal Pot' : primitiveOrMedieval ? 'Iron Cauldron' : 'Saucepan & Simmer',
+      shortLabel: primitiveOrMedieval ? 'Cauldron' : 'Saucepan',
+      actions: ['Simmer', 'Stir', 'Reduce'],
+      heatRate: 12,
+      donenessRate: 24,
+      scorchRisk: true,
+      eraAvailable: true,
+    },
+    {
+      id: 'oven',
+      label: scifi ? 'Convection Chamber' : primitiveOrMedieval ? 'Stone Bake-Oven' : 'Oven & Bake Tray',
+      shortLabel: 'Oven',
+      actions: ['Roast', 'Baste', 'Door'],
+      heatRate: 14,
+      donenessRate: 26,
+      scorchRisk: true,
+      eraAvailable: true,
+    },
+    {
+      id: 'kettle',
+      label: scifi ? 'Thermal Brewer' : primitiveOrMedieval ? 'Hearth Kettle' : industrial ? 'Copper Kettle' : 'Electric Kettle',
+      shortLabel: 'Kettle',
+      actions: ['Boil', 'Steep', 'Pour'],
+      heatRate: 16,
+      donenessRate: 34,
+      scorchRisk: false,
+      eraAvailable: true,
+    },
+    {
+      id: 'microwave',
+      label: scifi ? 'Reheat Emitter' : 'Microwave',
+      shortLabel: scifi ? 'Emitter' : 'Microwave',
+      actions: ['Zap 30s', 'Stir', 'Check'],
+      heatRate: 10,
+      donenessRate: 38,
+      scorchRisk: true,
+      eraAvailable: hasElectric,
+    },
+    {
+      id: 'grill-hearth',
+      label: scifi ? 'Plasma Sear Grid' : primitiveOrMedieval ? 'Open Hearth & Spit' : industrial ? 'Coal Grill' : 'Charcoal Grill',
+      shortLabel: primitiveOrMedieval ? 'Hearth' : 'Grill',
+      actions: ['Stoke', 'Turn', 'Sear'],
+      heatRate: 24,
+      donenessRate: 30,
+      scorchRisk: true,
+      eraAvailable: true,
+    },
+  ];
+}
+
+/** Return only the cooking methods available in the current world's era. */
+export function availableCookMethodsForWorld(world: World): CookMethodSpec[] {
+  return cookMethodsForWorld(world).filter((m) => m.eraAvailable);
+}
+
+const RAW_RISK_RE = /\b(egg|eggs|chicken|beef|pork|salmon|fish|shrimp|prawn|duck|lamb|turkey|bacon|sausage|meat|seafood|poultry|steak|fillet)\b/i;
+
+/**
+ * Strict raw-illness check: returns `true` ONLY for raw meat, poultry, fish/seafood, eggs,
+ * or unpacked mixed `groceries`. Produce, veggies, fruits, bread, cheese, milk, honey, oats,
+ * tofu, mushrooms, and pasta are safe cold with zero raw-illness risk.
+ */
+export function isRawIllnessRiskItem(game: Game, itemId: Id): boolean {
+  if (itemId === 'groceries') return true;
+  const def = game.content.items.get(itemId);
+  if (!def) return false;
+  if (isReadyToEatItem(def)) return false;
+  const tags = def.tags ?? [];
+  if (tags.some((t) => t === 'cooked' || t === 'meal' || t === 'snack' || t === 'baked' || t === 'dairy' || t === 'produce')) return false;
+  if (tags.some((t) => t === 'raw-meat' || t === 'meat' || t === 'poultry' || t === 'seafood' || t === 'fish' || t === 'egg' || t === 'eggs'))
+    return true;
+  return RAW_RISK_RE.test(itemId) || RAW_RISK_RE.test(def.label);
 }
 
 /** Read an actor's active live kitchen state, or `null` when idle. */
@@ -274,6 +427,8 @@ export function openFridgeLive(game: Game, actorId: Id = game.player.id, placeId
     ...(prev?.recipeId ? { recipeId: prev.recipeId } : {}),
     ...(prev?.recipeTitle ? { recipeTitle: prev.recipeTitle } : {}),
     portions: prev?.portions ?? 1,
+    ...(prev?.prepMethod ? { prepMethod: prev.prepMethod } : {}),
+    ...(prev?.cookMethod ? { cookMethod: prev.cookMethod } : {}),
     heatPct: 0,
     donenessPct: 0,
     chopsDone: 0,
@@ -347,12 +502,45 @@ export function toggleFridgePick(game: Game, actorId: Id, itemId: Id, recipeId?:
   return next;
 }
 
-/** Move picked items from fridge/larder onto the prep counter / cutting board. */
-export function startKitchenPrep(game: Game, actorId: Id = game.player.id): KitchenLiveState | null {
+/** Select the optional prep method (`cutting-board`, `mixing-bowl`, `sink-rinse`, `cold-plate`). */
+export function setKitchenPrepMethod(game: Game, actorId: Id, method: PrepMethod): KitchenLiveState | null {
+  const cur = kitchenLiveOf(game.world, actorId) ?? openFridgeLive(game, actorId);
+  const next: KitchenLiveState = {
+    ...cur,
+    prepMethod: method,
+    ...(method === 'cold-plate' ? { cookMethod: 'cold-plate' as CookMethod } : {}),
+  };
+  writeState(game, next);
+  return next;
+}
+
+/** Select the cooking method (falls back to `'skillet'` if requested method is unavailable in the current era). */
+export function setKitchenCookMethod(game: Game, actorId: Id, method: CookMethod): KitchenLiveState | null {
+  const cur = kitchenLiveOf(game.world, actorId) ?? openFridgeLive(game, actorId);
+  const spec = cookMethodsForWorld(game.world).find((m) => m.id === method);
+  const resolved: CookMethod = spec && spec.eraAvailable ? method : 'skillet';
+  const next: KitchenLiveState = {
+    ...cur,
+    cookMethod: resolved,
+    ...(resolved === 'cold-plate' ? { heatPct: 0, donenessPct: 100 } : {}),
+    ...(resolved === 'oven' ? { ovenDoorOpen: true } : {}),
+  };
+  writeState(game, next);
+  return next;
+}
+
+/** Move picked items from fridge/larder onto the chosen optional prep station. */
+export function startKitchenPrep(game: Game, actorId: Id = game.player.id, method?: PrepMethod): KitchenLiveState | null {
   const cur = kitchenLiveOf(game.world, actorId);
   if (!cur) return null;
-  const labels = kitchenEraLabelsOf(game.world);
-  const next: KitchenLiveState = { ...cur, stage: 'prep' };
+  const prepMethod: PrepMethod = method ?? cur.prepMethod ?? 'cutting-board';
+  const spec = prepMethodsForWorld(game.world).find((m) => m.id === prepMethod);
+  const next: KitchenLiveState = {
+    ...cur,
+    stage: 'prep',
+    prepMethod,
+    ...(prepMethod === 'cold-plate' ? { cookMethod: 'cold-plate' as CookMethod } : {}),
+  };
   writeState(game, next);
   if (actorId === game.player.id) {
     const keepFpv = Boolean(liveInteractionOf(game.world, actorId)?.firstPerson);
@@ -360,7 +548,7 @@ export function startKitchenPrep(game: Game, actorId: Id = game.player.id): Kitc
       actorId,
       stationKind: 'kitchen-prep',
       stationId: `${cur.placeId}:prep`,
-      label: labels.prep,
+      label: spec?.label ?? kitchenEraLabelsOf(game.world).prep,
       placeId: cur.placeId,
       focusCamera: true,
       ...(keepFpv ? { firstPerson: true } : {}),
@@ -369,43 +557,67 @@ export function startKitchenPrep(game: Game, actorId: Id = game.player.id): Kitc
   return next;
 }
 
-/** Perform an interactive prep step (`chop` or `season`). */
-export function stepKitchenPrep(game: Game, actorId: Id, action: 'chop' | 'season', seasoningId?: Id): KitchenLiveState | null {
+/** Perform an interactive prep step (`chop`, `mix`, `rinse`, or `season`). */
+export function stepKitchenPrep(game: Game, actorId: Id, action: 'chop' | 'season' | 'mix' | 'rinse', seasoningId?: Id): KitchenLiveState | null {
   const cur = kitchenLiveOf(game.world, actorId);
   if (!cur) return null;
   let chopsDone = cur.chopsDone;
+  let rinsed = cur.rinsed;
+  let mixed = cur.mixed;
   const seasoningIds = [...cur.seasoningIds];
   let qualityScore = cur.qualityScore;
   if (action === 'chop') {
     chopsDone += 1;
     qualityScore = Math.min(100, qualityScore + 6);
+  } else if (action === 'mix') {
+    mixed = true;
+    chopsDone += 1;
+    qualityScore = Math.min(100, qualityScore + 7);
+  } else if (action === 'rinse') {
+    qualityScore = Math.min(100, qualityScore + (rinsed ? 2 : 6));
+    rinsed = true;
   } else if (action === 'season' && seasoningId && !seasoningIds.includes(seasoningId)) {
     seasoningIds.push(seasoningId);
     qualityScore = Math.min(100, qualityScore + 5);
   }
-  const next: KitchenLiveState = { ...cur, chopsDone, seasoningIds, qualityScore };
+  const next: KitchenLiveState = {
+    ...cur,
+    chopsDone,
+    seasoningIds,
+    qualityScore,
+    ...(rinsed !== undefined ? { rinsed } : {}),
+    ...(mixed !== undefined ? { mixed } : {}),
+  };
   writeState(game, next);
   return next;
 }
 
-/** Transition onto the live Stove/Hearth with active heat & doneness bars. */
-export function startKitchenStove(game: Game, actorId: Id = game.player.id): KitchenLiveState | null {
+/** Transition onto the live cooking station (or cold plate assembly) with method-tuned initial state. */
+export function startKitchenStove(game: Game, actorId: Id = game.player.id, method?: CookMethod): KitchenLiveState | null {
   const cur = kitchenLiveOf(game.world, actorId) ?? openFridgeLive(game, actorId);
-  const labels = kitchenEraLabelsOf(game.world);
+  const requested: CookMethod = method ?? cur.cookMethod ?? 'skillet';
+  const spec = cookMethodsForWorld(game.world).find((m) => m.id === requested);
+  const cookMethod: CookMethod = spec && spec.eraAvailable ? requested : 'skillet';
+  const isCold = cookMethod === 'cold-plate';
+  const isOven = cookMethod === 'oven';
   const next: KitchenLiveState = {
     ...cur,
     stage: 'stove',
-    heatPct: Math.max(55, cur.heatPct),
-    donenessPct: Math.max(10, cur.donenessPct),
+    cookMethod,
+    heatPct: isCold ? 0 : Math.max(55, cur.heatPct),
+    donenessPct: isCold ? 100 : Math.max(10, cur.donenessPct),
+    ...(isOven ? { ovenDoorOpen: true } : {}),
+    ...(isCold ? { panScorched: false } : {}),
   };
   writeState(game, next);
   if (actorId === game.player.id) {
     const keepFpv = Boolean(liveInteractionOf(game.world, actorId)?.firstPerson);
+    const activeSpec = cookMethodsForWorld(game.world).find((m) => m.id === cookMethod);
     startLiveInteraction(game, {
       actorId,
       stationKind: 'kitchen-stove',
       stationId: `${cur.placeId}:stove`,
-      label: labels.stove,
+      label: activeSpec?.label ?? kitchenEraLabelsOf(game.world).stove,
       placeId: cur.placeId,
       focusCamera: true,
       ...(keepFpv ? { firstPerson: true } : {}),
@@ -414,45 +626,204 @@ export function startKitchenStove(game: Game, actorId: Id = game.player.id): Kit
   return next;
 }
 
-/** Perform a live stove/hearth step (`heat` / `stir` / `flip`) respecting `Cozy` / `Living` realism. */
-export function stepKitchenStove(game: Game, actorId: Id, action: 'heat' | 'stir' | 'flip'): KitchenLiveState | null {
+/** Perform a live cooking step respecting method tuning & `Cozy` / `Living` / `Hardcore` heat realism. */
+export function stepKitchenStove(game: Game, actorId: Id, action: 'heat' | 'stir' | 'flip' | 'toggle-oven-door'): KitchenLiveState | null {
   const cur = kitchenLiveOf(game.world, actorId);
   if (!cur) return null;
+  const method: CookMethod = cur.cookMethod ?? 'skillet';
+  if (action === 'toggle-oven-door') {
+    const next: KitchenLiveState = {
+      ...cur,
+      ovenDoorOpen: cur.ovenDoorOpen === false,
+      qualityScore: Math.min(100, cur.qualityScore + 2),
+    };
+    writeState(game, next);
+    return next;
+  }
+
   const cozy = economyRealismOf(game) === 'cozy';
   let heatPct = cur.heatPct;
   let donenessPct = cur.donenessPct;
   let qualityScore = cur.qualityScore;
+  let ovenDoorOpen = cur.ovenDoorOpen;
+  let panScorched = cur.panScorched;
 
-  if (action === 'heat') {
-    heatPct = Math.min(cozy ? 95 : 125, heatPct + 20);
-    donenessPct = Math.min(100, donenessPct + 28);
-    if (!cozy && heatPct > 100) qualityScore = Math.max(15, qualityScore - 12);
-    else qualityScore = Math.min(100, qualityScore + 4);
-  } else if (action === 'stir') {
-    heatPct = heatPct > 78 ? Math.max(68, heatPct - 18) : Math.min(78, heatPct + 8);
-    donenessPct = Math.min(100, donenessPct + 24);
-    qualityScore = Math.min(100, qualityScore + 8);
+  if (method === 'cold-plate') {
+    donenessPct = 100;
+    heatPct = 0;
+    qualityScore = Math.min(100, qualityScore + (action === 'flip' ? 5 : 4));
+  } else if (method === 'saucepan') {
+    if (action === 'heat') {
+      heatPct = Math.min(cozy ? 90 : 114, heatPct + 12);
+      donenessPct = Math.min(100, donenessPct + 24);
+      qualityScore = !cozy && heatPct > 105 ? Math.max(20, qualityScore - 8) : Math.min(100, qualityScore + 5);
+    } else if (action === 'stir') {
+      heatPct = heatPct > 74 ? Math.max(66, heatPct - 14) : Math.min(76, heatPct + 6);
+      donenessPct = Math.min(100, donenessPct + 22);
+      qualityScore = Math.min(100, qualityScore + 8);
+    } else {
+      heatPct = Math.max(62, heatPct - 8);
+      donenessPct = Math.min(100, donenessPct + 26);
+      qualityScore = Math.min(100, qualityScore + 9);
+    }
+  } else if (method === 'oven') {
+    if (action === 'heat') {
+      ovenDoorOpen = false;
+      heatPct = Math.min(cozy ? 92 : 118, heatPct + 14);
+      donenessPct = Math.min(100, donenessPct + 26);
+      qualityScore = !cozy && heatPct > 105 ? Math.max(18, qualityScore - 10) : Math.min(100, qualityScore + 6);
+    } else if (action === 'stir') {
+      heatPct = Math.max(68, heatPct - 10);
+      donenessPct = Math.min(100, donenessPct + 22);
+      qualityScore = Math.min(100, qualityScore + 8);
+    } else {
+      ovenDoorOpen = ovenDoorOpen === false;
+      heatPct = Math.max(64, heatPct - 8);
+      donenessPct = Math.min(100, donenessPct + 18);
+      qualityScore = Math.min(100, qualityScore + 5);
+    }
+  } else if (method === 'kettle') {
+    if (action === 'heat') {
+      heatPct = Math.min(100, heatPct + 18);
+      donenessPct = Math.min(100, donenessPct + 34);
+      qualityScore = Math.min(100, qualityScore + 4);
+    } else if (action === 'stir') {
+      donenessPct = Math.min(100, donenessPct + 30);
+      qualityScore = Math.min(100, qualityScore + 6);
+    } else {
+      donenessPct = 100;
+      qualityScore = Math.min(100, qualityScore + 6);
+    }
+  } else if (method === 'microwave') {
+    if (action === 'heat') {
+      heatPct = Math.min(cozy ? 90 : 110, heatPct + 10);
+      donenessPct = Math.min(100, donenessPct + 38);
+      qualityScore = !cozy && heatPct > 105 ? Math.max(25, qualityScore - 6) : Math.min(100, qualityScore + 3);
+    } else if (action === 'stir') {
+      heatPct = Math.max(58, heatPct - 12);
+      donenessPct = Math.min(100, donenessPct + 20);
+      qualityScore = Math.min(100, qualityScore + 6);
+    } else {
+      donenessPct = Math.min(100, donenessPct + 14);
+      qualityScore = Math.min(100, qualityScore + 4);
+    }
+  } else if (method === 'grill-hearth') {
+    if (action === 'heat') {
+      heatPct = Math.min(cozy ? 95 : 128, heatPct + 24);
+      donenessPct = Math.min(100, donenessPct + 30);
+      qualityScore = !cozy && heatPct > 105 ? Math.max(15, qualityScore - 12) : Math.min(100, qualityScore + 5);
+    } else if (action === 'stir') {
+      heatPct = heatPct > 80 ? Math.max(70, heatPct - 16) : Math.min(82, heatPct + 8);
+      donenessPct = Math.min(100, donenessPct + 24);
+      qualityScore = Math.min(100, qualityScore + 8);
+    } else {
+      heatPct = heatPct > 84 ? Math.max(72, heatPct - 14) : Math.min(88, heatPct + 10);
+      donenessPct = Math.min(100, donenessPct + 30);
+      qualityScore = Math.min(100, qualityScore + 10);
+    }
   } else {
-    heatPct = heatPct > 80 ? Math.max(70, heatPct - 16) : Math.min(82, heatPct + 10);
-    donenessPct = Math.min(100, donenessPct + 32);
-    qualityScore = Math.min(100, qualityScore + 10);
+    // Classic skillet math (preserved verbatim for Slice 8..12b parity)
+    if (action === 'heat') {
+      heatPct = Math.min(cozy ? 95 : 125, heatPct + 20);
+      donenessPct = Math.min(100, donenessPct + 28);
+      if (!cozy && heatPct > 100) qualityScore = Math.max(15, qualityScore - 12);
+      else qualityScore = Math.min(100, qualityScore + 4);
+    } else if (action === 'stir') {
+      heatPct = heatPct > 78 ? Math.max(68, heatPct - 18) : Math.min(78, heatPct + 8);
+      donenessPct = Math.min(100, donenessPct + 24);
+      qualityScore = Math.min(100, qualityScore + 8);
+    } else {
+      heatPct = heatPct > 80 ? Math.max(70, heatPct - 16) : Math.min(82, heatPct + 10);
+      donenessPct = Math.min(100, donenessPct + 32);
+      qualityScore = Math.min(100, qualityScore + 10);
+    }
   }
 
-  const next: KitchenLiveState = { ...cur, heatPct, donenessPct, qualityScore };
+  if (!cozy && heatPct > 105 && method !== 'kettle') panScorched = true;
+
+  const next: KitchenLiveState = {
+    ...cur,
+    heatPct,
+    donenessPct,
+    qualityScore,
+    ...(ovenDoorOpen !== undefined ? { ovenDoorOpen } : {}),
+    ...(panScorched !== undefined ? { panScorched } : {}),
+  };
   writeState(game, next);
   return next;
 }
 
-/** Evaluate joy, energy, food multiplier, and raw illness risk from doneness, heat, and seasoning. */
+/**
+ * Gentle deterministic real-time heat tick while cooking (`stage === 'stove'`).
+ * - `Cozy`: caps heat <= 92 and never scorches unattended pans.
+ * - `Living`: ramps heat +4%/sec past 95% doneness; scorches past 108%.
+ * - `Hardcore`: ramps heat +7%/sec past 90% doneness; scorches past 104%.
+ * Only emits `world.kitchen.state` when integer state changes (keeps save logs compact).
+ */
+export function tickKitchenLiveHeat(game: Game, actorId: Id = game.player.id, dtSec = 1.5): KitchenLiveState | null {
+  const cur = kitchenLiveOf(game.world, actorId);
+  if (!cur || cur.stage !== 'stove') return cur;
+  const method: CookMethod = cur.cookMethod ?? 'skillet';
+  if (method === 'cold-plate' || dtSec <= 0) return cur;
+
+  const realism = economyRealismOf(game);
+  const dt = Math.min(10, dtSec);
+  let heatPct = cur.heatPct;
+  let donenessPct = cur.donenessPct;
+  let qualityScore = cur.qualityScore;
+  let panScorched = Boolean(cur.panScorched);
+
+  if (realism === 'cozy') {
+    donenessPct = Math.min(100, donenessPct + dt * 5);
+    heatPct = Math.min(92, heatPct + dt * 1.5);
+    panScorched = false;
+  } else if (method === 'kettle') {
+    donenessPct = Math.min(100, donenessPct + dt * 8);
+    heatPct = Math.min(100, heatPct + dt * 3);
+  } else {
+    const isHardcore = realism === 'hardcore';
+    donenessPct = Math.min(100, donenessPct + dt * 6);
+    const overThreshold = isHardcore ? 90 : 95;
+    if (donenessPct >= overThreshold) {
+      heatPct = Math.min(130, heatPct + dt * (isHardcore ? 7 : 4));
+      const scorchAt = isHardcore ? 104 : 108;
+      if (heatPct >= scorchAt && !panScorched) {
+        panScorched = true;
+        qualityScore = Math.max(15, qualityScore - (isHardcore ? 10 : 6));
+      }
+    }
+  }
+
+  const nextHeat = Math.round(heatPct);
+  const nextDone = Math.round(donenessPct);
+  const nextScore = Math.round(qualityScore);
+  if (
+    nextHeat === Math.round(cur.heatPct) &&
+    nextDone === Math.round(cur.donenessPct) &&
+    nextScore === Math.round(cur.qualityScore) &&
+    panScorched === Boolean(cur.panScorched)
+  ) {
+    return cur;
+  }
+
+  const next: KitchenLiveState = {
+    ...cur,
+    heatPct: nextHeat,
+    donenessPct: nextDone,
+    qualityScore: nextScore,
+    ...(panScorched ? { panScorched: true } : {}),
+  };
+  writeState(game, next);
+  return next;
+}
+
+/** Evaluate joy, energy, food multiplier, and raw illness risk from doneness, heat, method, and seasoning. */
 function evaluateMealQuality(game: Game, cur: KitchenLiveState, effectiveIds: readonly Id[]) {
-  const hasRawIngredient = effectiveIds.some((id) => {
-    const def = game.content.items.get(id);
-    if (!def) return id === 'groceries';
-    return !isReadyToEatItem(def);
-  });
+  const method: CookMethod = cur.cookMethod ?? 'skillet';
+  const hasRawIngredient = effectiveIds.some((id) => isRawIllnessRiskItem(game, id));
   const rawRisk = cur.donenessPct < 50 && hasRawIngredient;
   const score = Math.max(10, Math.min(100, Math.round(cur.qualityScore)));
-  const isBurnt = cur.heatPct > 105 || score < 35;
+  const isBurnt = Boolean(cur.panScorched) || cur.heatPct > 105 || score < 35;
 
   if (rawRisk) {
     return {
@@ -467,6 +838,40 @@ function evaluateMealQuality(game: Game, cur: KitchenLiveState, effectiveIds: re
   }
   if (isBurnt) {
     return { qualityKind: 'burnt' as MealQualityKind, tierLabel: 'Burnt', foodMult: 0.6, funGain: -8, energyGain: -4, score, rawRisk: false };
+  }
+  if (method === 'cold-plate' && !hasRawIngredient) {
+    const prepped = cur.chopsDone > 0 || Boolean(cur.mixed) || Boolean(cur.rinsed);
+    if (prepped && cur.seasoningIds.length >= 2) {
+      return {
+        qualityKind: 'spiced-feast' as MealQualityKind,
+        tierLabel: 'Seasoned Cold Platter',
+        foodMult: 1.28,
+        funGain: 15,
+        energyGain: 6,
+        score: Math.max(score, 85),
+        rawRisk: false,
+      };
+    }
+    if (prepped || cur.seasoningIds.length >= 1) {
+      return {
+        qualityKind: 'tasty' as MealQualityKind,
+        tierLabel: 'Fresh Cold Plate',
+        foodMult: 1.15,
+        funGain: 9,
+        energyGain: 4,
+        score: Math.max(score, 72),
+        rawRisk: false,
+      };
+    }
+    return {
+      qualityKind: 'bland' as MealQualityKind,
+      tierLabel: 'Simple Cold Plate',
+      foodMult: 1.0,
+      funGain: 3,
+      energyGain: 2,
+      score,
+      rawRisk: false,
+    };
   }
   if (score >= 85 && cur.seasoningIds.length >= 2 && cur.donenessPct >= 75) {
     return {
