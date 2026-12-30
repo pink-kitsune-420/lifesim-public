@@ -1,4 +1,4 @@
-import { WILD_PLANTS, type ArchitectureMetrics, type GroundLand, type PlantForm, type WorldKitId } from '@lifesim/bundled';
+import { WILD_PLANTS, type ArchitectureMetrics, type FurnitureFitTag, type GroundLand, type PlantForm, type WorldKitId } from '@lifesim/bundled';
 import { buildAirfieldProp, isAirfieldProp, type AirfieldKind } from './airfield-props';
 import { buildClimateProp, isClimateProp, type ClimateKind } from './climate-props';
 import { buildGasProp, isGasProp, type GasKind } from './gas-props';
@@ -190,6 +190,12 @@ export type PropKind =
   | 'grass'
   | 'street-lamp'
   | 'bench'
+  | 'backless-bench'
+  | 'resting-stall'
+  | 'coil-cushion'
+  | 'wide-perch'
+  | 'standing-desk'
+  | 'water-basin'
   | 'bin'
   | 'car'
   | 'bike'
@@ -353,7 +359,22 @@ const OWNABLE = ['table', 'long-table', 'side-table', 'island', 'coffee-table', 
 export const isOwnableShape = (shape: string): shape is (typeof OWNABLE)[number] => (OWNABLE as readonly string[]).includes(shape);
 
 /** Build one prop to a footprint of `w` by `d` metres. */
-const SEAT_PROPS = new Set(['chair', 'stool', 'sofa', 'armchair', 'bench', 'pew', 'bed', 'exam-bed', 'toilet']);
+const SEAT_PROPS = new Set([
+  'chair',
+  'stool',
+  'sofa',
+  'armchair',
+  'bench',
+  'backless-bench',
+  'resting-stall',
+  'coil-cushion',
+  'wide-perch',
+  'water-basin',
+  'pew',
+  'bed',
+  'exam-bed',
+  'toilet',
+]);
 const TABLE_PROPS = new Set([
   'table',
   'long-table',
@@ -378,6 +399,7 @@ const COUNTER_PROPS = new Set([
   'sink',
   'machine-bench',
   'workbench',
+  'standing-desk',
   'anvil',
 ]);
 
@@ -414,6 +436,48 @@ export function propVerticalScale(kind: string, arch: ArchitectureMetrics): numb
 /** Horizontal footprint scale ratio for furniture under a non-standard architecture profile. */
 export function propHorizontalScale(arch: ArchitectureMetrics): number {
   return Math.max(0.74, Math.min(1.4, arch.doorWidthM / 0.9));
+}
+
+/** Ergonomic body-plan compatibility tags for a furniture shape. */
+export function furnitureFitsOf(shape: string, customFits?: readonly FurnitureFitTag[]): readonly FurnitureFitTag[] {
+  if (customFits?.length) return customFits;
+  switch (shape) {
+    case 'resting-stall':
+      return ['quadruped', 'tailed', 'universal'];
+    case 'coil-cushion':
+      return ['serpentine', 'biped', 'tailed', 'universal'];
+    case 'wide-perch':
+      return ['winged', 'biped', 'tailed', 'universal'];
+    case 'backless-bench':
+    case 'bench':
+    case 'pew':
+      return ['biped', 'tailed', 'winged'];
+    case 'water-basin':
+      return ['aquatic', 'universal'];
+    case 'standing-desk':
+    case 'cafe-counter':
+    case 'bar-counter':
+    case 'shop-counter':
+    case 'kitchen-unit':
+    case 'stove':
+    case 'sink':
+    case 'table':
+    case 'long-table':
+      return ['universal'];
+    case 'sofa':
+    case 'bed':
+    case 'exam-bed':
+      return ['biped', 'tailed'];
+    case 'chair':
+    case 'armchair':
+    case 'stool':
+    case 'desk':
+    case 'writing-table':
+    case 'toilet':
+      return ['biped'];
+    default:
+      return ['universal'];
+  }
 }
 
 export function buildProp(kind: PropKind, w: number, d: number, colors: PropColors = DEFAULT_PROP_COLORS, seed = 1): PropPart[] {
@@ -974,6 +1038,66 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
         box(-w / 2 + 0.14, 0.42, -d / 2 + 0.03, 0.06, 0.52, 0.04, DARK),
         box(w / 2 - 0.14, 0.42, -d / 2 + 0.03, 0.06, 0.52, 0.04, DARK),
       ];
+    case 'backless-bench':
+      return [
+        box(-w / 2 + 0.12, 0, 0, 0.08, 0.4, d * 0.82, woodDark),
+        box(w / 2 - 0.12, 0, 0, 0.08, 0.4, d * 0.82, woodDark),
+        box(0, 0.16, 0, w - 0.24, 0.06, 0.08, woodDark),
+        box(0, 0.4, 0, w, 0.06, d, wood),
+        box(0, 0.44, 0, w - 0.08, 0.05, d - 0.06, fabric),
+      ];
+    case 'resting-stall':
+      return [
+        // Low cushioned resting mat and bolster framed by open timber rails for quadrupeds/centaurs.
+        box(0, 0, 0, w, 0.12, d, woodDark),
+        box(0, 0.12, 0.02, w - 0.12, 0.1, d - 0.16, shade(fabric, 0.1)),
+        box(0, 0.2, -d / 2 + 0.16, w - 0.2, 0.14, 0.24, accent),
+        box(-w / 2 + 0.05, 0.12, 0, 0.08, 0.82, d, wood),
+        box(w / 2 - 0.05, 0.12, 0, 0.08, 0.82, d, wood),
+        box(0, 0.88, -d / 2 + 0.05, w, 0.09, 0.08, wood),
+        box(0, 0.52, -d / 2 + 0.05, w - 0.1, 0.08, 0.06, woodDark),
+      ];
+    case 'coil-cushion': {
+      const dia = Math.min(w, d);
+      return [
+        cyl(0, 0, 0, dia, 0.12, shade(fabric, -0.15)),
+        cyl(0, 0.12, 0, dia * 0.9, 0.1, shade(fabric, 0.08)),
+        cyl(0, 0.2, 0, dia * 0.55, 0.07, accent),
+      ];
+    }
+    case 'wide-perch':
+      return [
+        box(-w / 2 + 0.14, 0, -d * 0.12, 0.1, 0.78, 0.1, woodDark),
+        box(w / 2 - 0.14, 0, -d * 0.12, 0.1, 0.78, 0.1, woodDark),
+        box(-w / 2 + 0.14, 0, 0, 0.1, 0.08, d * 0.86, woodDark),
+        box(w / 2 - 0.14, 0, 0, 0.1, 0.08, d * 0.86, woodDark),
+        box(-w / 2 + 0.14, 0.08, d * 0.22, 0.08, 0.26, 0.1, woodDark),
+        box(w / 2 - 0.14, 0.08, d * 0.22, 0.08, 0.26, 0.1, woodDark),
+        // Elevated horizontal roost beam with clear wing space behind and low front step.
+        box(0, 0.71, -d * 0.12, w, 0.08, 0.16, wood),
+        box(0, 0.78, -d * 0.12, w, 0.05, 0.22, fabric),
+        box(0, 0.34, d * 0.22, w * 0.86, 0.05, 0.22, wood),
+      ];
+    case 'standing-desk':
+      return [
+        ...legs(w, d, 1.0, woodDark, 0.06),
+        box(0, 0.38, 0, w - 0.12, 0.04, d - 0.14, shade(wood, -0.08)),
+        box(0, 1.0, 0, w, 0.06, d, wood),
+        { ...box(0, 1.06, -d * 0.08, w - 0.08, 0.05, d * 0.65, shade(wood, 0.1)), lean: [0, 0.06] },
+        box(0, 1.08, -d * 0.34, w - 0.08, 0.04, 0.04, woodDark),
+      ];
+    case 'water-basin': {
+      const rx = w;
+      const rz = d;
+      return [
+        box(0, 0, 0, rx, 0.08, rz, STONE_GREY),
+        box(0, 0.08, -rz / 2 + 0.08, rx, 0.34, 0.16, STONE),
+        box(0, 0.08, rz / 2 - 0.08, rx, 0.34, 0.16, STONE),
+        box(-rx / 2 + 0.08, 0.08, 0, 0.16, 0.34, rz - 0.32, STONE),
+        box(rx / 2 - 0.08, 0.08, 0, 0.16, 0.34, rz - 0.32, STONE),
+        box(0, 0.1, 0, rx - 0.32, 0.24, rz - 0.32, '#4ea3c4', undefined),
+      ];
+    }
     case 'bin':
       return [cyl(0, 0, 0, 0.42, 0.76, '#3f5a4b', 1.12), cyl(0, 0.76, 0, 0.5, 0.07, '#2b3f35')];
     case 'car':

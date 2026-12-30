@@ -48,6 +48,7 @@ import {
   box,
   buildProp,
   cyl,
+  furnitureFitsOf,
   hashText,
   openTrussParts,
   propEraForKit,
@@ -1289,7 +1290,7 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
       ) {
         const g = grandStair(vol);
         const stairArch = bp.scaleTraditionId && bp.scaleTraditionId !== 'standard' ? bp.architecture : undefined;
-        for (const p of flightParts(g.x, y0, g.z, g.run, g.w, fH, bp.kit, stairArch?.stairRiserM)) {
+        for (const p of flightParts(g.x, y0, g.z, g.run, g.w, fH, bp.kit, stairArch?.stairRiserM, stairArch?.needsRamp)) {
           p.houseLayer = { level: baseSt + lv, role: 'stair', volumeId: vid };
           parts.push(p);
         }
@@ -1373,8 +1374,18 @@ function grandStair(vol: MassingVolume): { x: number; z: number; run: number; w:
   return { x: vol.x + side * (vol.w / 2 - WALL_T - 0.1 - w / 2), z: vol.z + run / 2, run, w };
 }
 /** Ten steps up towards the back, boarded in below, each with a nose on its tread, and a rail on the open side. */
-function flightParts(x: number, y0: number, z0: number, run: number, w: number, fH: number, kit: BuildingVisualKit, riserM?: number): PropPart[] {
-  const steps = riserM ? Math.max(8, Math.round(fH / riserM)) : 10;
+function flightParts(
+  x: number,
+  y0: number,
+  z0: number,
+  run: number,
+  w: number,
+  fH: number,
+  kit: BuildingVisualKit,
+  riserM?: number,
+  ramp?: boolean,
+): PropPart[] {
+  const steps = ramp ? 16 : riserM ? Math.max(8, Math.round(fH / riserM)) : 10;
   const treadD = run / steps;
   const rise = fH / steps;
   const railH = riserM ? 0.92 * (fH / 2.8) : 0.92;
@@ -1382,8 +1393,15 @@ function flightParts(x: number, y0: number, z0: number, run: number, w: number, 
   const out: PropPart[] = [];
   for (let i = 0; i < steps; i++) {
     const z = z0 - (i + 0.5) * treadD;
-    out.push(box(x, y0, z, w - 0.06, (i + 1) * rise - 0.05, treadD, dark));
-    out.push(box(x, y0 + (i + 1) * rise - 0.05, z + 0.03, w, 0.05, treadD + 0.06, wood));
+    if (ramp) {
+      out.push(box(x, y0, z, w - 0.06, Math.max(0.04, i * rise), treadD + 0.02, dark));
+      out.push(box(x, y0 + i * rise, z, w, rise + 0.02, treadD + 0.04, wood));
+      if (i % 2 === 0) out.push(box(x, y0 + (i + 1) * rise + 0.01, z, w - 0.14, 0.018, 0.04, dark));
+      out.push(box(x - w / 2 + 0.04, y0 + (i + 1) * rise, z, 0.07, 0.09, treadD + 0.04, dark));
+    } else {
+      out.push(box(x, y0, z, w - 0.06, (i + 1) * rise - 0.05, treadD, dark));
+      out.push(box(x, y0 + (i + 1) * rise - 0.05, z + 0.03, w, 0.05, treadD + 0.06, wood));
+    }
   }
   // From post to post.
   const railX = x + w / 2 - 0.05;
@@ -1648,7 +1666,7 @@ function nearModularShell(bp: BuildingBlueprint, named?: { placeId: string; labe
     // Internal wooden stair flight connecting multi-storey buildings (10 clean treads aligned to stairwell opening)
     if (lv < maxStairLv && stair) {
       const stairArch = bp.scaleTraditionId && bp.scaleTraditionId !== 'standard' ? bp.architecture : undefined;
-      for (const p of flightParts(stair.cx, y0, stair.startZ, stair.run, stair.w, fH, bp.kit, stairArch?.stairRiserM)) {
+      for (const p of flightParts(stair.cx, y0, stair.startZ, stair.run, stair.w, fH, bp.kit, stairArch?.stairRiserM, stairArch?.needsRamp)) {
         p.houseLayer = { level: lv, role: 'stair' };
         parts.push(p);
       }
@@ -2662,6 +2680,7 @@ const MODULAR_SURFACE_TOPS: Partial<Record<FurnSpec['shape'], [label: string, y:
   'coffee-table': ['Coffee table', 0.42],
   'folding-table': ['Folding table', 0.84],
   desk: ['Desk', 0.75],
+  'standing-desk': ['Standing desk', 1.06],
   'writing-table': ['Desk', 0.77],
   nightstand: ['Bedside table', 0.5],
   'kitchen-unit': ['Worktop', 0.91],
@@ -2680,6 +2699,12 @@ const MODULAR_WORK_KINDS = new Set<string>([
   'sofa',
   'armchair',
   'bench',
+  'backless-bench',
+  'resting-stall',
+  'coil-cushion',
+  'wide-perch',
+  'standing-desk',
+  'water-basin',
   'bed',
   'washer',
   'table',
@@ -3093,6 +3118,7 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
           radiusM: 1.4,
           posture: sp.station.posture,
           ...(arch && (sp.station.posture === 'sit' || sp.station.posture === 'lie') ? { seatHeightM: arch.seatHeightM } : {}),
+          fits: furnitureFitsOf(sp.shape, sp.fits),
           seats: 1,
           yaw: slot.yaw,
         });
@@ -3113,6 +3139,8 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
       electric: ['modern', 'scifi'].includes(propEraForKit(bp.kit)),
       hearth: ['primitive', 'medieval'].includes(propEraForKit(bp.kit)),
       turned: bp.front === 'north',
+      ...(bp.acceptedFits?.length ? { acceptedFits: bp.acceptedFits } : {}),
+      ...(bp.inclusive ? { inclusive: true } : {}),
     });
     // Somewhere to stand in the middle of a home: it is where one comes in and where people meet.
     if (['home', 'infill'].includes(bp.category) && ['living', 'hall', 'cottage', 'parlour', 'common'].includes(rk) && rw * rd > 24 && rd > 5)
@@ -3152,6 +3180,7 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
           radiusM: 1.5,
           posture: 'sit',
           ...(arch ? { seatHeightM: arch.seatHeightM } : {}),
+          fits: furnitureFitsOf('sofa'),
           mechanic: mg.mechanic,
           minigameSpec: mg,
           seats: 1,

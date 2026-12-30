@@ -337,6 +337,12 @@ Data packs can register custom traditions under `scaleTraditions` (with IDs star
 }
 ```
 
+Multi-species furniture, ramps, narrow access, and player-built houses share the same profile:
+
+- **Furniture shapes & `fits`**: built-in ergonomic shapes (`backless-bench`, `resting-stall`, `coil-cushion`, `wide-perch`, `standing-desk`, `water-basin`) map through `furnitureFitsOf(shape, customFits?)` to `FurnitureFitTag[]`. `ActivityStation.fits` records compatible body plans; `RoomNeeds`, `BlueprintInput`, and `ScenePlanInput` accept optional `acceptedFits` and `inclusive` to stock mixed seating without changing legacy `standard` rooms.
+- **Walkable ramps & narrow access**: traditions with `architecture.needsRamp: true` (such as `centaur-open` and `cosmopolitan`) replace stepped indoor flights with sloped ramp decks and safety curbs (`Flight.ramp`). `canClimbNarrowAccess(occupant)` blocks narrow ladders/climbing for `quadruped`, `arachnid`, or wide (`> 0.72 m`) occupants while keeping `standard` and `chibi` bipeds unchanged.
+- **Player-built houses (`mods/building`)**: `HouseDraft` and `House` accept optional `scaleTradition` (resolved via `houseScaleTraditionOf(world, house)` with district fallback; omitted for legacy `standard` houses in `standard` districts). `HouseBoard` exposes the **Scale & architecture** selector, and `house-parts.ts`, `house-furnish.ts`, and `house-scene.ts` scale storeys, doorways, ramps, and furnishings from the house's tradition.
+
 ### The walkable world
 
 Every view draws one world that the engine keeps. A mod changes it through events and actions, never through a view.

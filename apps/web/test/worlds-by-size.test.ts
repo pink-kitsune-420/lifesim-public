@@ -3,10 +3,18 @@ import { Game, loadMods } from '@lifesim/engine';
 import {
   BUNDLED_MODS,
   DEFAULT_MODS,
+  STOREY as HOUSE_STOREY,
   WORLD_SCALE_OPTION_ID,
+  altered,
   architectureForTradition,
   blueprintFor,
+  canClimbNarrowAccess,
   doorClearanceFor,
+  draftOfHouse,
+  frameId,
+  furnitureFitsOccupant,
+  houseScaleTraditionOf,
+  newHouse,
   occupantProfileForCharacter,
   occupantProfileFromSpecies,
   resolveBuildingTraditionForWorld,
@@ -14,13 +22,27 @@ import {
   scaleTraditionById,
   setBuildingTradition,
   setDistrictTradition,
+  type FurnitureFitTag,
+  type Placed,
 } from '@lifesim/bundled';
 import { buildModularInterior, modularDoorSpecs } from '../src/lib/world/modular-building';
 import { flightIn, floorIn, shiftBetween, stairPieces, STOREY } from '../src/lib/world/stairs';
 import { carDeck, carKey, carParts } from '../src/lib/world/car-parts';
 import { canFitInDeck } from '../src/lib/world/decks';
 import { seatLift } from '../src/lib/world/chibi-figure';
-import { propHorizontalScale, propVerticalScale, scalePropParts } from '../src/lib/world/prop-parts';
+import { furnishHouse, roomListOfHouse } from '../src/lib/world/house-furnish';
+import { frameParts, houseGeometry, houseStorey, plinthOf } from '../src/lib/world/house-parts';
+import { usualBook } from '../src/lib/world/house-scene';
+import {
+  buildProp,
+  DEFAULT_PROP_COLORS,
+  furnitureFitsOf,
+  propHorizontalScale,
+  propVerticalScale,
+  scalePropParts,
+  type PropKind,
+} from '../src/lib/world/prop-parts';
+import { wishesFor } from '../src/lib/world/room-sets';
 import { buildScenePlan, WALL_HEIGHT, wallHeightOf } from '../src/lib/world/scene-plan';
 import { trueSizes } from '../src/lib/world/true-sizes';
 import { WorldController } from '../src/lib/world/world-controller';
@@ -235,5 +257,290 @@ describe('Phase 2 Slice B: worlds by character size', () => {
     const ctrl = new WorldController(game);
     expect(ctrl.playerProfile().strideScale).toBeCloseTo(0.78, 2);
     expect(ctrl.playerRadius()).toBeLessThan(0.34);
+  });
+});
+
+function sampleClosedHouseFrame(): Record<string, Placed> {
+  const frame: Record<string, Placed> = {};
+  const add = (p: Placed) => {
+    frame[frameId(p)] = p;
+  };
+  for (let x = 0; x < 3; x++) {
+    for (let z = 0; z < 3; z++) {
+      add({ kind: 'footing', level: 0, x, z, part: 'footing.stone' });
+      add({ kind: 'floor', level: 0, x, z, part: 'floor.wood' });
+      add({ kind: 'roof', level: 1, x, z, part: 'roof.tile' });
+    }
+  }
+  for (let x = 0; x < 3; x++) {
+    add({ kind: 'wall', level: 0, x, z: 0, axis: 'x', part: 'wall.plaster' });
+    add({ kind: 'wall', level: 0, x, z: 3, axis: 'x', part: 'wall.plaster', ...(x === 1 ? { opening: 'door' as const } : {}) });
+  }
+  for (let z = 0; z < 3; z++) {
+    add({ kind: 'wall', level: 0, x: 0, z, axis: 'z', part: 'wall.plaster' });
+    add({ kind: 'wall', level: 0, x: 3, z, axis: 'z', part: 'wall.plaster' });
+  }
+  add({ kind: 'stairs', level: 0, x: 0, z: 1, to: 'n', part: 'stairs.wood' });
+  return frame;
+}
+
+describe('Phase 2 Slice C: multi-species furniture, ramps, and player houses', () => {
+  it('builds valid multi-species furniture shapes and matches occupant fit tags', () => {
+    const shapes: readonly PropKind[] = ['backless-bench', 'resting-stall', 'coil-cushion', 'wide-perch', 'standing-desk', 'water-basin'];
+    const chibiArch = architectureForTradition(scaleTraditionById(content, 'chibi'));
+    for (const shape of shapes) {
+      const parts = buildProp(shape, 1.4, 0.9, DEFAULT_PROP_COLORS, 101);
+      expect(parts.length).toBeGreaterThanOrEqual(3);
+      for (const p of parts) {
+        expect([p.x, p.y, p.z, p.w, p.h, p.d].every(Number.isFinite)).toBe(true);
+      }
+      const scaled = scalePropParts(parts, propHorizontalScale(chibiArch), propVerticalScale(shape, chibiArch), propHorizontalScale(chibiArch));
+      expect(scaled.length).toBe(parts.length);
+      expect(furnitureFitsOf(shape).length).toBeGreaterThan(0);
+    }
+
+    const human = occupantProfileFromSpecies('human');
+    const centaur = occupantProfileFromSpecies('centaur');
+    const tailed = occupantProfileFromSpecies('human', { hasTail: true });
+    const winged = occupantProfileFromSpecies('human', { hasWings: true });
+    const serp = occupantProfileFromSpecies('lamia');
+    const aqua = occupantProfileFromSpecies('merfolk');
+
+    expect(furnitureFitsOccupant(furnitureFitsOf('backless-bench'), tailed)).toBe(true);
+    expect(furnitureFitsOccupant(furnitureFitsOf('backless-bench'), winged)).toBe(true);
+    expect(furnitureFitsOccupant(furnitureFitsOf('resting-stall'), centaur)).toBe(true);
+    expect(furnitureFitsOccupant(furnitureFitsOf('coil-cushion'), serp)).toBe(true);
+    expect(furnitureFitsOccupant(furnitureFitsOf('wide-perch'), winged)).toBe(true);
+    expect(furnitureFitsOccupant(furnitureFitsOf('standing-desk'), centaur)).toBe(true);
+    expect(furnitureFitsOccupant(furnitureFitsOf('standing-desk'), human)).toBe(true);
+    expect(furnitureFitsOccupant(furnitureFitsOf('water-basin'), aqua)).toBe(true);
+    expect(furnitureFitsOccupant(furnitureFitsOf('chair'), centaur)).toBe(false);
+    expect(furnitureFitsOccupant(furnitureFitsOf('sofa'), centaur)).toBe(false);
+  });
+
+  it('stocks inclusive multi-species props in centaur/cosmopolitan venues while keeping standard unchanged', () => {
+    const baseNeeds = {
+      kind: 'living',
+      w: 6,
+      d: 5,
+      tags: [] as string[],
+      category: 'home',
+      archetype: 'legacy-box',
+      placeKind: 'home',
+      storeys: 1,
+      others: [] as string[],
+      alone: true,
+      electric: true,
+      hearth: false,
+    };
+    const stdWishes = wishesFor(baseNeeds)!;
+    const stdShapes = stdWishes.flatMap((wish) => wish.flatMap((set) => set.pieces.map((p) => p.shape)));
+    expect(stdShapes).not.toContain('resting-stall');
+    expect(stdShapes).not.toContain('backless-bench');
+
+    const centaur = scaleTraditionById(content, 'centaur-open');
+    const centaurArch = architectureForTradition(centaur);
+    const centaurWishes = wishesFor({
+      ...baseNeeds,
+      acceptedFits: centaur.acceptedFits,
+      inclusive: true,
+    })!;
+    const centaurShapes = centaurWishes.flatMap((wish) => wish.flatMap((set) => set.pieces.map((p) => p.shape)));
+    expect(centaurShapes).toContain('resting-stall');
+    expect(centaurShapes).toContain('backless-bench');
+
+    const cosmo = scaleTraditionById(content, 'cosmopolitan');
+    const cosmoArch = architectureForTradition(cosmo);
+    const cosmoBp = blueprintFor({
+      id: 'cosmo-hall',
+      category: 'venue',
+      placeKind: 'cafe',
+      kit: 'modern',
+      w: 11,
+      d: 9,
+      storeys: 2,
+      scaleTraditionId: 'cosmopolitan',
+      architecture: cosmoArch,
+      acceptedFits: cosmo.acceptedFits,
+      inclusive: true,
+    });
+    expect(cosmoBp.inclusive).toBe(true);
+    expect(cosmoBp.acceptedFits).toEqual(cosmo.acceptedFits);
+
+    const cosmoInterior = buildModularInterior(cosmoBp, 0, 0, 0);
+    const seatedStations = cosmoInterior.stations.filter((s) => s.posture === 'sit' || s.posture === 'lie');
+    expect(seatedStations.length).toBeGreaterThan(0);
+    for (const st of seatedStations) {
+      expect(st.fits?.length).toBeGreaterThan(0);
+    }
+
+    const stdBp = blueprintFor({ id: 'cosmo-hall', category: 'venue', placeKind: 'cafe', kit: 'modern', w: 11, d: 9, storeys: 2 });
+    expect(stdBp.inclusive).toBeUndefined();
+    expect(stdBp.acceptedFits).toBeUndefined();
+
+    // ScenePlan also keeps standard untouched and stocks inclusive props when requested
+    const game = start();
+    const place = game.world.places[game.player.location]!;
+    const room = { id: 'living', name: 'Living', kind: 'living', description: '', tags: [] };
+    const planStd = buildScenePlan({
+      place,
+      room,
+      bounds: { minX: -3.5, maxX: 3.5, minZ: -3, maxZ: 3 },
+      portals: [],
+      stations: [],
+      fixtures: [],
+    });
+    expect(planStd.props.some((f) => f.kind === 'resting-stall')).toBe(false);
+
+    const planCentaur = buildScenePlan({
+      place,
+      room,
+      bounds: { minX: -4, maxX: 4, minZ: -3.5, maxZ: 3.5 },
+      portals: [],
+      stations: [],
+      fixtures: [],
+      architecture: centaurArch,
+      acceptedFits: centaur.acceptedFits,
+      inclusive: true,
+    });
+    expect(planCentaur.props.some((f) => f.kind === 'resting-stall' || f.kind === 'backless-bench')).toBe(true);
+  });
+
+  it('builds walkable ramps and enforces narrow-access & seat-fit guards', () => {
+    const centaurArch = architectureForTradition(scaleTraditionById(content, 'centaur-open'));
+    const fRamp = flightIn({ minX: -4, maxX: 4, minZ: -3, maxZ: 3 }, 'left', true, 3.2, 'p-ramp', 'up', {
+      storeyH: centaurArch.storeyHeightM,
+      riserM: centaurArch.stairRiserM,
+      ramp: true,
+    });
+    expect(fRamp.ramp).toBe(true);
+    const rampPieces = stairPieces(fRamp).filter((p) => p.tread !== undefined);
+    expect(rampPieces).toHaveLength(16);
+    expect(floorIn([fRamp], fRamp.x, (fRamp.zFoot + fRamp.zTop) / 2)).toBeCloseTo(centaurArch.storeyHeightM / 2, 3);
+    // Ramp deck includes sloped segments with curb rails rather than standard 13-step tread blocks
+    expect(rampPieces[0]!.parts.some((p) => p.h === 0.09 && p.w === 0.07)).toBe(true);
+
+    const human = occupantProfileFromSpecies('human');
+    const chibi = scaleTraditionById(content, 'chibi').occupant;
+    const centaur = occupantProfileFromSpecies('centaur');
+    const arachne = occupantProfileFromSpecies('arachne-insectoid');
+
+    expect(canClimbNarrowAccess(human)).toBe(true);
+    expect(canClimbNarrowAccess(chibi)).toBe(true);
+    expect(canClimbNarrowAccess(centaur)).toBe(false);
+    expect(canClimbNarrowAccess(arachne)).toBe(false);
+
+    const game = start();
+    game.player.flags.speciesModel = 'centaur';
+    const ctrl = new WorldController(game);
+    ctrl.outside.active = true;
+    const ladderSpec = {
+      id: 'lad:test',
+      houseId: 'h1',
+      kind: 'ladder' as const,
+      x: 0,
+      z: 0,
+      faceYaw: 0,
+      y0: 0,
+      y1: 2.8,
+      topAt: { x: 0, z: -0.5, y: 2.8 },
+      bottomAt: { x: 0, z: 0.5, y: 0 },
+    };
+    const climbed = ctrl.climbLadder(ladderSpec);
+    expect(climbed).toBe(false);
+    expect(ctrl.onLadder).toBeNull();
+    expect(ctrl.height.notice).toContain('too narrow');
+
+    // Seat-fit check rejects narrow biped-only chairs and accepts inclusive stall/bench stations
+    const baseStation = {
+      id: 'st:1',
+      roomId: 'r1',
+      label: 'Seat',
+      kind: 'minigame' as const,
+      furnitureType: 'chair' as const,
+      x: 0,
+      y: 0,
+      z: 0,
+      radiusM: 1.2,
+      posture: 'sit' as const,
+      seats: 1,
+      yaw: 0,
+    };
+    expect(ctrl.canSitAt({ ...baseStation, fits: ['biped'] as readonly FurnitureFitTag[] })).toBe(false);
+    expect(ctrl.canSitAt({ ...baseStation, fits: ['quadruped', 'universal'] as readonly FurnitureFitTag[] })).toBe(true);
+  });
+
+  it('persists house scaleTradition and scales house frames, doors, ramps, and furnishings', () => {
+    const stdGame = start();
+    const dId = stdGame.world.places[stdGame.player.location]!.district;
+    const frame = sampleClosedHouseFrame();
+
+    // Standard house in standard district omits scaleTradition verbatim
+    const hStd = newHouse(stdGame, stdGame.player.id, { x: 0, z: 0, district: dId }, { frame });
+    expect(hStd.scaleTradition).toBeUndefined();
+    expect(draftOfHouse(hStd).scaleTradition).toBeUndefined();
+
+    // Explicit chibi house in standard district persists and scales down
+    const hChibi = newHouse(stdGame, stdGame.player.id, { x: 10, z: 0, district: dId }, { frame, scaleTradition: 'chibi' });
+    expect(hChibi.scaleTradition).toBe('chibi');
+    expect(draftOfHouse(hChibi).scaleTradition).toBe('chibi');
+
+    // Explicit standard override inside a chibi district persists & round-trips cleanly
+    const chibiGame = start({ [WORLD_SCALE_OPTION_ID]: 'chibi' });
+    const cDistrict = chibiGame.world.places[chibiGame.player.location]!.district;
+    const hOverrideStd = newHouse(chibiGame, chibiGame.player.id, { x: 0, z: 0, district: cDistrict }, { frame, scaleTradition: 'standard' });
+    expect(hOverrideStd.scaleTradition).toBe('standard');
+    expect(houseScaleTraditionOf(chibiGame.world, hOverrideStd).id).toBe('standard');
+    expect(draftOfHouse(hOverrideStd).scaleTradition).toBe('standard');
+    const hAltered = altered(chibiGame, hOverrideStd, { frame, scaleTradition: 'standard' });
+    expect(hAltered.scaleTradition).toBe('standard');
+
+    // Geometry, storey heights, ramps, and inclusive furnishings for centaur-open vs chibi vs standard
+    const stdLook = { part: usualBook.part, fall: 0, windows: 'glass' as const, light: null, seed: 1 };
+    const chibiArch = architectureForTradition(scaleTraditionById(content, 'chibi'));
+    const centaurArch = architectureForTradition(scaleTraditionById(content, 'centaur-open'));
+    const chibiLook = { ...stdLook, architecture: chibiArch };
+    const centaurLook = { ...stdLook, architecture: centaurArch };
+
+    expect(houseStorey(stdLook)).toBe(HOUSE_STOREY);
+    expect(houseStorey(chibiLook)).toBeCloseTo(chibiArch.storeyHeightM, 3);
+    expect(houseStorey(centaurLook)).toBeCloseTo(centaurArch.storeyHeightM, 3);
+
+    const hCentaur = {
+      ...newHouse(stdGame, stdGame.player.id, { x: 20, z: 0, district: dId }, { frame, scaleTradition: 'centaur-open' }),
+      frame,
+      draft: {},
+    };
+    const hStdBuilt = { ...hStd, frame, draft: {} };
+    const hChibiBuilt = { ...hChibi, frame, draft: {} };
+    const gStd = houseGeometry(hStdBuilt, stdLook, 0);
+    const gChibi = houseGeometry(hChibiBuilt, chibiLook, 0);
+    const gCentaur = houseGeometry(hCentaur, centaurLook, 0);
+
+    const rampOf = (solids: typeof gStd.solids) => solids.find((s) => s.ramp)!;
+    expect(rampOf(gStd.solids).heightM).toBe(HOUSE_STOREY);
+    expect(rampOf(gChibi.solids).heightM).toBeCloseTo(chibiArch.storeyHeightM, 3);
+    expect(rampOf(gCentaur.solids).heightM).toBeCloseTo(centaurArch.storeyHeightM, 3);
+
+    const partsStd = frameParts(hStdBuilt.frame, {}, stdLook);
+    const partsCentaur = frameParts(hCentaur.frame, {}, centaurLook);
+    const stairPartsStd = partsStd.filter((p) => p.houseLayer?.role === 'stair');
+    const stairPartsCentaur = partsCentaur.filter((p) => p.houseLayer?.role === 'stair');
+    // Ramp deck emits 12 segments × (deck + 2 curbs) = 36 parts
+    expect(stairPartsCentaur.length).toBe(36);
+    expect(stairPartsStd.length).not.toBe(stairPartsCentaur.length);
+
+    // Closed living room roomListOfHouse uses scaled storeyH and furnishHouse stocks resting-stall for needsRamp
+    const roomsChibi = roomListOfHouse(stdGame.world, hChibiBuilt, 0, 0);
+    expect(roomsChibi.length).toBeGreaterThanOrEqual(1);
+    expect(roomsChibi[0]!.floorY).toBeCloseTo(plinthOf(0), 3);
+
+    const furnCentaur = furnishHouse(stdGame.world, hCentaur, centaurLook, 0);
+    expect(furnCentaur.stations.some((s) => s.label === 'Rest in stall')).toBe(true);
+    for (const st of furnCentaur.stations) {
+      expect(st.fits?.length).toBeGreaterThan(0);
+    }
+    const furnStd = furnishHouse(stdGame.world, hStdBuilt, stdLook, 0);
+    expect(furnStd.stations.some((s) => s.label === 'Rest in stall')).toBe(false);
   });
 });

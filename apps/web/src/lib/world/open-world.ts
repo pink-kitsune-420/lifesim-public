@@ -60,6 +60,7 @@ import {
   resolveDistrictTraditionForWorld,
   worldScaleModeFromWorld,
   type ArchitectureMetrics,
+  type FurnitureFitTag,
   type ScaleTraditionDef,
   blueprintFor,
   externalBuildingExtensionsOf,
@@ -212,6 +213,8 @@ export interface OutdoorObject {
   solid: boolean;
   /** Modular player-built house: plinth slope fall in metres, enabling per-piece cutaway in 2D and 3D. */
   houseFall?: number;
+  /** Optional non-standard storey height in metres for player-built houses. */
+  houseStoreyH?: number;
   /** Unified modular building blueprint backing exterior shell, LOD, and interior room layout. */
   blueprint?: BuildingBlueprint;
   /** 3-tier LOD & lazy interior builders for modular buildings. */
@@ -1293,11 +1296,20 @@ export function buildOutdoorChunk(
   /** Optional lookup providing real `roomsOfPlace` definitions so modular buildings match game rooms. */
   roomsForPlace?: (placeId: string) => { id: string; name: string; kind: string; storey?: number; purposeTags?: string[] }[] | undefined,
   /** Optional lookup returning non-standard founding scale tradition metrics for buildings in this chunk. */
-  scaleFor?: (placeId?: string) => { id: string; architecture: ArchitectureMetrics } | undefined,
+  scaleFor?: (
+    placeId?: string,
+  ) => { id: string; architecture: ArchitectureMetrics; acceptedFits?: readonly FurnitureFitTag[]; inclusive?: boolean } | undefined,
 ): OutdoorChunk {
   const scaleFields = (placeId?: string) => {
     const s = scaleFor?.(placeId);
-    return s ? { scaleTraditionId: s.id, architecture: s.architecture } : {};
+    return s
+      ? {
+          scaleTraditionId: s.id,
+          architecture: s.architecture,
+          ...(s.acceptedFits?.length ? { acceptedFits: s.acceptedFits } : {}),
+          ...(s.inclusive ? { inclusive: true } : {}),
+        }
+      : {};
   };
   const U = METRES_PER_UNIT;
   const ox = chunk.cx * CHUNK_METRES;
@@ -3976,7 +3988,14 @@ export class OpenWorld implements ChunkStreamer {
       storeys,
       front: 'south',
       ...(archetype ? { archetype } : {}),
-      ...(arch ? { scaleTraditionId: trad.id, architecture: arch } : {}),
+      ...(arch
+        ? {
+            scaleTraditionId: trad.id,
+            architecture: arch,
+            ...(trad.acceptedFits.length ? { acceptedFits: trad.acceptedFits } : {}),
+            ...(trad.inclusive ? { inclusive: true } : {}),
+          }
+        : {}),
     });
     const far = buildFarHull(bp);
     const mid = [...buildMidFacade(bp, { named: true }), ...extraParts];
@@ -5120,7 +5139,14 @@ export class OpenWorld implements ChunkStreamer {
         },
         (placeId) => {
           const trad = this.traditionFor(chunkData.districtId, placeId);
-          return isStandardTradition(trad) ? undefined : { id: trad.id, architecture: architectureForTradition(trad) };
+          return isStandardTradition(trad)
+            ? undefined
+            : {
+                id: trad.id,
+                architecture: architectureForTradition(trad),
+                acceptedFits: trad.acceptedFits,
+                ...(trad.inclusive ? { inclusive: true } : {}),
+              };
         },
       );
       if (this.look && !isOffworldChunk) {

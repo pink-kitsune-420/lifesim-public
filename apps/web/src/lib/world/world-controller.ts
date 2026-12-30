@@ -113,12 +113,15 @@ import {
   type Slip,
   type WildPlant,
   architectureForTradition,
+  canClimbNarrowAccess,
   doorClearanceFor,
+  furnitureFitsOccupant,
   isStandardTradition,
   occupantProfileForCharacter,
   resolveBuildingTradition,
   scaleTraditionsOf,
   type ArchitectureMetrics,
+  type FurnitureFitTag,
   type OccupantProfile,
 } from '@lifesim/bundled';
 import type { Game, Place, RoomDef, RoomSpotDef } from '@lifesim/engine';
@@ -711,6 +714,8 @@ export function buildInteriorZone(
   stockRatio?: number,
   /** Optional non-standard physical architecture profile for scaled buildings. */
   architecture?: ArchitectureMetrics,
+  /** Optional multi-species fit tags stocked by the building's founding tradition. */
+  traditionFits?: { acceptedFits?: readonly FurnitureFitTag[]; inclusive?: boolean },
 ): InteriorZone {
   const spots = spotsOfRoom(room);
   const laid = spaceOf(room, fpRoom);
@@ -750,7 +755,7 @@ export function buildInteriorZone(
             run,
             id,
             targetRoomId,
-            architecture ? { storeyH: architecture.storeyHeightM, riserM: architecture.stairRiserM } : undefined,
+            architecture ? { storeyH: architecture.storeyHeightM, riserM: architecture.stairRiserM, ramp: architecture.needsRamp } : undefined,
           );
           const base = up ? room : (targetRoom ?? room);
           const kind = resolveRoomTemplateKind(place, base);
@@ -883,6 +888,8 @@ export function buildInteriorZone(
     banners,
     stockRatio,
     ...(architecture ? { architecture } : {}),
+    ...(traditionFits?.acceptedFits?.length ? { acceptedFits: traditionFits.acceptedFits } : {}),
+    ...(traditionFits?.inclusive ? { inclusive: true } : {}),
   });
   // From here on only what is really there is in the way.
   colliders.splice(0, colliders.length, ...plan.colliders);
@@ -1394,6 +1401,10 @@ export class WorldController {
   climbLadder(spec: LadderSpec): boolean {
     const { outside, player } = this;
     if (!outside.active || outside.ride || this.duel || this.swimming || this.climbing) return false;
+    if (!canClimbNarrowAccess(this.playerProfile())) {
+      this.height.notice = 'This ladder is too narrow for your body.';
+      return false;
+    }
     this.ladder = FrameClimb.on(spec, this.height.y);
     this.ladderGoal = null;
     this.walkWaypoints = [];
@@ -3629,7 +3640,22 @@ export class WorldController {
     for (const item of list) this.peers.set(item.id, { ...item });
   }
 
+  /** True when the player's body physically fits the given seated/lying station. */
+  canSitAt(station?: ActivityStation): boolean {
+    if (station?.fits && !furnitureFitsOccupant(station.fits, this.playerProfile())) {
+      this.height.notice = "This seat doesn't fit your body — try a bench, stall, or inclusive spot.";
+      return false;
+    }
+    return true;
+  }
+
   setPosture(posture: WorldPosture): void {
+    if (posture === 'sit' && !this.outside.active) {
+      const near = this.zone.stations.find(
+        (s) => (s.posture === 'sit' || s.posture === 'lie') && Math.hypot(s.x - this.player.x, s.z - this.player.z) < 0.9,
+      );
+      if (near && !this.canSitAt(near)) return;
+    }
     this.player.posture = posture;
     if (posture !== 'stand') {
       this.player.locomotion = 'idle';
@@ -3744,9 +3770,10 @@ export class WorldController {
     const banners = bannersIn(this.game, place, room);
     const trad = resolveBuildingTradition(this.game, place.id);
     const arch = isStandardTradition(trad) ? undefined : architectureForTradition(trad);
+    const tradFits = isStandardTradition(trad) ? undefined : { acceptedFits: trad.acceptedFits, inclusive: trad.inclusive };
     const key = `${place.id}:${room.id}:${room.kind}:${place.name}:${trad.id}:${owned.map((f) => f.id).join(',')}:${banners.map((b) => b.main).join(',')}`;
     if (key !== this.zoneKey) {
-      this.zone = buildInteriorZone(place, room, fpRoom, owned, kitId, banners, shopFullnessOf(this.game.world, place.id), arch);
+      this.zone = buildInteriorZone(place, room, fpRoom, owned, kitId, banners, shopFullnessOf(this.game.world, place.id), arch, tradFits);
       this.zoneKey = key;
       this.bare = null;
     }
@@ -4664,6 +4691,10 @@ export class WorldController {
   takeStairs(portal: { id?: string }): void {
     const f = this.outside.active ? undefined : this.zone.flights.find((q) => q.portalId === portal.id);
     if (!f) return;
+    if (!f.ramp && !canClimbNarrowAccess(this.playerProfile())) {
+      this.height.notice = 'These narrow stairs require a ramp for your body.';
+      return;
+    }
     this.toStairs = true;
     this.player.posture = 'stand';
     const on = progress(f, this.player.x, this.player.z) !== null;
@@ -4674,6 +4705,10 @@ export class WorldController {
   climb(): boolean {
     const flight = this.outside.active ? undefined : this.flightDue();
     if (!flight) return false;
+    if (!flight.ramp && !canClimbNarrowAccess(this.playerProfile())) {
+      this.height.notice = 'These narrow stairs require a ramp for your body.';
+      return false;
+    }
     const { player, height } = this;
     const from = this.zone.room.id;
     const { x, z, yawRad, vx, vz, speedMps, locomotion, distanceDeltaM } = player;
@@ -4718,6 +4753,7 @@ export class WorldController {
         const owned = furniture.filter((f) => f.roomId === flight.to);
         const trad = resolveBuildingTradition(this.game, place.id);
         const arch = isStandardTradition(trad) ? undefined : architectureForTradition(trad);
+        const tradFits = isStandardTradition(trad) ? undefined : { acceptedFits: trad.acceptedFits, inclusive: trad.inclusive };
         const zone = buildInteriorZone(
           place,
           room.room,
@@ -4727,6 +4763,7 @@ export class WorldController {
           bannersIn(this.game, place, room.room),
           shopFullnessOf(this.game.world, place.id),
           arch,
+          tradFits,
         );
         const back = zone.flights.find((f) => f.to === this.zone.room.id);
         return back ? [{ zone, flight, back, at: shiftBetween(flight, back) }] : [];

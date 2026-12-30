@@ -6,6 +6,7 @@ import {
   HOUSE_UNIT as UNIT,
   STOREY,
   underFlight,
+  type ArchitectureMetrics,
   type BuildingPart,
   type ExtraSlot,
   type Fitting,
@@ -49,7 +50,18 @@ export interface HouseLook {
   /** Render glass window panes translucent so furnished interiors show straight through. */
   clearGlass?: boolean;
   openDoors?: ReadonlySet<string>;
+  /** Non-standard occupant architecture metrics (omitted for `'standard'` so legacy houses stay bit-for-bit identical). */
+  architecture?: ArchitectureMetrics;
 }
+
+/** Storey height for a house under its scale tradition (exact `STOREY` for `'standard'`). */
+export const houseStorey = (l: Pick<HouseLook, 'architecture'>): number => l.architecture?.storeyHeightM ?? STOREY;
+/** Doorway width inside a 1.5 m house wall segment (exact `1.02` for `'standard'`). */
+export const houseDoorW = (l: Pick<HouseLook, 'architecture'>): number =>
+  l.architecture ? Math.max(0.72, Math.min(1.26, l.architecture.doorWidthM)) : 1.02;
+/** Doorway height inside a house wall of height `wallH` (exact `Math.min(2.14, wallH - 0.2)` for `'standard'`). */
+export const houseDoorH = (l: Pick<HouseLook, 'architecture'>, wallH: number): number =>
+  l.architecture ? Math.min(l.architecture.doorHeightM, wallH - 0.14) : Math.min(2.14, wallH - 0.2);
 
 /** How high the ground floor lies over the lowest ground under it. */
 export const plinthOf = (fall: number): number => Math.round((fall + CLEAR) * 100) / 100;
@@ -121,12 +133,13 @@ function skinSpan(
   side: HouseSide,
   look: BuildingPart['look'],
   rnd: () => number,
+  storeyH = STOREY,
 ): PropPart[] {
   if (spanLen < 0.04 || spanH < 0.08) return [];
   const at = wallPlacer(fx, fz, y0, side);
   const { style, c, trim = shade(c, -0.25) } = look;
   const out: PropPart[] = [];
-  const area = (spanLen * spanH) / (UNIT * STOREY);
+  const area = (spanLen * spanH) / (UNIT * storeyH);
   if (style === 'boards') {
     for (let i = 0; i < 6; i++) {
       const y = 0.46 + i * 0.48;
@@ -173,7 +186,7 @@ function skinSpan(
     const outOff = side === 'n' || side === 'w' ? -0.035 : 0.035;
     out.push(at(0, 0, spanLen, Math.min(0.14, spanH), 0.06, trim));
     if (spanH > 1.46) out.push(at(0, 1.34, spanLen, 0.11, 0.055, trim));
-    if (spanH > STOREY - 0.32) out.push(at(0, STOREY - 0.18, spanLen, 0.16, 0.06, trim));
+    if (spanH > storeyH - 0.32) out.push(at(0, storeyH - 0.18, spanLen, 0.16, 0.06, trim));
     const posts = Math.floor(spanLen / UNIT);
     for (let i = 1; i <= posts; i++) {
       const u = -spanLen / 2 + i * UNIT;
@@ -348,11 +361,11 @@ function openingParts(
 ): PropPart[] {
   const seg = (v: number, len: number, h: number, c = look.c): PropPart =>
     flat ? box(cx, y0 + v, cz, len, h, thick, c) : box(cx, y0 + v, cz, thick, h, len, c);
-  const openW = openingWidth(p.opening!);
+  const openW = p.opening === 'door' ? houseDoorW(l) : openingWidth(p.opening!);
   const trim = look.trim ?? shade(look.c, 0.25);
   const lit = l.light === 'lamp' ? LIT : l.light === 'candle' ? CANDLE : null;
   if (p.opening === 'door') {
-    const openH = Math.min(2.14, high - 0.2);
+    const openH = houseDoorH(l, high);
     const parts: PropPart[] = [
       seg(openH, openW, high - openH),
       // Door jambs and lintel.
@@ -387,10 +400,10 @@ function openingParts(
     return parts;
   }
 
-  const sill = 0.88;
-  const openH = 1.24;
+  const sill = l.architecture ? Math.min(0.88, Math.max(0.5, high * 0.3)) : 0.88;
+  const openH = l.architecture ? Math.min(1.24, Math.max(0.65, high - sill - 0.22)) : 1.24;
   const parts: PropPart[] = [seg(0, openW, sill), seg(sill + openH, openW, Math.max(0.1, high - sill - openH))];
-  if (extSide) parts.push(...skinSpan(fx, fz, y0, openW, sill, extSide, look, rnd));
+  if (extSide) parts.push(...skinSpan(fx, fz, y0, openW, sill, extSide, look, rnd, houseStorey(l)));
   const seeThrough = !!l.clearGlass && l.windows === 'glass';
   const glassC = seeThrough ? (lit ? '#ffe8b0' : '#7ea8c4') : (lit ?? (l.windows === 'glass' ? GLASS : '#3b3129'));
   if (extSide && l.windows === 'boards') {
@@ -548,6 +561,7 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
   const sx = (x: number) => x * UNIT - ox;
   const sz = (z: number) => z * UNIT - oz;
   const base = plinthOf(l.fall);
+  const storeyH = houseStorey(l);
   const rnd = seededRandom(l.seed);
   const out: PropPart[] = [];
   const push = (houseLayer: NonNullable<PropPart['houseLayer']>, ...ps: PropPart[]) => {
@@ -625,7 +639,15 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
     for (const r of mergeRects(g.cells)) {
       push(
         { level: g.level, role: g.level === 0 ? 'base' : 'floor' },
-        box(sx((r.x0 + r.x1) / 2), base + g.level * STOREY - thick, sz((r.z0 + r.z1) / 2), (r.x1 - r.x0) * UNIT, thick, (r.z1 - r.z0) * UNIT, look.c),
+        box(
+          sx((r.x0 + r.x1) / 2),
+          base + g.level * storeyH - thick,
+          sz((r.z0 + r.z1) / 2),
+          (r.x1 - r.x0) * UNIT,
+          thick,
+          (r.z1 - r.z0) * UNIT,
+          look.c,
+        ),
       );
     }
   }
@@ -634,7 +656,7 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
   for (const p of Object.values(frame)) {
     if (p.kind !== 'post') continue;
     const look = lookOf(p, l);
-    push({ level: p.level, role: 'wall' }, box(sx(p.x), base + p.level * STOREY, sz(p.z), 0.22, STOREY, 0.22, look.c));
+    push({ level: p.level, role: 'wall' }, box(sx(p.x), base + p.level * storeyH, sz(p.z), 0.22, storeyH, 0.22, look.c));
   }
 
   // Beams (merge contiguous co-linear runs).
@@ -657,7 +679,7 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
       const [cx, cz] = flat ? [sx(mid), sz(g.fixed)] : [sx(g.fixed), sz(mid)];
       push(
         { level: g.level, role: 'wall' },
-        box(cx, base + g.level * STOREY + STOREY - 0.22, cz, flat ? len : 0.22, 0.22, flat ? 0.22 : len, look.c),
+        box(cx, base + g.level * storeyH + storeyH - 0.22, cz, flat ? len : 0.22, 0.22, flat ? 0.22 : len, look.c),
       );
     }
   }
@@ -698,7 +720,7 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
   }
   for (const g of edgeGroups.values()) {
     const flat = g.axis === 'x';
-    const y0 = base + g.level * STOREY;
+    const y0 = base + g.level * storeyH;
     const look = lookOf(g.items[0]!, l);
     const thick = g.kind === 'low' ? 0.18 : g.extSide ? THICK : THIN;
     const inward = g.extSide ? ((g.extSide === 'n' || g.extSide === 'w' ? 1 : -1) * thick) / 2 : 0;
@@ -720,7 +742,7 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
       }
       continue;
     }
-    const wallH = STOREY - 0.16;
+    const wallH = storeyH - 0.16;
     const flushSpan = (a: number, b: number) => {
       const len = b - a;
       if (len <= 0.01) return;
@@ -730,14 +752,14 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
       const cx = flat ? fx : fx + inward;
       const cz = flat ? fz + inward : fz;
       push(wLayer, flat ? box(cx, y0, cz, len, wallH, thick, look.c) : box(cx, y0, cz, thick, wallH, len, look.c));
-      if (g.extSide) push(wLayer, ...skinSpan(fx, fz, y0, len, wallH, g.extSide, look, rnd));
+      if (g.extSide) push(wLayer, ...skinSpan(fx, fz, y0, len, wallH, g.extSide, look, rnd, storeyH));
     };
     for (const run of runs) {
       let cursor = run.u0 * UNIT;
       for (const p of run.items) {
         if (!p.opening) continue;
         const u = flat ? p.x : p.z;
-        const openW = openingWidth(p.opening);
+        const openW = p.opening === 'door' ? houseDoorW(l) : openingWidth(p.opening);
         const pier = (UNIT - openW) / 2;
         const openA = u * UNIT + pier;
         const openB = (u + 1) * UNIT - pier;
@@ -768,23 +790,49 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
     const baseLook = l.part(partId)?.look ?? FALLBACK_LOOK;
     push(
       { level, role: 'wall', ext: true },
-      box(sx(gx), base + level * STOREY, sz(gz), 0.26, STOREY - 0.16, 0.26, baseLook.trim ?? shade(baseLook.c, -0.2)),
+      box(sx(gx), base + level * storeyH, sz(gz), 0.26, storeyH - 0.16, 0.26, baseLook.trim ?? shade(baseLook.c, -0.2)),
     );
   }
 
-  // Stairs.
+  // Stairs (or smooth sloped ramps with safety curbs for wide-plan / inclusive scale traditions).
   for (const p of Object.values(frame)) {
     if (p.kind !== 'stairs') continue;
     const look = lookOf(p, l);
-    const y0 = base + p.level * STOREY;
-    const steps = 10;
+    const y0 = base + p.level * storeyH;
     const to = p.to ?? 'n';
     const [dx, dz] = to === 'n' ? [0, -1] : to === 's' ? [0, 1] : to === 'e' ? [1, 0] : [-1, 0];
     const run = FLIGHT * UNIT;
-    const treadD = run / steps;
-    const rise = STOREY / steps;
     const startX = sx(p.x + 0.5) - dx * (UNIT / 2);
     const startZ = sz(p.z + 0.5) - dz * (UNIT / 2);
+    if (l.architecture?.needsRamp) {
+      const segs = 12;
+      const segLen = run / segs;
+      const rise = storeyH / segs;
+      const deckW = UNIT - 0.16;
+      const curbC = shade(look.c, -0.22);
+      for (let i = 0; i < segs; i++) {
+        const dist = (i + 0.5) * segLen;
+        const cx = startX + dx * dist;
+        const cz = startZ + dz * dist;
+        const sy = y0 + i * rise;
+        push(
+          { level: p.level, role: 'stair' },
+          box(cx, sy, cz, dx ? segLen + 0.02 : deckW, rise + 0.08, dz ? segLen + 0.02 : deckW, i % 3 === 0 ? shade(look.c, -0.05) : look.c),
+        );
+        for (const side of [-1, 1]) {
+          const ox = dx ? 0 : side * (deckW / 2 - 0.04);
+          const oz = dz ? 0 : side * (deckW / 2 - 0.04);
+          push(
+            { level: p.level, role: 'stair' },
+            box(cx + ox, sy + rise, cz + oz, dx ? segLen + 0.02 : 0.08, 0.12, dz ? segLen + 0.02 : 0.08, curbC),
+          );
+        }
+      }
+      continue;
+    }
+    const steps = l.architecture ? Math.max(6, Math.round(storeyH / l.architecture.stairRiserM)) : 10;
+    const treadD = run / steps;
+    const rise = storeyH / steps;
     for (let i = 0; i < steps; i++) {
       const dist = (i + 0.5) * treadD;
       const cx = startX + dx * dist;
@@ -807,22 +855,25 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
   for (const p of Object.values(frame)) {
     if (p.kind !== 'ladder') continue;
     const look = lookOf(p, l);
-    const y0 = base + p.level * STOREY;
+    const y0 = base + p.level * storeyH;
     const flat = p.axis === 'x';
     const [cx, cz] = flat ? [sx(p.x + 0.5), sz(p.z)] : [sx(p.x), sz(p.z + 0.5)];
-    for (const s of [-0.24, 0.24]) out.push(box(flat ? cx + s : cx, y0, flat ? cz : cz + s, 0.06, STOREY + 0.15, 0.06, shade(look.c, -0.15)));
-    for (let i = 0; i < 9; i++) out.push(box(cx, y0 + 0.22 + i * 0.3, cz, flat ? 0.54 : 0.05, 0.045, flat ? 0.05 : 0.54, look.c));
+    const rungs = l.architecture ? Math.max(6, Math.round(storeyH / 0.3)) : 9;
+    const rungStep = l.architecture ? storeyH / (rungs + 1) : 0.3;
+    for (const s of [-0.24, 0.24]) out.push(box(flat ? cx + s : cx, y0, flat ? cz : cz + s, 0.06, storeyH + 0.15, 0.06, shade(look.c, -0.15)));
+    for (let i = 0; i < rungs; i++)
+      out.push(box(cx, y0 + (l.architecture ? (i + 1) * rungStep : 0.22 + i * 0.3), cz, flat ? 0.54 : 0.05, 0.045, flat ? 0.05 : 0.54, look.c));
   }
 
   // Roofs.
   const { used, blocks } = completeGables(frame, all);
-  let maxRoofTop = base + b.storeys * STOREY;
+  let maxRoofTop = base + b.storeys * storeyH;
   for (const g of blocks) {
     const over = l.part(g.part)?.look ?? FALLBACK_LOOK;
     const c = g.c ?? over.c;
     const [w, d] = [(g.x1 - g.x0) * UNIT, (g.z1 - g.z0) * UNIT];
     const [cx, cz] = [sx((g.x0 + g.x1) / 2), sz((g.z0 + g.z1) / 2)];
-    const top = base + g.level * STOREY;
+    const top = base + g.level * storeyH;
     const depth = g.along === 'x' ? d : w;
     const rise = riseOf(depth, over.style);
     const thick = over.style === 'thatch' ? 0.46 : 0.18;
@@ -874,7 +925,7 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
   for (const [id, p] of Object.entries(frame)) {
     if (p.kind !== 'roof' || used.has(id)) continue;
     const look = lookOf(p, l);
-    const top = base + p.level * STOREY;
+    const top = base + p.level * storeyH;
     const [px, pz] = [sx(p.x + 0.5), sz(p.z + 0.5)];
     const rLayer: NonNullable<PropPart['houseLayer']> = { level: p.level, role: 'roof' };
     if (p.step === undefined || !p.to) {
@@ -983,7 +1034,7 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
   if (l.fittings?.gutter?.done) {
     const gc = l.part(l.fittings.gutter.part)?.look.c ?? '#5d666d';
     const [w, d] = [(b.x1 - b.x0) * UNIT, (b.z1 - b.z0) * UNIT];
-    const eavesY = base + b.storeys * STOREY;
+    const eavesY = base + b.storeys * storeyH;
     const gLayer: NonNullable<PropPart['houseLayer']> = { level: b.storeys, role: 'roof' };
     for (const s of [-1, 1]) {
       push(
@@ -1000,7 +1051,7 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
   if (l.fittings?.plumbing?.done) {
     const [w] = [(b.x1 - b.x0) * UNIT];
     const stackX = w / 2 + 0.12;
-    const eavesY = base + b.storeys * STOREY;
+    const eavesY = base + b.storeys * storeyH;
     out.push(
       // Exterior cast-iron soil & vent stack with cleanout tee, gully hopper, collars & roof vent cowl.
       { ...box(stackX, 0.05, -0.3, 0.12, eavesY + 0.35, 0.12, '#3d4349'), line: true },
@@ -1101,6 +1152,7 @@ export function houseGeometry(
 ): { solids: WorldAABB[]; ladders: LadderSpec[]; houseDoors: { key: string; x: number; z: number }[] } {
   const all: Frame = { ...h.draft, ...h.frame };
   const base = plinthOf(l.fall);
+  const storeyH = houseStorey(l);
   const solids: WorldAABB[] = [];
   const houseDoors: { key: string; x: number; z: number }[] = [];
   const wx = (gx: number) => h.at.x + gx * UNIT;
@@ -1112,18 +1164,32 @@ export function houseGeometry(
       solids.push({ minX: wx(p.x), maxX: wx(p.x + 1), minZ: wz(p.z), maxZ: wz(p.z + 1), baseM: y, heightM: base });
     } else if (p.kind === 'floor') {
       const thick = p.level ? 0.16 : 0.1;
-      solids.push({ minX: wx(p.x), maxX: wx(p.x + 1), minZ: wz(p.z), maxZ: wz(p.z + 1), baseM: y + base + p.level * STOREY - thick, heightM: thick });
+      solids.push({
+        minX: wx(p.x),
+        maxX: wx(p.x + 1),
+        minZ: wz(p.z),
+        maxZ: wz(p.z + 1),
+        baseM: y + base + p.level * storeyH - thick,
+        heightM: thick,
+      });
     } else if (p.kind === 'post') {
       const [px, pz] = [wx(p.x), wz(p.z)];
-      solids.push({ minX: px - 0.11, maxX: px + 0.11, minZ: pz - 0.11, maxZ: pz + 0.11, baseM: y + base + p.level * STOREY, heightM: STOREY });
+      solids.push({ minX: px - 0.11, maxX: px + 0.11, minZ: pz - 0.11, maxZ: pz + 0.11, baseM: y + base + p.level * storeyH, heightM: storeyH });
     } else if (p.kind === 'beam') {
       const flat = p.axis === 'x';
       const [cx, cz] = flat ? [wx(p.x + 0.5), wz(p.z)] : [wx(p.x), wz(p.z + 0.5)];
       const [hw, hd] = flat ? [UNIT / 2, 0.11] : [0.11, UNIT / 2];
-      solids.push({ minX: cx - hw, maxX: cx + hw, minZ: cz - hd, maxZ: cz + hd, baseM: y + base + p.level * STOREY + STOREY - 0.22, heightM: 0.22 });
+      solids.push({
+        minX: cx - hw,
+        maxX: cx + hw,
+        minZ: cz - hd,
+        maxZ: cz + hd,
+        baseM: y + base + p.level * storeyH + storeyH - 0.22,
+        heightM: 0.22,
+      });
     } else if (p.kind === 'wall' || p.kind === 'low') {
       const flat = p.axis === 'x';
-      const y0 = y + base + p.level * STOREY;
+      const y0 = y + base + p.level * storeyH;
       const [[ax, az], [bx, bz]] = besideEdge(p.x, p.z, p.axis ?? 'x') as [[number, number], [number, number]];
       const aIn = hasGround(p.level, ax, az);
       const bIn = hasGround(p.level, bx, bz);
@@ -1138,21 +1204,22 @@ export function houseGeometry(
         solids.push({ minX: cx - hw, maxX: cx + hw, minZ: cz - hd, maxZ: cz + hd, baseM: y0, heightM: 1.08 });
         continue;
       }
-      const wallH = STOREY - 0.16;
+      const wallH = storeyH - 0.16;
       if (p.opening === 'door') {
-        // Leave a 1.14 m × 2.14 m walkable doorway between two piers and under the lintel.
-        const pier = 0.18;
+        // Leave a walkable doorway between two piers and under the lintel (exact 1.14 m × 2.14 m for standard houses).
+        const pier = l.architecture ? Math.max(0.08, (UNIT - houseDoorW(l)) / 2) : 0.18;
+        const openH = l.architecture ? houseDoorH(l, wallH) : 2.14;
         if (flat) {
           solids.push(
             { minX: cx - UNIT / 2, maxX: cx - UNIT / 2 + pier, minZ: cz - hd, maxZ: cz + hd, baseM: y0, heightM: wallH },
             { minX: cx + UNIT / 2 - pier, maxX: cx + UNIT / 2, minZ: cz - hd, maxZ: cz + hd, baseM: y0, heightM: wallH },
-            { minX: cx - UNIT / 2 + pier, maxX: cx + UNIT / 2 - pier, minZ: cz - hd, maxZ: cz + hd, baseM: y0 + 2.14, heightM: wallH - 2.14 },
+            { minX: cx - UNIT / 2 + pier, maxX: cx + UNIT / 2 - pier, minZ: cz - hd, maxZ: cz + hd, baseM: y0 + openH, heightM: wallH - openH },
           );
         } else {
           solids.push(
             { minX: cx - hw, maxX: cx + hw, minZ: cz - UNIT / 2, maxZ: cz - UNIT / 2 + pier, baseM: y0, heightM: wallH },
             { minX: cx - hw, maxX: cx + hw, minZ: cz + UNIT / 2 - pier, maxZ: cz + UNIT / 2, baseM: y0, heightM: wallH },
-            { minX: cx - hw, maxX: cx + hw, minZ: cz - UNIT / 2 + pier, maxZ: cz + UNIT / 2 - pier, baseM: y0 + 2.14, heightM: wallH - 2.14 },
+            { minX: cx - hw, maxX: cx + hw, minZ: cz - UNIT / 2 + pier, maxZ: cz + UNIT / 2 - pier, baseM: y0 + openH, heightM: wallH - openH },
           );
         }
         if (extSide) {
@@ -1193,9 +1260,9 @@ export function houseGeometry(
         maxX: maxX - (to === 'n' || to === 's' ? pad : 0),
         minZ: minZ + (to === 'e' || to === 'w' ? pad : 0),
         maxZ: maxZ - (to === 'e' || to === 'w' ? pad : 0),
-        baseM: y + base + p.level * STOREY,
-        heightM: STOREY,
-        ramp: { to, low: 0, high: STOREY },
+        baseM: y + base + p.level * storeyH,
+        heightM: storeyH,
+        ramp: { to, low: 0, high: storeyH },
       });
     }
   }
@@ -1212,7 +1279,7 @@ export function houseGeometry(
       maxX: wx(g.x1),
       minZ: wz(g.z0),
       maxZ: wz(g.z1),
-      baseM: y + base + g.level * STOREY - 0.05,
+      baseM: y + base + g.level * storeyH - 0.05,
       heightM: rise + thick,
       roof: { from: thick, rise, across: g.along === 'z' },
     });
@@ -1220,7 +1287,7 @@ export function houseGeometry(
   for (const [id, p] of Object.entries(h.frame)) {
     if (p.kind !== 'roof' || used.has(id)) continue;
     const look = lookOf(p, l);
-    const top = y + base + p.level * STOREY;
+    const top = y + base + p.level * storeyH;
     if (p.step === undefined || !p.to) {
       solids.push({ minX: wx(p.x), maxX: wx(p.x + 1), minZ: wz(p.z), maxZ: wz(p.z + 1), baseM: top - 0.06, heightM: 0.2 });
       continue;
@@ -1260,8 +1327,8 @@ export function houseGeometry(
     const stepSide: HouseSide = flat ? (topHasA ? 'n' : topHasB ? 's' : 'n') : topHasA ? 'w' : topHasB ? 'e' : 'w';
     const [dx, dz] = stepSide === 'n' ? [0, -1] : stepSide === 's' ? [0, 1] : stepSide === 'w' ? [-1, 0] : [1, 0];
     const [lx, lz] = flat ? [wx(first.x + 0.5), wz(first.z)] : [wx(first.x), wz(first.z + 0.5)];
-    const y0 = y + base + first.level * STOREY;
-    const y1 = y + base + (last.level + 1) * STOREY;
+    const y0 = y + base + first.level * storeyH;
+    const y1 = y + base + (last.level + 1) * storeyH;
     ladders.push({
       id: `ladder:${h.id}:${key}`,
       houseId: h.id,
@@ -1324,10 +1391,11 @@ export const trestles = (): PropPart[] => {
 export const houseSeed = (id: string): number => hashText(`house|${id}`);
 
 /** Local-to-`h.at` outline geometry for a single placed/hovered piece in build mode (valid green, blocked red, active gold, draft blue). */
-export function piecePreviewParts(piece: Placed, fall: number, color: string): PropPart[] {
+export function piecePreviewParts(piece: Placed, fall: number, color: string, architecture?: ArchitectureMetrics): PropPart[] {
   const base = plinthOf(fall);
   const edgeC = shade(color, -0.25);
-  const y0 = base + piece.level * STOREY;
+  const storeyH = architecture?.storeyHeightM ?? STOREY;
+  const y0 = base + piece.level * storeyH;
   const gx = (x: number) => x * UNIT;
   const gz = (z: number) => z * UNIT;
   const out: PropPart[] = [];
@@ -1344,13 +1412,13 @@ export function piecePreviewParts(piece: Placed, fall: number, color: string): P
       rail(gx(piece.x + 0.5), y0 + 0.02, gz(piece.z + 1), UNIT, 0.04, 0.04);
       break;
     case 'post':
-      out.push(box(gx(piece.x), y0, gz(piece.z), 0.28, STOREY, 0.28, color));
-      rail(gx(piece.x), y0 + STOREY - 0.04, gz(piece.z), 0.34, 0.06, 0.34);
+      out.push(box(gx(piece.x), y0, gz(piece.z), 0.28, storeyH, 0.28, color));
+      rail(gx(piece.x), y0 + storeyH - 0.04, gz(piece.z), 0.34, 0.06, 0.34);
       break;
     case 'beam': {
       const flat = (piece.axis ?? 'x') === 'x';
       const [cx, cz] = flat ? [gx(piece.x + 0.5), gz(piece.z)] : [gx(piece.x), gz(piece.z + 0.5)];
-      out.push(box(cx, y0 + STOREY - 0.26, cz, flat ? UNIT : 0.26, 0.26, flat ? 0.26 : UNIT, color));
+      out.push(box(cx, y0 + storeyH - 0.26, cz, flat ? UNIT : 0.26, 0.26, flat ? 0.26 : UNIT, color));
       break;
     }
     case 'low': {
@@ -1363,21 +1431,24 @@ export function piecePreviewParts(piece: Placed, fall: number, color: string): P
     case 'wall': {
       const flat = (piece.axis ?? 'x') === 'x';
       const [cx, cz] = flat ? [gx(piece.x + 0.5), gz(piece.z)] : [gx(piece.x), gz(piece.z + 0.5)];
-      const wallH = STOREY - 0.16;
+      const wallH = storeyH - 0.16;
       const thick = 0.22;
       if (!piece.opening) {
         out.push(box(cx, y0, cz, flat ? UNIT : thick, wallH, flat ? thick : UNIT, color));
       } else {
-        const openW = piece.opening === 'door' ? 1.02 : piece.opening === 'wide' ? 1.24 : 0.96;
+        const openW = piece.opening === 'door' ? houseDoorW({ architecture }) : piece.opening === 'wide' ? 1.24 : 0.96;
         const pier = (UNIT - openW) / 2;
+        const openH = architecture ? houseDoorH({ architecture }, wallH) : 2.14;
         const seg = (u: number, v: number, len: number, h: number) =>
           out.push(flat ? box(cx + u, y0 + v, cz, len, h, thick, color) : box(cx, y0 + v, cz + u, thick, h, len, color));
         seg(-(openW + pier) / 2, 0, pier, wallH);
         seg((openW + pier) / 2, 0, pier, wallH);
-        if (piece.opening === 'door') seg(0, 2.14, openW, wallH - 2.14);
+        if (piece.opening === 'door') seg(0, openH, openW, wallH - openH);
         else {
-          seg(0, 0, openW, 0.88);
-          seg(0, 2.12, openW, wallH - 2.12);
+          const sill = architecture ? Math.min(0.88, Math.max(0.5, wallH * 0.3)) : 0.88;
+          const winH = architecture ? Math.min(1.24, Math.max(0.65, wallH - sill - 0.22)) : 1.24;
+          seg(0, 0, openW, sill);
+          seg(0, sill + winH, openW, wallH - sill - winH);
         }
       }
       rail(cx, y0 + wallH, cz, flat ? UNIT : thick + 0.04, 0.05, flat ? thick + 0.04 : UNIT);
@@ -1389,7 +1460,7 @@ export function piecePreviewParts(piece: Placed, fall: number, color: string): P
       const steps = 6;
       const run = FLIGHT * UNIT;
       const tread = run / steps;
-      const rise = STOREY / steps;
+      const rise = storeyH / steps;
       const sx0 = gx(piece.x + 0.5) - dx * (UNIT / 2);
       const sz0 = gz(piece.z + 0.5) - dz * (UNIT / 2);
       for (let i = 0; i < steps; i++) {
@@ -1410,7 +1481,7 @@ export function piecePreviewParts(piece: Placed, fall: number, color: string): P
     case 'ladder': {
       const flat = (piece.axis ?? 'x') === 'x';
       const [cx, cz] = flat ? [gx(piece.x + 0.5), gz(piece.z)] : [gx(piece.x), gz(piece.z + 0.5)];
-      for (const s of [-0.24, 0.24]) out.push(box(flat ? cx + s : cx, y0, flat ? cz : cz + s, 0.07, STOREY + 0.15, 0.07, color));
+      for (const s of [-0.24, 0.24]) out.push(box(flat ? cx + s : cx, y0, flat ? cz : cz + s, 0.07, storeyH + 0.15, 0.07, color));
       for (let i = 0; i < 6; i++) out.push(box(cx, y0 + 0.35 + i * 0.45, cz, flat ? 0.56 : 0.06, 0.05, flat ? 0.06 : 0.56, edgeC));
       break;
     }
@@ -1445,10 +1516,10 @@ export function piecePreviewParts(piece: Placed, fall: number, color: string): P
 }
 
 /** Blueprint outlines for every unbuilt piece waiting in `h.draft` (gold for the active target, blue for the rest). */
-export function draftOutlineParts(h: House, fall: number, activeId?: string): PropPart[] {
+export function draftOutlineParts(h: House, fall: number, activeId?: string, architecture?: ArchitectureMetrics): PropPart[] {
   const out: PropPart[] = [];
   for (const [id, p] of Object.entries(h.draft)) {
-    out.push(...piecePreviewParts(p, fall, id === activeId ? '#fbbf24' : '#60a5fa'));
+    out.push(...piecePreviewParts(p, fall, id === activeId ? '#fbbf24' : '#60a5fa', architecture));
   }
   return out;
 }
@@ -1470,6 +1541,7 @@ export function splitHouseCut(
     parts: PropPart[];
     solid?: boolean;
     houseFall?: number;
+    houseStoreyH?: number;
     blueprint?: {
       storeyH: number;
       front?: string;
@@ -1484,7 +1556,7 @@ export function splitHouseCut(
 ): { behind: PropPart[]; front: PropPart[]; level: number; key: string } | null {
   const fall = o.houseFall ?? 0;
   const base = plinthOf(fall);
-  const storeyH = o.blueprint?.storeyH ?? STOREY;
+  const storeyH = o.blueprint?.storeyH ?? o.houseStoreyH ?? STOREY;
   const dx = who.x - o.x;
   const dz = who.z - o.z;
   const insideXZ = Math.abs(dx) < o.w / 2 - 0.05 && Math.abs(dz) < o.d / 2 - 0.05;

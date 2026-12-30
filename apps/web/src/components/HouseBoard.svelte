@@ -28,6 +28,8 @@
     PLUMBING,
     readyBlueprints,
     readyPlans,
+    resolveDistrictTradition,
+    scaleTraditionsOf,
     standing,
     timelineSummary,
     USE_NAMES,
@@ -65,11 +67,21 @@
   const who = game.player.id;
   const ready = readyPlans(game);
   const classList = classesFor(game);
+  const scaleList = scaleTraditionsOf(game.content);
   const blueprints = readyBlueprints(game);
   const here = housesHere(game, who)[0];
+  const districtTrad = resolveDistrictTradition(game, game.world.places[game.player.location]?.district ?? '');
+  const explicitScale = (id: string): string | undefined => (id === 'standard' && districtTrad.id === 'standard' ? undefined : id);
   const copy = (d: HouseDraft): HouseDraft => structuredClone($state.snapshot(d) as HouseDraft);
+  const initialDraft = (): HouseDraft => {
+    const saved = drawingOf(game, who);
+    if (saved) return copy(saved);
+    if (here) return copy(draftOfHouse(here));
+    const base = draftFromPlan(ready[0]!.plan);
+    return districtTrad.id !== 'standard' ? { ...base, scaleTradition: districtTrad.id } : base;
+  };
 
-  let draft = $state<HouseDraft>(copy(drawingOf(game, who) ?? (here ? draftOfHouse(here) : draftFromPlan(ready[0]!.plan))));
+  let draft = $state<HouseDraft>(initialDraft());
   let level = $state(0);
   let tool = $state<Tool>('floor');
   let roomUse = $state<RoomUse>('living');
@@ -153,7 +165,10 @@
 
   function start(d: HouseDraft) {
     level = 0;
-    draft = copy(d);
+    const prevScale = draft.scaleTradition;
+    const next = copy(d);
+    if (next.scaleTradition === undefined && prevScale !== undefined) next.scaleTradition = prevScale;
+    draft = next;
     const nextPal = { ...defaults };
     for (const p of Object.values(draft.frame)) {
       const slot: HouseSlot = p.kind === 'low' ? 'wall' : p.kind;
@@ -414,6 +429,24 @@
       {#each classList as c (c.id)}
         <button type="button" title={c.description} aria-pressed={(draft.buildingClass ?? 'house') === c.id} onclick={() => pickClass(c.id)}>
           {c.label}
+        </button>
+      {/each}
+    </div>
+    <div class="row" role="group" aria-label="Scale & architecture">
+      {#each scaleList as t (t.id)}
+        <button
+          type="button"
+          title={t.description ?? t.label}
+          aria-pressed={(draft.scaleTradition ?? districtTrad.id) === t.id}
+          onclick={() => {
+            const next = copy(draft);
+            const scale = explicitScale(t.id);
+            if (scale) next.scaleTradition = scale;
+            else delete next.scaleTradition;
+            draft = next;
+          }}
+        >
+          {t.label}
         </button>
       {/each}
     </div>

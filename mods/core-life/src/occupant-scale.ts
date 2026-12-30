@@ -287,6 +287,11 @@ export function doorClearanceFor(door: { w: number; h: number }, occupant: Occup
   return 'clear';
 }
 
+/** True when an occupant can safely use narrow ladders or tight steep staircases without needing a ramp or lift. */
+export function canClimbNarrowAccess(occupant: OccupantProfile): boolean {
+  return occupant.bodyPlan !== 'quadruped' && occupant.bodyPlan !== 'arachnid' && occupant.widthM <= 0.72;
+}
+
 function asObject(raw: unknown): Record<string, unknown> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('Expected an object.');
   return raw as Record<string, unknown>;

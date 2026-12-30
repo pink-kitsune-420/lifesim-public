@@ -1,4 +1,4 @@
-import { parseLateralTag, sewerFlowOf, type ArchitectureMetrics, type WorldKitId } from '@lifesim/bundled';
+import { parseLateralTag, sewerFlowOf, type ArchitectureMetrics, type FurnitureFitTag, type WorldKitId } from '@lifesim/bundled';
 import type { Place, RoomDef } from '@lifesim/engine';
 import type { ActivityStation } from './activity-stations';
 import { CELL_D, cellRow, cellsAmong, cellsIn, type Cell } from './cells';
@@ -119,6 +119,10 @@ export interface ScenePlanInput {
   stockRatio?: number;
   /** Optional non-standard physical architecture metrics (omitted for `'standard'`). */
   architecture?: ArchitectureMetrics;
+  /** Optional multi-species fit tags stocked in this room (omitted for `'standard'`). */
+  acceptedFits?: readonly FurnitureFitTag[];
+  /** True for inclusive venues that stock multi-fit seating and standing work stations. */
+  inclusive?: boolean;
 }
 
 const THEME_COLORS: Partial<Record<RoomTemplateKind, Partial<PropColors>>> = {
@@ -950,6 +954,22 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
   for (const { shape, w, d } of looks) if (isOwnableShape(shape)) stand(shape, w, d);
   // A second small table, until there is a proper one.
   if (homely && !props.some((p) => p.kind === 'long-table')) starterTable();
+
+  // Inclusive multi-species furniture stocked when a room belongs to a mixed/non-biped tradition.
+  if (
+    !theme.isOutdoor &&
+    !theme.bare &&
+    (input.inclusive || input.acceptedFits?.some((t) => t === 'quadruped' || t === 'serpentine' || t === 'winged' || t === 'aquatic'))
+  ) {
+    const has = (tag: FurnitureFitTag) => !!input.inclusive || !!input.acceptedFits?.includes(tag);
+    if (has('quadruped')) fitNear('resting-stall', minX + W * 0.25, minZ + D * 0.65, 1.9, 1.25);
+    if (has('tailed') || has('winged')) fitNear('backless-bench', minX + W * 0.72, minZ + D * 0.68, 1.5, 0.55);
+    if (has('serpentine')) fitNear('coil-cushion', minX + W * 0.18, minZ + D * 0.35, 1.2, 1.2);
+    if (has('winged')) fitNear('wide-perch', minX + W * 0.82, minZ + D * 0.35, 1.25, 0.65);
+    if (has('aquatic') && templateKind === 'bathroom') fitNear('water-basin', minX + W * 0.5, minZ + D * 0.55, 1.7, 1.2);
+    if ((input.inclusive || has('quadruped')) && ['study', 'office', 'library'].includes(templateKind))
+      fitNear('standing-desk', minX + W * 0.5, minZ + D * 0.42, 1.15, 0.6);
+  }
 
   // Other things the player bought: always shown, in the first free stretch of wall.
   for (const item of owned) {

@@ -4,7 +4,7 @@
 // Single source of truth for exterior shell geometry, interior room layout, door/window openings,
 // and lazy furniture generation. Pure TS, zero randomness (FNV-1a hash — never mutates `game.rng`).
 
-import type { ArchitectureMetrics } from '@lifesim/mod-core-life';
+import type { ArchitectureMetrics, FurnitureFitTag } from '@lifesim/mod-core-life';
 import type { WorldKitId } from './world-kits';
 
 export type BuildingVisualKit = 'modern' | WorldKitId;
@@ -204,6 +204,10 @@ export interface BuildingBlueprint {
   scaleTraditionId?: string;
   /** Optional derived physical architecture metrics (omitted for legacy `'standard'`). */
   architecture?: ArchitectureMetrics;
+  /** Optional multi-species furniture fit tags stocked by buildings in this tradition. */
+  acceptedFits?: readonly FurnitureFitTag[];
+  /** True when venues in this tradition stock inclusive multi-fit seating and work options. */
+  inclusive?: boolean;
 }
 
 export interface BlueprintPlaceRoomInput {
@@ -244,6 +248,10 @@ export interface BlueprintInput {
   scaleTraditionId?: string;
   /** Optional derived physical architecture metrics for non-standard traditions. */
   architecture?: ArchitectureMetrics;
+  /** Optional multi-species furniture fit tags stocked by buildings in this tradition. */
+  acceptedFits?: readonly FurnitureFitTag[];
+  /** True when venues in this tradition stock inclusive multi-fit seating and work options. */
+  inclusive?: boolean;
 }
 
 /** The usual window of each kind of building, in metres, and how far apart they stand. What isn't listed has the plain one. */
@@ -2572,5 +2580,7 @@ export function blueprintFor(input: BlueprintInput): BuildingBlueprint {
     seed,
     ...(arch && input.scaleTraditionId ? { scaleTraditionId: input.scaleTraditionId } : {}),
     ...(arch ? { architecture: arch } : {}),
+    ...(arch && input.acceptedFits?.length ? { acceptedFits: input.acceptedFits } : {}),
+    ...(arch && input.inclusive ? { inclusive: true } : {}),
   };
 }

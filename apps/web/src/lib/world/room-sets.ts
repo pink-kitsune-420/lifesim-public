@@ -2,6 +2,7 @@
 // nightstands beside it, chairs stand round a table. Every wish of a room is a list of sets from roomy to small, and the
 // first that fits is taken; a large room gets more of them instead of the same few in its corners.
 
+import type { FurnitureFitTag } from '@lifesim/bundled';
 import type { ActivityStation } from './activity-stations';
 import { CELL_D, cellRow, cellsIn } from './cells';
 import type { PropKind } from './prop-parts';
@@ -44,6 +45,7 @@ export interface FurnSpec {
   d: number;
   preferWalls?: readonly RoomWallSide[];
   station?: FurnStation;
+  fits?: readonly FurnitureFitTag[];
 }
 /** A thing in its set: the wall is behind the set at -z, and whoever comes to it stands at +z. */
 export interface SetPiece {
@@ -55,6 +57,7 @@ export interface SetPiece {
   z: number;
   turns?: 0 | 1 | 2 | 3;
   station?: FurnStation;
+  fits?: readonly FurnitureFitTag[];
   /** Locked away, where nobody has to get to it. */
   inside?: true;
 }
@@ -97,6 +100,10 @@ export interface RoomNeeds {
   hearth: boolean;
   /** The building stands the other way round: its front is furthest from you. */
   turned?: boolean;
+  /** Multi-species furniture fit tags normally stocked by this venue (omitted for `'standard'`). */
+  acceptedFits?: readonly FurnitureFitTag[];
+  /** Inclusive venues automatically stock multi-fit seating, standing desks, and resting spots. */
+  inclusive?: boolean;
 }
 
 const piece = (id: string, shape: FurnShape, w: number, d: number, x = 0, z = 0, turns: SetPiece['turns'] = 0, station?: FurnStation): SetPiece => ({
@@ -388,6 +395,45 @@ function useOf({ kind, placeKind, archetype, category }: RoomNeeds): string {
 
 /** What a room of this kind and size is furnished with, or null where it is a list of single things. */
 export function wishesFor(r: RoomNeeds): Wish[] | null {
+  const base = baseWishesFor(r);
+  if (!base) return null;
+  const fits = r.acceptedFits;
+  if (!r.inclusive && (!fits || !fits.some((t) => t === 'quadruped' || t === 'serpentine' || t === 'winged' || t === 'aquatic'))) {
+    return base;
+  }
+  const has = (tag: FurnitureFitTag) => !!r.inclusive || !!fits?.includes(tag);
+  const k = useOf(r);
+  const extras: Wish[] = [];
+  const social = ['living', 'hall', 'lounge', 'cafe', 'bar', 'common', 'parlour', 'cottage'].includes(k);
+  const sleeping = ['bedroom', 'suite'].includes(k);
+  const working = ['study', 'office', 'library'].includes(k);
+  const wet = ['bathroom', 'spa'].includes(k);
+  if (social || sleeping) {
+    if (has('quadruped')) {
+      extras.push([single('resting-stall', 'resting-stall', 2.0, 1.35, BACK, { corner: true, front: 0.7 }, SLEEP)]);
+    }
+    if (has('serpentine')) {
+      extras.push([single('coil-cushion', 'coil-cushion', 1.25, 1.25, ANY, { corner: true, front: 0.5 }, SLEEP)]);
+    }
+  }
+  if (social) {
+    if (has('tailed') || has('winged')) {
+      extras.push([single('backless-bench', 'backless-bench', 1.6, 0.56, BACK, { front: 0.55 })]);
+    }
+    if (has('winged')) {
+      extras.push([single('wide-perch', 'wide-perch', 1.3, 0.68, BACK, { corner: true, front: 0.5 })]);
+    }
+  }
+  if (working && (r.inclusive || has('quadruped'))) {
+    extras.push([single('standing-desk', 'standing-desk', 1.15, 0.62, BACK, { front: 0.6 }, DESK)]);
+  }
+  if (wet && has('aquatic')) {
+    extras.push([single('water-basin', 'water-basin', 1.8, 1.3, BACK, { corner: true, front: 0.6 }, WASH)]);
+  }
+  return extras.length ? [...base, ...extras] : base;
+}
+
+function baseWishesFor(r: RoomNeeds): Wish[] | null {
   const { w, d, category } = r;
   const k = useOf(r);
   const area = w * d;

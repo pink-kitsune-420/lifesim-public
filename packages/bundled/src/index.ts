@@ -196,6 +196,7 @@ export {
   MOST_FLOORS,
   neededFor,
   newHouse,
+  houseScaleTraditionOf,
   partBook,
   PARTS as HOUSE_PARTS,
   partsFor,

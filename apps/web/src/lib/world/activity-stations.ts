@@ -5,6 +5,7 @@ import {
   chessRules,
   startBoard,
   startPoker,
+  type FurnitureFitTag,
   type MinigameMechanic,
   type MinigameOutcome,
   type MinigameSpec,
@@ -47,6 +48,8 @@ export interface ActivityStation {
   posture: WorldPosture;
   /** Physical seat height above floor in metres (used on non-standard scaled furniture). */
   seatHeightM?: number;
+  /** Ergonomic body-plan tags supported by this station's furniture. */
+  fits?: readonly FurnitureFitTag[];
   mechanic?: MinigameMechanic;
   minigameSpec?: MinigameSpec;
   tableId?: string;

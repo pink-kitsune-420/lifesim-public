@@ -9,9 +9,13 @@ import {
   HOUSE_PARTS,
   HOUSE_UNIT,
   STOREY,
+  architectureForTradition,
   houseBox,
+  houseScaleTraditionOf,
   housesOf,
+  isStandardTradition,
   lieOfHouse,
+  scaleTraditionById,
   MACHINES,
   missionOf,
   workRemaining,
@@ -29,7 +33,18 @@ import type { InteriorDetail } from '../display';
 import type { ActivityStation } from './activity-stations';
 import type { LadderSpec } from './house-climb';
 import { furnishHouse, type FurnitureDefLite, type HouseRoomZone } from './house-furnish';
-import { frameParts, heapsOf, houseGeometry, houseSeed, plinthOf, scaffold, scaffoldGeometry, trestles, type HouseLook } from './house-parts';
+import {
+  frameParts,
+  heapsOf,
+  houseGeometry,
+  houseSeed,
+  houseStorey,
+  plinthOf,
+  scaffold,
+  scaffoldGeometry,
+  trestles,
+  type HouseLook,
+} from './house-parts';
 import { siteMachineParts } from './machine-parts';
 import { cargoVehicleParts } from './work-decks';
 import { limb } from './plants';
@@ -115,6 +130,8 @@ const windowsIn = (world: World, district?: string): HouseLook['windows'] => {
 };
 function lookOfHouse(world: World, h: House, book: Book, openDoors?: ReadonlySet<string>): HouseLook {
   const { low, high } = lieOfHouse(world, h);
+  const trad = houseScaleTraditionOf(world, h);
+  const architecture = isStandardTradition(trad) ? undefined : architectureForTradition(trad);
   return {
     part: (id) => book.part(id),
     ...(h.fittings ? { fittings: h.fittings } : {}),
@@ -125,6 +142,7 @@ function lookOfHouse(world: World, h: House, book: Book, openDoors?: ReadonlySet
     houseId: h.id,
     unfinished: workRemaining(h) > 0,
     ...(openDoors ? { openDoors } : {}),
+    ...(architecture ? { architecture } : {}),
   };
 }
 
@@ -134,6 +152,8 @@ export function drawnHouse(game: Game, draft: HouseDraft, seed: number): Outdoor
   const book = bookOf(game);
   const fittings: Partial<Record<ExtraSlot, Fitting>> = {};
   for (const [k, part] of Object.entries(draft.fittings ?? {})) if (part) fittings[k as ExtraSlot] = { part, done: true };
+  const trad = draft.scaleTradition ? scaleTraditionById(game.content, draft.scaleTradition) : undefined;
+  const architecture = trad && !isStandardTradition(trad) ? architectureForTradition(trad) : undefined;
   const parts = frameParts(
     draft.frame,
     {},
@@ -144,6 +164,7 @@ export function drawnHouse(game: Game, draft: HouseDraft, seed: number): Outdoor
       windows: windowsIn(game.world),
       light: null,
       seed,
+      ...(architecture ? { architecture } : {}),
     },
   );
   const b = frameBounds(draft.frame);
@@ -182,6 +203,7 @@ export function houseObjects(
     ? furnishHouse(world, h, look, y, book.furniture)
     : { parts: [], solids: [], stations: [], rooms: [], hydroSpots: [] };
   const plinth = plinthOf(look.fall);
+  const storeyH = houseStorey(look);
   const roofTop = tall(rawParts);
   const overlays: PropPart[] = [];
   for (const fid of Object.keys(h.fire ?? {})) {
@@ -189,7 +211,7 @@ export function houseObjects(
     if (!p) continue;
     const lx = h.at.x + (p.x + 0.5) * HOUSE_UNIT - b.cx;
     const lz = h.at.z + (p.z + 0.5) * HOUSE_UNIT - b.cz;
-    const ly = p.kind === 'roof' ? Math.max(plinth + p.level * STOREY + 0.35, roofTop - 0.55) : plinth + p.level * STOREY + 1.1;
+    const ly = p.kind === 'roof' ? Math.max(plinth + p.level * storeyH + 0.35, roofTop - 0.55) : plinth + p.level * storeyH + 1.1;
     overlays.push(
       { s: 'ball', x: lx, y: ly + 0.4, z: lz, w: 0.72, h: 0.95, d: 0.72, c: '#ff7a29', glow: true },
       { s: 'ball', x: lx, y: ly + 0.85, z: lz, w: 0.42, h: 0.65, d: 0.42, c: '#ffd659', glow: true },
@@ -202,7 +224,7 @@ export function houseObjects(
     if (p) {
       const lx = h.at.x + (p.x + 0.5) * HOUSE_UNIT - b.cx;
       const lz = h.at.z + (p.z + 0.5) * HOUSE_UNIT - b.cz;
-      const ly = p.kind === 'roof' ? Math.max(plinth + p.level * STOREY + 0.35, roofTop - 0.45) : plinth + p.level * STOREY + 1.3;
+      const ly = p.kind === 'roof' ? Math.max(plinth + p.level * storeyH + 0.35, roofTop - 0.45) : plinth + p.level * storeyH + 1.3;
       overlays.push(
         { s: 'cyl', x: lx, y: ly, z: lz, w: 1.15, h: 0.16, d: 1.15, c: '#e05252', glow: true },
         { s: 'ball', x: lx, y: ly + 0.65, z: lz, w: 0.45, h: 0.65, d: 0.45, c: '#bfefff', glow: true },
@@ -242,7 +264,7 @@ export function houseObjects(
   const padSpec = h.buildingClass === 'launch-pad' && left === 0 ? padRocketSpecFor(world, h.district, h.place, true) : null;
   const padAnim = padSpec ? launchAnim.isAnimatingVehicle(padSpec.vehicleId) : false;
   const padStamp = padSpec ? `${padSpec.vehicleId}:${padSpec.phase}:${padSpec.role}:${padAnim ? 'a' : 's'}` : '';
-  const stamp = `${Object.keys(h.frame).length}.${left}.${look.light ?? ''}.${openStamp}.${paintHash ? houseSeed(paintHash) % 997 : 0}.${machineStamp}.${delivering ? 1 : 0}.${showInterior ? `i${furnCount}` : 'x'}.${interiorMode}.${hazardStamp}.${padStamp}`;
+  const stamp = `${Object.keys(h.frame).length}.${left}.${look.light ?? ''}.${openStamp}.${paintHash ? houseSeed(paintHash) % 997 : 0}.${machineStamp}.${delivering ? 1 : 0}.${showInterior ? `i${furnCount}` : 'x'}.${interiorMode}.${hazardStamp}.${padStamp}.${h.scaleTradition ?? ''}`;
   const things: OutdoorObject[] = [
     {
       id: `${key}!${stamp}`,
@@ -256,6 +278,7 @@ export function houseObjects(
       parts,
       solid: false,
       houseFall: look.fall,
+      ...(storeyH !== STOREY ? { houseStoreyH: storeyH } : {}),
       ...(h.place ? { placeId: h.place } : {}),
     },
   ];

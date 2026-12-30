@@ -1,10 +1,13 @@
 import {
+  architectureForTradition,
   besideEdge,
   districtKitOf,
   frameBounds,
   homely,
   HOUSE_UNIT as UNIT,
+  houseScaleTraditionOf,
   indoorClimate,
+  isStandardTradition,
   roomsIn,
   STOREY,
   underFlight,
@@ -13,8 +16,20 @@ import {
 } from '@lifesim/bundled';
 import type { World } from '@lifesim/engine';
 import type { ActivityStation } from './activity-stations';
-import { plinthOf, type HouseLook } from './house-parts';
-import { box, buildProp, hashText, propEraForKit, turnParts, type PropKind, type PropPart } from './prop-parts';
+import { plinthOf, houseStorey, type HouseLook } from './house-parts';
+import {
+  box,
+  buildProp,
+  furnitureFitsOf,
+  hashText,
+  propEraForKit,
+  propHorizontalScale,
+  propVerticalScale,
+  scalePropParts,
+  turnParts,
+  type PropKind,
+  type PropPart,
+} from './prop-parts';
 import { createRoomOccupancy, findWallSlot, overlaps2D, type RoomAABB2D } from './room-slot-solver';
 import { roomTheme, type RoomTemplateKind } from './room-themes';
 import { propColorsFor } from './scene-plan';
@@ -67,6 +82,8 @@ export function roomListOfHouse(world: World, h: House, groundLowY: number, fall
   const b = frameBounds(h.frame);
   if (!Number.isFinite(b.x0)) return [];
   const baseY = groundLowY + plinthOf(fall);
+  const trad = houseScaleTraditionOf(world, h);
+  const storeyH = isStandardTradition(trad) ? STOREY : houseStorey({ architecture: architectureForTradition(trad) });
   const place = h.place ? world.places[h.place] : undefined;
   if (place?.rooms?.length) {
     return place.rooms.flatMap((r): HouseRoomZone[] => {
@@ -86,7 +103,7 @@ export function roomListOfHouse(world: World, h: House, groundLowY: number, fall
           maxX: minX + r.at.w,
           minZ,
           maxZ: minZ + r.at.d,
-          floorY: baseY + level * STOREY,
+          floorY: baseY + level * storeyH,
         },
       ];
     });
@@ -116,7 +133,7 @@ export function roomListOfHouse(world: World, h: House, groundLowY: number, fall
       maxX: h.at.x + rx1 * UNIT,
       minZ: h.at.z + rz0 * UNIT,
       maxZ: h.at.z + rz1 * UNIT,
-      floorY: baseY + r.level * STOREY,
+      floorY: baseY + r.level * storeyH,
     };
   });
 }
@@ -402,6 +419,18 @@ export function furnishHouse(
       if (wired && !coveredSlots.has('tv')) defaults.push({ id: 'tv', shape: 'tv', w: 1.05, d: 0.38, slot: 'tv', wall: 'e' });
       if (look.light && !coveredSlots.has('lighting'))
         defaults.push({ id: 'lamp', shape: 'floor-lamp', w: 0.42, d: 0.42, slot: 'lighting', wall: 'w' });
+      if (look.architecture?.needsRamp) {
+        defaults.push({
+          id: 'resting-stall',
+          shape: 'resting-stall',
+          w: 1.9,
+          d: 1.25,
+          slot: 'seating',
+          wall: 's',
+          station: { label: 'Rest in stall', kind: 'sleep', furnitureType: 'bed', posture: 'lie' },
+        });
+        defaults.push({ id: 'backless-bench', shape: 'backless-bench', w: 1.5, d: 0.55, slot: 'seat', wall: 'w' });
+      }
     }
 
     // Wall-mounted copper supply headers and combi-boiler on the north wall (never takes floor slots).
@@ -510,7 +539,14 @@ export function furnishHouse(
         });
       }
       taken.push({ minX: slot.x - slot.fw / 2, maxX: slot.x + slot.fw / 2, minZ: slot.z - slot.fd / 2, maxZ: slot.z + slot.fd / 2 });
-      const raw = buildProp(spec.shape, spec.w, spec.d, colors, hashText(`${h.id}:${r.roomId}:${spec.id}`));
+      const hScale = look.architecture ? propHorizontalScale(look.architecture) : 1;
+      const vScale = look.architecture ? propVerticalScale(spec.shape, look.architecture) : 1;
+      const raw = scalePropParts(
+        buildProp(spec.shape, spec.w * hScale, spec.d * hScale, colors, hashText(`${h.id}:${r.roomId}:${spec.id}`)),
+        1,
+        vScale,
+        1,
+      );
       const turned = turnParts(raw, slot.turns);
       let topH = 0;
       for (const p of turned) {
@@ -543,6 +579,10 @@ export function furnishHouse(
           z: sz,
           radiusM: 1.4,
           posture: spec.station.posture,
+          ...(look.architecture && (spec.station.posture === 'sit' || spec.station.posture === 'lie')
+            ? { seatHeightM: look.architecture.seatHeightM }
+            : {}),
+          fits: furnitureFitsOf(spec.shape),
           seats: 1,
           yaw: Math.atan2(-fx, -fz),
         });

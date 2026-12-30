@@ -11,6 +11,7 @@ export {
   SCALE_TRADITIONS_FLAG,
   WORLD_SCALE_OPTION_ID,
   architectureForTradition,
+  canClimbNarrowAccess,
   doorClearanceFor,
   furnitureFitsOccupant,
   isStandardTradition,

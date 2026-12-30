@@ -32,6 +32,8 @@ export interface Flight {
   storeyH?: number;
   /** Optional target riser height in metres (determines step count when scaled). */
   riserM?: number;
+  /** Render and treat as a walkable inclined ramp for quadruped/mixed-species access. */
+  ramp?: boolean;
 }
 
 /** Floor-to-floor height of a flight (exact legacy `STOREY` when unset). */
@@ -48,7 +50,7 @@ export function flightIn(
   run: number,
   portalId: string,
   to: string,
-  opts?: { storeyH?: number; riserM?: number },
+  opts?: { storeyH?: number; riserM?: number; ramp?: boolean },
 ): Flight {
   const x = side === 'left' ? room.minX - STRIP / 2 : room.maxX + STRIP / 2;
   const zFoot = up ? room.maxZ - LANDING : room.minZ + LANDING + run;
@@ -63,6 +65,7 @@ export function flightIn(
     zTop: zFoot - run,
     ...(opts?.storeyH !== undefined ? { storeyH: opts.storeyH } : {}),
     ...(opts?.riserM !== undefined ? { riserM: opts.riserM } : {}),
+    ...(opts?.ramp ? { ramp: true } : {}),
   };
 }
 
@@ -132,7 +135,7 @@ export function stairPieces(f: Flight): StairPiece[] {
   const [tread, riser, post] = stone ? ['#aaa398', '#8d867b', '#5b554d'] : [colors.wood, shade(colors.wood, -0.2), colors.woodDark];
   const box = (x: number, y: number, z: number, w: number, h: number, d: number, c: string): PropPart => ({ s: 'box', x, y, z, w, h, d, c });
   const storeyH = flightStorey(f);
-  const steps = f.riserM ? Math.max(8, Math.round(storeyH / f.riserM)) : STEPS;
+  const steps = f.ramp ? 16 : f.riserM ? Math.max(8, Math.round(storeyH / f.riserM)) : STEPS;
   const railH = f.storeyH !== undefined ? RAIL * (storeyH / STOREY) : RAIL;
   const deep = (f.zFoot - f.zTop) / steps;
   const rise = storeyH / steps;
@@ -143,11 +146,20 @@ export function stairPieces(f: Flight): StairPiece[] {
     const top = base + (i + 1) * rise;
     const z = f.zFoot - (i + 0.5) * deep;
     const under = top - rise - base;
-    const parts = [
-      ...(under > 0 ? [box(0, base, 0, f.w, under, deep, shade(riser, -0.12))] : []),
-      box(0, top - rise, 0, f.w, rise - 0.05, deep, riser),
-      box(0, top - 0.05, 0.02, f.w + 0.04, 0.05, deep + 0.04, tread),
-    ];
+    const parts = f.ramp
+      ? [
+          ...(under > 0 ? [box(0, base, 0, f.w, under, deep + 0.02, shade(riser, -0.14))] : []),
+          box(0, top - rise, 0, f.w, rise + 0.01, deep + 0.04, tread),
+          // Raised safety curb along both edges and subtle grip cleat every other plank.
+          ...(i % 2 === 0 ? [box(0, top, 0, f.w - 0.14, 0.018, 0.04, post)] : []),
+          box(inner * (f.w / 2 - 0.04), top, 0, 0.07, 0.09, deep + 0.04, post),
+          box(-inner * (f.w / 2 - 0.04), top, 0, 0.07, 0.09, deep + 0.04, post),
+        ]
+      : [
+          ...(under > 0 ? [box(0, base, 0, f.w, under, deep, shade(riser, -0.12))] : []),
+          box(0, top - rise, 0, f.w, rise - 0.05, deep, riser),
+          box(0, top - 0.05, 0.02, f.w + 0.04, 0.05, deep + 0.04, tread),
+        ];
     // A banister on the open side, as long as it is in the room.
     if (f.up && top < storeyH - 0.3) {
       if (i % 2 === 0) parts.push(box(inner * (f.w / 2 - 0.04), top, 0, 0.045, railH, 0.045, post));

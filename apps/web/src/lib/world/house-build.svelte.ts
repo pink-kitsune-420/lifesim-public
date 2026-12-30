@@ -1,8 +1,11 @@
 import {
+  architectureForTradition,
   canPlaceAt,
   frameId,
   HOUSE_UNIT as UNIT,
+  houseScaleTraditionOf,
   housesOf,
+  isStandardTradition,
   lieOfHouse,
   PAINT_SWATCHES,
   paintPieceByHand,
@@ -19,6 +22,7 @@ import {
   wholeFrame,
   workPieceStep,
   worksOn,
+  type ArchitectureMetrics,
   type BuildingPart,
   type Frame,
   type FrameKind,
@@ -29,7 +33,7 @@ import {
 } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
 import { session } from '../session.svelte';
-import { draftOutlineParts, piecePreviewParts, plinthOf } from './house-parts';
+import { draftOutlineParts, houseStorey, piecePreviewParts, plinthOf } from './house-parts';
 import type { PropPart } from './prop-parts';
 import { recordWorldPosition, type WorldController } from './world-controller';
 
@@ -57,7 +61,7 @@ export interface BuildCursor {
 const DIRS: readonly HouseSide[] = ['n', 'e', 's', 'w'];
 const MODES: readonly BuildMode[] = ['place', 'work', 'remove', 'paint'];
 
-const pieceCentre = (h: House, p: Placed): { x: number; z: number; y: number } => {
+const pieceCentre = (h: House, p: Placed, storeyH = STOREY): { x: number; z: number; y: number } => {
   const flat = (p.axis ?? 'x') === 'x';
   const gx =
     p.kind === 'post'
@@ -75,7 +79,12 @@ const pieceCentre = (h: House, p: Placed): { x: number; z: number; y: number } =
           ? p.z
           : p.z + 0.5
         : p.z + 0.5;
-  return { x: h.at.x + gx * UNIT, z: h.at.z + gz * UNIT, y: p.level * STOREY };
+  return { x: h.at.x + gx * UNIT, z: h.at.z + gz * UNIT, y: p.level * storeyH };
+};
+
+const archOfHouse = (game: Game, h: House): ArchitectureMetrics | undefined => {
+  const trad = houseScaleTraditionOf(game.world, h);
+  return isStandardTradition(trad) ? undefined : architectureForTradition(trad);
 };
 
 const motionOf = (m: string): 'gardening' | 'sawing' | 'hammering' => (m === 'digging' ? 'gardening' : m === 'sawing' ? 'sawing' : 'hammering');
@@ -112,8 +121,9 @@ export class HouseBuildState {
     const c = ctrl ?? this.ctrl;
     if (c) {
       const me = c.getPlayer();
+      const storeyH = houseStorey({ architecture: archOfHouse(game, h) });
       const relY = me.y - c.groundAt(me.x, me.z);
-      this.level = Math.max(0, Math.min(STOREYS - 1, Math.floor(relY / STOREY)));
+      this.level = Math.max(0, Math.min(STOREYS - 1, Math.floor(relY / storeyH)));
       this.walkOrigin = { x: me.x, z: me.z };
     }
     this.syncPart(game);
@@ -272,7 +282,9 @@ export class HouseBuildState {
     const { low, high } = lieOfHouse(game.world, h);
     const fall = high - low;
     const base = plinthOf(fall);
-    const worldY = low + base + this.level * STOREY;
+    const architecture = archOfHouse(game, h);
+    const storeyH = houseStorey({ architecture });
+    const worldY = low + base + this.level * storeyH;
 
     let targetId: string | null = null;
     let piece: Placed | null = null;
@@ -337,8 +349,8 @@ export class HouseBuildState {
       }
     }
 
-    const previewParts = piece ? piecePreviewParts(piece, fall, color) : [];
-    const draftParts = draftOutlineParts(h, fall, this.mode === 'work' ? (targetId ?? undefined) : undefined);
+    const previewParts = piece ? piecePreviewParts(piece, fall, color, architecture) : [];
+    const draftParts = draftOutlineParts(h, fall, this.mode === 'work' ? (targetId ?? undefined) : undefined, architecture);
     const draftKey = Object.keys(h.draft).sort().join(',');
     const previewKey = [this.houseId, this.mode, targetId ?? '', color, piece?.opening ?? '', piece?.to ?? '', piece?.step ?? '', draftKey].join('|');
 

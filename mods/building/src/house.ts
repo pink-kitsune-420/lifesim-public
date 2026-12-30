@@ -1,7 +1,15 @@
 // A house somebody is having built or has built: where its peg sits, the pieces standing right now, the blueprint pieces still
 // to come, and optional house-wide fittings. Everything (structure, cost, work, rooms, maps and views) reads these same pieces.
 import { type Content, type Game, type Id, type ModApi, type Place, type RoomDef, type World } from '@lifesim/engine';
-import { OWN_HOUSE, timelineTagsOf, trackAgeIdOf, WILD_PLACE } from '@lifesim/mod-core-life';
+import {
+  BUILTIN_SCALE_TRADITIONS,
+  OWN_HOUSE,
+  resolveDistrictTraditionForWorld,
+  timelineTagsOf,
+  trackAgeIdOf,
+  WILD_PLACE,
+  type ScaleTraditionDef,
+} from '@lifesim/mod-core-life';
 import {
   besideEdge,
   frameBounds,
@@ -39,6 +47,8 @@ export interface HouseDraft {
   uses?: Record<string, RoomUse>;
   /** Structural class controlling reach/storey/crew limits and completed utility hooks. */
   buildingClass?: BuildingClass;
+  /** Optional founding physical scale tradition id (omitted for legacy `'standard'`). */
+  scaleTradition?: string;
 }
 
 export interface House {
@@ -50,6 +60,8 @@ export interface House {
   district: Id;
   /** Structural class (defaults to `house`). */
   buildingClass?: BuildingClass;
+  /** Optional founding physical scale tradition id (omitted for legacy `'standard'`). */
+  scaleTradition?: string;
   /** Pieces standing right now. */
   frame: Frame;
   /** Blueprint pieces still to be built. */
@@ -149,7 +161,19 @@ export function draftFromPlan(plan: HousePlan): HouseDraft {
   };
 }
 
-export function draftOfHouse(h: Pick<House, 'frame' | 'draft' | 'fittings' | 'uses' | 'buildingClass'>): HouseDraft {
+export function houseScaleTraditionOf(
+  world: World,
+  h: Pick<House, 'district' | 'scaleTradition'>,
+  traditions: readonly ScaleTraditionDef[] = BUILTIN_SCALE_TRADITIONS,
+): ScaleTraditionDef {
+  if (h.scaleTradition) {
+    const found = traditions.find((t) => t.id === h.scaleTradition);
+    if (found) return found;
+  }
+  return resolveDistrictTraditionForWorld(world, h.district, traditions);
+}
+
+export function draftOfHouse(h: Pick<House, 'frame' | 'draft' | 'fittings' | 'uses' | 'buildingClass' | 'scaleTradition'>): HouseDraft {
   const fittings: Partial<Record<ExtraSlot, Id>> = {};
   for (const slot of EXTRAS) if (h.fittings?.[slot]) fittings[slot] = h.fittings[slot]!.part;
   return {
@@ -157,6 +181,7 @@ export function draftOfHouse(h: Pick<House, 'frame' | 'draft' | 'fittings' | 'us
     ...(Object.keys(fittings).length ? { fittings } : {}),
     ...(h.uses ? { uses: { ...h.uses } } : {}),
     ...(h.buildingClass ? { buildingClass: h.buildingClass } : {}),
+    ...(h.scaleTradition ? { scaleTradition: h.scaleTradition } : {}),
   };
 }
 
@@ -786,6 +811,8 @@ export function newHouse(game: Game, who: Id, spot: { x: number; z: number; dist
   const at = { x: spot.x - ((b.x0 + b.x1) * UNIT) / 2, z: spot.z - ((b.z0 + b.z1) * UNIT) / 2 };
   const fittings: Partial<Record<ExtraSlot, Fitting>> = {};
   for (const slot of EXTRAS) if (draft.fittings?.[slot]) fittings[slot] = { part: draft.fittings[slot]!, done: false };
+  const distTrad = resolveDistrictTraditionForWorld(game.world, spot.district);
+  const explicitTrad = draft.scaleTradition && (draft.scaleTradition !== 'standard' || distTrad.id !== 'standard') ? draft.scaleTradition : undefined;
   return {
     id: `${Math.round(spot.x * 10)}.${Math.round(spot.z * 10)}`,
     own: who,
@@ -793,6 +820,7 @@ export function newHouse(game: Game, who: Id, spot: { x: number; z: number; dist
     at,
     district: spot.district,
     ...(draft.buildingClass ? { buildingClass: draft.buildingClass } : {}),
+    ...(explicitTrad ? { scaleTradition: explicitTrad } : {}),
     frame: {},
     draft: structuredClone(draft.frame),
     ...(Object.keys(fittings).length ? { fittings } : {}),
@@ -812,7 +840,7 @@ export function altered(
   game: Game,
   h: House,
   next: HouseDraft,
-): Pick<House, 'frame' | 'draft' | 'fittings' | 'uses' | 'into' | 'worn' | 'buildingClass'> {
+): Pick<House, 'frame' | 'draft' | 'fittings' | 'uses' | 'into' | 'worn' | 'buildingClass' | 'scaleTradition'> {
   const kept: Record<string, Placed> = {};
   for (const [id, p] of Object.entries(next.frame)) {
     const old = h.frame[id];
@@ -833,10 +861,14 @@ export function altered(
     fittings[slot] = { part, done: !!prev && prev.done && prev.part === part };
   }
   const cls = next.buildingClass ?? h.buildingClass;
+  const distTrad = resolveDistrictTraditionForWorld(game.world, h.district);
+  const rawTrad = next.scaleTradition;
+  const explicitTrad = rawTrad && (rawTrad !== 'standard' || distTrad.id !== 'standard') ? rawTrad : undefined;
   return {
     frame,
     draft,
     ...(cls ? { buildingClass: cls } : {}),
+    ...(explicitTrad ? { scaleTradition: explicitTrad } : {}),
     ...(Object.keys(fittings).length ? { fittings } : {}),
     ...(next.uses ? { uses: { ...next.uses } } : {}),
     into: 0,
