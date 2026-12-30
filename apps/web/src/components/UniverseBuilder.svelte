@@ -641,7 +641,7 @@
     align-items: center;
     justify-content: center;
     padding: 0.75rem;
-    z-index: 60;
+    z-index: calc(var(--z-wizard) + 1);
   }
   .ub-modal {
     width: min(56rem, 100%);
