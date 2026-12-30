@@ -103,6 +103,12 @@ Phase 1 built the universal, physically interactable world substrate. **Phase 2 
 - **Multiplayer PvP Tabletop Fairness (`mp-policy` + Host Config + Relay):** Configurable `disablePvpAutoplay`, `disablePvpHints`, `allowPveAssist`, `turnClockSec` (`0 | 30 | 60 | 120`), `timeoutPolicy` (`auto-play | forfeit`), and `allowCashStakes` across `mp-policy.ts`, `mods/activities`, `MultiplayerModal`, `apps/world-server/world-room.mjs`, and `apps/relay/server.mjs`.
 - **Held-Card Privacy & Streamer Censoring:** Server-side hole-card stripping per peer in `world-room.mjs` (never leaking opponent faces over the wire), remote card-back/blur rendering, local **Hold-to-Peek (`Space`/button)** + optional Click-to-Lock when Streamer Mode is off, configurable censor style (`classic-back | pixel-blur | frosted-bar | custom-pack`), and spectator privacy toggle (`spectatorsSeeHoleCards`).
 
+### Slice 9c — Illustrated 2D First-Person Station View
+
+- Pressing **`[V]` 1st Person** (or enabling **Auto-FPV**) in `2D Side` / `2D Top` enters **`LiveFirstPerson2D.svelte`**: an illustrated, era- and time-of-day-matched first-person tabletop/kitchen stage (`live-fpv-2d.ts`) with zero WebGL required.
+- Renders your **opponent or dining companion across the table** with live floating speech bubbles, **directly clickable perspective Chess/Checkers boards, Poker felt with fanned cards in-hand (Streamer Blur / Frosted Bar / Hold-to-Peek), Solitaire, and Kitchen Fridge/Prep/Stove/Dining stations**, and **illustrated 2D foreground hands & sleeves** matching your character's real skin tone and outfit colors.
+- Automatically hides the side-dock while in 2D First-Person mode so the whole screen becomes the interactive station; `Exit 1st Person (V)` stays anchored cleanly at the bottom.
+
 ### Slice 10 — Home Living, Grooming, Wardrobe & Domestic Chores In-World
 
 - **Bed & rest:** animated climb-in, blanket pull, sleep/nap breathing, alarm wake, `Finish Step` skip.
