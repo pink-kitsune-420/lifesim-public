@@ -100,6 +100,7 @@
   import { OWN_DRONE } from '../lib/world/drones';
   import { PicturePace, STANDSTILL_SIZE } from '../lib/world/picture-pace';
   import { Forerunners, shadersReady } from '../lib/world/shaders-ready';
+  import { lookedInto, type Deck } from '../lib/world/decks';
   import { StreetMovers3D, teamsWithLand, withLand } from '../lib/world/street-movers-3d';
   import { Animals3D, type AnimalView } from '../lib/world/animals-3d';
   import { alongRide } from '../lib/world/teams';
@@ -614,6 +615,7 @@
     if (!worldMats || lookKey !== builtLook) {
       worldMats?.dispose();
       worldMats = createWorldMaterials(look);
+      forerunners.warmWorld(worldMats);
     }
     builtLook = lookKey;
     if (ceilingLamp) ceilingLamp.intensity = zone.kind === 'exterior' ? 0 : 1.1;
@@ -798,6 +800,18 @@
   }
   /** Short legs: up onto the seat or the bed they're using. */
   const lifted = (ctrl: WorldController) => ctrl.getCreatures().map((c) => ({ ...c, y: ctrl.groundAt(c.x, c.z) + c.up }));
+  function seatDriverInLowDeck(rig: Rig3DInstance, floorY: number, deck: Deck, isChibi: boolean) {
+    if (!isChibi) sitAtHeight(rig, floorY + 0.2);
+    if (!deck.cabin) return;
+    const { head } = rig.getJointWorldPositions();
+    if (!head) return;
+    // Keep crown (~0.13 m above head joint) cleanly >= 0.05 m below interior ceiling.
+    const maxHeadY = floorY + deck.cabin.h - 0.18;
+    if (head.y > maxHeadY) {
+      rig.root.position.y -= head.y - maxHeadY;
+      rig.root.updateMatrixWorld(true);
+    }
+  }
   function liftOntoSeat(rig: Rig3DInstance, bodyLoop: string, floorY: number, isChibi: boolean, localSeatH?: number) {
     if (!isChibi) {
       if (localSeatH !== undefined && localSeatH < 0.42 && (bodyLoop === 'seated' || bodyLoop === 'lounging')) {
@@ -1241,6 +1255,7 @@
       if (flat || (fighting && entry.rig.applyJoints)) {
         // Already resting on the ground.
       } else if (act?.pose && actor.rides && !actor.rides.spec.deck) sitAtHeight(entry.rig, actor.y + HIP_HEIGHT);
+      else if (actor.rides?.spec.deck?.low) seatDriverInLowDeck(entry.rig, actor.y, actor.rides.spec.deck, entry.chibi);
       else if (act?.pose && !(entry.chibi && actor.posture === 'sit'))
         setDown(entry.rig, act.pose, { x: entry.x, y: actor.y, z: entry.z, yawRad: entry.yawRad });
       else {
@@ -2065,6 +2080,7 @@
         playerRig.root.updateMatrixWorld(true);
         if (act && act.prop !== 'pullup-bar' && perch?.posture !== 'sit') setDown(playerRig, act.pose, player);
         else if (ride && hands && !ride.spec.deck) sitAtHeight(playerRig, player.y + HIP_HEIGHT);
+        else if (ride?.spec.deck?.low) seatDriverInLowDeck(playerRig, player.y, ride.spec.deck, playerChibi);
         else if (hands?.pose && player.motion === 'driving' && !playerChibi) setDown(playerRig, hands.pose, player);
         else if (hands?.pose && (player.motion === 'petting-low' || player.motion === 'gardening')) setDown(playerRig, hands.pose, player);
         else if (fighting && !playerRig.applyJoints) setDown(playerRig, fighting.pose, player);
@@ -2159,8 +2175,8 @@
         perfProfiler.end('3d.street', tSt0);
         const ow = worldCtrl.getOpenWorld();
         streetScene.updateDoors([player, ...secondary], ow.getOpenDoorKeys(), ow.getClosedDoorKeys(), rawDt);
-        // Looking in from outside, the roof and the near side come off while somebody walks about in there.
-        const eye = ride?.aboard && cameraMode !== 'first-person' ? (cameraMode === 'isometric-25d' ? orthoCam : perspCam) : null;
+        // Looking in from outside, the roof and near side come off for cars/cabs and while aboard.
+        const eye = ride && lookedInto(ride) && cameraMode !== 'first-person' ? (cameraMode === 'isometric-25d' ? orthoCam : perspCam) : null;
         if (streetScene.setRide(ride, (x, z) => worldCtrl!.groundAt(x, z), rawDt, eye?.position ?? null)) styleDirty = true;
         // Nobody rows with a rod in their hands.
         streetScene.setOars(worldCtrl.angling ? null : ride, animElapsed);

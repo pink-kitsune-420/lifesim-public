@@ -112,6 +112,23 @@ export function quantizeTransform(input = {}) {
   const { ride, aboard, drone } = outdoors ? input : {};
   const named = (v) => typeof v === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(v);
   const onRide = ride && named(ride.mode);
+  const sanitizeRideLook = (raw) => {
+    if (!raw || typeof raw !== 'object') return null;
+    const look = {};
+    if (named(raw.kind)) look.kind = raw.kind;
+    if (named(raw.body)) look.body = raw.body;
+    if (typeof raw.paint === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.paint)) look.paint = raw.paint;
+    if (raw.wear === 0 || raw.wear === 1 || raw.wear === 2) look.wear = raw.wear;
+    if (Array.isArray(raw.mods)) {
+      const mods = raw.mods.filter((m) => named(m)).slice(0, 8);
+      if (mods.length) look.mods = mods;
+    }
+    if (typeof raw.scale === 'number' && Number.isFinite(raw.scale)) {
+      look.scale = Math.max(0.6, Math.min(2.0, Math.round(raw.scale * 100) / 100));
+    }
+    return Object.keys(look).length ? look : null;
+  };
+  const rideLook = onRide ? sanitizeRideLook(ride.look) : null;
   // Whose deck they are on, as that player is known here; nobody means their own.
   const onDeck = aboard && typeof aboard.of === 'string' && /^[\w:-]{0,64}$/.test(aboard.of);
   return {
@@ -133,6 +150,7 @@ export function quantizeTransform(input = {}) {
           zMm: mm(ride.z, limit),
           yawMrad: mm(ride.yaw, 6284),
           yMm: typeof ride.y === 'number' ? mm(ride.y, 400_000) : null,
+          ...(rideLook ? { look: rideLook } : {}),
         }
       : null,
     aboard: onDeck ? { of: aboard.of, xMm: mm(aboard.x, 100_000), zMm: mm(aboard.z, 100_000), yawMrad: mm(aboard.yaw, 6284) } : null,

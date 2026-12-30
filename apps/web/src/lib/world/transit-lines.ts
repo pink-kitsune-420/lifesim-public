@@ -263,6 +263,7 @@ export function transitVehiclesForStops(
   stops: readonly TransitStop[],
   seconds: number,
   groundAt: (x: number, z: number) => number,
+  secondsFor?: (stopId: string) => number,
 ): TransitVehicle[] {
   const out: TransitVehicle[] = [];
   for (const stop of stops) {
@@ -270,7 +271,8 @@ export function transitVehiclesForStops(
     const deck = transitDeckForMode(mode);
     const dims = transitDimsForMode(mode);
     const phase = (Math.abs(hashText(stop.id)) % TRANSIT_CYCLE_S) * 0.65;
-    const t = (seconds + phase) % TRANSIT_CYCLE_S;
+    const clock = secondsFor ? secondsFor(stop.id) : seconds;
+    const t = (clock + phase) % TRANSIT_CYCLE_S;
     const travel = TRANSIT_CYCLE_S - TRANSIT_DWELL_S;
     const half = travel / 2;
     const margin = dims.d * 0.6 + 6;

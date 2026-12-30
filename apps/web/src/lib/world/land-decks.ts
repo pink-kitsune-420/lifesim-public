@@ -185,15 +185,15 @@ export function busDeck(accent = '#2563eb', body = '#f1f5f9'): Deck {
       [back + 0.05, half],
       [front - 0.05, half],
     ],
-    helm: { x: -0.68, z: 3.72 },
+    helm: { x: 0.68, z: 3.72 },
     helmSits: true,
     aisle: true,
     seats,
     hull: [
       box(0, y - 0.24, 0, half * 2 + 0.08, 0.24, front - back + 0.1, DARK),
       box(0, y - 0.01, 0, half * 2, 0.02, front - back, FLOOR),
-      // Low step on right door side
-      box(half + 0.04, 0.24, 3.05, 0.28, 0.12, 1.0, TRIM),
+      // Low step on right (curb, -X) door side for right-hand traffic
+      box(-(half + 0.04), 0.24, 3.05, 0.28, 0.12, 1.0, TRIM),
       // Headlamps & tail lamps
       box(-0.88, y + 0.18, front + 0.06, 0.34, 0.18, 0.06, '#fef08a', true),
       box(0.88, y + 0.18, front + 0.06, 0.34, 0.18, 0.06, '#fef08a', true),
@@ -206,18 +206,18 @@ export function busDeck(accent = '#2563eb', body = '#f1f5f9'): Deck {
       ]),
     ],
     fixtures: [
-      // Driver seat & dashboard console
-      seatFix(y, -0.68, 3.68, 0.52, 0.44, '#334155'),
-      stand(y, -0.4, 4.35, 1.45, 0.32, 0.78, [
+      // Driver seat & dashboard console on left (+X) side for right-hand traffic
+      seatFix(y, 0.68, 3.68, 0.52, 0.44, '#334155'),
+      stand(y, 0.4, 4.35, 1.45, 0.32, 0.78, [
         box(0, 0, 0, 1.45, 0.62, 0.32, DARK),
-        box(-0.3, 0.62, -0.05, 0.42, 0.12, 0.26, '#475569'),
-        cyl(-0.28, 0.68, -0.1, 0.18, 0.06, '#0f172a'),
+        box(0.3, 0.62, -0.05, 0.42, 0.12, 0.26, '#475569'),
+        cyl(0.28, 0.68, -0.1, 0.18, 0.06, '#0f172a'),
       ]),
       // Passenger seat rows leaving wide central aisle (-0.54..+0.54 clear -> 1.08 m)
       ...seatRows.flatMap((z) => [seatFix(y, -0.82, z, 0.56, 0.46, SEAT_BLUE), seatFix(y, 0.82, z, 0.56, 0.46, SEAT_BLUE)]),
-      // Vertical grab poles near doorway
-      stand(y, 0.48, 2.75, 0.08, 0.08, 2.0, [cyl(0, 0, 0, 0.035, 2.0, '#e2e8f0')], false),
-      stand(y, -0.48, -1.35, 0.08, 0.08, 2.0, [cyl(0, 0, 0, 0.035, 2.0, '#e2e8f0')], false),
+      // Vertical grab poles near doorway (-X right/curb side) and rear
+      stand(y, -0.48, 2.75, 0.08, 0.08, 2.0, [cyl(0, 0, 0, 0.035, 2.0, '#e2e8f0')], false),
+      stand(y, 0.48, -1.35, 0.08, 0.08, 2.0, [cyl(0, 0, 0, 0.035, 2.0, '#e2e8f0')], false),
     ],
     cabin: landCabin({
       y,
@@ -229,7 +229,7 @@ export function busDeck(accent = '#2563eb', body = '#f1f5f9'): Deck {
       lower: accent,
       upper: body,
       roofColor: body,
-      doorGap: { side: 1, z0: 2.55, z1: 3.55 },
+      doorGap: { side: -1, z0: 2.55, z1: 3.55 },
       onRoof: [box(0, y + ceiling + 0.11, -0.6, 1.45, 0.22, 2.8, '#e2e8f0'), box(0, y + ceiling + 0.11, 3.9, 1.35, 0.24, 0.34, '#1e293b')],
       above: 0.35,
     }),

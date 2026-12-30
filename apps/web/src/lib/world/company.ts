@@ -2,10 +2,11 @@ import { AFLOAT, isSwimming, isUnder } from './in-water';
 import { spread } from './crowding';
 import { crewHere } from './house-crew';
 import { worldMultiplayer } from './multiplayer-client';
-import { droneKind, droneOf, spaceOf, worldPositionOf } from '@lifesim/bundled';
+import { droneKind, droneOf, spaceOf, vehiclesOf, worldPositionOf } from '@lifesim/bundled';
 import { session } from '../session.svelte';
 import { onDeckToWorld } from './decks';
-import { RIDES } from './vehicles';
+import { rideLookKey, rideLookSummary, rideSpecFromLook, rideSpecOf } from './street-things';
+import { RIDES, type RideSpec } from './vehicles';
 import { rideHeight, type OthersRide, type WorldActorState, type WorldController } from './world-controller';
 
 /** The room other players know this spot by. Streets are shared by everyone whose town is the same. */
@@ -70,32 +71,52 @@ function ridesHere(ctrl: WorldController, dt: number, now: number): OthersRide[]
   if (!ctrl.isOutside) return [];
   const here = sharedRoomId(ctrl);
   const out: OthersRide[] = [];
-  const add = (id: string, name: string, mode: string, to: Followed, open: boolean) => {
-    const spec = RIDES[mode];
+  const add = (id: string, name: string, mode: string, to: Followed, open: boolean, specOverride?: RideSpec, lookKey?: string) => {
+    const spec = specOverride ?? RIDES[mode];
     if (!spec) return;
     const { x, z, y, yaw, speed } = follow(`ride:${id}`, to, dt, now);
     // Its engine runs while somebody is aboard it.
     const flies = spec.air ? { ...(y === undefined ? {} : { y }), spin: open || y !== undefined ? 1 : 0 } : {};
-    const ride = { id, name, spec, state: { x, z, yawRad: yaw, speed, ...flies }, open };
+    const ride = { id, name, spec, state: { x, z, yawRad: yaw, speed, ...flies }, open, ...(lookKey ? { lookKey } : {}) };
     out.push(ride);
     if (open) lost.set(id, ride);
   };
   // Whoever has taken us along is still with us, though they were told first where that is.
   const host = pilotOf(ctrl) && ctrl.getRide()!.guestOf;
   const heard = new Set<string>();
+  const game = session.game;
   for (const p of worldMultiplayer.peers.values()) {
     if ((p.roomId !== here && p.id !== host) || !isStillHere(ctrl, p.who)) continue;
     heard.add(p.id);
     if (p.hidden || !p.ride) lost.delete(p.id);
-    else add(p.id, p.name, p.ride.mode, p.ride, true);
+    else {
+      // Resolve custom look from the shared life's ridden vehicle if present, else from the synced ride.look packet.
+      const ownedRidden = worldMultiplayer.life && game && p.who ? vehiclesOf(game, p.who).find((v) => v.riding) : undefined;
+      const specOverride =
+        (ownedRidden && game ? rideSpecOf(game, ownedRidden) : null) ??
+        (p.ride.look ? rideSpecFromLook(p.ride.mode, p.ride.look) : null) ??
+        undefined;
+      const lk =
+        ownedRidden && game
+          ? rideLookKey(p.ride.mode, rideLookSummary(game, ownedRidden))
+          : p.ride.look
+            ? rideLookKey(p.ride.mode, p.ride.look)
+            : undefined;
+      add(p.id, p.name, p.ride.mode, p.ride, true, specOverride, lk);
+    }
   }
   for (const [id, ride] of lost) {
     if (heard.has(id)) continue;
     if (now - (followed.get(`ride:${id}`)?.heard ?? 0) > GRACE_MS) lost.delete(id);
     else out.push({ ...ride, state: { ...ride.state, speed: 0 } });
   }
-  for (const { id, name, pos } of stillHere(ctrl))
-    if (pos.ride) add(id, name, pos.ride, { ...pos, ...(pos.up ? { y: ctrl.groundAt(pos.x, pos.z) + pos.up } : {}) }, false);
+  for (const { id, name, pos } of stillHere(ctrl)) {
+    if (!pos.ride) continue;
+    const ownedRidden = game ? vehiclesOf(game, id).find((v) => v.riding) : undefined;
+    const specOverride = (ownedRidden && game ? rideSpecOf(game, ownedRidden) : null) ?? undefined;
+    const lk = ownedRidden && game ? rideLookKey(pos.ride, rideLookSummary(game, ownedRidden)) : undefined;
+    add(id, name, pos.ride, { ...pos, ...(pos.up ? { y: ctrl.groundAt(pos.x, pos.z) + pos.up } : {}) }, false, specOverride, lk);
+  }
   for (const [key, at] of followed) if (now - at.heard > 2 * GRACE_MS) followed.delete(key);
   return out;
 }
@@ -181,8 +202,13 @@ function riding(ctrl: WorldController) {
   if (!ride) return {};
   const { x, y, z, yawRad } = ride.state;
   const at = ctrl.getPlayer().rides?.at;
+  const game = session.game;
+  const own = !ride.guestOf && game ? vehiclesOf(game, game.player.id).find((v) => v.riding) : undefined;
+  const look = own && game ? rideLookSummary(game, own) : undefined;
   return {
-    ...(ride.guestOf ? {} : { ride: { mode: ride.spec.mode, x, z, yaw: yawRad % (Math.PI * 2), ...(y === undefined ? {} : { y }) } }),
+    ...(ride.guestOf
+      ? {}
+      : { ride: { mode: ride.spec.mode, x, z, yaw: yawRad % (Math.PI * 2), ...(y === undefined ? {} : { y }), ...(look ? { look } : {}) } }),
     ...(at ? { aboard: { of: ride.guestOf ?? '', x: at.x, z: at.z, yaw: at.yaw % (Math.PI * 2) } } : {}),
   };
 }

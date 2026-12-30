@@ -9,6 +9,7 @@ export class WorldAtmosphereAudio {
   private soundscape: WorldSoundscapeId = 'modern-city';
   private enabled = false;
   private volume = 0.25;
+  private lastBumpMs = 0;
 
   get isEnabled(): boolean {
     return this.enabled;
@@ -169,6 +170,61 @@ export class WorldAtmosphereAudio {
       osc.stop(now + 0.24);
     } catch {
       // Ignore WebAudio scheduling errors in restricted contexts.
+    }
+  }
+
+  /** Synthesize a brief muffled metallic vehicle bump, strictly gated by the sound toggle and volume. */
+  playVehicleBump(intensity01 = 0.5): boolean {
+    if (!this.enabled || this.volume <= 0.001) return false;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (nowMs - this.lastBumpMs < 180) return false;
+    this.ensureContext();
+    if (!this.ctx || !this.masterGain) return false;
+    this.lastBumpMs = nowMs;
+    const power = Math.max(0.15, Math.min(1, Number.isFinite(intensity01) ? intensity01 : 0.5));
+    try {
+      const ctx = this.ctx;
+      if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
+      const now = ctx.currentTime;
+      const gainPeak = Math.max(0.002, this.volume * 0.28 * power);
+
+      // Low body thud
+      const osc = ctx.createOscillator();
+      const oscGain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(95 + 25 * power, now);
+      osc.frequency.exponentialRampToValueAtTime(42, now + 0.14);
+      oscGain.gain.setValueAtTime(gainPeak, now);
+      oscGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+      osc.connect(oscGain);
+      oscGain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.17);
+
+      // Short lowpass crunch burst
+      const samples = Math.max(256, Math.floor(ctx.sampleRate * 0.12));
+      const buf = ctx.createBuffer(1, samples, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < samples; i++) {
+        const s = Math.sin(i * 19.317) * 43758.5453;
+        data[i] = (s - Math.floor(s) - 0.5) * 2;
+      }
+      const noise = ctx.createBufferSource();
+      noise.buffer = buf;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 320 + 480 * power;
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(gainPeak * 0.65, now);
+      nGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+      noise.connect(filter);
+      filter.connect(nGain);
+      nGain.connect(ctx.destination);
+      noise.start(now);
+      noise.stop(now + 0.13);
+      return true;
+    } catch {
+      return false;
     }
   }
 }

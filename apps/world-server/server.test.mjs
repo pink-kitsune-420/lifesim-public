@@ -170,6 +170,26 @@ test('world-server enforces manifest, host isolation, 18+/host-trust gate, room-
     guest.ws.send(JSON.stringify({ ...afloat, ride: { ...ride, mode: 'plane', y: 24.5 } }));
     const flown = await host.nextMsg((m) => m.type === 'peer_transform' && m.peerId === guestWelcome.selfId && m.transform.ride);
     assert.equal(flown.transform.ride.yMm, 24500);
+    // Custom vehicle look is sanitized and forwarded only when provided
+    guest.ws.send(
+      JSON.stringify({
+        ...afloat,
+        ride: {
+          ...ride,
+          mode: 'car',
+          look: { kind: 'car', body: 'saloon', paint: '#dc2626', wear: 2, mods: ['turbo-tune', '<b>bad</b>'], scale: 0.9 },
+        },
+      }),
+    );
+    const styled = await host.nextMsg((m) => m.type === 'peer_transform' && m.peerId === guestWelcome.selfId && m.transform.ride?.look);
+    assert.deepEqual(styled.transform.ride.look, {
+      kind: 'car',
+      body: 'saloon',
+      paint: '#dc2626',
+      wear: 2,
+      mods: ['turbo-tune'],
+      scale: 0.9,
+    });
     guest.ws.send(JSON.stringify({ ...afloat, ride: { ...ride, mode: '<b>' }, aboard: { of: '"><i>', x: 1e9 } }));
     const plain = await host.nextMsg((m) => m.type === 'peer_transform' && m.peerId === guestWelcome.selfId);
     assert.equal(plain.transform.ride, null);

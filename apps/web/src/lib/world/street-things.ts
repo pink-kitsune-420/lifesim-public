@@ -34,7 +34,7 @@ import {
 import type { Game } from '@lifesim/engine';
 import { aircraftDeck } from './aircraft-parts';
 import { boatDeck, buildBoat } from './boat-parts';
-import { carDeck, mopedParts, type CarBuild } from './car-parts';
+import { carDeck, mopedParts, type CarBody, type CarBuild } from './car-parts';
 import { deckParts, deckTop, type Deck } from './decks';
 import type { HouseRoomZone } from './house-furnish';
 import { itemLook, stacks } from './item-parts';
@@ -156,10 +156,90 @@ const coachOf = (paint: string): Deck => {
   return deck;
 };
 /** How far gone a car looks, by what the workshop would say of its body. */
-const wearOf = (v: OwnedVehicle): 0 | 1 | 2 => {
+export const wearOf = (v: OwnedVehicle): 0 | 1 | 2 => {
   const left = v.mechanics?.chassis ?? 100;
   return left < 35 ? 2 : left < 65 ? 1 : 0;
 };
+
+/** Compact multiplayer-safe vehicle appearance summary. */
+export interface SharedRideLookSummary {
+  kind?: string;
+  body?: string;
+  paint?: string;
+  wear?: 0 | 1 | 2;
+  mods?: string[];
+  scale?: number;
+}
+
+const VALID_CAR_BODIES = new Set<CarBody>(['saloon', 'hatch', 'estate', 'van', 'pickup', 'roadster', 'sedan', 'runabout', 'pod', 'buggy']);
+
+/** Extract a peer-syncable vehicle look from an owned vehicle in `game`. */
+export function rideLookSummary(game: Game, v: OwnedVehicle): SharedRideLookSummary {
+  const kit = worldKitOf(game.world)?.id;
+  const paint = v.paint ?? colours(v.uid).accent;
+  const baseBuild = CAR_LOOK[v.kind] ?? CAR_LOOK.car!;
+  const future = kit === 'sci-fi' || kit === 'station' || kit === 'otherworld';
+  const body = future && !v.mods?.includes('offroad-tires') && baseBuild.body === 'hatch' ? 'buggy' : baseBuild.body;
+  const placeDistrict = game.world.places[game.player.location]?.district;
+  const trad = placeDistrict ? resolveDistrictTradition(game, placeDistrict) : scaleTraditionById(game.content, worldScaleModeOf(game));
+  const carScale = isStandardTradition(trad) ? undefined : Math.max(0.78, Math.min(1.35, trad.occupant.heightM / 1.7));
+  return {
+    kind: v.kind,
+    body,
+    paint,
+    wear: kit === 'ruined' ? 2 : wearOf(v),
+    ...(v.mods?.length ? { mods: [...v.mods].slice(0, 8) } : {}),
+    ...(carScale !== undefined ? { scale: Math.round(carScale * 100) / 100 } : {}),
+  };
+}
+
+/** Deterministic model cache key for a peer ride's appearance. */
+export function rideLookKey(mode: string, look?: SharedRideLookSummary): string {
+  if (!look) return `ride:${mode}`;
+  return `ride:${mode}:${look.kind ?? ''}:${look.body ?? ''}:${look.paint ?? ''}:${look.wear ?? 0}:${(look.mods ?? []).join(',')}:${look.scale ?? 1}`;
+}
+
+const peerRideSpecs = new Map<string, RideSpec>();
+
+/** Build (and cache) a `RideSpec` reflecting another player's synced paint, body, wear, mods, and scale. */
+export function rideSpecFromLook(mode: string, look?: SharedRideLookSummary): RideSpec | null {
+  const base = RIDES[mode];
+  if (!base) return null;
+  if (!look) return base;
+  const key = rideLookKey(mode, look);
+  const hit = peerRideSpecs.get(key);
+  if (hit) return hit;
+  let spec: RideSpec = base;
+  const paint = look.paint && /^#[0-9a-fA-F]{6}$/.test(look.paint) ? look.paint : '#4f7ea8';
+  const other = mode === 'car' && look.kind ? NO_CAR[look.kind]?.(paint) : undefined;
+  if (mode === 'car' && other) {
+    spec = { ...base, ...other };
+  } else if (mode === 'car') {
+    const build = (look.kind && CAR_LOOK[look.kind]) || CAR_LOOK.car!;
+    const body: CarBody = look.body && VALID_CAR_BODIES.has(look.body as CarBody) ? (look.body as CarBody) : build.body;
+    const carScale = typeof look.scale === 'number' && Math.abs(look.scale - 1) >= 0.01 ? Math.max(0.78, Math.min(1.35, look.scale)) : undefined;
+    spec = {
+      ...base,
+      w: carScale ? build.w * carScale : build.w,
+      d: carScale ? build.d * carScale : build.d,
+      ...(carScale ? { radius: Math.round(base.radius * carScale * 100) / 100 } : {}),
+      deck: carDeck({
+        body,
+        w: build.w,
+        d: build.d,
+        paint,
+        ...(look.mods?.length ? { mods: look.mods } : {}),
+        wear: look.wear ?? 0,
+        ...(carScale ? { scale: carScale } : {}),
+      }),
+    };
+  } else if (base.deck) {
+    spec = { ...base, deck: deckOf(base, paint) };
+  }
+  if (peerRideSpecs.size > 120) peerRideSpecs.clear();
+  peerRideSpecs.set(key, spec);
+  return spec;
+}
 
 /** How an owned vehicle handles and what it's called. */
 export function rideSpecOf(game: Game, v: OwnedVehicle): RideSpec | null {

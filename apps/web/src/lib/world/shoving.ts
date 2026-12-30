@@ -3,13 +3,16 @@ import {
   moveCargoVehicle,
   moveCart,
   moveRover,
+  setTowedHitch,
   shoveCar,
   shovedCars,
   spotId,
+  towedHitchOf,
   trafficOf,
   updateVehicle,
   vehiclesOf,
   type RoadUser,
+  type TowedHitch,
   type TrafficCar,
 } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
@@ -74,10 +77,12 @@ export interface Force {
   pull: number;
 }
 /** What is hitched up behind, by which end, and to what. */
-interface Tow {
-  id: string;
-  end: 1 | -1;
-  behind: string;
+type Tow = TowedHitch;
+/** A vehicle collision above threshold, emitted for audio and wear feedback. */
+export interface BumpEvent {
+  aId: string;
+  bId: string;
+  closing: number;
 }
 type Pose = { x: number; z: number; yaw: number };
 const GRIP = 0.42;
@@ -102,6 +107,7 @@ export class Shoving {
   hold: Hold | null = null;
   tow: Tow | null = null;
   private left: Tow | null = null;
+  private readonly bumps: BumpEvent[] = [];
   private readonly moving = new Map<string, Moving>();
   private readonly bodies = new WeakMap<LooseThing, Known>();
   private readonly cars = new WeakMap<OutdoorObject, LooseThing>();
@@ -116,7 +122,21 @@ export class Shoving {
   constructor(
     private readonly game: Game,
     private readonly open: OpenWorld,
-  ) {}
+  ) {
+    this.left = towedHitchOf(this.game.world, this.game.player.id);
+  }
+
+  /** Drain recorded high-enough-speed vehicle bumps since the last frame. */
+  consumeBumps(): BumpEvent[] {
+    if (!this.bumps.length) return [];
+    return this.bumps.splice(0, this.bumps.length);
+  }
+
+  /** Re-sync pending saved tow hitch from world flags (after reload). */
+  syncSavedHitch(): Tow | null {
+    if (!this.tow) this.left = towedHitchOf(this.game.world, this.game.player.id);
+    return this.tow ?? this.left;
+  }
 
   /** What the player and others have standing about, as last listed. */
   setThings(things: readonly LooseThing[]): void {
@@ -227,7 +247,8 @@ export class Shoving {
     if (!hit) return null;
     // Standing still it is as heavy as its brakes make it.
     const was = { vx: b.vx, vz: b.vz, spin: b.spin };
-    bump(a, b, hit);
+    const closing = bump(a, b, hit);
+    if (closing >= 1.2) this.bumps.push({ aId: a.id, bId: b.id, closing });
     const goes = Math.hypot(b.vx, b.vz) > (this.moving.has(b.id) ? 0.1 : 0.25) || a.mass > b.mass * 0.4;
     if (goes && this.giveWay(b, hit.nx * hit.depth, hit.nz * hit.depth)) return null;
     // It stays: whatever ran into it is stopped, as far as it was going that way.
@@ -421,7 +442,7 @@ export class Shoving {
     const turn = Math.atan2(h.x - b.x, h.z - b.z) - state.yawRad;
     return Math.atan2(Math.sin(turn), Math.cos(turn));
   }
-  hitch(spec: RideSpec, state: RideState, id: string, end: 1 | -1): boolean {
+  hitch(spec: RideSpec, state: RideState, id: string, end: 1 | -1, persist = true): boolean {
     const b =
       this.near(state.x, state.z).find((q) => q.id === id) ??
       this.near(...(Object.values(this.hitchOf(spec, state)) as [number, number])).find((q) => q.id === id);
@@ -431,10 +452,13 @@ export class Shoving {
     if (!this.fits(b, to)) return false;
     Object.assign(this.wake(b), to, { vx: 0, vz: 0, spin: 0 });
     this.tow = { id, end, behind: spec.mode };
+    this.left = null;
+    if (persist) setTowedHitch(this.game, this.game.player.id, this.tow);
     return true;
   }
   unhitch(): void {
     this.tow = this.left = null;
+    setTowedHitch(this.game, this.game.player.id, null);
   }
   /** Whoever was driving got out: it stays on the bar, and comes along again when they drive on. */
   leave(): void {
@@ -443,10 +467,11 @@ export class Shoving {
   }
   /** Back behind the wheel, with it still there behind. */
   resume(spec: RideSpec, state: RideState): void {
-    const was = this.left;
+    const was = this.left ?? towedHitchOf(this.game.world, this.game.player.id);
     this.left = null;
     const it = was?.behind === spec.mode ? this.toHitch(spec, state) : null;
-    if (was && it?.id === was.id) this.hitch(spec, state, it.id, was.end);
+    if (was && it?.id === was.id) this.hitch(spec, state, it.id, was.end, false);
+    else if (was && was.behind === spec.mode) this.left = was;
   }
   /** How much harder it is to go with that behind, on top of the load. */
   drag(spec: RideSpec): number {
@@ -506,8 +531,9 @@ export class Shoving {
   record(): void {
     for (const m of this.moving.values()) this.save(m);
   }
-  /** Nobody is looking any more: let everything come to rest where it is. */
+  /** Nobody is looking any more: let everything come to rest where it is, keeping any saved hitch for reload. */
   settle(): void {
+    if (this.tow) this.left = this.tow;
     this.hold = this.tow = null;
     for (const m of [...this.moving.values()]) this.rest(m);
   }

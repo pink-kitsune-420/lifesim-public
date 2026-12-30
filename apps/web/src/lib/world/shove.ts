@@ -69,24 +69,25 @@ export function touching(a: Box, b: Box): Hit | null {
   return { ...best!, x, z };
 }
 
-/** Pass on the speed with which they meet. Whatever weighs `Infinity` takes no notice. */
-export function bump(a: Body, b: Body, hit: Hit): void {
+/** Pass on the speed with which they meet. Whatever weighs `Infinity` takes no notice. Returns closing speed (m/s). */
+export function bump(a: Body, b: Body, hit: Hit): number {
   const { nx, nz } = hit;
   const arm = (q: Body) => ({ rx: hit.x - q.x, rz: hit.z - q.z, im: 1 / q.mass, ii: 12 / (q.mass * (q.w * q.w + q.d * q.d)) });
   const [p, q] = [arm(a), arm(b)];
   // Turning by `spin` moves a point at (rx, rz) by spin * (rz, -rx).
   const speed = (o: Body, r: { rx: number; rz: number }) => (o.vx + o.spin * r.rz) * nx + (o.vz - o.spin * r.rx) * nz;
   const closing = speed(a, p) - speed(b, q);
-  if (closing <= 0) return;
+  if (closing <= 0) return 0;
   const [ta, tb] = [p.rz * nx - p.rx * nz, q.rz * nx - q.rx * nz];
   const j = ((1 + (closing > 1 ? BOUNCE : 0)) * closing) / (p.im + q.im + ta * ta * p.ii + tb * tb * q.ii);
-  if (!Number.isFinite(j)) return;
+  if (!Number.isFinite(j)) return 0;
   a.vx -= j * p.im * nx;
   a.vz -= j * p.im * nz;
   a.spin -= j * p.ii * ta;
   b.vx += j * q.im * nx;
   b.vz += j * q.im * nz;
   b.spin += j * q.ii * tb;
+  return closing;
 }
 
 const less = (v: number, by: number) => (Math.abs(v) <= by ? 0 : v - Math.sign(v) * by);

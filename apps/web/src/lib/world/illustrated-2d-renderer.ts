@@ -11,7 +11,7 @@ import { createWorldMaterials, type WorldMaterials } from './prop-mesh';
 import { buildArchitecturalRoom, type BuiltArchitecturalRoom } from './room-architect';
 import { PicturePace, STANDSTILL_SIZE } from './picture-pace';
 import { NightWash, type NightLamp } from './night-wash';
-import { shadersReady } from './shaders-ready';
+import { Forerunners, shadersReady } from './shaders-ready';
 import { alongRide } from './teams';
 import { StreetMovers3D, teamsWithLand, throwsShadow, withLand } from './street-movers-3d';
 import { StreetScene } from './street-scene';
@@ -190,6 +190,7 @@ export class Illustrated2DRenderer {
   private readonly tackle = new Tackle3D();
   private readonly nightWash = new NightWash();
   private readonly billboards = new ActorBillboards2D();
+  private readonly forerunners = new Forerunners();
 
   private builtRoom: BuiltArchitecturalRoom | null = null;
   private builtZoneId = '';
@@ -249,6 +250,7 @@ export class Illustrated2DRenderer {
       this.fields.group,
       this.tackle.group,
       this.billboards.group,
+      this.forerunners.group,
     );
   }
 
@@ -276,6 +278,7 @@ export class Illustrated2DRenderer {
     oldMats?.dispose();
 
     const next = createWorldMaterials({ cel: true, ink, ...(style ? { style } : {}) });
+    this.forerunners.warmWorld(next);
     this.mats = next;
     this.matsKey = styleKey;
     this.builtStyleKey = styleKey;
@@ -547,6 +550,7 @@ export class Illustrated2DRenderer {
     this.tackle.dispose();
     this.nightWash.dispose();
     this.billboards.dispose();
+    this.forerunners.dispose();
     this.mats?.dispose();
     this.mats = null;
     if (this.renderer) {

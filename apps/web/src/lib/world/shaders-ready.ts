@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { animalInk } from './animal-mesh';
+import type { WorldMaterials } from './prop-mesh';
 
 /** Longer than this and it may as well be drawn. */
 const PATIENCE_MS = 4000;
@@ -33,6 +34,9 @@ export class Forerunners {
   private readonly painted = animalInk('#000000') as THREE.MeshBasicMaterial;
   private readonly dot = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
   private readonly bones: THREE.Skeleton;
+  private worldGroup: THREE.Group | null = null;
+  private worldMats: WorldMaterials | null = null;
+  private worldSpecks: THREE.BufferGeometry[] = [];
 
   constructor() {
     this.line.shadowSide = THREE.DoubleSide;
@@ -61,7 +65,75 @@ export class Forerunners {
     this.group.traverse((o) => (o.userData.skipFlat2D = true));
   }
 
+  /** Pre-warm vehicle, glass, leaf (double-sided toon), unshadowed, smoke, and ink shaders before vehicles appear. */
+  warmWorld(mats: WorldMaterials): void {
+    if (this.worldMats === mats) return;
+    this.clearWorld();
+    this.worldMats = mats;
+    const grp = new THREE.Group();
+    grp.name = 'forerunners-world';
+    const mkGeo = (withAlpha = false, withPuff = false) => {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
+      g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), 3));
+      g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(withAlpha ? 12 : 9).fill(1), withAlpha ? 4 : 3));
+      g.setAttribute('aPane', new THREE.BufferAttribute(new Float32Array(3), 1));
+      g.setAttribute('aFinish', new THREE.BufferAttribute(new Float32Array(3), 1));
+      if (withPuff) g.setAttribute('aPuff', new THREE.BufferAttribute(new Float32Array(9), 3));
+      this.worldSpecks.push(g);
+      return g;
+    };
+    const solidGeo = mkGeo(false);
+    const glassGeo = mkGeo(true);
+    const smokeGeo = mkGeo(false, true);
+
+    const entries: Array<[THREE.BufferGeometry, THREE.Material, boolean]> = [
+      [solidGeo, mats.solidLocal, false],
+      [solidGeo, mats.solidLocal, true],
+      [solidGeo, mats.solid, false],
+      [solidGeo, mats.leaf, false],
+      [glassGeo, mats.glass, false],
+      [solidGeo, mats.glow, false],
+      [smokeGeo, mats.smoke, false],
+    ];
+    for (const [geo, mat, castShadow] of entries) {
+      const m = new THREE.Mesh(geo, mat);
+      m.castShadow = castShadow;
+      m.frustumCulled = false;
+      m.userData.skipFlat2D = true;
+      grp.add(m);
+    }
+    const instSmoke = new THREE.InstancedMesh(smokeGeo, mats.smoke, 1);
+    instSmoke.count = 1;
+    instSmoke.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array([1, 1, 1]), 3);
+    instSmoke.frustumCulled = false;
+    instSmoke.userData.skipFlat2D = true;
+    grp.add(instSmoke);
+    if (mats.ink) {
+      const lines = new THREE.LineSegments(solidGeo, mats.ink);
+      lines.frustumCulled = false;
+      lines.userData.skipFlat2D = true;
+      grp.add(lines);
+    }
+    this.worldGroup = grp;
+    this.group.add(grp);
+  }
+
+  private clearWorld(): void {
+    if (this.worldGroup) {
+      this.worldGroup.traverse((o) => {
+        if ((o as THREE.InstancedMesh).isInstancedMesh) (o as THREE.InstancedMesh).dispose();
+      });
+      this.worldGroup.removeFromParent();
+      this.worldGroup = null;
+    }
+    for (const g of this.worldSpecks) g.dispose();
+    this.worldSpecks = [];
+    this.worldMats = null;
+  }
+
   dispose(): void {
+    this.clearWorld();
     this.group.removeFromParent();
     this.speck.dispose();
     this.line.dispose();

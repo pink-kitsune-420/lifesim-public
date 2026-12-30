@@ -622,6 +622,7 @@ export {
   type ModelListResult,
 } from '@lifesim/mod-ai';
 export {
+  applyCollisionWear,
   applyTripWear,
   DEFAULT_MECHANICS,
   inferVehicleEra,
@@ -2143,7 +2144,7 @@ export * from './waterside';
 export * from './roads';
 export * from './carts';
 export * from './traffic';
-export { isAway, shoveCar, shovedCars, type ShovedCar } from '@lifesim/mod-transport';
+export { isAway, setTowedHitch, shoveCar, shovedCars, towedHitchOf, type ShovedCar, type TowedHitch } from '@lifesim/mod-transport';
 export { moveCart } from '@lifesim/mod-animals';
 export { moveCargoVehicle } from '@lifesim/mod-building';
 export { moveRover } from '@lifesim/mod-spacecraft';

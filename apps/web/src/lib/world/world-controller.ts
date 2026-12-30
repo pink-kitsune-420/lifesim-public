@@ -1,4 +1,5 @@
 import {
+  applyCollisionWear,
   forceOf,
   LABOUR,
   backedAt,
@@ -13,6 +14,7 @@ import {
   shopFullnessOf,
   animalsOf,
 } from '@lifesim/bundled';
+import { atmosphereAudio } from './atmosphere-audio';
 import { LineClimb, type PoleSpec, type WireSpanSpec } from './line-climb';
 import { chimneyMovers, hazardMovers, industryMovers, launchMovers, stationMovers, workshopMovers } from './station-movers';
 import { sanitationMovers, waterMovers } from './water-scene';
@@ -150,6 +152,7 @@ import {
   tallOf,
   roofHatch,
   thingsOnGround,
+  wearOf,
   type LooseThing,
 } from './street-things';
 import { Height, type AirInput } from './leaving-ground';
@@ -268,6 +271,8 @@ export interface OthersRide {
   state: RideState;
   /** Whether anyone is there to be a guest of. */
   open: boolean;
+  /** Cache key for customized paint/body/wear/mods so movers refresh per look. */
+  lookKey?: string;
 }
 /** How high it is: in the air where it flies, and otherwise on the ground there. */
 export const rideHeight = (state: RideState, ground: (x: number, z: number) => number): number => state.y ?? ground(state.x, state.z);
@@ -2144,12 +2149,12 @@ export class WorldController {
       // The one we are on ourselves is drawn with us.
       ...this.othersRides
         .filter((r) => r.id !== riding)
-        .map(({ id, spec, state }): StreetMover => {
+        .map(({ id, spec, state, lookKey }): StreetMover => {
           const { x, z, yawRad } = state;
           const h = tallOf(spec);
           return {
             id: `ride:${id}`,
-            model: `ride:${spec.mode}`,
+            model: lookKey ?? `ride:${spec.mode}`,
             x,
             y: rideHeight(state, (px, pz) => this.groundAt(px, pz)),
             z,
@@ -2457,14 +2462,21 @@ export class WorldController {
   }
   /** Active transit vehicles operating near the player. */
   private transitSeconds = 0;
+  private readonly transitClocks = new Map<string, number>();
   private transitVehiclesNow: TransitVehicle[] = [];
+  private readonly lastBumpWearAt = new Map<string, number>();
   getTransitStops(rangeM = 120): TransitStop[] {
     return this.outside.active ? this.outside.open.transitStopsNear(this.player.x, this.player.z, rangeM) : [];
   }
   getTransitVehicles(seconds = this.transitSeconds): TransitVehicle[] {
     if (!this.outside.active) return [];
     const stops = this.outside.open.transitStopsNear(this.player.x, this.player.z, 190);
-    return transitVehiclesForStops(stops, seconds, (x, z) => this.outside.open.groundAt(x, z));
+    return transitVehiclesForStops(
+      stops,
+      seconds,
+      (x, z) => this.outside.open.groundAt(x, z),
+      (id) => this.transitClocks.get(id) ?? seconds,
+    );
   }
   /** Board a stopped public transit vehicle (player walks aboard as a passenger). */
   boardTransit(transitId: string): boolean {
@@ -2516,9 +2528,58 @@ export class WorldController {
   }
   private stepTransit(dt: number): void {
     if (!this.outside.active) return;
-    this.transitSeconds += Math.min(0.1, Math.max(0, dt));
-    this.transitVehiclesNow = this.getTransitVehicles(this.transitSeconds);
+    const stepDt = Math.min(0.1, Math.max(0, dt));
+    this.transitSeconds += stepDt;
+    const stops = this.outside.open.transitStopsNear(this.player.x, this.player.z, 190);
+    for (const s of stops) {
+      if (!this.transitClocks.has(s.id)) this.transitClocks.set(s.id, this.transitSeconds);
+    }
     const ride = this.outside.ride;
+    const px = this.player.x;
+    const pz = this.player.z;
+    const playerRadius = ride ? Math.max(ride.spec.w, ride.spec.d) * 0.45 : 0.42;
+    const blockedStops = new Set<string>();
+    if (!this.airborne) {
+      const preview = transitVehiclesForStops(
+        stops,
+        this.transitSeconds,
+        (x, z) => this.outside.open.groundAt(x, z),
+        (id) => {
+          const cur = this.transitClocks.get(id) ?? this.transitSeconds;
+          return cur + stepDt;
+        },
+      );
+      for (const v of preview) {
+        if (v.id === ride?.transitId) continue;
+        const [sin, cos] = [Math.sin(v.yawRad), Math.cos(v.yawRad)];
+        const dx = px - v.x;
+        const dz = pz - v.z;
+        const along = dx * sin + dz * cos;
+        const across = Math.abs(dx * cos - dz * sin);
+        const frontReach = v.d / 2 + (v.deck.team ? teamReach(v.deck.team) : 0) + 1.8 + playerRadius;
+        const backReach = -(v.d / 2 + playerRadius * 0.8);
+        if (across <= v.w / 2 + 0.55 + playerRadius && along >= backReach && along <= frontReach) {
+          const stopId = v.id.startsWith('transit:') ? v.id.slice('transit:'.length) : v.id;
+          blockedStops.add(stopId);
+        }
+      }
+    }
+    for (const s of stops) {
+      if (!blockedStops.has(s.id)) {
+        this.transitClocks.set(s.id, (this.transitClocks.get(s.id) ?? this.transitSeconds) + stepDt);
+      }
+    }
+    const vehicles = transitVehiclesForStops(
+      stops,
+      this.transitSeconds,
+      (x, z) => this.outside.open.groundAt(x, z),
+      (id) => this.transitClocks.get(id) ?? this.transitSeconds,
+    );
+    for (const v of vehicles) {
+      const stopId = v.id.startsWith('transit:') ? v.id.slice('transit:'.length) : v.id;
+      if (blockedStops.has(stopId)) v.speed = 0;
+    }
+    this.transitVehiclesNow = vehicles;
     if (!ride?.transitId) return;
     const now = this.transitVehiclesNow.find((v) => v.id === ride.transitId);
     if (now) {
@@ -2526,6 +2587,36 @@ export class WorldController {
       this.standAboard();
     } else {
       ride.state = { ...ride.state, speed: 0 };
+    }
+  }
+  private processVehicleBumps(): void {
+    const bumps = this.outside.shoving.consumeBumps();
+    if (!bumps.length) return;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const who = this.game.player.id;
+    const owned = vehiclesOf(this.game, who);
+    const ridden = owned.find((v) => v.riding);
+    for (const ev of bumps) {
+      atmosphereAudio.playVehicleBump(Math.min(1, ev.closing / 10));
+      const targets: string[] = [];
+      if (ev.aId === 'me' && ridden) targets.push(ridden.uid);
+      else if (owned.some((v) => v.uid === ev.aId)) targets.push(ev.aId);
+      if (owned.some((v) => v.uid === ev.bId)) targets.push(ev.bId);
+      for (const uid of targets) {
+        if (nowMs - (this.lastBumpWearAt.get(uid) ?? 0) < 500) continue;
+        this.lastBumpWearAt.set(uid, nowMs);
+        const before = owned.find((v) => v.uid === uid);
+        const prevTier = before ? wearOf(before) : 0;
+        const dmg = applyCollisionWear(this.game, who, uid, ev.closing);
+        if (dmg > 0) {
+          const after = vehiclesOf(this.game, who).find((v) => v.uid === uid);
+          if (after && after.riding && this.outside.ride && !this.outside.ride.guestOf && wearOf(after) !== prevTier) {
+            const nextSpec = rideSpecOf(this.game, after);
+            if (nextSpec) this.outside.ride.spec = nextSpec;
+          }
+          if (after && !after.riding && wearOf(after) !== prevTier) this.things = null;
+        }
+      }
     }
   }
   private stepTraffic(dt: number): void {
@@ -2549,10 +2640,23 @@ export class WorldController {
     const { shoving } = this.outside;
     if (!ride && shoving.tow) shoving.leave();
     if (shoving.hold && (ride || this.airborne)) shoving.letGo();
+    // Reconnect a persisted tow hitch after reload once loose things are available.
+    if (ride && !ride.aboard && !ride.guestOf && !shoving.tow && shoving.syncSavedHitch()) {
+      shoving.resume(ride.spec, ride.state);
+    }
     shoving.roadUsers(users);
     traffic.step(dt, { x, z }, users, (this.game.world.time / 60) % 24, shoving.hasRoom);
-    open.traffic = carBoxes(traffic, x, z);
+    const transitBoxes = this.transitVehiclesNow
+      .filter((v) => v.id !== ride?.transitId && Math.hypot(v.x - x, v.z - z) < 20)
+      .flatMap((v) => {
+        const extra = v.deck.team ? teamReach(v.deck.team) : 0;
+        const [sin, cos] = [Math.sin(v.yawRad), Math.cos(v.yawRad)];
+        const shift = extra / 2;
+        return boxesFor({ x: v.x + sin * shift, z: v.z + cos * shift, yaw: v.yawRad, w: v.w * 0.92, d: v.d + extra }, 2.6);
+      });
+    open.traffic = [...carBoxes(traffic, x, z), ...transitBoxes];
     shoving.step(dt, ride || this.airborne ? null : { x, z });
+    this.processVehicleBumps();
     if (shoving.stale) this.lyingAbout();
   }
 
@@ -3302,6 +3406,7 @@ export class WorldController {
           wearMode: 'clothed',
           pronouns: ch?.pronouns ?? 'they',
           doing: ch ? (c.speed > 0.3 ? 'commuting by road' : 'waiting in traffic') : 'bringing goods to town',
+          ...(deck?.low ? { rides: { spec: { ...RIDES.car!, deck }, at: { ...deck.helm, yaw: 0 } } } : {}),
         });
       }
       if (driverActors.length) {
@@ -4903,7 +5008,10 @@ export class WorldController {
           footing.grip,
         );
     const { shoving } = this.outside;
-    if (shoves(ride.spec)) Object.assign(next, shoving.meet(ride.spec, from, next));
+    if (shoves(ride.spec)) {
+      Object.assign(next, shoving.meet(ride.spec, from, next));
+      this.processVehicleBumps();
+    }
     // With something behind it goes only where that can come along.
     if (shoving.tow && !shoving.follow(ride.spec, next)) {
       // Turned as far as the bar lets it, it still goes straight on.

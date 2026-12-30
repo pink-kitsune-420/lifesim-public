@@ -316,6 +316,34 @@ export function applyTripWear(game: Game, who: Id, uid: string, km: number): voi
   }
 }
 
+/**
+ * Apply deterministic collision wear from a vehicle bump (`impactSpeedMps` >= 1.2 m/s).
+ * Reduces `chassis` primarily so visible rust/dents show up via the existing wear tier.
+ * Returns chassis damage dealt. NEVER touches `game.rng`.
+ */
+export function applyCollisionWear(game: Game, who: Id, uid: string, impactSpeedMps: number): number {
+  const mode = mechanicsModeOf(game);
+  if (mode === 'off' || !Number.isFinite(impactSpeedMps) || impactSpeedMps < 1.2) return 0;
+  const v = vehiclesOf(game, who).find((x) => x.uid === uid);
+  if (!v) return 0;
+  const scale = mode === 'realistic' ? 1.15 : 0.55;
+  const perf = vehiclePerformanceOf(v);
+  const m = vehicleMechanicsOf(v);
+  const severity = Math.min(18, (impactSpeedMps - 0.6) * 2.4);
+  const chassisDmg = Math.round(severity * scale * perf.wearMult * 10) / 10;
+  if (chassisDmg <= 0) return 0;
+  const engineDmg = Math.round(chassisDmg * 0.35 * 10) / 10;
+  const tireDmg = Math.round(chassisDmg * 0.25 * perf.tireWearMult * 10) / 10;
+  const next: VehicleMechanics = {
+    ...m,
+    chassis: clampPct(m.chassis - chassisDmg),
+    engine: clampPct(m.engine - engineDmg),
+    tires: clampPct(m.tires - tireDmg),
+  };
+  updateVehicle(game, who, uid, (cur) => ({ ...cur, mechanics: next }));
+  return Math.round((m.chassis - next.chassis) * 10) / 10;
+}
+
 export function serviceVehicle(
   game: Game,
   who: Id,

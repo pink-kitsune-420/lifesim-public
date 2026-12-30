@@ -110,6 +110,15 @@ export interface SharedPlace {
   z: number;
   yaw: number;
 }
+/** Compact sanitized vehicle appearance synced across multiplayer peers. */
+export interface SharedRideLook {
+  kind?: string;
+  body?: string;
+  paint?: string;
+  wear?: 0 | 1 | 2;
+  mods?: string[];
+  scale?: number;
+}
 export interface RemotePeerState {
   id: string;
   /** Who they are in the life lived on the server. */
@@ -134,7 +143,7 @@ export interface RemotePeerState {
   /** What they are busy with, if anything. */
   motion?: string;
   /** What they ride, and where it is. */
-  ride?: SharedPlace & { mode: string; /** In the air: how high. */ y?: number };
+  ride?: SharedPlace & { mode: string; /** In the air: how high. */ y?: number; look?: SharedRideLook };
   /** Where on a deck they are: whose, by peer id, or '' for their own. */
   aboard?: SharedPlace & { of: string };
   /** What they have sent out and steer from where they stand. */
@@ -152,14 +161,21 @@ interface PlaceSent {
   yawMrad: number;
 }
 interface RidingSent {
-  ride?: (PlaceSent & { mode: string; yMm?: number | null }) | null;
+  ride?: (PlaceSent & { mode: string; yMm?: number | null; look?: SharedRideLook }) | null;
   aboard?: (PlaceSent & { of: string }) | null;
   drone?: (PlaceSent & { kind: string; yMm: number; loaded?: boolean }) | null;
 }
 const placeIn = (p: PlaceSent): SharedPlace => ({ x: p.xMm / 1000, z: p.zMm / 1000, yaw: p.yawMrad / 1000 });
 const ridingIn = ({ ride, aboard, drone }: RidingSent): Pick<RemotePeerState, 'ride' | 'aboard' | 'drone'> => ({
   drone: drone ? { kind: drone.kind, ...placeIn(drone), y: drone.yMm / 1000, loaded: !!drone.loaded } : undefined,
-  ride: ride ? { mode: ride.mode, ...placeIn(ride), ...(typeof ride.yMm === 'number' ? { y: ride.yMm / 1000 } : {}) } : undefined,
+  ride: ride
+    ? {
+        mode: ride.mode,
+        ...placeIn(ride),
+        ...(typeof ride.yMm === 'number' ? { y: ride.yMm / 1000 } : {}),
+        ...(ride.look ? { look: ride.look } : {}),
+      }
+    : undefined,
   aboard: aboard ? { of: aboard.of, ...placeIn(aboard) } : undefined,
 });
 
