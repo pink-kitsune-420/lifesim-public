@@ -2,6 +2,77 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { encodeWsText, quantizeTransform } from './protocol.mjs';
 
+const DEFAULT_TABLETOP_POLICY = {
+  disablePvpAutoplay: true,
+  disablePvpHints: true,
+  allowPveAssist: true,
+  turnClockSec: 0,
+  timeoutPolicy: 'auto-play',
+  allowCashStakes: true,
+  spectatorsSeeHoleCards: false,
+  defaultCardCensorStyle: 'classic-back',
+};
+
+const VALID_TURN_CLOCKS = new Set([0, 30, 60, 120]);
+const VALID_CENSOR_STYLES = new Set(['classic-back', 'pixel-blur', 'frosted-bar', 'custom-pack']);
+
+export function normalizeTabletopPolicy(raw) {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_TABLETOP_POLICY };
+  return {
+    disablePvpAutoplay: typeof raw.disablePvpAutoplay === 'boolean' ? raw.disablePvpAutoplay : DEFAULT_TABLETOP_POLICY.disablePvpAutoplay,
+    disablePvpHints: typeof raw.disablePvpHints === 'boolean' ? raw.disablePvpHints : DEFAULT_TABLETOP_POLICY.disablePvpHints,
+    allowPveAssist: typeof raw.allowPveAssist === 'boolean' ? raw.allowPveAssist : DEFAULT_TABLETOP_POLICY.allowPveAssist,
+    turnClockSec: typeof raw.turnClockSec === 'number' && VALID_TURN_CLOCKS.has(raw.turnClockSec) ? raw.turnClockSec : 0,
+    timeoutPolicy: raw.timeoutPolicy === 'forfeit' ? 'forfeit' : 'auto-play',
+    allowCashStakes: typeof raw.allowCashStakes === 'boolean' ? raw.allowCashStakes : DEFAULT_TABLETOP_POLICY.allowCashStakes,
+    spectatorsSeeHoleCards: Boolean(raw.spectatorsSeeHoleCards),
+    defaultCardCensorStyle: VALID_CENSOR_STYLES.has(raw.defaultCardCensorStyle) ? raw.defaultCardCensorStyle : 'classic-back',
+  };
+}
+
+/**
+ * Strip opponent hole cards from outgoing poker table payloads per peer without mutating server state.
+ * Spectators see face-down/censored cards unless `policy.spectatorsSeeHoleCards` is explicitly enabled.
+ */
+export function sanitizeTableForPeer(table, peerId, rawPolicy) {
+  const policy = normalizeTabletopPolicy(rawPolicy);
+  if (!table || typeof table !== 'object') return table;
+  const out = { ...table, seats: Array.isArray(table.seats) ? [...table.seats] : [], policy };
+  if (table.kind !== 'poker' || !table.state || typeof table.state !== 'object') return out;
+  const st = table.state;
+  if (st.stage === 'showdown' || st.showdown === true) return out;
+  const isSpectator = !out.seats.includes(peerId);
+  if (isSpectator && policy.spectatorsSeeHoleCards) return out;
+
+  const nextState = { ...st };
+  const mask = (cards) => ({
+    hidden: true,
+    count: Array.isArray(cards) ? cards.length : typeof cards?.count === 'number' ? cards.count : 2,
+    style: policy.defaultCardCensorStyle,
+  });
+
+  if (st.hands && typeof st.hands === 'object' && !Array.isArray(st.hands)) {
+    const cleanHands = {};
+    for (const [seatKey, hand] of Object.entries(st.hands)) {
+      cleanHands[seatKey] = seatKey === peerId ? hand : mask(hand);
+    }
+    nextState.hands = cleanHands;
+  }
+  if (Array.isArray(st.seats)) {
+    nextState.seats = st.seats.map((seat) => {
+      if (!seat || typeof seat !== 'object') return seat;
+      const seatId = seat.peerId ?? seat.actorId ?? seat.id;
+      if (seatId === peerId) return seat;
+      const copy = { ...seat };
+      if ('cards' in copy && copy.cards !== undefined) copy.cards = mask(copy.cards);
+      if ('holeCards' in copy && copy.holeCards !== undefined) copy.holeCards = mask(copy.holeCards);
+      return copy;
+    });
+  }
+  out.state = nextState;
+  return out;
+}
+
 /** `life`: the game run here for everyone (life.ts), when this server hosts one. */
 export function createWorldRoomManager(config, sendFn, life = null) {
   const peers = new Map(); // peerId -> { id, ip, name, pronouns, adultOptIn, isHost, card, transform, mutedBy, socket }
@@ -331,6 +402,7 @@ export function createWorldRoomManager(config, sendFn, life = null) {
         worldName: config.worldName,
         adultEnabled: config.adultEnabled,
         editionPolicy: config.editionPolicy,
+        tabletopPolicy: normalizeTabletopPolicy(config.tabletopPolicy),
         worldTime: clock.worldTime,
         worldDay: clock.worldDay,
         worldMinutes: clock.worldMinutes,
@@ -343,7 +415,7 @@ export function createWorldRoomManager(config, sendFn, life = null) {
         fastForwardActive: clock.fastForwardActive,
         skipStatus: clock.skipStatus,
         peers: sameRoomPeers,
-        tables: [...tables.values()],
+        tables: [...tables.values()].map((t) => sanitizeTableForPeer(t, id, config.tabletopPolicy)),
         ...(life ? { life: life.info() } : {}),
       });
       const known = life?.known(lifeToken);
@@ -376,7 +448,10 @@ export function createWorldRoomManager(config, sendFn, life = null) {
         if (t.seats.includes(id)) {
           t.seats = t.seats.filter((s) => s !== id);
           t.revision++;
-          broadcastSameRoom(peer.transform.roomId, { type: 'table_state', table: t });
+          broadcastSameRoom(peer.transform.roomId, (viewer) => ({
+            type: 'table_state',
+            table: sanitizeTableForPeer(t, viewer.id, config.tabletopPolicy),
+          }));
         }
       }
       broadcastSameRoom(peer.transform.roomId, { type: 'peer_leave', peerId: id }, id);
@@ -495,20 +570,29 @@ export function createWorldRoomManager(config, sendFn, life = null) {
           t.seats.push(id);
           t.revision++;
         }
-        broadcastSameRoom(peer.transform.roomId, { type: 'table_state', table: t });
+        broadcastSameRoom(peer.transform.roomId, (viewer) => ({
+          type: 'table_state',
+          table: sanitizeTableForPeer(t, viewer.id, config.tabletopPolicy),
+        }));
       } else if (msg.type === 'table_move') {
         const tableId = String(msg.tableId || '');
         const t = tables.get(tableId);
         if (!t || !t.seats.includes(id)) return;
         t.state = msg.state ?? t.state;
         t.revision++;
-        broadcastSameRoom(peer.transform.roomId, { type: 'table_state', table: t });
+        broadcastSameRoom(peer.transform.roomId, (viewer) => ({
+          type: 'table_state',
+          table: sanitizeTableForPeer(t, viewer.id, config.tabletopPolicy),
+        }));
       } else if (msg.type === 'table_leave') {
         const t = tables.get(String(msg.tableId || ''));
         if (!t) return;
         t.seats = t.seats.filter((s) => s !== id);
         t.revision++;
-        broadcastSameRoom(peer.transform.roomId, { type: 'table_state', table: t });
+        broadcastSameRoom(peer.transform.roomId, (viewer) => ({
+          type: 'table_state',
+          table: sanitizeTableForPeer(t, viewer.id, config.tabletopPolicy),
+        }));
       } else if (msg.type === 'media_sync') {
         if (config.screenRemotePolicy === 'host-only' && !peer.isHost) {
           sendFn(peer.socket, { type: 'error', code: 'REMOTE_HOST_ONLY', message: 'Only the host can control shared screens.' });

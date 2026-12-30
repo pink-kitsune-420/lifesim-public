@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createWorldServer } from './server.mjs';
+import { sanitizeTableForPeer } from './world-room.mjs';
 import { AGE_GATE, HOST_TRUST_WARNING, discoverInviteUrls, verifyInviteCode } from './config.mjs';
 
 function openWs(url) {
@@ -438,4 +439,50 @@ test('media library supports HTTP Range 206 streaming, upload, adult filtering, 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('sanitizeTableForPeer strips opponent hole cards per peer, respects spectator broadcast mode, and reveals on showdown', () => {
+  const pokerTable = {
+    id: 'bar:poker-1',
+    kind: 'poker',
+    hostId: 'p1',
+    seats: ['p1', 'p2'],
+    revision: 3,
+    state: {
+      stage: 'flop',
+      hands: {
+        p1: ['As', 'Kd'],
+        p2: ['7c', '2h'],
+      },
+      seats: [
+        { peerId: 'p1', holeCards: ['As', 'Kd'] },
+        { peerId: 'p2', holeCards: ['7c', '2h'] },
+      ],
+    },
+  };
+
+  // Player 1 sees own hand, Player 2's hole cards are masked
+  const forP1 = sanitizeTableForPeer(pokerTable, 'p1', { defaultCardCensorStyle: 'frosted-bar', turnClockSec: 30 });
+  assert.deepEqual(forP1.state.hands.p1, ['As', 'Kd']);
+  assert.deepEqual(forP1.state.hands.p2, { hidden: true, count: 2, style: 'frosted-bar' });
+  assert.deepEqual(forP1.state.seats[0].holeCards, ['As', 'Kd']);
+  assert.deepEqual(forP1.state.seats[1].holeCards, { hidden: true, count: 2, style: 'frosted-bar' });
+  assert.equal(forP1.policy.turnClockSec, 30);
+
+  // Authoritative server state must remain unmutated
+  assert.deepEqual(pokerTable.state.hands.p2, ['7c', '2h']);
+
+  // Spectator sees masked cards by default, open cards when broadcast enabled
+  const forSpecHidden = sanitizeTableForPeer(pokerTable, 'spec', { spectatorsSeeHoleCards: false });
+  assert.equal(forSpecHidden.state.hands.p1.hidden, true);
+  assert.equal(forSpecHidden.state.hands.p2.hidden, true);
+
+  const forSpecOpen = sanitizeTableForPeer(pokerTable, 'spec', { spectatorsSeeHoleCards: true });
+  assert.deepEqual(forSpecOpen.state.hands.p1, ['As', 'Kd']);
+  assert.deepEqual(forSpecOpen.state.hands.p2, ['7c', '2h']);
+
+  // Showdown reveals everyone's cards
+  const showdownTable = { ...pokerTable, state: { ...pokerTable.state, stage: 'showdown' } };
+  const forP1Showdown = sanitizeTableForPeer(showdownTable, 'p1', {});
+  assert.deepEqual(forP1Showdown.state.hands.p2, ['7c', '2h']);
 });

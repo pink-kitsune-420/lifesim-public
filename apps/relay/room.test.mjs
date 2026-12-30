@@ -58,3 +58,37 @@ test('match-scoped seats reject old invitations, wrong versions and turns; retri
     await new Promise((r) => relay.close(r));
   }
 });
+
+test('relay persists optional sanitized PvP tabletop rules on room creation and view', async () => {
+  const relay = createRelay();
+  await new Promise((r) => relay.listen(0, '127.0.0.1', r));
+  const base = 'http://127.0.0.1:' + relay.address().port;
+  try {
+    const board = {
+      definition: 'standard-chess',
+      version: 1,
+      revision: 0,
+      turn: 'host',
+      board: '.'.repeat(64),
+      moves: [],
+      result: null,
+    };
+    const res = await fetch(base + '/rooms', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...board,
+        rules: { disablePvpAutoplay: true, disablePvpHints: true, turnClockSec: 60, timeoutPolicy: 'forfeit' },
+      }),
+    });
+    assert.equal(res.status, 201);
+    const room = await res.json();
+    assert.deepEqual(room.rules, { disablePvpAutoplay: true, disablePvpHints: true, turnClockSec: 60, timeoutPolicy: 'forfeit' });
+    const viewRes = await fetch(base + '/rooms/' + room.id + '/view', { headers: { Authorization: 'Bearer ' + room.watch } });
+    assert.equal(viewRes.status, 200);
+    const v = await viewRes.json();
+    assert.deepEqual(v.rules, room.rules);
+  } finally {
+    await new Promise((r) => relay.close(r));
+  }
+});

@@ -38,6 +38,16 @@ const isMove = (m) =>
   m.to < 64 &&
   (!m.promotion || ['q', 'r', 'b', 'n'].includes(m.promotion));
 const same = (a, b) => a.from === b.from && a.to === b.to && a.promotion === b.promotion;
+function sanitizeRules(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const clocks = [0, 30, 60, 120];
+  return {
+    disablePvpAutoplay: typeof raw.disablePvpAutoplay === 'boolean' ? raw.disablePvpAutoplay : true,
+    disablePvpHints: typeof raw.disablePvpHints === 'boolean' ? raw.disablePvpHints : true,
+    turnClockSec: clocks.includes(raw.turnClockSec) ? raw.turnClockSec : 0,
+    timeoutPolicy: raw.timeoutPolicy === 'forfeit' ? 'forfeit' : 'auto-play',
+  };
+}
 function view(v) {
   if (
     !v ||
@@ -120,7 +130,9 @@ export function createRelay({ origin, now = Date.now } = {}) {
       }
       if (path === '/rooms' && req.method === 'POST') {
         if (rooms.size >= 256) fail(503, 'No rooms available');
-        const v = view(await json(req)),
+        const body = await json(req),
+          v = view(body),
+          rules = sanitizeRules(body.rules),
           id = token(),
           host = token(),
           invite = token(),
@@ -136,10 +148,11 @@ export function createRelay({ origin, now = Date.now } = {}) {
           hostSeen: time,
           closed: false,
           v,
+          rules,
           receipts: new Map(),
           pending: null,
         });
-        send(201, { id, host, invite, watch, guestPath: '/join/' + linkKey });
+        send(201, { id, host, invite, watch, guestPath: '/join/' + linkKey, ...(rules ? { rules } : {}) });
         return;
       }
       const match = /^\/rooms\/([\w-]+)\/(join|view|move|host|publish|close|leave)$/.exec(path);
@@ -191,6 +204,7 @@ export function createRelay({ origin, now = Date.now } = {}) {
       if (route === 'view') {
         send(200, {
           ...r.v,
+          ...(r.rules ? { rules: r.rules } : {}),
           closed: r.closed,
           hostOnline: !r.closed && time - r.hostSeen < 8500,
           guest: guest ? 'playing' : 'watching',
