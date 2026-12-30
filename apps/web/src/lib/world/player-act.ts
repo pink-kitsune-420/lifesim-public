@@ -96,7 +96,7 @@ const PLACES: Partial<Record<RigPropKind, ActPlace>> = {
   'couch-lounge': { tags: ['sofa', 'sit'], kinds: ['sofa', 'armchair', 'bench', 'chair'], side: 'on', posture: 'sit', motion: 'lounging' },
   'laundry-station': { tags: ['laundry'], kinds: ['washer'], side: 'front', posture: 'stand', motion: 'folding' },
   'shower-booth': { tags: ['shower'], kinds: ['shower'], side: 'on', posture: 'stand', motion: 'reaching' },
-  'fridge-door': { tags: ['cook', 'fridge'], kinds: ['kitchen-unit'], side: 'front', posture: 'stand', motion: 'reaching' },
+  'fridge-door': { tags: ['cook', 'fridge'], kinds: ['fridge', 'kitchen-unit'], side: 'front', posture: 'stand', motion: 'reaching' },
   'tabletop-board': { ...DESK, tags: ['sit', 'table'], motion: 'working' },
   'plate-utensil': { ...DESK, tags: ['sit', 'cook'], motion: 'eating-drinking' },
   'bed-blanket': { tags: ['bed', 'sleep'], kinds: ['bed'], side: 'on', posture: 'lie', motion: 'sleeping' },

@@ -22,6 +22,7 @@
     stepKitchenStove,
     takePlatedBite,
     toggleFridgePick,
+    unpackGroceriesBag,
     washKitchenDishes,
     type MealPortions,
   } from '@lifesim/bundled';
@@ -40,6 +41,7 @@
   let noticeTone = $state<'ok' | 'warn'>('ok');
   let dockCollapsed = $state(false);
   let lastAutoCollapse3d = false;
+  let autoUnpackedOnce = false;
 
   $effect(() => {
     session.version;
@@ -48,6 +50,27 @@
     if (in3dFpv !== lastAutoCollapse3d) {
       lastAutoCollapse3d = in3dFpv;
       dockCollapsed = in3dFpv;
+    }
+  });
+
+  // Gently auto-unpack starter groceries bag on first fridge open at home so Day 1 shelves hold real ingredients
+  $effect(() => {
+    session.version;
+    const g = session.game;
+    if (!g || autoUnpackedOnce) return;
+    const st = kitchenLiveOf(g.world, g.player.id);
+    if (!st || st.stage !== 'fridge') return;
+    const me = g.player;
+    if (!me.homeId || me.location !== me.homeId) return;
+    const shelves = fridgeShelvesOf(g, me.id);
+    const hasRealIng = shelves.some((item) => g.content.items.get(item.itemId)?.tags.includes('ingredient'));
+    const hasGroceries = shelves.some((item) => item.itemId === 'groceries');
+    autoUnpackedOnce = true;
+    if (!hasRealIng && hasGroceries) {
+      session.mutate((game) => {
+        const res = unpackGroceriesBag(game, game.player.id);
+        if (res.ok) say(`Stocked fridge from starter bag: ${res.items.join(', ')}.`);
+      });
     }
   });
 
@@ -99,6 +122,14 @@
       setKitchenPortions(g, g.player.id, p);
     });
     say(p === 4 ? 'Batch set: Family Feast (×4 servings).' : p === 2 ? 'Batch set: Share for Two (×2 servings).' : 'Batch set: Solo (×1).');
+  }
+
+  function doUnpackGroceries() {
+    session.mutate((g) => {
+      const res = unpackGroceriesBag(g, g.player.id);
+      say(res.message, res.ok ? 'ok' : 'warn');
+    });
+    atmosphereAudio.playFoley('clink');
   }
 
   function toggleItem(itemId: string) {
@@ -216,16 +247,33 @@
   <section class="ko-card" class:collapsed={dockCollapsed} aria-label="Live Kitchen" data-testid="live-kitchen-overlay">
     <div class="ko-head">
       <strong>{view.labels[st.stage === 'fridge' ? 'coldStorage' : st.stage === 'eat' ? 'table' : st.stage]}</strong>
-      <button type="button" class="ko-toggle" onclick={() => (dockCollapsed = !dockCollapsed)}>
-        {dockCollapsed ? 'Expand' : 'Hide'}
-      </button>
+      <div class="ko-head-right">
+        {#if !dockCollapsed}
+          {#if st.stage === 'fridge'}
+            <span class="ko-pill">{st.pickedItems.length}/5 picked</span>
+          {:else if st.stage === 'prep'}
+            <span class="ko-pill">{st.chopsDone} chop(s) · {st.seasoningIds.length} spice(s) · {st.qualityScore} pts</span>
+          {:else if st.stage === 'stove'}
+            <span
+              class="ko-pill"
+              class:warn={st.donenessPct < 50 || st.heatPct > 105}
+              class:gold={st.donenessPct >= 75 && st.seasoningIds.length >= 2 && st.qualityScore >= 85}
+            >
+              {view.realism.toUpperCase()} · {view.spiceHint}
+            </span>
+          {:else if st.stage === 'plate'}
+            <span class="ko-pill">{view.dirtyCount} dirty dish(es)</span>
+          {:else if st.stage === 'eat' && st.platedMeal}
+            <span class="ko-pill">{st.platedMeal.bitesLeft}/3 bites · {st.platedMeal.tierLabel}</span>
+          {/if}
+        {/if}
+        <button type="button" class="ko-toggle" onclick={() => (dockCollapsed = !dockCollapsed)}>
+          {dockCollapsed ? 'Expand' : 'Hide'}
+        </button>
+      </div>
     </div>
     {#if !dockCollapsed}
       {#if st.stage === 'fridge'}
-        <div class="ko-head">
-          <strong>{view.labels.coldStorage}</strong>
-          <span class="ko-pill">{st.pickedItems.length}/5 picked</span>
-        </div>
         <div class="ko-row">
           <select value={st.recipeId ?? ''} onchange={pickRecipe} aria-label="Recipe guide" data-testid="kitchen-recipe-select">
             <option value="">Free-form improv (pick anything)</option>
@@ -263,7 +311,9 @@
                   <span>{item.label} ×{item.qty}</span>
                   <small>{item.shelf}</small>
                 </button>
-                {#if item.readyToEat}
+                {#if item.itemId === 'groceries'}
+                  <button type="button" class="ko-eat" onclick={doUnpackGroceries}>Unpack</button>
+                {:else if item.readyToEat}
                   <button type="button" class="ko-eat" onclick={() => quickEat(item.itemId)}>Eat</button>
                 {/if}
               </div>
@@ -279,10 +329,6 @@
           <button type="button" data-testid="kitchen-to-stove-btn" onclick={toStove}>Straight to {view.labels.stove}</button>
         </div>
       {:else if st.stage === 'prep'}
-        <div class="ko-head">
-          <strong>{view.labels.prep}</strong>
-          <span class="ko-pill">{st.chopsDone} chop(s) · {st.seasoningIds.length} spice(s) · {st.qualityScore} pts</span>
-        </div>
         <div class="ko-row">
           <button type="button" class="primary" data-testid="kitchen-chop-btn" onclick={doChop}>Chop</button>
           {#each SEASONINGS as s (s.id)}
@@ -294,16 +340,6 @@
           <button type="button" class="primary" data-testid="kitchen-to-stove-btn" onclick={toStove}>Move to {view.labels.stove}</button>
         </div>
       {:else if st.stage === 'stove'}
-        <div class="ko-head">
-          <strong>{view.labels.stove}</strong>
-          <span
-            class="ko-pill"
-            class:warn={st.donenessPct < 50 || st.heatPct > 105}
-            class:gold={st.donenessPct >= 75 && st.seasoningIds.length >= 2 && st.qualityScore >= 85}
-          >
-            {view.realism.toUpperCase()} · {view.spiceHint}
-          </span>
-        </div>
         <div class="ko-meters">
           <div class="ko-meter" class:hot={st.heatPct > 100}>
             <span>Heat {Math.round(st.heatPct)}%</span>
@@ -335,10 +371,6 @@
         </div>
       {:else if st.stage === 'plate'}
         {@const meal = st.platedMeal}
-        <div class="ko-head">
-          <strong>{view.labels.plate}</strong>
-          <span class="ko-pill">{view.dirtyCount} dirty dish(es)</span>
-        </div>
         {#if meal}
           <p class="ko-meal" class:warn={meal.rawRisk || meal.qualityKind === 'burnt'}>
             <strong>{meal.title}</strong> · {meal.tierLabel} · +{meal.foodGain} food, {meal.funGain >= 0 ? '+' : ''}{meal.funGain} fun
@@ -357,10 +389,6 @@
         </div>
       {:else if st.stage === 'eat'}
         {@const meal = st.platedMeal}
-        <div class="ko-head">
-          <strong>At {view.labels.table}</strong>
-          {#if meal}<span class="ko-pill">{meal.bitesLeft}/3 bites · {meal.tierLabel}</span>{/if}
-        </div>
         {#if meal}
           <p class="ko-meal" class:warn={meal.rawRisk || meal.qualityKind === 'burnt'}>
             <strong>{meal.title}</strong>
@@ -435,6 +463,11 @@
   }
   .ko-head {
     justify-content: space-between;
+  }
+  .ko-head-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
   }
   .ko-pill {
     font-size: 0.68rem;

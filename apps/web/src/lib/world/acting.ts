@@ -336,35 +336,112 @@ export function actingFor(motion: string, posture: WorldPosture, t: number, offs
   return { bodyLoop: 'pose-static', pose: interpolatePose(BUILTIN_POSES[from], BUILTIN_POSES[to], swing(t + offset, seconds, rest)) };
 }
 
+/** Upright standing live-interaction poses built from `studio-stand` so legs stay straight (zero cabinet squatting). */
+const UPRIGHT_OPEN_A = posed('studio-stand', {
+  rElbow: at(0.41, 0.36),
+  rWrist: at(0.44, 0.44),
+  lElbow: at(0.59, 0.37),
+  lWrist: at(0.57, 0.47),
+});
+const UPRIGHT_OPEN_B = posed('studio-stand', {
+  rElbow: at(0.42, 0.32),
+  rWrist: at(0.47, 0.34),
+  lElbow: at(0.59, 0.36),
+  lWrist: at(0.58, 0.45),
+});
+const UPRIGHT_REACH_A = posed('studio-stand', {
+  rElbow: at(0.41, 0.35),
+  rWrist: at(0.46, 0.41),
+  lElbow: at(0.59, 0.36),
+  lWrist: at(0.56, 0.46),
+});
+const UPRIGHT_REACH_B = posed('studio-stand', {
+  rElbow: at(0.42, 0.29),
+  rWrist: at(0.48, 0.28),
+  lElbow: at(0.58, 0.34),
+  lWrist: at(0.55, 0.41),
+});
+const UPRIGHT_WORK_A = posed('studio-stand', {
+  rElbow: at(0.41, 0.37),
+  rWrist: at(0.46, 0.46),
+  lElbow: at(0.59, 0.37),
+  lWrist: at(0.54, 0.47),
+});
+const UPRIGHT_WORK_B = posed('studio-stand', {
+  rElbow: at(0.42, 0.34),
+  rWrist: at(0.48, 0.41),
+  lElbow: at(0.58, 0.38),
+  lWrist: at(0.53, 0.48),
+});
+const UPRIGHT_STIR_A = posed('studio-stand', {
+  rElbow: at(0.41, 0.36),
+  rWrist: at(0.47, 0.44),
+  lElbow: at(0.59, 0.39),
+  lWrist: at(0.56, 0.5),
+});
+const UPRIGHT_STIR_B = posed('studio-stand', {
+  rElbow: at(0.43, 0.34),
+  rWrist: at(0.51, 0.41),
+  lElbow: at(0.59, 0.38),
+  lWrist: at(0.55, 0.49),
+});
+const UPRIGHT_FOLD_A = posed('studio-stand', {
+  rElbow: at(0.4, 0.37),
+  rWrist: at(0.46, 0.48),
+  lElbow: at(0.6, 0.37),
+  lWrist: at(0.54, 0.48),
+});
+const UPRIGHT_FOLD_B = posed('studio-stand', {
+  rElbow: at(0.41, 0.35),
+  rWrist: at(0.48, 0.43),
+  lElbow: at(0.59, 0.35),
+  lWrist: at(0.52, 0.43),
+});
+const UPRIGHT_SWEEP_A = posed('studio-stand', {
+  rElbow: at(0.42, 0.38),
+  rWrist: at(0.49, 0.49),
+  lElbow: at(0.58, 0.36),
+  lWrist: at(0.53, 0.46),
+});
+const UPRIGHT_SWEEP_B = posed('studio-stand', {
+  rElbow: at(0.4, 0.36),
+  rWrist: at(0.45, 0.47),
+  lElbow: at(0.6, 0.38),
+  lWrist: at(0.55, 0.49),
+});
+
 /** Procedural pose clip map for shared live in-world interactions across 2D Side, 2.5D, and 3D. Zero RNG. */
-const LIVE_CLIPS: Readonly<Record<LivePoseClipId, readonly [from: PoseId, to: PoseId, seconds: number, rest: number]>> = {
-  'open-door': ['studio-stand', 'stand-barista-pour', 1.8, 0.15],
-  'reach-shelf': ['studio-stand', 'cook-prep', 1.6, 0.1],
-  'carry-tray': ['cook-prep', 'stand-fold-laundry', 2.2, 0.2],
-  chop: ['cook-prep', 'stand-barista-pour', 0.65, 0.05],
-  stir: ['cook-prep', 'stand-barista-pour', 1.15, 0.1],
-  'flip-pan': ['cook-prep', 'stand-barista-pour', 1.4, 0.2],
-  'eat-utensil': ['sit-cafe-idle', 'sit-cafe-sip', 2.2, 0.25],
-  'wash-scrub': ['cook-prep', 'stand-barista-pour', 0.85, 0.05],
-  'move-piece': ['sit-cafe-idle', 'sit-desk-write', 1.9, 0.2],
-  'deal-card': ['sit-desk-write', 'sit-cafe-idle', 1.35, 0.15],
-  'pour-drink': ['cook-prep', 'stand-barista-pour', 2.4, 0.2],
-  'sit-lean': ['sit-couch-relax', 'sit-couch-lean', 4.5, 0.35],
-  'lie-down': ['sit-couch-relax', 'sit-couch-relax', 4.0, 1.0],
-  'shower-wash': ['studio-stand', 'stand-barista-pour', 1.3, 0.1],
-  'fold-laundry': ['studio-stand', 'stand-fold-laundry', 1.9, 0.15],
-  'craft-hammer': ['cook-prep', 'stand-barista-pour', 0.9, 0.1],
-  'type-desk': ['sit-desk-write', 'sit-desk-type', 1.6, 0.1],
-  'sweep-floor': ['cook-prep', 'stand-fold-laundry', 1.1, 0.08],
-  'lounge-sip': ['sit-cafe-idle', 'sit-cafe-sip', 2.4, 0.25],
-  'hammer-forge': ['cook-prep', 'stand-barista-pour', 0.75, 0.12],
-  'barbell-lift': ['squat-stand', 'squat-deep', 1.8, 0.18],
-  'yoga-flow': ['flow-exhale', 'flow-inhale', 3.4, 0.15],
-  'spar-punch': ['cook-prep', 'stand-barista-pour', 0.65, 0.05],
-};
+const LIVE_CLIPS: Readonly<Record<LivePoseClipId, readonly [from: PoseId | SkeletonPose, to: PoseId | SkeletonPose, seconds: number, rest: number]>> =
+  {
+    'open-door': [UPRIGHT_OPEN_A, UPRIGHT_OPEN_B, 1.8, 0.15],
+    'reach-shelf': [UPRIGHT_REACH_A, UPRIGHT_REACH_B, 1.6, 0.1],
+    'carry-tray': [UPRIGHT_FOLD_A, UPRIGHT_FOLD_B, 2.2, 0.2],
+    chop: [UPRIGHT_WORK_A, UPRIGHT_WORK_B, 0.65, 0.05],
+    stir: [UPRIGHT_STIR_A, UPRIGHT_STIR_B, 1.15, 0.1],
+    'flip-pan': [UPRIGHT_STIR_A, UPRIGHT_STIR_B, 1.4, 0.2],
+    'eat-utensil': ['sit-cafe-idle', 'sit-cafe-sip', 2.2, 0.25],
+    'wash-scrub': [UPRIGHT_WORK_A, UPRIGHT_WORK_B, 0.85, 0.05],
+    'move-piece': ['sit-cafe-idle', 'sit-desk-write', 1.9, 0.2],
+    'deal-card': ['sit-desk-write', 'sit-cafe-idle', 1.35, 0.15],
+    'pour-drink': [UPRIGHT_STIR_A, UPRIGHT_REACH_B, 2.4, 0.2],
+    'sit-lean': ['sit-couch-relax', 'sit-couch-lean', 4.5, 0.35],
+    'lie-down': ['sit-couch-relax', 'sit-couch-relax', 4.0, 1.0],
+    'shower-wash': [UPRIGHT_REACH_A, UPRIGHT_REACH_B, 1.3, 0.1],
+    'fold-laundry': [UPRIGHT_FOLD_A, UPRIGHT_FOLD_B, 1.9, 0.15],
+    'craft-hammer': [UPRIGHT_WORK_A, UPRIGHT_WORK_B, 0.9, 0.1],
+    'type-desk': ['sit-desk-write', 'sit-desk-type', 1.6, 0.1],
+    'sweep-floor': [UPRIGHT_SWEEP_A, UPRIGHT_SWEEP_B, 1.1, 0.08],
+    'lounge-sip': ['sit-cafe-idle', 'sit-cafe-sip', 2.4, 0.25],
+    'hammer-forge': [UPRIGHT_WORK_A, UPRIGHT_WORK_B, 0.75, 0.12],
+    'barbell-lift': ['squat-stand', 'squat-deep', 1.8, 0.18],
+    'yoga-flow': ['flow-exhale', 'flow-inhale', 3.4, 0.15],
+    'spar-punch': [UPRIGHT_WORK_A, UPRIGHT_STIR_B, 0.65, 0.05],
+  };
 
 /** Resolve a smooth procedural `SkeletonPose` for any `LivePoseClipId` at time `t` seconds. */
 export function poseForLiveClip(clip: LivePoseClipId, t: number): SkeletonPose {
   const [from, to, seconds, rest] = LIVE_CLIPS[clip] ?? LIVE_CLIPS['craft-hammer'];
-  return interpolatePose(BUILTIN_POSES[from], BUILTIN_POSES[to], swing(t, seconds, rest));
+  const pFrom = typeof from === 'string' ? BUILTIN_POSES[from] : from;
+  const pTo = typeof to === 'string' ? BUILTIN_POSES[to] : to;
+  return interpolatePose(pFrom, pTo, swing(t, seconds, rest));
 }

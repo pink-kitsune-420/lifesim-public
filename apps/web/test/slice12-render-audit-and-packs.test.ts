@@ -9,12 +9,15 @@ import {
   cancelWorkLive,
   cardCensorStyleOf,
   cardPrivacyOf,
+  fridgeShelvesOf,
   homeEraLabelsOf,
   isTabletopAssistAllowed,
   kitchenEraLabelsOf,
+  kitchenLiveOf,
   leaveTabletopSession,
   liveInteractionOf,
   mpTabletopPolicyOf,
+  openFridgeLive,
   plateKitchenMeal,
   setCardCensorStyle,
   setCardPrivacy,
@@ -36,6 +39,7 @@ import { Game, loadMods } from '@lifesim/engine';
 import { ActProps3D } from '../src/lib/world/act-props-3d';
 import { LiveStation3DProps } from '../src/lib/world/live-station-raycast';
 import type { Perch } from '../src/lib/world/perches';
+import { poseForLiveClip } from '../src/lib/world/acting';
 import { actPlaceFor } from '../src/lib/world/player-act';
 import { createWorldMaterials } from '../src/lib/world/prop-mesh';
 import { BUILTIN_POSES } from '@lifesim/bundled';
@@ -83,6 +87,78 @@ function makeDefaultGame(seed = 112) {
 }
 
 describe('Slice 12 — render audit fixes, 13-pack live sweep & MP parity', () => {
+  it('targets real fridge prop, keeps standing live clips upright, and aligns/picks real fridge & seasoning props', () => {
+    expect(actPlaceFor('fridge-door').kinds[0]).toBe('fridge');
+    for (const clip of ['open-door', 'reach-shelf', 'chop', 'stir', 'flip-pan', 'craft-hammer'] as const) {
+      const p = poseForLiveClip(clip, 0.35);
+      expect(p.rHip.y, `${clip} rHip upright`).toBeLessThan(0.54);
+      expect(p.rKnee.y, `${clip} rKnee straight`).toBeGreaterThan(0.68);
+    }
+
+    const { game } = makeDefaultGame(413);
+    const pid = game.player.id;
+    const scene = new THREE.Scene();
+    const liveProps = new LiveStation3DProps();
+
+    openFridgeLive(game, pid);
+    const live = liveInteractionOf(game.world, pid)!;
+    const fridgePerch: Perch = {
+      x: 1.0,
+      z: 1.2,
+      yaw: Math.PI,
+      posture: 'stand',
+      on: { surface: 0.91, reach: { x: 0, z: 0 }, foot: { x: 1.0, z: 0.2, w: 0.76, d: 0.7 }, turns: 2 },
+    };
+    // Player is at +Z relative to fridge -> local +Z MUST face player (rotation.y === 0)
+    liveProps.sync(scene, game, live, { x: 1.0, y: 0, z: 1.2, yawRad: Math.PI }, { perch: fridgePerch });
+    expect(liveProps.group.rotation.y).toBeCloseTo(0, 3);
+
+    const shelves = fridgeShelvesOf(game, pid);
+    expect(shelves.length).toBeGreaterThan(0);
+    const fridgePicks: string[] = [];
+    liveProps.group.traverse((obj) => {
+      const lp = (obj as THREE.Object3D).userData?.livePick as { kind: string; itemId?: string } | undefined;
+      if (lp?.kind === 'fridge-pick' && lp.itemId) fridgePicks.push(lp.itemId);
+    });
+    expect(fridgePicks.length).toBeGreaterThan(0);
+
+    // Direct raycast pick toggles the real shelf item into pickedItems
+    const targetItem = fridgePicks[0]!;
+    let hitMesh: THREE.Object3D | null = null;
+    liveProps.group.traverse((obj) => {
+      if (!hitMesh && obj.userData?.livePick?.kind === 'fridge-pick' && obj.userData.livePick.itemId === targetItem) hitMesh = obj;
+    });
+    liveProps.group.updateMatrixWorld(true);
+    const worldPt = new THREE.Vector3();
+    hitMesh!.getWorldPosition(worldPt);
+    const ray = new THREE.Raycaster(worldPt.clone().add(new THREE.Vector3(0, 0, 1)), new THREE.Vector3(0, 0, -1));
+    const picked = liveProps.pick(ray);
+    expect(picked?.payload.kind).toBe('fridge-pick');
+    picked!.run(game, () => {});
+    expect(kitchenLiveOf(game.world, pid)?.pickedItems).toContain(targetItem);
+
+    // Seasoning shaker raycast adds real seasoning during prep
+    startKitchenPrep(game, pid);
+    const prepLive = liveInteractionOf(game.world, pid)!;
+    liveProps.sync(scene, game, prepLive, { x: 1.0, y: 0, z: 1.2, yawRad: Math.PI }, { perch: fridgePerch });
+    let shakerMesh: THREE.Object3D | null = null;
+    liveProps.group.traverse((obj) => {
+      if (!shakerMesh && obj.userData?.livePick?.kind === 'kitchen-season') shakerMesh = obj;
+    });
+    expect(shakerMesh).not.toBeNull();
+    liveProps.group.updateMatrixWorld(true);
+    shakerMesh!.getWorldPosition(worldPt);
+    const shakerRay = new THREE.Raycaster(worldPt.clone().add(new THREE.Vector3(0, 0, 1)), new THREE.Vector3(0, 0, -1));
+    const shakerHit = liveProps.pick(shakerRay);
+    expect(shakerHit?.payload.kind).toBe('kitchen-season');
+    shakerHit!.run(game, () => {});
+    expect(kitchenLiveOf(game.world, pid)?.seasoningIds.length).toBeGreaterThan(0);
+
+    liveProps.dispose(scene);
+    cancelKitchenLive(game, pid);
+    cancelLiveInteraction(game, pid);
+  });
+
   it('sets bed-blanket posture to lie so characters sleep flat instead of standing on beds', () => {
     expect(actPlaceFor('bed-blanket').posture).toBe('lie');
     expect(actPlaceFor('bed-blanket').motion).toBe('sleeping');
@@ -107,7 +183,7 @@ describe('Slice 12 — render audit fixes, 13-pack live sweep & MP parity', () =
     const pedestalBox = new THREE.Box3().setFromObject(liveProps.group);
     expect(pedestalBox.min.y).toBeCloseTo(0, 2);
 
-    // 2. With a real furniture perch, LiveStation3DProps aligns flush to perch.on.foot & surface height.
+    // 2. With a real furniture perch, LiveStation3DProps aligns flush to perch.on.foot & faces the player.
     const perch: Perch = {
       x: 2.1,
       z: -1.4,
@@ -115,7 +191,7 @@ describe('Slice 12 — render audit fixes, 13-pack live sweep & MP parity', () =
       posture: 'stand',
       on: { surface: 0.94, reach: { x: 0.2, z: 0.25 }, foot: { x: 2.4, z: -1.9, w: 0.8, d: 0.6 }, turns: 2 },
     };
-    liveProps.sync(scene, game, live, pos, { perch });
+    liveProps.sync(scene, game, live, { x: 2.4, y: 0, z: -2.9, yawRad: 0 }, { perch });
     expect(liveProps.group.position.x).toBeCloseTo(2.4, 2);
     expect(liveProps.group.position.z).toBeCloseTo(-1.9, 2);
     expect(liveProps.group.rotation.y).toBeCloseTo(Math.PI, 2);

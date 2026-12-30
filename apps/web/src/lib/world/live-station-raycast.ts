@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import {
   closetGarmentsOf,
+  fridgeShelvesOf,
   homeLiveOf,
   kitchenLiveOf,
   plateKitchenMeal,
@@ -22,11 +23,13 @@ import {
   stepWorkstationLive,
   tabletopSessionForActor,
   takePlatedBite,
+  toggleFridgePick,
   wearClosetItem,
   workLiveOf,
   type CardCensorStyle,
   type CouchPropKind,
   type HomeLiveState,
+  type KitchenLiveState,
   type LiveInteractionSession,
   type WorkLiveState,
 } from '@lifesim/bundled';
@@ -38,6 +41,7 @@ export interface LivePickPayload {
     | 'board-square'
     | 'card-peek'
     | 'kitchen-chop'
+    | 'kitchen-season'
     | 'kitchen-stir'
     | 'kitchen-plate'
     | 'kitchen-bite'
@@ -53,6 +57,8 @@ export interface LivePickPayload {
     | 'work-desk-step'
     | 'work-train-step';
   index?: number;
+  itemId?: string;
+  seasoningId?: string;
   label: string;
 }
 
@@ -143,9 +149,17 @@ export class LiveStation3DProps {
 
     if (!this.group.parent) scene.add(this.group);
     const perchOn = opts?.perch?.on ?? null;
+    let snappedTurns = 0;
+    let frontW = 0.76;
+    let frontHalfD = 0.35;
     if (perchOn) {
+      const dx = worldPos.x - perchOn.foot.x;
+      const dz = worldPos.z - perchOn.foot.z;
+      snappedTurns = Math.hypot(dx, dz) >= 0.12 ? ((Math.round(Math.atan2(dx, dz) / (Math.PI / 2)) % 4) + 4) % 4 : ((perchOn.turns % 4) + 4) % 4;
+      frontW = snappedTurns % 2 ? perchOn.foot.d : perchOn.foot.w;
+      frontHalfD = (snappedTurns % 2 ? perchOn.foot.w : perchOn.foot.d) / 2;
       this.group.position.set(perchOn.foot.x, worldPos.y, perchOn.foot.z);
-      this.group.rotation.y = (perchOn.turns * Math.PI) / 2;
+      this.group.rotation.y = (snappedTurns * Math.PI) / 2;
     } else {
       const fx = Math.sin(worldPos.yawRad) * 0.88;
       const fz = Math.cos(worldPos.yawRad) * 0.88;
@@ -160,16 +174,17 @@ export class LiveStation3DProps {
     const board = tt && (tt.gameKind === 'chess' || tt.gameKind === 'checkers' || tt.gameKind === 'custom-board') ? boardBlockOf(game) : null;
     const censorStyle = opts?.censorStyle ?? 'classic-back';
     const hasPerch = perchOn ? 1 : 0;
+    const shelfCount = kState?.stage === 'fridge' ? fridgeShelvesOf(game, game.player.id).length : 0;
     const nextSig = board
       ? `b:${hasPerch}:${tt!.gameId}:${board.cells.map((c) => c.mark).join('')}:${this.selectedSquare ?? -1}:${board.forced ?? -1}`
       : tt
         ? `c:${hasPerch}:${tt.gameKind}:${tt.moveCount}:${censorStyle}:${opts?.censorActive ? 1 : 0}`
         : kState
-          ? `k:${hasPerch}:${kState.stage}:${kState.chopsDone}:${kState.donenessPct}`
+          ? `k:${hasPerch}:${snappedTurns}:${kState.stage}:${kState.chopsDone}:${kState.donenessPct}:${kState.pickedItems.join(',')}:${kState.seasoningIds.join(',')}:${shelfCount}`
           : hState
-            ? `h:${hasPerch}:${hState.domain}:${hState.step}:${hState.doorOpen ? 1 : 0}:${hState.groomingActivity ?? ''}:${hState.laundryStage ?? ''}:${hState.couchProp ?? ''}:${hState.domain === 'tidy' ? roomClutterOf(game.world, hState.placeId, hState.roomId) : 0}:${hState.heldGarmentId ?? ''}`
+            ? `h:${hasPerch}:${snappedTurns}:${hState.domain}:${hState.step}:${hState.doorOpen ? 1 : 0}:${hState.groomingActivity ?? ''}:${hState.laundryStage ?? ''}:${hState.couchProp ?? ''}:${hState.domain === 'tidy' ? roomClutterOf(game.world, hState.placeId, hState.roomId) : 0}:${hState.heldGarmentId ?? ''}`
             : wState
-              ? `w:${hasPerch}:${wState.domain}:${wState.step}:${wState.playMode}:${wState.workstationDefId ?? ''}:${wState.cafeMode ?? ''}:${wState.deskMode ?? ''}:${wState.workoutMode ?? ''}:${wState.stockStaged ? 1 : 0}`
+              ? `w:${hasPerch}:${snappedTurns}:${wState.domain}:${wState.step}:${wState.playMode}:${wState.workstationDefId ?? ''}:${wState.cafeMode ?? ''}:${wState.deskMode ?? ''}:${wState.workoutMode ?? ''}:${wState.stockStaged ? 1 : 0}`
               : `s:${hasPerch}:${live.stationKind}:${live.stepIndex}`;
 
     if (nextSig === this.signature) return;
@@ -193,11 +208,11 @@ export class LiveStation3DProps {
     } else if (tt) {
       this.buildCardTable(surfaceY, censorStyle);
     } else if (kState) {
-      this.buildKitchenProps(kState.stage, surfaceY, kState.chopsDone);
+      this.buildKitchenProps(game, kState, surfaceY, Boolean(perchOn), frontW, frontHalfD);
     } else if (hState) {
-      this.buildHomeProps(game, hState, surfaceY);
+      this.buildHomeProps(game, hState, surfaceY, Boolean(perchOn), frontW, frontHalfD);
     } else if (wState) {
-      this.buildWorkProps(wState, surfaceY);
+      this.buildWorkProps(wState, surfaceY, Boolean(perchOn));
     }
   }
 
@@ -414,38 +429,86 @@ export class LiveStation3DProps {
     }
   }
 
-  private buildKitchenProps(stage: string, surfaceY: number, chopsDone = 0): void {
-    const addHotspot = (geo: THREE.BufferGeometry, color: number, x: number, y: number, z: number, payload: LivePickPayload) => {
-      const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.14, roughness: 0.48 }));
+  private buildKitchenProps(game: Game, kState: KitchenLiveState, surfaceY: number, hasPerch: boolean, frontW: number, frontHalfD: number): void {
+    const addHotspot = (geo: THREE.BufferGeometry, color: number, x: number, y: number, z: number, payload: LivePickPayload, emissive = 0.14) => {
+      const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: emissive, roughness: 0.45 }));
       mesh.position.set(x, y, z);
       mesh.userData.livePick = payload;
       this.pickables.push(mesh);
       this.group.add(mesh);
     };
+    const stage = kState.stage;
     if (stage === 'fridge') {
-      // Glowing open fridge interior + 2 stocked shelves with clickable jars & cartons
+      // Mount open glowing interior + hinged door + real stocked shelves on the front (+Z) facing the player.
+      const innerW = hasPerch ? Math.min(0.64, Math.max(0.46, frontW - 0.08)) : 0.62;
+      const baseY = hasPerch ? 0.78 : 0.08;
+      const panelH = hasPerch ? 0.86 : 1.56;
+      const backZ = hasPerch ? frontHalfD + 0.015 : -0.14;
+      const shelfZ = backZ + 0.11;
+
+      if (!hasPerch) {
+        const shell = new THREE.Mesh(
+          new THREE.BoxGeometry(innerW + 0.12, 1.72, 0.44),
+          new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.5 }),
+        );
+        shell.position.set(0, 0.86, backZ - 0.22);
+        this.group.add(shell);
+      }
+
+      // Chilled lit interior backing flush against front face
       const back = new THREE.Mesh(
-        new THREE.BoxGeometry(0.56, 0.52, 0.04),
-        new THREE.MeshStandardMaterial({ color: 0xfefce8, emissive: 0xfef9c3, emissiveIntensity: 0.25, roughness: 0.6 }),
+        new THREE.BoxGeometry(innerW, panelH, 0.03),
+        new THREE.MeshStandardMaterial({ color: 0xfefce8, emissive: 0xfef3c7, emissiveIntensity: 0.28, roughness: 0.6 }),
       );
-      back.position.set(0, surfaceY + 0.26, -0.14);
-      const shelfMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.4 });
-      const s1 = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.02, 0.24), shelfMat);
-      s1.position.set(0, surfaceY + 0.08, -0.02);
-      const s2 = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.02, 0.24), shelfMat);
-      s2.position.set(0, surfaceY + 0.3, -0.02);
-      this.group.add(back, s1, s2);
-      addHotspot(new THREE.CylinderGeometry(0.055, 0.055, 0.14, 12), 0x86efac, -0.14, surfaceY + 0.16, 0.01, {
-        kind: 'fridge-pick',
-        label: 'Pick veggies',
-      });
-      addHotspot(new THREE.BoxGeometry(0.11, 0.15, 0.09), 0x93c5fd, 0.04, surfaceY + 0.165, 0.01, {
-        kind: 'fridge-pick',
-        label: 'Pick carton',
-      });
-      addHotspot(new THREE.BoxGeometry(0.12, 0.11, 0.1), 0xfde68a, -0.06, surfaceY + 0.365, 0.01, {
-        kind: 'fridge-pick',
-        label: 'Pick eggs',
+      back.position.set(0, baseY + panelH / 2, backZ);
+      this.group.add(back);
+
+      // Left-hinged open white door swung 105° toward player (+Z)
+      const doorW = innerW + 0.04;
+      const doorPivot = new THREE.Group();
+      doorPivot.position.set(-doorW / 2, baseY + panelH / 2, backZ + 0.04);
+      doorPivot.rotation.y = -Math.PI * 0.58;
+      const doorMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(doorW, panelH + 0.06, 0.04),
+        new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.42 }),
+      );
+      doorMesh.position.set(doorW / 2, 0, 0);
+      doorPivot.add(doorMesh);
+      this.group.add(doorPivot);
+
+      // 2 glass shelves with subtle front lip
+      const shelfMat = new THREE.MeshStandardMaterial({ color: 0xdbeafe, transparent: true, opacity: 0.85, roughness: 0.25 });
+      const shelfYs = hasPerch ? [1.02, 1.34] : [0.58, 1.04];
+      for (const sy of shelfYs) {
+        const shelf = new THREE.Mesh(new THREE.BoxGeometry(innerW - 0.04, 0.02, 0.22), shelfMat);
+        shelf.position.set(0, sy, shelfZ);
+        this.group.add(shelf);
+      }
+
+      // Up to 6 REAL stocked items from fridgeShelvesOf — highlighted gold when picked
+      const shelves = fridgeShelvesOf(game, game.player.id).slice(0, 6);
+      shelves.forEach((item, idx) => {
+        const row = idx < 3 ? 0 : 1;
+        const col = idx % 3;
+        const sy = shelfYs[row]!;
+        const x = -0.17 + col * 0.17;
+        const picked = kState.pickedItems.includes(item.itemId);
+        const rawHex = Number.parseInt(item.colorHex.replace('#', ''), 16) || 0x93c5fd;
+        const color = picked ? 0xfbbf24 : rawHex;
+        const geo = idx % 2 === 0 ? new THREE.CylinderGeometry(0.048, 0.052, 0.14, 12) : new THREE.BoxGeometry(0.1, 0.14, 0.09);
+        addHotspot(
+          geo,
+          color,
+          x,
+          sy + 0.08,
+          shelfZ + 0.01,
+          {
+            kind: 'fridge-pick',
+            itemId: item.itemId,
+            label: `${picked ? 'Put back' : 'Pick'} ${item.label}`,
+          },
+          picked ? 0.55 : 0.18,
+        );
       });
     } else if (stage === 'prep') {
       // Wooden cutting board + ingredient slices + 4 colorful Spice Shakers (Salt, Pepper, Herbs, Garlic)
@@ -454,7 +517,7 @@ export class LiveStation3DProps {
         label: 'Click board to chop',
       });
       const sliceColors = [0xef4444, 0x22c55e, 0xf59e0b];
-      const count = Math.min(5, Math.max(2, chopsDone + 1));
+      const count = Math.min(5, Math.max(2, kState.chopsDone + 1));
       for (let i = 0; i < count; i++) {
         const piece = new THREE.Mesh(
           new THREE.CylinderGeometry(0.032, 0.032, 0.018, 10),
@@ -463,35 +526,48 @@ export class LiveStation3DProps {
         piece.position.set(-0.14 + i * 0.058, surfaceY + 0.045, i % 2 === 0 ? -0.03 : 0.04);
         this.group.add(piece);
       }
-      const shakers: [number, string][] = [
-        [0xf8fafc, 'Salt'],
-        [0x334155, 'Pepper'],
-        [0x22c55e, 'Herbs'],
-        [0xfde68a, 'Garlic'],
+      const shakers: [string, number, string][] = [
+        ['salt', 0xf8fafc, 'Salt'],
+        ['pepper', 0x334155, 'Pepper'],
+        ['herbs', 0x22c55e, 'Herbs'],
+        ['garlic', 0xfde68a, 'Garlic'],
       ];
-      shakers.forEach(([hex, label], i) => {
+      shakers.forEach(([seasoningId, hex, label], i) => {
         const sx = 0.24;
         const sz = -0.1 + i * 0.072;
-        addHotspot(new THREE.CylinderGeometry(0.022, 0.026, 0.078, 10), hex, sx, surfaceY + 0.045, sz, {
-          kind: 'kitchen-chop',
-          label: `Season: ${label}`,
-        });
+        const active = kState.seasoningIds.includes(seasoningId);
+        addHotspot(
+          new THREE.CylinderGeometry(0.022, 0.026, 0.078, 10),
+          active ? 0xfbbf24 : hex,
+          sx,
+          surfaceY + 0.045,
+          sz,
+          {
+            kind: 'kitchen-season',
+            seasoningId,
+            label: active ? `${label} added` : `Season: ${label}`,
+          },
+          active ? 0.5 : 0.14,
+        );
       });
     } else if (stage === 'stove') {
+      // Right-front burner (+0.14, +0.10) avoids overlapping the stove prop's built-in red pot on the left burner
+      const bx = 0.14;
+      const bz = 0.1;
       const burner = new THREE.Mesh(
-        new THREE.TorusGeometry(0.14, 0.015, 8, 20),
-        new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0xea580c, emissiveIntensity: 0.65 }),
+        new THREE.TorusGeometry(0.115, 0.014, 8, 20),
+        new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0xea580c, emissiveIntensity: 0.72 }),
       );
       burner.rotation.x = Math.PI / 2;
-      burner.position.set(-0.08, surfaceY + 0.008, 0);
-      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.024, 0.032), new THREE.MeshStandardMaterial({ color: 0x5c3820, roughness: 0.7 }));
-      handle.position.set(0.11, surfaceY + 0.055, 0);
+      burner.position.set(bx, surfaceY + 0.008, bz);
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.022, 0.17), new THREE.MeshStandardMaterial({ color: 0x5c3820, roughness: 0.7 }));
+      handle.position.set(bx, surfaceY + 0.055, bz + 0.16);
       this.group.add(burner, handle);
-      addHotspot(new THREE.CylinderGeometry(0.16, 0.135, 0.07, 18), 0x334155, -0.08, surfaceY + 0.042, 0, {
+      addHotspot(new THREE.CylinderGeometry(0.135, 0.115, 0.065, 18), 0x334155, bx, surfaceY + 0.04, bz, {
         kind: 'kitchen-stir',
         label: 'Stir skillet',
       });
-      addHotspot(new THREE.CylinderGeometry(0.125, 0.11, 0.02, 16), 0xf8fafc, 0.28, surfaceY + 0.018, 0, {
+      addHotspot(new THREE.CylinderGeometry(0.11, 0.095, 0.02, 16), 0xf8fafc, -0.14, surfaceY + 0.016, -0.12, {
         kind: 'kitchen-plate',
         label: 'Plate meal',
       });
@@ -512,7 +588,7 @@ export class LiveStation3DProps {
     }
   }
 
-  private buildHomeProps(game: Game, hState: HomeLiveState, surfaceY: number): void {
+  private buildHomeProps(game: Game, hState: HomeLiveState, surfaceY: number, hasPerch: boolean, frontW: number, frontHalfD: number): void {
     const addHotspot = (geo: THREE.BufferGeometry, color: number, x: number, y: number, z: number, payload: LivePickPayload, emissive = 0.14) => {
       const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: emissive, roughness: 0.48 }));
       mesh.position.set(x, y, z);
@@ -522,17 +598,23 @@ export class LiveStation3DProps {
     };
 
     if (hState.domain === 'bed') {
-      const mattress = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.22, 1.35), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.78 }));
-      mattress.position.set(0, 0.34, 0);
-      const pillow = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.12, 0.28), new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.85 }));
-      pillow.position.set(0, 0.48, -0.48);
+      if (!hasPerch) {
+        const mattress = new THREE.Mesh(
+          new THREE.BoxGeometry(0.95, 0.22, 1.35),
+          new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.78 }),
+        );
+        mattress.position.set(0, 0.34, 0);
+        const pillow = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.12, 0.28), new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.85 }));
+        pillow.position.set(0, 0.48, -0.48);
+        this.group.add(mattress, pillow);
+      }
       const clock = new THREE.Mesh(
         new THREE.BoxGeometry(0.14, 0.08, 0.08),
         new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.55 }),
       );
       clock.position.set(0.56, 0.56, -0.45);
-      this.group.add(mattress, pillow, clock);
-      addHotspot(new THREE.BoxGeometry(0.98, 0.12, 0.92), 0x64748b, 0, 0.48, 0.18, {
+      this.group.add(clock);
+      addHotspot(new THREE.BoxGeometry(0.98, 0.08, 0.92), 0x64748b, 0, hasPerch ? 0.56 : 0.48, 0.18, {
         kind: 'home-bed-step',
         label: 'Rest / Wake up',
       });
@@ -562,43 +644,51 @@ export class LiveStation3DProps {
       }
     } else if (hState.domain === 'wardrobe') {
       const open = hState.doorOpen !== false;
-      const body = new THREE.Mesh(new THREE.BoxGeometry(0.92, 1.48, 0.42), new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.78 }));
-      body.position.set(0, 0.74, -0.18);
+      const wSpan = hasPerch ? Math.min(0.96, Math.max(0.72, frontW - 0.06)) : 0.92;
+      const frontZ = hasPerch ? frontHalfD + 0.02 : 0.02;
+      if (!hasPerch) {
+        const body = new THREE.Mesh(new THREE.BoxGeometry(wSpan, 1.48, 0.42), new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.78 }));
+        body.position.set(0, 0.74, -0.18);
+        this.group.add(body);
+      }
       const rod = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.018, 0.018, 0.84, 8),
+        new THREE.CylinderGeometry(0.018, 0.018, wSpan - 0.08, 8),
         new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.6 }),
       );
       rod.rotation.z = Math.PI / 2;
-      rod.position.set(0, 1.24, -0.02);
-      this.group.add(body, rod);
+      rod.position.set(0, 1.24, frontZ);
+      this.group.add(rod);
       const doorMat = new THREE.MeshStandardMaterial({ color: 0x8a5d3b, roughness: 0.72 });
-      const leftDoor = new THREE.Mesh(new THREE.BoxGeometry(0.44, 1.4, 0.04), doorMat);
-      leftDoor.position.set(open ? -0.58 : -0.22, 0.72, open ? 0.12 : 0.04);
+      const leftDoor = new THREE.Mesh(new THREE.BoxGeometry(wSpan * 0.48, 1.4, 0.04), doorMat);
+      leftDoor.position.set(open ? -wSpan * 0.62 : -wSpan * 0.24, 0.72, open ? frontZ + 0.14 : frontZ + 0.02);
       leftDoor.rotation.y = open ? -1.15 : 0;
-      const rightDoor = new THREE.Mesh(new THREE.BoxGeometry(0.44, 1.4, 0.04), doorMat);
-      rightDoor.position.set(open ? 0.58 : 0.22, 0.72, open ? 0.12 : 0.04);
+      const rightDoor = new THREE.Mesh(new THREE.BoxGeometry(wSpan * 0.48, 1.4, 0.04), doorMat);
+      rightDoor.position.set(open ? wSpan * 0.62 : wSpan * 0.24, 0.72, open ? frontZ + 0.14 : frontZ + 0.02);
       rightDoor.rotation.y = open ? 1.15 : 0;
       this.group.add(leftDoor, rightDoor);
       const garments = closetGarmentsOf(game, hState.actorId).slice(0, 5);
       garments.forEach((g, idx) => {
         const hex = Number.parseInt(g.colorHex.replace('#', ''), 16) || 0x3b82f6;
         const x = -((garments.length - 1) * 0.16) / 2 + idx * 0.16;
-        addHotspot(new THREE.BoxGeometry(0.12, 0.58, 0.08), hex, x, 0.92, 0.02, {
+        addHotspot(new THREE.BoxGeometry(0.12, 0.58, 0.08), hex, x, 0.92, frontZ + 0.02, {
           kind: 'home-wardrobe-pick',
           index: idx,
           label: `Wear: ${g.label}`,
         });
       });
     } else if (hState.domain === 'laundry') {
-      const washer = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.72, 0.56), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.4 }));
-      washer.position.set(-0.22, 0.36, 0);
-      this.group.add(washer);
-      addHotspot(new THREE.CylinderGeometry(0.2, 0.2, 0.06, 16), 0x38bdf8, -0.22, 0.42, 0.28, {
+      const frontZ = hasPerch ? frontHalfD + 0.02 : 0.28;
+      if (!hasPerch) {
+        const washer = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.72, 0.56), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.4 }));
+        washer.position.set(-0.22, 0.36, 0);
+        this.group.add(washer);
+      }
+      addHotspot(new THREE.CylinderGeometry(0.2, 0.2, 0.06, 16), 0x38bdf8, hasPerch ? 0 : -0.22, 0.42, frontZ, {
         kind: 'home-laundry-step',
         label: hState.laundryStage === 'fold' ? 'Finish folding' : 'Next laundry step',
       });
       const foldStack = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.26), new THREE.MeshStandardMaterial({ color: 0x60a5fa, roughness: 0.7 }));
-      foldStack.position.set(0.28, 0.46, 0);
+      foldStack.position.set(hasPerch ? 0.22 : 0.28, hasPerch ? surfaceY + 0.09 : 0.46, 0);
       this.group.add(foldStack);
     } else if (hState.domain === 'tidy') {
       const clutter = roomClutterOf(game.world, hState.placeId, hState.roomId);
@@ -637,7 +727,7 @@ export class LiveStation3DProps {
     }
   }
 
-  private buildWorkProps(wState: WorkLiveState, surfaceY: number): void {
+  private buildWorkProps(wState: WorkLiveState, surfaceY: number, hasPerch: boolean): void {
     const addHotspot = (geo: THREE.BufferGeometry, color: number, x: number, y: number, z: number, payload: LivePickPayload, emissive = 0.16) => {
       const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: emissive, roughness: 0.45 }));
       mesh.position.set(x, y, z);
@@ -681,11 +771,14 @@ export class LiveStation3DProps {
         label: wState.step === 0 ? 'Pour drink' : wState.step === 1 ? 'Serve patron' : 'Ring up till',
       });
     } else if (wState.domain === 'desk') {
-      const top = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.05, 0.5), new THREE.MeshStandardMaterial({ color: 0x7c5333, roughness: 0.72 }));
-      top.position.set(0, surfaceY - 0.02, 0);
+      if (!hasPerch) {
+        const top = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.05, 0.5), new THREE.MeshStandardMaterial({ color: 0x7c5333, roughness: 0.72 }));
+        top.position.set(0, surfaceY - 0.02, 0);
+        this.group.add(top);
+      }
       const stack = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.09, 0.18), new THREE.MeshStandardMaterial({ color: 0x4b6fa8, roughness: 0.7 }));
       stack.position.set(-0.28, surfaceY + 0.04, 0.04);
-      this.group.add(top, stack);
+      this.group.add(stack);
       addHotspot(
         new THREE.BoxGeometry(0.48, 0.32, 0.04),
         wState.deskMode === 'study' ? 0xfde68a : 0x38bdf8,
@@ -758,8 +851,12 @@ export class LiveStation3DProps {
           onPeek?.();
           return;
         }
-        if (payload.kind === 'kitchen-chop') stepKitchenPrep(game, game.player.id, 'chop');
-        else if (payload.kind === 'kitchen-stir') stepKitchenStove(game, game.player.id, 'stir');
+        if (payload.kind === 'fridge-pick' && payload.itemId) {
+          toggleFridgePick(game, game.player.id, payload.itemId, kitchenLiveOf(game.world, game.player.id)?.recipeId);
+        } else if (payload.kind === 'kitchen-chop') stepKitchenPrep(game, game.player.id, 'chop');
+        else if (payload.kind === 'kitchen-season' && payload.seasoningId) {
+          stepKitchenPrep(game, game.player.id, 'season', payload.seasoningId);
+        } else if (payload.kind === 'kitchen-stir') stepKitchenStove(game, game.player.id, 'stir');
         else if (payload.kind === 'kitchen-plate') plateKitchenMeal(game, game.player.id);
         else if (payload.kind === 'kitchen-bite') takePlatedBite(game, game.player.id);
         else if (payload.kind === 'home-bed-step') stepBedLive(game, game.player.id);

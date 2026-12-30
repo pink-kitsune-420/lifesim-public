@@ -12,26 +12,36 @@
     cancelKitchenLive,
     cancelLiveInteraction,
     cancelWorkLive,
+    carryPlateToTable,
     clearActiveTabletopGame,
     closetGarmentsOf,
+    eatPlatedMeal,
+    fridgeShelvesOf,
     homeLiveOf,
     interactionModeOf,
     kitchenItemColors,
     kitchenLiveOf,
     leaveTabletopSession,
     liveInteractionOf,
+    plateKitchenMeal,
     setAutoFpv,
     setInteractionMode,
     setLiveInteractionPov,
+    startKitchenPrep,
+    startKitchenStove,
     stepBedLive,
     stepCafeBarLive,
     stepCouchLive,
     stepDeskLive,
     stepGroomingLive,
+    stepKitchenPrep,
+    stepKitchenStove,
     stepLaundryLive,
     stepTidyLive,
     stepWorkoutLive,
     stepWorkstationLive,
+    takePlatedBite,
+    toggleFridgePick,
     workLiveOf,
     type InteractionPlayMode,
     type LivePoseClipId,
@@ -86,6 +96,21 @@
   });
 
   const currentStep = $derived(active ? (active.steps[active.stepIndex] ?? active.steps[0] ?? null) : null);
+  const kitchenLive = $derived.by(() => {
+    session.version;
+    const g = session.game;
+    return g ? kitchenLiveOf(g.world, g.player.id) : null;
+  });
+  const primaryBtnLabel = $derived.by(() => {
+    if (kitchenLive) {
+      if (kitchenLive.stage === 'fridge') return 'Carry to Board';
+      if (kitchenLive.stage === 'prep') return kitchenLive.chopsDone < 2 ? 'Chop' : 'To Stove';
+      if (kitchenLive.stage === 'stove') return kitchenLive.donenessPct < 75 ? 'Stir Pan' : 'Plate Meal';
+      if (kitchenLive.stage === 'plate') return 'Carry to Table';
+      if (kitchenLive.stage === 'eat') return 'Take Bite';
+    }
+    return active && active.stepIndex + 1 >= active.steps.length ? 'Complete' : 'Next Step';
+  });
   const progressPct = $derived(active ? Math.round(((active.stepIndex + 0.5) / Math.max(1, active.steps.length)) * 100) : 0);
   const caption = $derived(currentStep?.foley ? foleyCaption(currentStep.foley) : 'Ready');
 
@@ -228,6 +253,29 @@
         else finished = stepWorkoutLive(g, g.player.id).done;
         return;
       }
+      const k = kitchenLiveOf(g.world, g.player.id);
+      if (k) {
+        const pid = g.player.id;
+        if (k.stage === 'fridge') {
+          if (k.pickedItems.length === 0) {
+            const first = fridgeShelvesOf(g, pid)[0];
+            if (first) toggleFridgePick(g, pid, first.itemId, k.recipeId);
+          }
+          startKitchenPrep(g, pid);
+        } else if (k.stage === 'prep') {
+          if (k.chopsDone < 2) stepKitchenPrep(g, pid, 'chop');
+          else startKitchenStove(g, pid);
+        } else if (k.stage === 'stove') {
+          if (k.donenessPct < 75) stepKitchenStove(g, pid, 'stir');
+          else plateKitchenMeal(g, pid);
+        } else if (k.stage === 'plate') {
+          carryPlateToTable(g, pid);
+        } else if (k.stage === 'eat') {
+          const bite = takePlatedBite(g, pid);
+          if (bite.done) finished = true;
+        }
+        return;
+      }
       const res = advanceLiveInteraction(g, g.player.id);
       finished = res.done;
       if (finished && isTabletop) {
@@ -256,6 +304,34 @@
         else if (h.domain === 'couch') stepCouchLive(g, g.player.id, { finish: true });
         else {
           cancelHomeLive(g, g.player.id);
+          const k = kitchenLiveOf(g.world, g.player.id);
+          if (k) {
+            const pid = g.player.id;
+            let cur = k;
+            if (cur.stage === 'fridge') {
+              if (cur.pickedItems.length === 0) {
+                const first = fridgeShelvesOf(g, pid)[0];
+                if (first) cur = toggleFridgePick(g, pid, first.itemId, cur.recipeId);
+              }
+              cur = startKitchenPrep(g, pid) ?? cur;
+            }
+            if (cur.stage === 'prep') {
+              if (cur.chopsDone < 2) cur = stepKitchenPrep(g, pid, 'chop') ?? cur;
+              cur = startKitchenStove(g, pid) ?? cur;
+            }
+            if (cur.stage === 'stove') {
+              let guard = 0;
+              while (cur.donenessPct < 75 && guard++ < 6) {
+                cur = stepKitchenStove(g, pid, 'stir') ?? cur;
+              }
+              plateKitchenMeal(g, pid);
+              cur = kitchenLiveOf(g.world, pid) ?? cur;
+            }
+            if (cur.stage === 'plate' || cur.stage === 'eat') {
+              eatPlatedMeal(g, pid);
+            }
+            return;
+          }
           advanceLiveInteraction(g, g.player.id, { finishAll: true });
         }
         return;
@@ -266,6 +342,34 @@
         else if (w.domain === 'cafe-bar') stepCafeBarLive(g, g.player.id, { finish: true });
         else if (w.domain === 'desk') stepDeskLive(g, g.player.id, { finish: true });
         else stepWorkoutLive(g, g.player.id, { finish: true });
+        return;
+      }
+      const k = kitchenLiveOf(g.world, g.player.id);
+      if (k) {
+        const pid = g.player.id;
+        let cur = k;
+        if (cur.stage === 'fridge') {
+          if (cur.pickedItems.length === 0) {
+            const first = fridgeShelvesOf(g, pid)[0];
+            if (first) cur = toggleFridgePick(g, pid, first.itemId, cur.recipeId);
+          }
+          cur = startKitchenPrep(g, pid) ?? cur;
+        }
+        if (cur.stage === 'prep') {
+          if (cur.chopsDone < 2) cur = stepKitchenPrep(g, pid, 'chop') ?? cur;
+          cur = startKitchenStove(g, pid) ?? cur;
+        }
+        if (cur.stage === 'stove') {
+          let guard = 0;
+          while (cur.donenessPct < 75 && guard++ < 6) {
+            cur = stepKitchenStove(g, pid, 'stir') ?? cur;
+          }
+          plateKitchenMeal(g, pid);
+          cur = kitchenLiveOf(g.world, pid) ?? cur;
+        }
+        if (cur.stage === 'plate' || cur.stage === 'eat') {
+          eatPlatedMeal(g, pid);
+        }
         return;
       }
       advanceLiveInteraction(g, g.player.id, { finishAll: true });
@@ -373,7 +477,7 @@
 
     <div class="live-controls">
       <button type="button" class="primary" data-testid="live-next-step-btn" onclick={nextStep}>
-        {active.stepIndex + 1 >= active.steps.length ? 'Complete' : 'Next Step'}
+        {primaryBtnLabel}
       </button>
       <button type="button" data-testid="live-finish-btn" onclick={finishAll}>Finish</button>
       <button type="button" data-testid="live-open-panel-btn" onclick={openPanel}>Open Panel</button>

@@ -124,6 +124,7 @@
   import ModHudOverlay from './ModHudOverlay.svelte';
   import { applyPixelPostPassIfNeeded, clearOverlay2DSurface } from './stage/stage-render-loop';
   import { dispatchWorldStation } from './world/world-station-dispatch';
+  import { atmosphereAudio } from '../lib/world/atmosphere-audio';
   import { computeLiveFocusTarget } from '../lib/world/live-focus-camera';
   import { LiveStation3DProps } from '../lib/world/live-station-raycast';
   import {
@@ -1468,8 +1469,15 @@
       sight.setFromCamera(new THREE.Vector2(ndcX, ndcY), activeCam);
       const liveHit = liveStation3D.pick(sight);
       if (liveHit) {
-        liveHit.run(session.game, (key) => void session.perform(key));
-        session.version++;
+        session.mutate((g) => {
+          liveHit.run(
+            g,
+            (key) => void session.perform(key),
+            () => window.dispatchEvent(new CustomEvent('lifesim:live-hotspot', { detail: 'card-peek' })),
+          );
+        });
+        atmosphereAudio.playFoley('clink');
+        hoveredTarget = { label: liveHit.label, x: clickX, y: clickY };
         return;
       }
     }

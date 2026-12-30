@@ -287,6 +287,13 @@ export function dispatchWorldStation(worldCtrl: WorldController | null, station:
       } else if (station.kind === 'course') startDeskLive(game, game.player.id, coords);
       else if (station.kind === 'workout') startWorkoutLive(game, game.player.id, coords);
     });
+    const started = g.world.flags.liveInteractions as Record<string, { id: string }> | undefined;
+    const liveId = started?.[g.player.id]?.id;
+    if (liveId) {
+      sessionHooks.set(liveId, {
+        onOpenClassic: () => openClassicStation(station, opts),
+      });
+    }
     opts.onNotice?.(`${station.label} — Live mode (Esc to exit).`);
     return;
   }
@@ -313,6 +320,13 @@ export function dispatchWorldStation(worldCtrl: WorldController | null, station:
         openFridgeLive(game, game.player.id, game.player.location);
       }
     });
+    const started = g.world.flags.liveInteractions as Record<string, { id: string }> | undefined;
+    const liveId = started?.[g.player.id]?.id;
+    if (liveId) {
+      sessionHooks.set(liveId, {
+        onOpenClassic: () => openClassicStation(station, opts),
+      });
+    }
     opts.onNotice?.(`${station.label} — pick ingredients or follow a recipe (Esc to exit).`);
     return;
   }
