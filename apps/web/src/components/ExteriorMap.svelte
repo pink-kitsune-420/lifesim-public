@@ -7,8 +7,10 @@
     WORLD_CHUNK_SIZE,
     activeImageSource,
     assetStore,
+    atlasTravelStateOf,
     buildAssetCatalog,
     discoveredLandmarksOf,
+    estimateRouteTrip,
     generateSingleAsset,
     groundAt,
     housesOf,
@@ -18,6 +20,7 @@
     resolveChunkMapAsset,
     resolveWorldProfile,
     routesFromRegion,
+    travelBetweenRegions,
     worldMapChunkDb,
     type WorldMapChunk,
   } from '@lifesim/bundled';
@@ -46,6 +49,8 @@
   let pinFilter = $state<LivingPinCategory>('all');
   let ledgerOpen = $state(true);
   let atlasOpen = $state(false);
+  let atlasNotice = $state('');
+  let atlasNoticeTone = $state<'ok' | 'err'>('ok');
 
   // Pannable / zoomable infinite-world camera state (in world units, where each chunk is 512×512)
   let vpEl = $state<HTMLDivElement | null>(null);
@@ -244,6 +249,9 @@
     const atlas = resolveAtlas(g);
     const chain = regionChainForDistrict(g, currentPlace.district);
     const settlement = chain.at(-1) ?? null;
+    const travel = atlasTravelStateOf(g.world);
+    const activeNode = (travel.currentRegionId && atlas.nodes[travel.currentRegionId]) || settlement;
+    const homeNode = (travel.homeRegionId && atlas.nodes[travel.homeRegionId]) || settlement;
     const profile = resolveWorldProfile(g, currentPlace.district);
     const currencyLabel =
       g.content.customRegistry<{ id: string; label?: string; symbol?: string }>('currencies')?.all()[0]?.label ??
@@ -257,13 +265,25 @@
           const neighborMacro = neighbor ? macroStateOf(g, neighbor.id) : null;
           const isActive = macro ? macro.activeRouteIds.includes(rt.id) : rt.active !== false;
           const playableDistrictId = neighbor?.districtIds?.find((did) => !!g.world.districts[did]) ?? null;
-          return { rt, neighbor, neighborMacro, isActive, playableDistrictId };
+          const estimate = neighbor ? estimateRouteTrip(g, settlement.id, neighbor.id) : null;
+          return { rt, neighbor, neighborMacro, isActive, playableDistrictId, estimate };
         })
       : [];
     const supplyIdx = macro?.supplyIndex ?? 60;
     const supplyWord = supplyIdx >= 72 ? 'Surplus' : supplyIdx >= 48 ? 'Balanced' : supplyIdx >= 30 ? 'Tight' : 'Shortage';
-    return { chain, settlement, currencyLabel, macro, routes, supplyWord };
+    return { chain, settlement, activeNode, homeNode, travel, currencyLabel, macro, routes, supplyWord };
   });
+
+  function travelAtlas(targetRegionId: string, relocate: boolean) {
+    session.mutate((g) => {
+      const res = travelBetweenRegions(g, g.player.id, targetRegionId, { relocate, advanceTime: false });
+      atlasNotice = res.notice;
+      atlasNoticeTone = res.ok ? 'ok' : 'err';
+      if (res.ok && res.estimate.playableTargetDistrictId) {
+        jumpToDistrict(res.estimate.playableTargetDistrictId);
+      }
+    });
+  }
 
   function zoomBy(factor: number, focalX = camX, focalY = camY) {
     const next = clampZoom(zoom * factor);
@@ -531,7 +551,16 @@
             <span class="atlas-stat">
               <small>Routes</small> <strong>{atlasInfo.routes.filter((r) => r.isActive).length}/{atlasInfo.routes.length}</strong>
             </span>
+            {#if atlasInfo.activeNode}
+              <span class="atlas-stat"><small>At</small> <strong>{atlasInfo.activeNode.name}</strong></span>
+            {/if}
+            {#if atlasInfo.homeNode}
+              <span class="atlas-stat"><small>Home</small> <strong>{atlasInfo.homeNode.name}</strong></span>
+            {/if}
           </div>
+          {#if atlasNotice}
+            <p class="atlas-travel-notice {atlasNoticeTone}" role="status" data-testid="atlas-travel-notice">{atlasNotice}</p>
+          {/if}
           {#if atlasInfo.routes.length > 0}
             <ul class="atlas-routes">
               {#each atlasInfo.routes as entry (entry.rt.id)}
@@ -549,11 +578,39 @@
                     <span class="atlas-status" class:open={entry.isActive}>{entry.isActive ? 'Open' : 'Disrupted'}</span>
                   </div>
                   <div class="atlas-route-meta">
-                    <span>{entry.rt.distanceKm} km · {fmtDuration(entry.rt.travelMinutes)}</span>
+                    <span>
+                      {entry.rt.distanceKm} km · {fmtDuration(entry.estimate?.travelMinutes ?? entry.rt.travelMinutes)}
+                      {#if entry.estimate?.ok}· {entry.estimate.fare.toFixed(2)} fare{/if}
+                    </span>
                     {#if entry.neighborMacro}
                       <span>Supply {entry.neighborMacro.supplyIndex} · Tariff {Math.round(entry.neighborMacro.tariffRate * 100)}%</span>
                     {/if}
                   </div>
+                  {#if entry.neighbor}
+                    <div class="atlas-route-actions">
+                      <button
+                        type="button"
+                        class="atlas-act-btn"
+                        data-testid="atlas-travel-btn"
+                        disabled={!entry.isActive || atlasInfo.activeNode?.id === entry.neighbor.id}
+                        onclick={() => travelAtlas(entry.neighbor!.id, false)}
+                      >
+                        {atlasInfo.activeNode?.id === entry.neighbor.id ? 'Here' : 'Travel'}
+                      </button>
+                      <button
+                        type="button"
+                        class="atlas-act-btn"
+                        data-testid="atlas-relocate-btn"
+                        disabled={!entry.isActive || atlasInfo.homeNode?.id === entry.neighbor.id}
+                        onclick={() => travelAtlas(entry.neighbor!.id, true)}
+                      >
+                        {atlasInfo.homeNode?.id === entry.neighbor.id ? 'Home' : 'Relocate'}
+                      </button>
+                      {#if entry.estimate?.vehicleLabel}
+                        <span class="atlas-veh">{entry.estimate.vehicleLabel}</span>
+                      {/if}
+                    </div>
+                  {/if}
                 </li>
               {/each}
             </ul>
@@ -1037,6 +1094,44 @@
     gap: 0.2rem 0.5rem;
     color: var(--muted);
     font-size: 0.66rem;
+  }
+  .atlas-travel-notice {
+    margin: 0.2rem 0 0;
+    padding: 0.25rem 0.45rem;
+    border-radius: 6px;
+    font-size: 0.7rem;
+    background: rgba(0, 0, 0, 0.24);
+  }
+  .atlas-travel-notice.ok {
+    color: #86efac;
+  }
+  .atlas-travel-notice.err {
+    color: #fca5a5;
+  }
+  .atlas-route-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem;
+    margin-top: 0.15rem;
+  }
+  .atlas-act-btn {
+    padding: 0.14rem 0.48rem;
+    font-size: 0.66rem;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.08);
+    color: inherit;
+    cursor: pointer;
+  }
+  .atlas-act-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .atlas-veh {
+    font-size: 0.64rem;
+    color: var(--muted);
+    margin-left: auto;
   }
   .ext-viewport {
     position: relative;
