@@ -271,9 +271,37 @@ export class TerrainDeltaLayer {
     side: THREE.DoubleSide,
   });
   private readonly chunks = new Map<string, BuiltTerrainChunk>();
+  private cutawayBackdrop: THREE.Group | null = null;
 
   constructor() {
     this.group.name = 'terrain_deltas';
+  }
+
+  private ensureCutawayBackdrop(): THREE.Group {
+    if (this.cutawayBackdrop) return this.cutawayBackdrop;
+    const g = new THREE.Group();
+    g.name = 'terrain_cutaway_backdrop';
+    // Rear ground shelf behind the cut plane so surface buildings, trees, and vehicles stay grounded.
+    const shelf = makeSolidBox(120, 0.08, 42, '#8b8d84', this.mat);
+    shelf.position.set(0, -0.04, -21);
+    g.add(shelf);
+    // Stratified vertical earth cross-section strips below y = 0 behind excavated chambers.
+    const bands: readonly [number, number, string][] = [
+      [0, -0.7, '#5c452d'],
+      [-0.7, -1.9, '#724730'],
+      [-1.9, -4.6, '#5f5d55'],
+      [-4.6, -14.0, '#32353d'],
+    ];
+    for (const [yTop, yBot, hex] of bands) {
+      const h = yTop - yBot;
+      const strip = makeSolidBox(120, h, 0.18, hex, this.mat);
+      strip.position.set(0, (yTop + yBot) / 2, 0);
+      g.add(strip);
+    }
+    g.visible = false;
+    this.group.add(g);
+    this.cutawayBackdrop = g;
+    return g;
   }
 
   private disposeChunk(built: BuiltTerrainChunk): void {
@@ -396,6 +424,7 @@ export class TerrainDeltaLayer {
         return true;
       }
       this.group.visible = false;
+      if (this.cutawayBackdrop) this.cutawayBackdrop.visible = false;
       return false;
     }
 
@@ -459,12 +488,30 @@ export class TerrainDeltaLayer {
       }
     }
 
-    return slice && inUnderground;
+    const showBackdrop = slice && inUnderground;
+    if (showBackdrop) {
+      const backdrop = this.ensureCutawayBackdrop();
+      backdrop.position.set(target.x - dx * 1.45, baseY, target.z - dz * 1.45);
+      backdrop.rotation.y = Math.atan2(dx, dz);
+      backdrop.visible = true;
+    } else if (this.cutawayBackdrop) {
+      this.cutawayBackdrop.visible = false;
+    }
+
+    return showBackdrop;
   }
 
   dispose(): void {
     for (const built of this.chunks.values()) this.disposeChunk(built);
     this.chunks.clear();
+    if (this.cutawayBackdrop) {
+      this.cutawayBackdrop.traverse((n) => {
+        const m = n as THREE.Mesh;
+        if (m.isMesh && m.geometry) m.geometry.dispose();
+      });
+      this.group.remove(this.cutawayBackdrop);
+      this.cutawayBackdrop = null;
+    }
     this.mat.dispose();
   }
 }

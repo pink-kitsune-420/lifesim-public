@@ -4995,7 +4995,24 @@ export class OpenWorld implements ChunkStreamer {
       const p = o.plant && from[patchId(o.x, o.z)];
       return p && p.kind === o.plant!.id ? p : undefined;
     };
-    if (!gone.length && !c.objects.some((o) => hurt(o) || lost(o))) return this.wired(c);
+    const terrainHoles: { x0: number; z0: number; x1: number; z1: number }[] = [];
+    if (hasTerrainEditsInChunk(this.world, c.cx, c.cy)) {
+      const chDeltas = terrainChunkDeltasOf(this.world, c.cx, c.cy);
+      if (chDeltas) {
+        const ox = c.cx * TERRAIN_CHUNK_METRES;
+        const oz = c.cy * TERRAIN_CHUNK_METRES;
+        for (const [k, delta] of Object.entries(chDeltas)) {
+          const parsed = parseTerrainCellKey(k);
+          if (!parsed || parsed.layer !== 0 || delta.depthMm >= -50) continue;
+          const x0 = ox + parsed.gx * TERRAIN_CELL_M;
+          const z0 = oz + parsed.gz * TERRAIN_CELL_M;
+          terrainHoles.push({ x0, z0, x1: x0 + TERRAIN_CELL_M, z1: z0 + TERRAIN_CELL_M });
+        }
+      }
+    }
+    if (!gone.length && !c.objects.some((o) => hurt(o) || lost(o))) {
+      return this.wired(terrainHoles.length ? { ...c, terrainHoles } : c);
+    }
     const old = districtKitOf(this.world, c.district)?.id === 'medieval';
     const broke = (o: OutdoorObject): OutdoorObject => {
       const p = lost(o);
@@ -5012,21 +5029,6 @@ export class OpenWorld implements ChunkStreamer {
       };
     };
     const trunk = (b: WorldAABB) => gone.some((o) => Math.abs((b.minX + b.maxX) / 2 - o.x) < 0.01 && Math.abs((b.minZ + b.maxZ) / 2 - o.z) < 0.01);
-    const terrainHoles: { x0: number; z0: number; x1: number; z1: number }[] = [];
-    if (hasTerrainEditsInChunk(this.world, c.cx, c.cy)) {
-      const chDeltas = terrainChunkDeltasOf(this.world, c.cx, c.cy);
-      if (chDeltas) {
-        const ox = c.cx * TERRAIN_CHUNK_METRES;
-        const oz = c.cy * TERRAIN_CHUNK_METRES;
-        for (const [k, delta] of Object.entries(chDeltas)) {
-          const parsed = parseTerrainCellKey(k);
-          if (!parsed || parsed.layer !== 0 || delta.depthMm >= -50) continue;
-          const x0 = ox + parsed.gx * TERRAIN_CELL_M;
-          const z0 = oz + parsed.gz * TERRAIN_CELL_M;
-          terrainHoles.push({ x0, z0, x1: x0 + TERRAIN_CELL_M, z1: z0 + TERRAIN_CELL_M });
-        }
-      }
-    }
     return this.wired({
       ...c,
       ...(terrainHoles.length ? { terrainHoles } : {}),

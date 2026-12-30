@@ -1278,9 +1278,11 @@
       const wantUp =
         worldCtrl.diving || worldCtrl.weightless || worldCtrl.space
           ? me.y - underfoot + 0.65 - ((cfg.streetAt - 0.5) * vh) / (s * ky)
-          : outside
-            ? Math.max(0, me.y - underfoot - Math.max(craft ? 0 : 2.2, (vh * (cfg.streetAt - (craft ? craft.flown : 0.4))) / (s * ky)))
-            : 0;
+          : outside && me.y < underfoot - 0.35
+            ? me.y - underfoot
+            : outside
+              ? Math.max(0, me.y - underfoot - Math.max(craft ? 0 : 2.2, (vh * (cfg.streetAt - (craft ? craft.flown : 0.4))) / (s * ky)))
+              : 0;
       if (Math.abs(wantUp - cameraUp) > 0.01) {
         cameraUp += (wantUp - cameraUp) * (1 - Math.exp(-rawDt * 6));
         settling = true;
