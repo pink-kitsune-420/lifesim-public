@@ -16,6 +16,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Added 3D stratified excavation geometry and automatic **2D Side foreground earth cutaways** that slice away camera-facing pit walls and tunnel ceilings when digging or descending underground, keeping untouched worlds at zero extra triangles or overhead.
 - Added a unified **Materials, Breakability & Salvage** system across props, structures, vehicles, boulders, and utility fixtures: progressive integrity, salvage drops preferring loaded mod items, accidental-hit confirmation guards, utility outages (power, water, gas) when utility poles/pipes/valves break, and automated town repair crews.
 - Added **World Edit Policy** (`Law & Plot Default`, `Co-op Shared Plots`, `Free Edit`) and a **Sandbox Free-Edit** toggle in Settings → Roleplay Sandbox and Multiplayer Host Server Config so solo players and hosts control edit guards, co-ownership, and fines cleanly.
+- Added realistic **repair prerequisites & technician service**: repairing damaged props or utilities now checks tools, Making skill, and materials (granting Making XP and consuming parts), or offers **Call help** to hire a technician when you lack gear or skill.
+- Added a unified **Process Graph** (`extract → refine → fabricate → reclaim`), **Modular Workstations** (`Smelter`, `Kiln`, `Sawmill`, `Lathe`, `Loom`, `Refinery`, `Assembly Bench`, `Storage`), **Era Logistics** (`Hand & Basket` → `Handcart & Ox Wagon` → `Lorry & Rail Freight` → `Pipes, Conveyors & Automated Haulers`), and an **Economy Realism** option (`Cozy` / `Living` / `Hardcore`) in Settings → This World and the Ownership / Businesses hub.
 
 ## [0.11.0-alpha] - 2026-12-30
 
