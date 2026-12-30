@@ -4,6 +4,7 @@ import {
   addCoOwner,
   applyStructureDamage,
   BUNDLED_MODS,
+  callRepairService,
   canEditWorldTarget,
   CORE_MATERIALS,
   cutIn,
@@ -18,6 +19,7 @@ import {
   MP_POLICY_FLAG,
   mpPolicyOf,
   removeCoOwner,
+  repairRequirementsFor,
   repairStructure,
   resolveSalvageDrops,
   setMpPolicy,
@@ -279,5 +281,59 @@ describe('Unified materials, structure damage/salvage, utility faults, repair cr
     expect(verbs.some((v) => v.id === 'structure.break')).toBe(true);
     expect(verbs.some((v) => v.id === 'structure.salvage')).toBe(true);
     expect(verbs.some((v) => v.id === 'structure.repair')).toBe(true);
+  });
+
+  it('enforces realistic tool, skill, and material prerequisites for self-repair and supports calling a technician', () => {
+    const { game } = bootSetting('city', 55);
+    const actor = game.player.id;
+    const districtId = game.world.places[game.player.location]!.district;
+
+    applyStructureDamage(game, {
+      targetKind: 'gas-valve',
+      targetId: 'gas:req-1',
+      label: 'Corner gas meter',
+      amount: 200,
+      districtId,
+      x: 12,
+      z: 14,
+      confirmedGuard: true,
+    });
+    const rec = structureIntegrityAt(game.world, 'gas:req-1')!;
+    expect(rec.broken).toBe(true);
+
+    // Without repair tools / Making skill / materials, self-repair is blocked cleanly
+    const lacking = repairRequirementsFor(game, rec, actor);
+    expect(lacking.canSelfRepair).toBe(false);
+    expect(lacking.missingReasons.length).toBeGreaterThan(0);
+    expect(repairStructure(game, rec.id, { full: true, actorId: actor, checkRequirements: true })).toBe(false);
+    expect(structureIntegrityAt(game.world, rec.id)?.broken).toBe(true);
+
+    // Calling a repair technician charges money and fixes the gas meter + clears leak
+    game.setStats(actor, { money: 200 });
+    const moneyBefore = game.stat(actor, 'money');
+    const svc = callRepairService(game, rec.id, { actorId: actor });
+    expect(svc.ok).toBe(true);
+    expect(svc.cost).toBe(lacking.serviceCost);
+    expect(game.stat(actor, 'money')).toBe(moneyBefore - svc.cost);
+    expect(structureIntegrityAt(game.world, rec.id)).toBeUndefined();
+    expect(gasLeakIn(game.world, districtId)).toBeNull();
+
+    // Self-repair succeeds once tools, skill, and materials are present
+    applyStructureDamage(game, {
+      targetKind: 'prop',
+      targetId: 'bench:req-1',
+      label: 'Timber bench',
+      materialId: 'wood',
+      amount: 200,
+      isWild: true,
+    });
+    const benchRec = structureIntegrityAt(game.world, 'bench:req-1')!;
+    game.give(actor, 'toolbox', 1);
+    game.setStats(actor, { 'skill.making': 15 });
+    const benchReq = repairRequirementsFor(game, benchRec, actor);
+    for (const m of benchReq.requiredMaterials) game.give(actor, m.itemId, m.qty);
+    expect(repairRequirementsFor(game, benchRec, actor).canSelfRepair).toBe(true);
+    expect(repairStructure(game, benchRec.id, { full: true, actorId: actor, checkRequirements: true })).toBe(true);
+    expect(structureIntegrityAt(game.world, benchRec.id)).toBeUndefined();
   });
 });

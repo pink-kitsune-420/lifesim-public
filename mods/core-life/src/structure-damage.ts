@@ -3,12 +3,14 @@
 // Untouched worlds omit `world.flags.structureDamage` completely (zero memory & save overhead).
 // Pure deterministic math — zero `game.rng` mutation.
 
-import { owns, type Game, type Id, type ModApi, type World } from '@lifesim/engine';
+import { money, owns, type Game, type Id, type ModApi, type World } from '@lifesim/engine';
 import { breakThing, mendThing, spotId, type BrokenKind } from './broken';
 import { gasOf, type GasLeak } from './gas';
+import { MONEY, pay } from './ledger';
 import { mainsOf } from './mains';
 import { inferMaterialForKind, materialOf, resolveSalvageDrops } from './materials';
 import { canEditWorldTarget } from './mp-policy';
+import { sandboxRulesOf } from './sandbox-rules';
 import { tapsOf } from './taps';
 import { WORLD_VERBS_REGISTRY, type WorldVerbDef } from './world-verbs';
 
@@ -389,10 +391,109 @@ export function applyStructureDamage(
   return { ok: true, record, justBroke, salvaged, utilityFault: triggeredFault, consequence };
 }
 
+export interface RepairRequirements {
+  requiredToolTag: string;
+  requiredToolLabel: string;
+  minSkill: number;
+  requiredMaterials: { itemId: Id; qty: number }[];
+  serviceCost: number;
+  canSelfRepair: boolean;
+  missingReasons: string[];
+}
+
+/** Realistic tool, skill, and material prerequisites for repairing a damaged structure, plus call-for-help cost. */
+export function repairRequirementsFor(game: Game, rec: StructureIntegrityRecord, actorId: Id = game.player.id): RepairRequirements {
+  const mat = materialOf(game, rec.materialId);
+  const category = mat?.category ?? 'wood';
+  const requiredToolTag =
+    rec.utilityKind || category === 'metal' || category === 'glass' ? 'tool:fixing' : category === 'fabric' ? 'tool:sewing' : 'tool:hammer';
+  const requiredToolLabel = requiredToolTag === 'tool:fixing' ? 'repair tools' : requiredToolTag === 'tool:sewing' ? 'a sewing kit' : 'a hammer';
+  const minSkill = rec.utilityKind ? 18 : category === 'metal' ? 10 : category === 'wood' || category === 'masonry' || category === 'stone' ? 5 : 0;
+
+  const requiredMaterials = resolveSalvageDrops(game, rec.materialId, { ratio: 0.5 }).slice(0, 1);
+  const left = game.world.flags.worldKit === 'ruined';
+  const actor = game.world.characters[actorId];
+  const free = sandboxRulesOf(game).freeEdit || !!actor?.flags.sandbox;
+  const serviceCost = left || free ? 0 : rec.utilityKind ? 85 : Math.max(25, Math.round(rec.maxIntegrity * 0.45));
+
+  if (free) {
+    return { requiredToolTag, requiredToolLabel, minSkill, requiredMaterials, serviceCost, canSelfRepair: true, missingReasons: [] };
+  }
+
+  const missingReasons: string[] = [];
+  const inv = actor?.inventory ?? {};
+  const hasTool = Object.entries(inv).some(([id, n]) => n > 0 && !!game.content.items.get(id)?.tags.includes(requiredToolTag));
+  if (!hasTool) missingReasons.push(`Needs ${requiredToolLabel}`);
+
+  if (minSkill > 0 && game.content.stats.has('skill.making')) {
+    const skill = game.stat(actorId, 'skill.making');
+    if (skill < minSkill) missingReasons.push(`Needs Making skill ${minSkill} (you have ${Math.floor(skill)})`);
+  }
+
+  for (const m of requiredMaterials) {
+    const have = inv[m.itemId] ?? 0;
+    if (have < m.qty) {
+      const label = game.content.items.get(m.itemId)?.label ?? m.itemId;
+      missingReasons.push(`Needs ${m.qty}× ${label}`);
+    }
+  }
+
+  return {
+    requiredToolTag,
+    requiredToolLabel,
+    minSkill,
+    requiredMaterials,
+    serviceCost,
+    canSelfRepair: missingReasons.length === 0,
+    missingReasons,
+  };
+}
+
+/** Call a technician/repair service when the player lacks tools, skill, or materials. */
+export function callRepairService(
+  game: Game,
+  targetId: string,
+  opts?: { actorId?: Id },
+): { ok: boolean; cost: number; reason?: string; notice?: string } {
+  const actorId = opts?.actorId ?? game.player.id;
+  const rec = structureIntegrityAt(game.world, targetId);
+  if (!rec) return { ok: false, cost: 0, reason: 'Nothing here needs repair.' };
+  const req = repairRequirementsFor(game, rec, actorId);
+  const free = sandboxRulesOf(game).freeShopping || sandboxRulesOf(game).freeEdit || !!game.world.characters[actorId]?.flags.sandbox;
+  const cost = free ? 0 : req.serviceCost;
+  if (cost > 0 && game.stat(actorId, MONEY) < cost) {
+    return { ok: false, cost, reason: `Needs ${money(cost)} to call a repair technician.` };
+  }
+  if (cost > 0) {
+    pay(game, actorId, -cost, { with: 'Repair Service', category: 'fees', note: rec.label });
+  }
+  repairStructure(game, targetId, { full: true, actorId, crew: true });
+  const notice = cost > 0 ? `A technician arrived and repaired ${rec.label} (${money(cost)}).` : `A technician arrived and repaired ${rec.label}.`;
+  if (game.world.characters[actorId]?.isPlayer) game.narrate(notice, 'good');
+  return { ok: true, cost, notice };
+}
+
 /** Repair a damaged or broken structure. Full repair clears `brokenThings` and any utility fault it caused. */
-export function repairStructure(game: Game, targetId: string, opts?: { amount?: number; full?: boolean; actorId?: Id; crew?: boolean }): boolean {
+export function repairStructure(
+  game: Game,
+  targetId: string,
+  opts?: { amount?: number; full?: boolean; actorId?: Id; crew?: boolean; checkRequirements?: boolean },
+): boolean {
   const rec = structureIntegrityAt(game.world, targetId);
   if (!rec) return false;
+  const actorId = opts?.actorId ?? game.player.id;
+  if (opts?.checkRequirements && !opts.crew) {
+    const req = repairRequirementsFor(game, rec, actorId);
+    if (!req.canSelfRepair) return false;
+    if (!sandboxRulesOf(game).freeEdit && !game.world.characters[actorId]?.flags.sandbox) {
+      for (const m of req.requiredMaterials) {
+        if (game.world.characters[actorId]) game.give(actorId, m.itemId, -m.qty);
+      }
+      if (game.content.stats.has('skill.making') && game.world.characters[actorId]) {
+        game.addStats(actorId, { 'skill.making': 2 });
+      }
+    }
+  }
   const full = opts?.full || (opts?.amount !== undefined && rec.integrity + Math.round(opts.amount) >= rec.maxIntegrity);
   game.emit('world.structure.repair', {
     targetId,
