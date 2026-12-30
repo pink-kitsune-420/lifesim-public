@@ -48,6 +48,7 @@ import {
   box,
   buildProp,
   cyl,
+  type ApplianceDoorSpec,
   furnitureFitsOf,
   hashText,
   openTrussParts,
@@ -82,6 +83,7 @@ export interface ModularInteriorResult {
   rooms: HouseRoomZone[];
   surfaces: (Surface & { roomId: string })[];
   workProps: (PlacedProp & { roomId: string })[];
+  applianceDoors: ApplianceDoorSpec[];
   placedAABBs: { roomId: string; id: string; minX: number; maxX: number; minZ: number; maxZ: number }[];
   doorsByRoom: Map<string, { x: number; z: number }[]>;
   /** What there is to lock somebody up in, in world metres. */
@@ -2261,7 +2263,14 @@ function punchBagParts(): PropPart[] {
   ];
 }
 
-function buildCustomWorkProp(shape: FurnSpec['shape'], w: number, d: number, bp: BuildingBlueprint, roomKind = 'living'): PropPart[] {
+function buildCustomWorkProp(
+  shape: FurnSpec['shape'],
+  w: number,
+  d: number,
+  bp: BuildingBlueprint,
+  roomKind = 'living',
+  opts?: { omitDoor?: boolean },
+): PropPart[] {
   const pal = bp.stylePack;
   const era = propEraForKit(bp.kit);
   if (shape === 'detergent-shelf') {
@@ -2456,7 +2465,14 @@ function buildCustomWorkProp(shape: FurnSpec['shape'], w: number, d: number, bp:
   if (shape === 'goods-shelf' && era !== 'modern' && era !== 'scifi') return wareShelfParts(w, d, era);
   if (shape === 'punch-bag') return punchBagParts();
   if (shape === 'ring') return ringParts(w, d, era);
-  return buildProp(shape, w, d, propColorsFor(roomTemplateFor(roomKind), bp.kit === 'modern' ? undefined : bp.kit), hashText(`${bp.id}:${shape}`));
+  return buildProp(
+    shape,
+    w,
+    d,
+    propColorsFor(roomTemplateFor(roomKind), bp.kit === 'modern' ? undefined : bp.kit),
+    hashText(`${bp.id}:${shape}`),
+    opts,
+  );
 }
 
 /**
@@ -2766,6 +2782,7 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
   const rooms: HouseRoomZone[] = [];
   const surfaces: (Surface & { roomId: string })[] = [];
   const workProps: (PlacedProp & { roomId: string })[] = [];
+  const applianceDoors: ApplianceDoorSpec[] = [];
   const placedAABBs: ModularInteriorResult['placedAABBs'] = [];
   const doorsByRoom = new Map<string, { x: number; z: number }[]>();
   const flip = bp.front === 'north' ? 2 : 0;
@@ -3036,13 +3053,39 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
         placedAABBs.push({ roomId: rm.id, id: sp.id, minX: slot.aabb.minX, maxX: slot.aabb.maxX, minZ: slot.aabb.minZ, maxZ: slot.aabb.maxZ });
       const turns = (((Math.round(slot.yaw / (Math.PI / 2)) % 4) + 4) % 4) as 0 | 1 | 2 | 3;
       const vScale = arch ? propVerticalScale(sp.shape, arch) : 1;
-      const raw = scalePropParts(buildCustomWorkProp(sp.shape, sw, sd, bp, rm.kind), 1, vScale, 1);
+      const hollowAppliance = (sp.shape === 'fridge' || sp.shape === 'stove') && (bp.kit === 'modern' || bp.kit === 'solarpunk');
+      const raw = scalePropParts(buildCustomWorkProp(sp.shape, sw, sd, bp, rm.kind, hollowAppliance ? { omitDoor: true } : undefined), 1, vScale, 1);
       const turned = turnParts(raw, turns);
       let topH = 0;
       for (const p of turned) {
         topH = Math.max(topH, p.y + p.h);
         const placed: PropPart = { ...p, x: p.x + slot.x, y: p.y + mountY, z: p.z + slot.z, houseLayer: layer };
         parts.push(placed);
+      }
+      if (hollowAppliance) {
+        const spinT = (x: number, z: number, t: number): [number, number] => (t === 1 ? [z, -x] : t === 2 ? [-x, -z] : t === 3 ? [-z, x] : [x, z]);
+        const lhx = sp.shape === 'fridge' ? -sw / 2 + 0.015 : 0;
+        const lhz = sd / 2 - 0.015;
+        const lhy = sp.shape === 'fridge' ? 0.66 * vScale : 0.16 * vScale;
+        const totalTurns = ((turns + (flip ? 2 : 0)) % 4) as 0 | 1 | 2 | 3;
+        const [rx, rz] = spinT(lhx, lhz, turns);
+        const hLocalX = slot.x + rx;
+        const hLocalZ = slot.z + rz;
+        const closedYaw = (totalTurns * Math.PI) / 2;
+        applianceDoors.push({
+          kind: sp.shape === 'fridge' ? 'fridge' : 'oven',
+          propX: worldX + (flip ? -slot.x : slot.x),
+          propZ: worldZ + (flip ? -slot.z : slot.z),
+          hingeX: worldX + (flip ? -hLocalX : hLocalX),
+          hingeY: groundY + yOff + lhy,
+          hingeZ: worldZ + (flip ? -hLocalZ : hLocalZ),
+          w: sw,
+          d: sd,
+          closedYaw,
+          openYaw: sp.shape === 'fridge' ? closedYaw - Math.PI * 0.58 : Math.PI * 0.44,
+          hingeAxis: sp.shape === 'fridge' ? 'y' : 'x',
+          storey: rm.storey,
+        });
       }
       if (!isWallMount) {
         const seat = sp.shape === 'chair' || sp.shape === 'stool' || flat(sp.shape);
@@ -3220,6 +3263,7 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
     rooms,
     surfaces,
     workProps,
+    applianceDoors,
     placedAABBs,
     doorsByRoom,
     pews: bp.rooms.flatMap((rm) => thingsIn(rm.id, 'pew').map(({ id: _, ...b }) => ({ ...b, roomId: rm.id }))),

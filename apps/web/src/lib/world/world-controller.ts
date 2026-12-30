@@ -2790,6 +2790,11 @@ export class WorldController {
     return this.acting && this.acting.wait <= 0 ? this.acting.perch : null;
   }
 
+  /** True while the player is still walking toward a hands-on station (before arriving). */
+  isApproachingAct(): boolean {
+    return Boolean(this.acting && this.acting.wait > 0);
+  }
+
   private endAct(): void {
     if (!this.acting) return;
     const { perch } = this.acting;

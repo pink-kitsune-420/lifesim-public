@@ -480,7 +480,54 @@ export function furnitureFitsOf(shape: string, customFits?: readonly FurnitureFi
   }
 }
 
-export function buildProp(kind: PropKind, w: number, d: number, colors: PropColors = DEFAULT_PROP_COLORS, seed = 1): PropPart[] {
+export interface ApplianceDoorSpec {
+  kind: 'fridge' | 'oven';
+  propX: number;
+  propZ: number;
+  hingeX: number;
+  hingeY: number;
+  hingeZ: number;
+  w: number;
+  d: number;
+  closedYaw: number;
+  openYaw: number;
+  hingeAxis: 'y' | 'x';
+  storey?: number;
+}
+
+/** Local-hinge door leaf parts for hollow `fridge` (left-front Y hinge) and `oven` (bottom-front X hinge) appliances. */
+export function buildApplianceDoorParts(kind: 'fridge' | 'oven', w: number, d: number): PropPart[] {
+  void d;
+  if (kind === 'fridge') {
+    const dw = Math.max(0.28, w - 0.03);
+    return [
+      box(dw / 2, 0, 0, dw, 1.12, 0.03, '#eff3f6'),
+      box(dw - 0.08, 0.14, 0.032, 0.032, 0.34, 0.032, METAL),
+      box(dw * 0.36, 0.66, 0.022, 0.13, 0.16, 0.008, '#f2c14e'),
+      // Interior door-shelf bins on the inside face of the open refrigerator door
+      box(dw / 2, 0.22, -0.038, dw - 0.1, 0.08, 0.05, '#bae6fd'),
+      box(dw / 2, 0.62, -0.038, dw - 0.1, 0.08, 0.05, '#bae6fd'),
+    ];
+  }
+  const ow = Math.max(0.32, w - 0.1);
+  return [
+    box(0, 0, 0, ow, 0.05, 0.03, '#20262f'),
+    box(0, 0.39, 0, ow, 0.05, 0.03, '#20262f'),
+    box(-ow / 2 + 0.035, 0.05, 0, 0.07, 0.34, 0.03, '#20262f'),
+    box(ow / 2 - 0.035, 0.05, 0, 0.07, 0.34, 0.03, '#20262f'),
+    { ...box(0, 0.05, 0, Math.max(0.16, ow - 0.14), 0.34, 0.015, '#1e293b'), glass: true as const },
+    box(0, 0.43, 0.03, Math.max(0.24, ow - 0.1), 0.028, 0.028, METAL),
+  ];
+}
+
+export function buildProp(
+  kind: PropKind,
+  w: number,
+  d: number,
+  colors: PropColors = DEFAULT_PROP_COLORS,
+  seed = 1,
+  opts?: { omitDoor?: boolean },
+): PropPart[] {
   const { wood, woodDark, fabric, accent, trim } = colors;
   const rnd = seededRandom(seed);
   if (isRangeProp(kind)) return buildRangeProp(kind, w, d);
@@ -684,11 +731,18 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
       parts.push(box(w * 0.2, 0.91, 0.02, 0.36, 0.025, 0.24, wood));
       return parts;
     }
-    case 'stove':
+    case 'stove': {
+      const ov = opts?.omitDoor;
       return [
-        box(0, 0, 0, w, 0.9, d, '#d8dee5'),
-        box(0, 0.2, d / 2, w - 0.12, 0.42, 0.02, '#20262f'),
-        box(0, 0.66, d / 2 + 0.02, w - 0.16, 0.03, 0.03, METAL),
+        // Lower drawer plinth & side/back walls forming a real hollow oven cavity (y = 0.16..0.62)
+        box(0, 0, 0, w, 0.16, d, '#d8dee5'),
+        box(0, 0.16, -d / 2 + 0.04, w, 0.46, 0.08, '#2b313b'),
+        box(-w / 2 + 0.04, 0.16, 0, 0.08, 0.46, d, '#d8dee5'),
+        box(w / 2 - 0.04, 0.16, 0, 0.08, 0.46, d, '#d8dee5'),
+        // Oven interior rack
+        box(0, 0.34, -0.02, Math.max(0.2, w - 0.18), 0.018, Math.max(0.2, d - 0.2), METAL),
+        // Upper control apron & stovetop
+        box(0, 0.62, 0, w, 0.28, d, '#d8dee5'),
         ...[-0.3, -0.1, 0.1, 0.3].map((k) => cyl(k * w, 0.76, d / 2 + 0.01, 0.05, 0.05, DARK)),
         box(0, 0.9, 0, w, 0.02, d, '#2b313b'),
         ...(
@@ -702,7 +756,15 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
         cyl(-w * 0.23, 0.94, d * 0.2, 0.2, 0.13, '#c9553f'),
         box(0, 1.62, -d * 0.18, w, 0.12, d * 0.6, METAL),
         box(0, 1.74, -d * 0.3, w * 0.4, 0.7, d * 0.32, shade(METAL, 0.15)),
+        ...(!ov
+          ? [
+              box(0, 0.18, d / 2, w - 0.12, 0.42, 0.02, '#20262f'),
+              { ...box(0, 0.24, d / 2 + 0.008, Math.max(0.2, w - 0.28), 0.28, 0.012, '#1e293b'), glass: true as const },
+              box(0, 0.66, d / 2 + 0.02, w - 0.16, 0.03, 0.03, METAL),
+            ]
+          : []),
       ];
+    }
     case 'sink':
       return [
         box(0, 0, -0.02, w, 0.08, d - 0.06, DARK),
@@ -718,15 +780,36 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
         cyl(0.08, 0.16, -d / 2 + 0.03, 0.028, 0.5, '#c94e3b'),
         cyl(0, 0.28, -d / 2 + 0.04, 0.048, 0.46, '#6d747a'),
       ];
-    case 'fridge':
+    case 'fridge': {
+      const ov = opts?.omitDoor;
+      const wallT = 0.08;
+      const innerW = Math.max(0.28, w - wallT * 2);
+      const innerD = Math.max(0.24, d - 0.16);
       return [
-        box(0, 0, 0, w, 1.82, d, '#dfe6ec'),
-        box(0, 0.06, d / 2, w - 0.03, 1.08, 0.025, '#eff3f6'),
-        box(0, 1.18, d / 2, w - 0.03, 0.6, 0.025, '#eff3f6'),
-        box(-w * 0.36, 0.74, d / 2 + 0.03, 0.03, 0.34, 0.03, METAL),
-        box(-w * 0.36, 1.24, d / 2 + 0.03, 0.03, 0.26, 0.03, METAL),
-        box(w * 0.14, 1.42, d / 2 + 0.025, 0.13, 0.16, 0.006, '#f2c14e'),
+        // Closed lower freezer drawer section (y = 0..0.64)
+        box(0, 0, 0, w, 0.64, d, '#dfe6ec'),
+        box(0, 0.06, d / 2, w - 0.03, 0.54, 0.025, '#eff3f6'),
+        box(-w * 0.36, 0.32, d / 2 + 0.03, 0.03, 0.24, 0.03, METAL),
+        // Truly hollow upper refrigerator cavity (y = 0.64..1.82)
+        box(0, 0.64, -d / 2 + wallT / 2, w, 1.18, wallT, '#dfe6ec'),
+        box(0, 0.66, -d / 2 + wallT + 0.008, innerW, 1.1, 0.016, '#dbeafe'),
+        box(0, 0.642, -0.01, innerW, 0.016, innerD, '#cbd5e1'),
+        box(-w / 2 + wallT / 2, 0.64, 0, wallT, 1.18, d, '#dfe6ec'),
+        box(w / 2 - wallT / 2, 0.64, 0, wallT, 1.18, d, '#dfe6ec'),
+        box(0, 1.74, 0, w, wallT, d, '#dfe6ec'),
+        // Recessed interior shelves sitting INSIDE the cavity
+        box(0, 0.96, -0.02, innerW, 0.022, innerD, '#93c5fd'),
+        box(0, 1.32, -0.02, innerW, 0.022, innerD, '#93c5fd'),
+        // Closed upper door only when not mounted on a rotatable hinge pivot
+        ...(!ov
+          ? [
+              box(0, 0.66, d / 2, w - 0.03, 1.12, 0.025, '#eff3f6'),
+              box(-w * 0.36, 0.86, d / 2 + 0.03, 0.03, 0.32, 0.03, METAL),
+              box(w * 0.14, 1.42, d / 2 + 0.025, 0.13, 0.16, 0.006, '#f2c14e'),
+            ]
+          : []),
       ];
+    }
     case 'cafe-counter':
     case 'shop-counter':
     case 'bar-counter': {

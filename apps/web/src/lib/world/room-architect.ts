@@ -5,7 +5,17 @@ import type { InteriorZone } from './world-controller';
 import type { WorldAABB } from './world-interfaces';
 import { roomPropHooksOf, type RoomPropInstance } from '../rig3d/mod-hooks';
 import { buildPartsMesh, disposeParts, type PlacedParts, type WorldMaterials } from './prop-mesh';
-import { buildDoorLeafParts, hashText, propEraForKit, seededRandom, shade, turnParts, type PropPart } from './prop-parts';
+import {
+  buildApplianceDoorParts,
+  buildDoorLeafParts,
+  buildProp,
+  hashText,
+  propEraForKit,
+  seededRandom,
+  shade,
+  turnParts,
+  type PropPart,
+} from './prop-parts';
 import { flagstones, floorKind, isPanelled, resolveRoomTemplateKind, roomTheme, wallMarks, type RoomThemePalette } from './room-themes';
 import { paintWindowSky, type HeavenlySky } from './heavens';
 import { createEraAtmosphereParticles } from './atmosphere-particles';
@@ -36,6 +46,7 @@ export interface BuiltArchitecturalRoom {
   hasTvScreen: boolean;
   applyScreenTexture: (tex: THREE.Texture | null) => void;
   updateProps: (dt: number, elapsed: number, actors?: readonly { x: number; z: number }[]) => void;
+  updateApplianceDoors: (openTarget: { x: number; z: number; kind: 'fridge' | 'oven' } | null, dt: number) => void;
   dispose: () => void;
 }
 
@@ -452,7 +463,50 @@ export function buildArchitecturalRoom(opts: {
   ceilingMesh.visible = firstPerson;
   group.add(frontCurbMesh, ceilingMesh);
 
-  const soft: PlacedParts[] = props.filter((p) => !p.wall);
+  const kit = zone.plan?.kit;
+  const useHollowAppliances = !kit || kit === 'solarpunk';
+  const applianceDoors: {
+    kind: 'fridge' | 'oven';
+    x: number;
+    z: number;
+    root: THREE.Group;
+    pivot: THREE.Group;
+    closed: number;
+    open: number;
+    axis: 'y' | 'x';
+    angle: number;
+  }[] = [];
+  const soft: PlacedParts[] = props
+    .filter((p) => !p.wall)
+    .map((p) => {
+      if (!useHollowAppliances || (p.kind !== 'fridge' && p.kind !== 'stove')) return p;
+      const appKind: 'fridge' | 'oven' = p.kind === 'fridge' ? 'fridge' : 'oven';
+      const baseParts = turnParts(buildProp(p.kind, p.w, p.d, propColorsFor(templateKind, kit), 1, { omitDoor: true }), p.turns);
+      const lhx = appKind === 'fridge' ? -p.w / 2 + 0.015 : 0;
+      const lhz = p.d / 2 - 0.015;
+      const t = ((p.turns % 4) + 4) % 4;
+      const [rx, rz] = t === 1 ? [lhz, -lhx] : t === 2 ? [-lhx, -lhz] : t === 3 ? [-lhz, lhx] : [lhx, lhz];
+      const closedYaw = (t * Math.PI) / 2;
+      const root = new THREE.Group();
+      root.position.set(p.x + rx, p.y + (appKind === 'fridge' ? 0.66 : 0.16), p.z + rz);
+      root.rotation.y = closedYaw;
+      const pivot = new THREE.Group();
+      pivot.add(buildPartsMesh([{ x: 0, y: 0, z: 0, parts: buildApplianceDoorParts(appKind, p.w, p.d) }], mats, { shadows: false }));
+      root.add(pivot);
+      group.add(root);
+      applianceDoors.push({
+        kind: appKind,
+        x: p.x,
+        z: p.z,
+        root,
+        pivot,
+        closed: appKind === 'fridge' ? closedYaw : 0,
+        open: appKind === 'fridge' ? closedYaw - Math.PI * 0.58 : Math.PI * 0.44,
+        axis: appKind === 'fridge' ? 'y' : 'x',
+        angle: appKind === 'fridge' ? closedYaw : 0,
+      });
+      return { x: p.x, y: p.y, z: p.z, parts: baseParts };
+    });
   const rug = zone.plan?.rug;
   if (rug)
     soft.push({
@@ -720,6 +774,22 @@ export function buildArchitecturalRoom(opts: {
             d.angle = target;
             d.pivot.rotation.y = target;
           }
+        }
+      }
+    },
+    updateApplianceDoors: (openTarget, dt) => {
+      const k = Math.min(1, Math.max(0.06, dt * 8.0));
+      for (const ad of applianceDoors) {
+        const match = openTarget !== null && ad.kind === openTarget.kind && Math.hypot(ad.x - openTarget.x, ad.z - openTarget.z) <= 0.7;
+        const target = match ? ad.open : ad.closed;
+        if (Math.abs(target - ad.angle) > 0.004) {
+          ad.angle += (target - ad.angle) * k;
+          if (ad.axis === 'y') ad.root.rotation.y = ad.angle;
+          else ad.pivot.rotation.x = ad.angle;
+        } else if (ad.angle !== target) {
+          ad.angle = target;
+          if (ad.axis === 'y') ad.root.rotation.y = ad.angle;
+          else ad.pivot.rotation.x = ad.angle;
         }
       }
     },

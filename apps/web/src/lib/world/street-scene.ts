@@ -17,7 +17,7 @@ import { modularDoorSpecs, type ModularDoorSpec } from './modular-building';
 import { isTree, type OpenWorld, type OutdoorChunk, type OutdoorObject } from './open-world';
 import { buildPartsMesh, disposeParts, type WorldMaterials } from './prop-mesh';
 import { fromAfar } from './car-parts';
-import { boardOf, buildDoorLeafParts, hashText, type PropPart } from './prop-parts';
+import { boardOf, buildApplianceDoorParts, buildDoorLeafParts, hashText, type ApplianceDoorSpec, type PropPart } from './prop-parts';
 import { paintDrawing, houseOf, type ShownDrawing } from './drawn-walls';
 import { DrawnWalls } from './drawn-walls-3d';
 import { emblemOf, paintHanging, paintName, paintPlate, signLook } from './sign-painting';
@@ -62,11 +62,19 @@ interface DoorLeafEntry {
   angle: number;
 }
 
+interface ApplianceDoorEntry {
+  spec: ApplianceDoorSpec;
+  root: THREE.Group;
+  pivot: THREE.Group;
+  angle: number;
+}
+
 interface NearEntry {
   o: OutdoorObject;
   parts: PropPart[];
   group: THREE.Group;
   doors: DoorLeafEntry[];
+  applianceDoors: ApplianceDoorEntry[];
   visible: boolean;
   culledSides: { n: boolean; s: boolean; e: boolean; w: boolean };
 }
@@ -303,6 +311,10 @@ export class StreetScene {
         for (const dl of entry.doors) {
           this.group.remove(dl.pivot);
           disposeParts(dl.pivot);
+        }
+        for (const ad of entry.applianceDoors) {
+          this.group.remove(ad.root);
+          disposeParts(ad.root);
         }
       }
       this.nearMeshes.clear();
@@ -948,7 +960,8 @@ export class StreetScene {
         }
         if (!urgent) nearBuildsLeft--;
         const shell = o.lod.nearBuilder();
-        const interior = o.lod.interiorBuilder ? o.lod.interiorBuilder().parts : [];
+        const intBuilt = o.lod.interiorBuilder ? o.lod.interiorBuilder() : null;
+        const interior = intBuilt ? intBuilt.parts : [];
         const parts = interior.length ? [...shell, ...interior] : shell;
         const group = buildPartsMesh([{ ...o, parts }], this.mats, { detail: this.meshDetail });
         group.visible = false;
@@ -965,7 +978,20 @@ export class StreetScene {
           this.group.add(pivot);
           return { spec, pivot, angle: spec.closedYaw };
         });
-        entry = { o, parts, group, doors, visible: false, culledSides: { n: false, s: false, e: false, w: false } };
+        const applianceDoors: ApplianceDoorEntry[] = (intBuilt?.applianceDoors ?? []).map((spec) => {
+          const root = new THREE.Group();
+          root.position.set(spec.hingeX, spec.hingeY, spec.hingeZ);
+          root.rotation.y = spec.closedYaw;
+          const pivot = new THREE.Group();
+          const leafParts = buildApplianceDoorParts(spec.kind, spec.w, spec.d);
+          const mesh = buildPartsMesh([{ x: 0, y: 0, z: 0, parts: leafParts }], this.mats, { detail: this.meshDetail });
+          pivot.add(mesh);
+          root.add(pivot);
+          root.visible = false;
+          this.group.add(root);
+          return { spec, root, pivot, angle: spec.hingeAxis === 'y' ? spec.closedYaw : 0 };
+        });
+        entry = { o, parts, group, doors, applianceDoors, visible: false, culledSides: { n: false, s: false, e: false, w: false } };
         this.nearMeshes.set(o.id, entry);
       }
       return entry;
@@ -1078,6 +1104,7 @@ export class StreetScene {
               nm.group.visible = false;
               nm.visible = false;
               for (const dl of nm.doors) dl.pivot.visible = false;
+              for (const ad of nm.applianceDoors) ad.root.visible = false;
             }
             const s = signById.get(ind.o.id);
             if (s) {
@@ -1093,6 +1120,7 @@ export class StreetScene {
               nm.group.visible = false;
               nm.visible = false;
               for (const dl of nm.doors) dl.pivot.visible = false;
+              for (const ad of nm.applianceDoors) ad.root.visible = false;
             }
             continue;
           }
@@ -1113,6 +1141,9 @@ export class StreetScene {
             for (const dl of near.doors) {
               const withinLv = (dl.spec.storey ?? 0) <= cut.level;
               dl.pivot.visible = withinLv && ((!!dl.spec.interior && !dl.spec.outer) || !near.culledSides[dl.spec.side]);
+            }
+            for (const ad of near.applianceDoors) {
+              ad.root.visible = (ad.spec.storey ?? 0) <= cut.level;
             }
             activeCuts.add(ind.o.id);
             this.away.set(ind.o.id, ind.o);
@@ -1138,6 +1169,7 @@ export class StreetScene {
             near.culledSides = { n: false, s: false, e: false, w: false };
             near.group.visible = true;
             for (const dl of near.doors) dl.pivot.visible = true;
+            for (const ad of near.applianceDoors) ad.root.visible = true;
           }
         }
       }
@@ -1169,6 +1201,10 @@ export class StreetScene {
       for (const dl of entry.doors) {
         this.group.remove(dl.pivot);
         disposeParts(dl.pivot);
+      }
+      for (const ad of entry.applianceDoors) {
+        this.group.remove(ad.root);
+        disposeParts(ad.root);
       }
       this.nearMeshes.delete(id);
       const cut = this.cutMeshes.get(id);
@@ -1307,6 +1343,29 @@ export class StreetScene {
         } else if (dl.angle !== target) {
           dl.angle = target;
           dl.pivot.rotation.y = target;
+        }
+      }
+    }
+  }
+
+  /** Smoothly swing hollow fridge/oven appliance doors open once the player arrives, and shut when leaving. */
+  updateApplianceDoors(openTarget: { x: number; z: number; kind: 'fridge' | 'oven' } | null, dt: number): void {
+    const k = Math.min(1, Math.max(0.06, dt * 8.0));
+    for (const entry of this.nearMeshes.values()) {
+      for (const ad of entry.applianceDoors) {
+        if (!ad.root.visible) continue;
+        const match =
+          openTarget !== null && ad.spec.kind === openTarget.kind && Math.hypot(ad.spec.propX - openTarget.x, ad.spec.propZ - openTarget.z) <= 0.7;
+        const closed = ad.spec.hingeAxis === 'y' ? ad.spec.closedYaw : 0;
+        const target = match ? ad.spec.openYaw : closed;
+        if (Math.abs(target - ad.angle) > 0.004) {
+          ad.angle += (target - ad.angle) * k;
+          if (ad.spec.hingeAxis === 'y') ad.root.rotation.y = ad.angle;
+          else ad.pivot.rotation.x = ad.angle;
+        } else if (ad.angle !== target) {
+          ad.angle = target;
+          if (ad.spec.hingeAxis === 'y') ad.root.rotation.y = ad.angle;
+          else ad.pivot.rotation.x = ad.angle;
         }
       }
     }

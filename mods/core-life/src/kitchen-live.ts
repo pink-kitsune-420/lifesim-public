@@ -8,9 +8,11 @@ import { ADULT_AGE, type Game, type Id, type ItemDef, type Json, type ModApi, ty
 import { containerContents, homeContainerId, syncEncumbrance } from './carry';
 import { buildSingleItemRecipe, executeCookRecipe, isReadyToEatItem, matchRecipeForIngredients, recipesOf } from './cooking';
 import { freshnessOf, triggerSpoiledFoodReaction } from './food-health';
+import { MONEY, pay } from './ledger';
 import { diceFor } from './lines';
 import { cancelLiveInteraction, liveInteractionOf, startLiveInteraction } from './live-interactions';
 import { economyRealismOf } from './processes';
+import { occupantProfileForCharacter } from './occupant-scale';
 import { resolveWorldProfile } from './world-profile';
 
 export const KITCHEN_LIVE_FLAG = 'kitchenLive';
@@ -803,7 +805,91 @@ export function npcCookKitchenStep(game: Game, npcId: Id): KitchenStage | null {
   return null;
 }
 
+export interface KitchenReachInfo {
+  actorHeightM: number;
+  elbowM: number;
+  surfaceHeightM: number;
+  needsStepStool: boolean;
+  hasStepStool: boolean;
+  usingStepStool: boolean;
+  blockedHighReach: boolean;
+  liftM: number;
+  note: string;
+}
+
+/**
+ * Physical counter-height reach check for regular, chibi, tall/giant, and multi-species characters.
+ * Short/chibi bipeds automatically use a tucked-away home Step-Stool at home or a carried Folding Step-Stool when visiting.
+ * Zero `game.rng` mutation.
+ */
+export function kitchenReachOf(
+  game: Game,
+  actorId: Id = game.player.id,
+  opts?: { surfaceHeightM?: number; isChibiView?: boolean },
+): KitchenReachInfo {
+  const ch = game.world.characters[actorId];
+  const profile = occupantProfileForCharacter(game, actorId);
+  const actorHeightM = opts?.isChibiView && profile.heightM >= 1.35 ? 1.12 : profile.heightM;
+  const elbowM = Math.round(actorHeightM * 0.62 * 100) / 100;
+  const surfaceHeightM = Math.round((opts?.surfaceHeightM ?? 0.91) * 100) / 100;
+  const needsStepStool = elbowM < surfaceHeightM - 0.08 && profile.bodyPlan === 'biped';
+  const atHome = Boolean(ch?.homeId && ch.location === ch.homeId);
+  const hasStepStool = atHome || (actorId ? game.has(actorId, 'folding-step-stool') > 0 : false);
+  const usingStepStool = needsStepStool && hasStepStool;
+  const blockedHighReach = needsStepStool && !hasStepStool;
+  const liftM = usingStepStool ? Math.round(Math.min(0.32, Math.max(0.18, surfaceHeightM - elbowM)) * 100) / 100 : 0;
+
+  let note = 'Comfortable counter reach';
+  if (usingStepStool) note = `Standing on Step-Stool (+${liftM.toFixed(2)}m)`;
+  else if (blockedHighReach) note = 'Counter high — use low shelves or get a Step-Stool (€22)';
+  else if (profile.bodyPlan === 'quadruped') note = 'Generous flank clearance at counter';
+  else if (profile.bodyPlan === 'serpentine') note = 'Low-threshold reach fit';
+  else if (actorHeightM >= 2.05) note = 'Tall posture — easy top-shelf reach';
+
+  return {
+    actorHeightM,
+    elbowM,
+    surfaceHeightM,
+    needsStepStool,
+    hasStepStool,
+    usingStepStool,
+    blockedHighReach,
+    liftM,
+    note,
+  };
+}
+
+/** Acquire a portable Folding Step-Stool (buy for €22, or craft from 1 wood/plank). */
+export function acquireStepStool(game: Game, actorId: Id = game.player.id): { ok: boolean; message: string } {
+  if (game.has(actorId, 'folding-step-stool') > 0) {
+    return { ok: true, message: 'You already have a Folding Step-Stool.' };
+  }
+  const ch = game.world.characters[actorId];
+  if (!ch) return { ok: false, message: 'Character not found.' };
+  const money = game.stat(actorId, MONEY);
+  if (money >= 22) {
+    pay(game, actorId, -22, { with: 'Hardware Shop', category: 'shopping', note: 'Folding Step-Stool' });
+    game.give(actorId, 'folding-step-stool', 1);
+    return { ok: true, message: 'Bought a Folding Step-Stool (€22).' };
+  }
+  for (const mat of ['plank', 'wood', 'timber', 'mat.wood']) {
+    if (game.has(actorId, mat) > 0) {
+      game.give(actorId, mat, -1);
+      game.give(actorId, 'folding-step-stool', 1);
+      return { ok: true, message: 'Crafted a Folding Step-Stool from wood.' };
+    }
+  }
+  return { ok: false, message: 'Need €22 (or 1 wood/plank) for a Folding Step-Stool.' };
+}
+
 export function registerKitchenLive(api: ModApi): void {
+  api.item({
+    id: 'folding-step-stool',
+    label: 'Folding Step-Stool',
+    price: 22,
+    tags: ['furniture', 'kitchen', 'tool', 'step-stool', 'shop:general'],
+    description: 'A sturdy folding wooden step-stool that lifts shorter cooks comfortably to standard counter and upper-shelf height.',
+  });
   api.event<{ state: KitchenLiveState }>({
     id: 'world.kitchen.state',
     reduce(world, d) {
