@@ -469,6 +469,11 @@
   .opener {
     margin-top: 0.5rem;
   }
+  .opener button {
+    background: var(--raised);
+    border: 1px solid var(--line);
+    color: var(--paper);
+  }
   dialog {
     width: min(48rem, 94vw);
     max-height: 92dvh;

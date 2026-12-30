@@ -7,9 +7,9 @@
   --stage-bg: #161a22;
   --line: #3a4152;
   --paper: #ebe6dc;
-  --muted: #9aa3b2;
+  --muted: #a8b2c2;
   /* Quiet, but readable: 4.6:1 or more on every surface (T-1802). */
-  --faint: #939cac;
+  --faint: #a0aab9;
   --ink-dim: var(--muted);
   --ink-on-accent: #181c24;
   --sodium: #f0a43a;

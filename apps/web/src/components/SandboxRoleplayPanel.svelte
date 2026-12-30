@@ -181,6 +181,8 @@
           bind:this={importInput}
           class="visually-hidden"
           type="file"
+          tabindex="-1"
+          aria-label="Import OC Passport JSON"
           accept="application/json"
           onchange={(e) => {
             const f = e.currentTarget.files?.[0];
@@ -452,6 +454,12 @@
     align-items: center;
     font-size: var(--t-xs);
     color: var(--paper);
+  }
+  .rp-check input[type='checkbox'] {
+    min-width: 24px;
+    min-height: 24px;
+    flex: 0 0 24px;
+    margin: 0;
   }
   .rp-empty {
     margin: 0;
