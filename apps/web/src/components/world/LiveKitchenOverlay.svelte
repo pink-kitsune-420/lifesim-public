@@ -362,11 +362,16 @@
 
 <style>
   .ko-card {
+    position: fixed;
+    right: 0.75rem;
+    top: 5.4rem;
+    z-index: 25;
     pointer-events: auto;
     display: grid;
     gap: 0.42rem;
-    min-width: min(94vw, 24rem);
-    max-width: min(96vw, 44rem);
+    width: min(94vw, 24.5rem);
+    max-height: calc(100dvh - 10.5rem);
+    overflow: auto;
     padding: 0.58rem 0.78rem;
     border-radius: 11px;
     border: 1px solid rgba(255, 255, 255, 0.22);
@@ -374,6 +379,16 @@
     color: var(--paper, #f1f5f9);
     font-size: 0.76rem;
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  }
+  @media (max-width: 640px) {
+    .ko-card {
+      left: 0.5rem;
+      right: 0.5rem;
+      top: auto;
+      bottom: 6.2rem;
+      width: auto;
+      max-height: 52dvh;
+    }
   }
   .ko-head,
   .ko-row,

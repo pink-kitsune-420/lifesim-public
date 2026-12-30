@@ -17,6 +17,9 @@
     liveInteractionOf,
     resolveCharacterStyle,
     roomsOfPlace,
+    stepKitchenPrep,
+    stepKitchenStove,
+    takePlatedBite,
     treeId,
     type ArtStylePreset,
   } from '@lifesim/bundled';
@@ -30,6 +33,8 @@
   } from '../../lib/presentation/motion-cadence';
   import { actPanelInsets } from '../../lib/world/act-panel';
   import { actProps } from '../../lib/world/act-props';
+  import { compute2DStationHotspots } from '../../lib/world/live-station-raycast';
+  import { atmosphereAudio } from '../../lib/world/atmosphere-audio';
   import { computeLiveFocusTarget } from '../../lib/world/live-focus-camera';
   import { actPlaceFor, playerAct } from '../../lib/world/player-act';
   import { jointsFromPose } from '../../lib/world/pose-joints';
@@ -554,7 +559,14 @@
       dirty = true;
       return;
     }
-    const overNpc = hitTestWorldActor2D(px, py, actorHits)?.kind === 'npc';
+    const overLive = (() => {
+      const liveCur = session.game ? liveInteractionOf(session.game.world, session.game.player.id) : null;
+      const pHit = actorHits.find((h) => h.kind === 'player');
+      if (!liveCur || !pHit) return false;
+      const spots = compute2DStationHotspots(session.game, liveCur, { x: pHit.x, y: pHit.y });
+      return spots.some((s) => px >= s.x && px <= s.x + s.w && py >= s.y && py <= s.y + s.h);
+    })();
+    const overNpc = overLive || hitTestWorldActor2D(px, py, actorHits)?.kind === 'npc';
     const st = overNpc ? null : boxAt(stationHits, px, py);
     const portal = overNpc || st ? null : boxAt(portalHits, px, py);
     const thing = overNpc || st || portal ? null : boxAt(thingHits, px, py);
@@ -582,6 +594,21 @@
       street.build.act();
       dirty = true;
       return;
+    }
+    const liveCurClick = session.game ? liveInteractionOf(session.game.world, session.game.player.id) : null;
+    const playerHit = actorHits.find((h) => h.kind === 'player');
+    if (liveCurClick && playerHit && session.game) {
+      const spots = compute2DStationHotspots(session.game, liveCurClick, { x: playerHit.x, y: playerHit.y });
+      const spot = spots.find((s) => px >= s.x && px <= s.x + s.w && py >= s.y && py <= s.y + s.h);
+      if (spot) {
+        if (spot.payload.kind === 'kitchen-chop') session.mutate((g) => stepKitchenPrep(g, g.player.id, 'chop'));
+        else if (spot.payload.kind === 'kitchen-stir') session.mutate((g) => stepKitchenStove(g, g.player.id, 'stir'));
+        else if (spot.payload.kind === 'kitchen-bite') session.mutate((g) => takePlatedBite(g, g.player.id));
+        atmosphereAudio.playFoley(spot.payload.kind === 'card-peek' ? 'card-riffle' : 'chop');
+        window.dispatchEvent(new CustomEvent('lifesim:live-hotspot', { detail: spot.payload.kind }));
+        dirty = true;
+        return;
+      }
     }
     const player = worldCtrl.getPlayer();
     pendingStationId = null;

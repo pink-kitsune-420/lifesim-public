@@ -1,12 +1,25 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { money, type PanelBlock } from '@lifesim/engine';
+  import type { CardCensorStyle } from '@lifesim/bundled';
   import PokerWager from './PokerWager.svelte';
   import { previewAvatar } from '../lib/hosted-art';
   import { initials } from '../lib/view';
   import { session } from '../lib/session.svelte';
 
-  let { table }: { table: Extract<PanelBlock, { type: 'pokerTable' }> } = $props();
+  let {
+    table,
+    censorHand = false,
+    peeking = false,
+    censorStyle = 'classic-back',
+    disableCashStakes = false,
+  }: {
+    table: Extract<PanelBlock, { type: 'pokerTable' }>;
+    censorHand?: boolean;
+    peeking?: boolean;
+    censorStyle?: CardCensorStyle;
+    disableCashStakes?: boolean;
+  } = $props();
   const suits: Record<string, [string, string]> = { s: ['♠', 'spades'], h: ['♥', 'hearts'], d: ['♦', 'diamonds'], c: ['♣', 'clubs'] };
   const ranks: Record<string, string> = { A: 'Ace', K: 'King', Q: 'Queen', J: 'Jack', T: '10' };
   const cardName = (c: string) => (ranks[c[0]!] ?? c[0]) + ' of ' + suits[c[1]!]![1];
@@ -32,7 +45,10 @@
   const recipient = $derived(table.contacts.find((c) => c.who === to) ?? table.contacts[0]);
   const acting = $derived(table.seats[table.viewer]);
   const covered = $derived(table.sharedDevice && !table.setup && !table.finished && table.viewer >= 0 && revealed !== table.privacyToken);
-  const playActions = $derived(table.actions.filter((a) => !['leave', 'seats', 'pause'].includes(a.command)));
+  const playActions = $derived(
+    table.actions.filter((a) => !['leave', 'seats', 'pause'].includes(a.command) && !(disableCashStakes && a.command === 'cash')),
+  );
+  const handHidden = $derived(censorHand && !peeking && !table.finished);
   const pause = $derived(table.actions.find((a) => a.command === 'pause'));
   const leave = $derived(table.actions.find((a) => a.command === 'leave'));
   const seats = $derived(table.actions.find((a) => a.command === 'seats'));
@@ -292,9 +308,20 @@
                 </div>
               {/if}
             </div>
-            <div class="cards player-cards">
+            <div class="cards player-cards" class:censored-hand={handHidden} data-censor-style={censorStyle}>
               {#each table.hand as h}
-                {#if h.key}
+                {#if handHidden}
+                  <span
+                    class="face big censored-card"
+                    class:style-blur={censorStyle === 'pixel-blur'}
+                    class:style-frosted={censorStyle === 'frosted-bar'}
+                    class:style-custom={censorStyle === 'custom-pack'}
+                    role="img"
+                    aria-label="Hidden card (hold Peek or Space to view)"
+                  >
+                    <span class="censor-label">{censorStyle === 'frosted-bar' ? 'HIDDEN' : '✦'}</span>
+                  </span>
+                {:else if h.key}
                   <button
                     class="face big"
                     class:red={'hd'.includes(h.card[1]!)}
@@ -1165,5 +1192,30 @@
     gap: 0.2rem;
     max-height: 10rem;
     overflow-y: auto;
+  }
+  .censored-card {
+    background: repeating-linear-gradient(45deg, #27537a 0 4px, #1e4263 4px 8px) !important;
+    border-color: #e9dfc8 !important;
+    color: #f8fafc !important;
+  }
+  .censored-card.style-blur {
+    background: linear-gradient(135deg, #475569 0%, #94a3b8 50%, #334155 100%) !important;
+    filter: blur(0.4px) saturate(0.7);
+  }
+  .censored-card.style-frosted {
+    background: rgba(148, 163, 184, 0.35) !important;
+    backdrop-filter: blur(8px);
+    border-color: rgba(241, 245, 249, 0.55) !important;
+  }
+  .censored-card.style-custom {
+    background: repeating-linear-gradient(-45deg, #4c1d95 0 5px, #6d28d9 5px 10px) !important;
+    border-color: #ddd6fe !important;
+  }
+  .censor-label {
+    font-size: 0.68rem;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    color: #f8fafc;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
   }
 </style>

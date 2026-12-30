@@ -3,7 +3,17 @@
   import { ui } from '../lib/ui.svelte';
   import { observer } from '../lib/observer.svelte';
   import { session } from '../lib/session.svelte';
-  let { board, previewMove }: { board: Extract<PanelBlock, { type: 'board' }>; previewMove?: (key: string) => void } = $props();
+  let {
+    board,
+    previewMove,
+    disableAutoplay = false,
+    disableHints = false,
+  }: {
+    board: Extract<PanelBlock, { type: 'board' }>;
+    previewMove?: (key: string) => void;
+    disableAutoplay?: boolean;
+    disableHints?: boolean;
+  } = $props();
   const hintId = $props.id();
   let grid = $state<HTMLElement>();
   let lastHint = '';
@@ -18,7 +28,7 @@
     lastHint = key;
   });
   let automatic = $state<{ match: string; until?: number } | null>(null);
-  const control = $derived(board.autoplay);
+  const control = $derived(disableAutoplay ? undefined : board.autoplay);
   function beginAuto(bounded: boolean) {
     if (!control || previewMove) return;
     selected = null;
@@ -160,7 +170,7 @@
     </div>{/if}
 </div>
 <div class="board-tools">
-  {#if board.hint}<p class="hint" id={hintId} role="status">{board.hint.text}</p>
+  {#if board.hint && !disableHints}<p class="hint" id={hintId} role="status">{board.hint.text}</p>
     {#if board.hint.lesson}{#key board.hint.text}<details class="hint-lesson">
           <summary>Why this move?</summary>
           <p class="lesson">{board.hint.lesson}</p>

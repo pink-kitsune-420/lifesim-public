@@ -15,6 +15,8 @@
     artStyleForCharacter,
     bodyHairOf,
     cancelKitchenLive,
+    cardCensorStyleOf,
+    cardPrivacyOf,
     clearActiveTabletopGame,
     externalFurnitureById,
     furnitureInPlace,
@@ -122,6 +124,8 @@
   import ModHudOverlay from './ModHudOverlay.svelte';
   import { applyPixelPostPassIfNeeded, clearOverlay2DSurface } from './stage/stage-render-loop';
   import { dispatchWorldStation } from './world/world-station-dispatch';
+  import { computeLiveFocusTarget } from '../lib/world/live-focus-camera';
+  import { LiveStation3DProps } from '../lib/world/live-station-raycast';
   import {
     actorRigCacheKey,
     actorVitalityFromGame,
@@ -1458,6 +1462,17 @@
       street.build.act();
       return;
     }
+    if (liveStation3D.active && session.game) {
+      const ndcX = (clickX / Math.max(1, rect.width)) * 2 - 1;
+      const ndcY = -(clickY / Math.max(1, rect.height)) * 2 + 1;
+      sight.setFromCamera(new THREE.Vector2(ndcX, ndcY), activeCam);
+      const liveHit = liveStation3D.pick(sight);
+      if (liveHit) {
+        liveHit.run(session.game, (key) => void session.perform(key));
+        session.version++;
+        return;
+      }
+    }
     const picked = pickWorldTarget(clickX, clickY, rect, activeCam);
     const player = worldCtrl.getPlayer();
     street.forget();
@@ -1519,6 +1534,9 @@
   }
 
   const sight = new THREE.Raycaster();
+  const liveStation3D = new LiveStation3DProps();
+  let stationFpvPrevMode: WorldCameraMode | null = null;
+  let stationFpvKey = '';
   /** How much the camera does by itself. */
   let help = $state<CameraHelp>(savedCameraHelp());
   function setHelp(next: CameraHelp) {
@@ -2230,6 +2248,33 @@
       const climbing = !!beyond && worldCtrl.groundAt(player.x, player.z) !== 0;
       const span = climbing && beyond ? spanOf(zone.bounds, beyond) : zone.bounds;
 
+      const liveCur = session.game ? liveInteractionOf(session.game.world, session.game.player.id) : null;
+      if (scene) {
+        liveStation3D.sync(scene, session.game, liveCur, player, {
+          censorStyle: cardCensorStyleOf(session.game),
+          censorActive: cardPrivacyOf(session.game) !== 'off',
+        });
+      }
+      if (liveCur?.firstPerson && !focus) {
+        if (stationFpvPrevMode === null) {
+          stationFpvPrevMode = cameraMode;
+          cameraMode = 'first-person';
+          camCtrl.setMode('first-person');
+        }
+        const fpvKey = `${liveCur.id}:${liveCur.stationKind}`;
+        if (fpvKey !== stationFpvKey) {
+          stationFpvKey = fpvKey;
+          const ft = computeLiveFocusTarget(liveCur, '3d', reducedMotionNow());
+          camCtrl.setOptions({ pitchRad: ft.fpvPitchRad });
+        }
+      } else if (stationFpvPrevMode !== null) {
+        cameraMode = stationFpvPrevMode;
+        camCtrl.setMode(stationFpvPrevMode);
+        stationFpvPrevMode = null;
+        stationFpvKey = '';
+        playerRig?.setHeadVisible?.(true);
+      }
+
       // Their own head shows again while they look out of something else.
       if (focus) playerRig?.setHeadVisible?.(true);
       const camRes = camCtrl.update({
@@ -2584,6 +2629,7 @@
     movers3D.clear();
     animals3D.clear();
     actProps3D.clear();
+    if (scene) liveStation3D.dispose(scene);
     fightGear.clear();
     handTools.clear();
     fightFx.dispose();
@@ -2735,6 +2781,16 @@
               if (hit) street.build.setPointer(hit.x, hit.z);
               hoveredTarget = null;
               return;
+            }
+            if (liveStation3D.active) {
+              const ndcX = (px / Math.max(1, rect.width)) * 2 - 1;
+              const ndcY = -(py / Math.max(1, rect.height)) * 2 + 1;
+              sight.setFromCamera(new THREE.Vector2(ndcX, ndcY), activeCam);
+              const liveHover = liveStation3D.pick(sight);
+              if (liveHover) {
+                hoveredTarget = { label: liveHover.label, x: px, y: py };
+                return;
+              }
             }
             const picked = pickWorldTarget(px, py, rect, activeCam);
             hoveredTarget = picked ? { label: picked.label, x: px, y: py } : null;

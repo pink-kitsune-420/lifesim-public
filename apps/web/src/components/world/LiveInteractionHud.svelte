@@ -2,6 +2,7 @@
   import { onDestroy } from 'svelte';
   import {
     advanceLiveInteraction,
+    autoFpvOf,
     cancelKitchenLive,
     cancelLiveInteraction,
     clearActiveTabletopGame,
@@ -10,7 +11,9 @@
     kitchenLiveOf,
     leaveTabletopSession,
     liveInteractionOf,
+    setAutoFpv,
     setInteractionMode,
+    setLiveInteractionPov,
     type InteractionPlayMode,
   } from '@lifesim/bundled';
   import { session } from '../../lib/session.svelte';
@@ -32,6 +35,13 @@
     session.version;
     return interactionModeOf(session.game);
   });
+
+  const autoFpv = $derived.by(() => {
+    session.version;
+    return autoFpvOf(session.game);
+  });
+
+  const isFpv = $derived(Boolean(active?.firstPerson));
 
   const currentStep = $derived(active ? (active.steps[active.stepIndex] ?? active.steps[0] ?? null) : null);
   const progressPct = $derived(active ? Math.round(((active.stepIndex + 0.5) / Math.max(1, active.steps.length)) * 100) : 0);
@@ -170,11 +180,31 @@
     else if (mode === 'quick') finishAll();
   }
 
+  function toggleFpv() {
+    if (!active) return;
+    session.mutate((g) => {
+      setLiveInteractionPov(g, !active.firstPerson, g.player.id);
+    });
+  }
+
+  function toggleAutoFpv(e: Event) {
+    const checked = (e.currentTarget as HTMLInputElement).checked;
+    session.mutate((g) => {
+      setAutoFpv(g, checked);
+      if (checked && active && !active.firstPerson) setLiveInteractionPov(g, true, g.player.id);
+    });
+  }
+
   function onKey(e: KeyboardEvent) {
     if (!active) return;
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (e.key === 'Escape') {
       e.preventDefault();
       cancel();
+    } else if (e.key.toLowerCase() === 'v' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      toggleFpv();
     }
   }
 </script>
@@ -203,6 +233,20 @@
       </button>
       <button type="button" data-testid="live-finish-btn" onclick={finishAll}>Finish</button>
       <button type="button" data-testid="live-open-panel-btn" onclick={openPanel}>Open Panel</button>
+      <button
+        type="button"
+        class:active-fpv={isFpv}
+        data-testid="live-fpv-btn"
+        aria-pressed={isFpv}
+        title="Toggle First-Person POV (V) — hides only head so arms & hands remain visible"
+        onclick={toggleFpv}
+      >
+        {isFpv ? 'Exit 1st Person' : '1st Person (V)'}
+      </button>
+      <label class="live-auto-fpv" title="Automatically enter First-Person POV at live stations">
+        <input type="checkbox" checked={autoFpv} onchange={toggleAutoFpv} />
+        <span>Auto-FPV</span>
+      </label>
       <select value={playMode} onchange={changeMode} aria-label="Interaction mode" data-testid="live-mode-select">
         <option value="live">Live</option>
         <option value="classic">Panel</option>
@@ -279,6 +323,21 @@
     background: var(--sodium, #f0c46a);
     color: var(--ink-on-accent, #111827);
     font-weight: 700;
+  }
+  .live-controls button.active-fpv {
+    border-color: #38bdf8;
+    background: rgba(56, 189, 248, 0.2);
+    color: #e0f2fe;
+    font-weight: 700;
+  }
+  .live-auto-fpv {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.24rem;
+    font-size: 0.68rem;
+    color: var(--muted, #9aa4b2);
+    cursor: pointer;
+    padding: 0 0.2rem;
   }
   @media (prefers-reduced-motion: reduce) {
     .live-bar i {

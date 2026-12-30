@@ -1,5 +1,14 @@
 <script lang="ts">
-  import { BUNDLED_MODS, isAdultHooksAllowed, settingsByGenre } from '@lifesim/bundled';
+  import {
+    BUNDLED_MODS,
+    DEFAULT_MP_TABLETOP_POLICY,
+    isAdultHooksAllowed,
+    mpTabletopPolicyOf,
+    setMpTabletopPolicy,
+    settingsByGenre,
+    type CardCensorStyle,
+    type TabletopTimeoutPolicy,
+  } from '@lifesim/bundled';
   import { ADULT_AGE } from '@lifesim/engine';
   import { cycleDialogTab } from '../lib/dialog-tab';
   import { session } from '../lib/session.svelte';
@@ -41,6 +50,31 @@
   let hostBindMode = $state<'local' | 'lan' | 'dedicated'>('lan');
   let hostEditionPolicy = $state<'adult-opt-in-clothed-fallback' | 'base-only'>('adult-opt-in-clothed-fallback');
   let hostEditPolicy = $state<'law-plot' | 'coop-shared' | 'free-edit'>('law-plot');
+  const initialTtPolicy = session.game ? mpTabletopPolicyOf(session.game.world) : DEFAULT_MP_TABLETOP_POLICY;
+  let hostDisablePvpAutoplay = $state(initialTtPolicy.disablePvpAutoplay);
+  let hostDisablePvpHints = $state(initialTtPolicy.disablePvpHints);
+  let hostAllowPveAssist = $state(initialTtPolicy.allowPveAssist);
+  let hostTurnClockSec = $state<0 | 30 | 60 | 120>(initialTtPolicy.turnClockSec);
+  let hostTimeoutPolicy = $state<TabletopTimeoutPolicy>(initialTtPolicy.timeoutPolicy);
+  let hostAllowCashStakes = $state(initialTtPolicy.allowCashStakes);
+  let hostSpectatorsSeeHoleCards = $state(initialTtPolicy.spectatorsSeeHoleCards);
+  let hostCardCensorStyle = $state<CardCensorStyle>(initialTtPolicy.defaultCardCensorStyle);
+
+  function syncTabletopPolicy() {
+    if (!session.game) return;
+    session.mutate((g) => {
+      setMpTabletopPolicy(g, {
+        disablePvpAutoplay: hostDisablePvpAutoplay,
+        disablePvpHints: hostDisablePvpHints,
+        allowPveAssist: hostAllowPveAssist,
+        turnClockSec: hostTurnClockSec,
+        timeoutPolicy: hostTimeoutPolicy,
+        allowCashStakes: hostAllowCashStakes,
+        spectatorsSeeHoleCards: hostSpectatorsSeeHoleCards,
+        defaultCardCensorStyle: hostCardCensorStyle,
+      });
+    });
+  }
   let hostAiCompanions = $state(2);
   let hostTimeSpeed = $state(1);
   let hostDayLengthMinutes = $state(120);
@@ -128,6 +162,16 @@
         port: 4182,
         editionPolicy: hostEditionPolicy,
         editPolicy: hostEditPolicy,
+        tabletopPolicy: {
+          disablePvpAutoplay: hostDisablePvpAutoplay,
+          disablePvpHints: hostDisablePvpHints,
+          allowPveAssist: hostAllowPveAssist,
+          turnClockSec: hostTurnClockSec,
+          timeoutPolicy: hostTimeoutPolicy,
+          allowCashStakes: hostAllowCashStakes,
+          spectatorsSeeHoleCards: hostSpectatorsSeeHoleCards,
+          defaultCardCensorStyle: hostCardCensorStyle,
+        },
         adultEnabled: hostEditionPolicy === 'adult-opt-in-clothed-fallback',
         enabledRooms: ['living', 'kitchen', 'bedroom', 'bathroom'],
         enabledMinigames: ['chess', 'checkers', 'poker', 'solitaire', 'cooking', 'dishwash', 'workout', 'minigames'],
@@ -404,6 +448,59 @@
           <input type="checkbox" bind:checked={hostSaveEnabled} />
           <span>Persist world clock &amp; weather to host disk (`world-state.json`, isolated from player saves &amp; LLM keys)</span>
         </label>
+
+        <fieldset class="mp-code-block" data-testid="mp-tabletop-policy-panel" style="padding:0.75rem;display:grid;gap:0.5rem;">
+          <legend style="font-size:0.8rem;font-weight:700;padding:0 0.35rem;">Tabletop PvP &amp; Card Privacy Rules</legend>
+          <div style="display:flex;flex-wrap:wrap;gap:0.65rem 1rem;">
+            <label class="mp-check">
+              <input type="checkbox" bind:checked={hostDisablePvpAutoplay} onchange={syncTabletopPolicy} data-testid="mp-disable-pvp-autoplay" />
+              <span>Disable PvP Autoplay &amp; Skip-Rounds</span>
+            </label>
+            <label class="mp-check">
+              <input type="checkbox" bind:checked={hostDisablePvpHints} onchange={syncTabletopPolicy} data-testid="mp-disable-pvp-hints" />
+              <span>Disable PvP Hints &amp; Coach Lessons</span>
+            </label>
+            <label class="mp-check">
+              <input type="checkbox" bind:checked={hostAllowPveAssist} onchange={syncTabletopPolicy} />
+              <span>Allow Assist vs NPC/AI (PvE)</span>
+            </label>
+            <label class="mp-check">
+              <input type="checkbox" bind:checked={hostAllowCashStakes} onchange={syncTabletopPolicy} />
+              <span>Allow Cash Stakes</span>
+            </label>
+            <label class="mp-check">
+              <input type="checkbox" bind:checked={hostSpectatorsSeeHoleCards} onchange={syncTabletopPolicy} />
+              <span>Spectators See Hole Cards (Broadcast)</span>
+            </label>
+          </div>
+          <div class="mp-grid">
+            <label>
+              <span>PvP Shot Clock</span>
+              <select bind:value={hostTurnClockSec} onchange={syncTabletopPolicy} data-testid="mp-turn-clock-select">
+                <option value={0}>Off</option>
+                <option value={30}>30 seconds</option>
+                <option value={60}>60 seconds</option>
+                <option value={120}>120 seconds</option>
+              </select>
+            </label>
+            <label>
+              <span>Clock Timeout Rule</span>
+              <select bind:value={hostTimeoutPolicy} onchange={syncTabletopPolicy}>
+                <option value="auto-play">Auto-check/fold or legal move</option>
+                <option value="forfeit">Strict Forfeit</option>
+              </select>
+            </label>
+            <label>
+              <span>Card Censor / Back Style</span>
+              <select bind:value={hostCardCensorStyle} onchange={syncTabletopPolicy} data-testid="mp-censor-style-select">
+                <option value="classic-back">Classic Patterned Back</option>
+                <option value="pixel-blur">Pixel Blur</option>
+                <option value="frosted-bar">Frosted Privacy Bar</option>
+                <option value="custom-pack">Custom Pack Texture</option>
+              </select>
+            </label>
+          </div>
+        </fieldset>
 
         <div class="mp-code-block">
           <div class="mp-code-head">
