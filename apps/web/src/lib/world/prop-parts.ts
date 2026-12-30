@@ -1,4 +1,4 @@
-import { WILD_PLANTS, type GroundLand, type PlantForm, type WorldKitId } from '@lifesim/bundled';
+import { WILD_PLANTS, type ArchitectureMetrics, type GroundLand, type PlantForm, type WorldKitId } from '@lifesim/bundled';
 import { buildAirfieldProp, isAirfieldProp, type AirfieldKind } from './airfield-props';
 import { buildClimateProp, isClimateProp, type ClimateKind } from './climate-props';
 import { buildGasProp, isGasProp, type GasKind } from './gas-props';
@@ -353,6 +353,69 @@ const OWNABLE = ['table', 'long-table', 'side-table', 'island', 'coffee-table', 
 export const isOwnableShape = (shape: string): shape is (typeof OWNABLE)[number] => (OWNABLE as readonly string[]).includes(shape);
 
 /** Build one prop to a footprint of `w` by `d` metres. */
+const SEAT_PROPS = new Set(['chair', 'stool', 'sofa', 'armchair', 'bench', 'pew', 'bed', 'exam-bed', 'toilet']);
+const TABLE_PROPS = new Set([
+  'table',
+  'long-table',
+  'side-table',
+  'coffee-table',
+  'desk',
+  'writing-table',
+  'game-table',
+  'card-table',
+  'folding-table',
+  'display-table',
+  'nightstand',
+  'vanity',
+]);
+const COUNTER_PROPS = new Set([
+  'cafe-counter',
+  'bar-counter',
+  'shop-counter',
+  'kitchen-unit',
+  'island',
+  'stove',
+  'sink',
+  'machine-bench',
+  'workbench',
+  'anvil',
+]);
+
+/** Scale prop geometry along X, Y, Z. Returns the original array unchanged at (1, 1, 1). */
+export function scalePropParts(parts: readonly PropPart[], sx: number, sy: number, sz = sx): PropPart[] {
+  if (Math.abs(sx - 1) < 1e-4 && Math.abs(sy - 1) < 1e-4 && Math.abs(sz - 1) < 1e-4) return parts as PropPart[];
+  return parts.map((p) => {
+    const out: PropPart = {
+      ...p,
+      x: p.x * sx,
+      y: p.y * sy,
+      z: p.z * sz,
+      w: p.w * sx,
+      h: p.h * sy,
+      d: p.d * sz,
+    };
+    if (p.lean) out.lean = [p.lean[0] * sx, p.lean[1] * sz];
+    if (p.top) out.top = [p.top[0] * sx, p.top[1] * sz];
+    if (p.pts) out.pts = p.pts.map(([px, pz]) => [px * sx, pz * sz]);
+    if (p.laid) out.laid = [p.laid[0] * sx, p.laid[1] * sy, p.laid[2] * sz];
+    return out;
+  });
+}
+
+/** Vertical scale ratio for a furniture/prop kind under a non-standard architecture profile. */
+export function propVerticalScale(kind: string, arch: ArchitectureMetrics): number {
+  if (SEAT_PROPS.has(kind)) return Math.max(0.55, Math.min(1.6, arch.seatHeightM / 0.45));
+  if (TABLE_PROPS.has(kind)) return Math.max(0.58, Math.min(1.6, arch.tableHeightM / 0.75));
+  if (COUNTER_PROPS.has(kind)) return Math.max(0.58, Math.min(1.6, arch.counterHeightM / 0.92));
+  if (kind === 'door') return Math.max(0.68, Math.min(1.55, arch.doorHeightM / 2.06));
+  return Math.max(0.7, Math.min(1.45, arch.storeyHeightM / 2.8));
+}
+
+/** Horizontal footprint scale ratio for furniture under a non-standard architecture profile. */
+export function propHorizontalScale(arch: ArchitectureMetrics): number {
+  return Math.max(0.74, Math.min(1.4, arch.doorWidthM / 0.9));
+}
+
 export function buildProp(kind: PropKind, w: number, d: number, colors: PropColors = DEFAULT_PROP_COLORS, seed = 1): PropPart[] {
   const { wood, woodDark, fabric, accent, trim } = colors;
   const rnd = seededRandom(seed);

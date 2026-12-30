@@ -3,7 +3,7 @@ import { paintCrown, paintLimb, type SoftAt } from './paint-plants-2d';
 import { isTree, type OutdoorChunk, type OutdoorObject } from '../../lib/world/open-world';
 import { boardOf, type PropPart } from '../../lib/world/prop-parts';
 import { isPanelled, wallMarks } from '../../lib/world/room-themes';
-import { WALL_HEIGHT, type ScenePlan } from '../../lib/world/scene-plan';
+import { wallHeightOf, type ScenePlan } from '../../lib/world/scene-plan';
 import type { WorldAABB } from '../../lib/world/world-interfaces';
 import { dress, hue } from '../../lib/world/world-style';
 import {
@@ -776,7 +776,8 @@ export function paintRoomSpun(
     const dim = (front: number, edge: number) => step(front + (edge - front) * (1 - full));
     ctx.save();
     ctx.globalAlpha = Math.min(1, 1 + face * 4);
-    panel(lo, hi, 0, WALL_HEIGHT, tone(theme.wallHex, dim(0, side > 0 ? -0.13 : -0.09)));
+    const H = wallHeightOf(plan);
+    panel(lo, hi, 0, H, tone(theme.wallHex, dim(0, side > 0 ? -0.13 : -0.09)));
     {
       const p0 = on(lo, 0);
       const pu = on(lo + 1, 0);
@@ -792,13 +793,13 @@ export function paintRoomSpun(
         look.surfaceQuality,
       );
     }
-    for (const m of wallMarks(theme, lo, hi, WALL_HEIGHT)) panel(m.a0, m.a1, m.y0, m.y1, tone(m.c, dim(0, side > 0 ? -0.13 : -0.09)));
+    for (const m of wallMarks(theme, lo, hi, H)) panel(m.a0, m.a1, m.y0, m.y1, tone(m.c, dim(0, side > 0 ? -0.13 : -0.09)));
     if (dado) panel(lo, hi, 0, 0.95, tone(theme.wallHex, k === 'bar' ? dim(-0.22, -0.32) : dim(-0.07, -0.18)));
     if (!theme.bare) panel(lo, hi, 0, 0.13, theme.trimHex);
     const solid = ctx.globalAlpha;
     if (full > 0.02) {
       ctx.globalAlpha = solid * full;
-      if (!theme.bare) panel(lo, hi, WALL_HEIGHT - 0.09, WALL_HEIGHT, theme.trimHex);
+      if (!theme.bare) panel(lo, hi, H - 0.09, H, theme.trimHex);
       if (dado) panel(lo, hi, 0.94, 0.99, theme.trimHex);
       if (dado && k !== 'bathroom' && k !== 'kitchen') {
         ctx.strokeStyle = tone(theme.wallHex, k === 'bar' ? -0.4 : -0.16);

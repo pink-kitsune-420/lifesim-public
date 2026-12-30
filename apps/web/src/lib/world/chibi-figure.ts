@@ -39,9 +39,14 @@ const HIPS_AT: Readonly<Record<string, number>> = { seated: 0.54, lounging: 0.6,
 export const needsSeatLift = (bodyLoop: string): boolean => Object.hasOwn(HIPS_AT, bodyLoop);
 
 /** How far to raise someone with short legs so they rest on the seat, not in it. */
-export function seatLift(bodyLoop: string, hipsAboveFloor: number): number {
+export function seatLift(bodyLoop: string, hipsAboveFloor: number, localSeatHeightM?: number): number {
   const at = HIPS_AT[bodyLoop];
-  return at === undefined ? 0 : Math.max(0, at - hipsAboveFloor);
+  if (at === undefined) return 0;
+  if (localSeatHeightM !== undefined && (bodyLoop === 'seated' || bodyLoop === 'lounging')) {
+    if (localSeatHeightM <= hipsAboveFloor + 0.02) return 0;
+    return Math.max(0, at + (localSeatHeightM - 0.45) - hipsAboveFloor);
+  }
+  return Math.max(0, at - hipsAboveFloor);
 }
 
 export interface ChibiLook {

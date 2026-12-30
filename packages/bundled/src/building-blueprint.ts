@@ -4,6 +4,7 @@
 // Single source of truth for exterior shell geometry, interior room layout, door/window openings,
 // and lazy furniture generation. Pure TS, zero randomness (FNV-1a hash — never mutates `game.rng`).
 
+import type { ArchitectureMetrics } from '@lifesim/mod-core-life';
 import type { WorldKitId } from './world-kits';
 
 export type BuildingVisualKit = 'modern' | WorldKitId;
@@ -199,6 +200,10 @@ export interface BuildingBlueprint {
   archetype: BuildingArchetypeId;
   massing: MassingGraph;
   seed: number;
+  /** Optional founding scale tradition id (omitted for legacy `'standard'`). */
+  scaleTraditionId?: string;
+  /** Optional derived physical architecture metrics (omitted for legacy `'standard'`). */
+  architecture?: ArchitectureMetrics;
 }
 
 export interface BlueprintPlaceRoomInput {
@@ -235,6 +240,10 @@ export interface BlueprintInput {
   placeRooms?: readonly BlueprintPlaceRoomInput[];
   /** Optional room overrides supplied by neutral external building extensions. */
   externalRooms?: readonly { id: string; name: string; kind: string; storey?: number; purposeTags?: readonly string[] }[];
+  /** Optional founding scale tradition id (`'standard'` keeps the exact legacy path). */
+  scaleTraditionId?: string;
+  /** Optional derived physical architecture metrics for non-standard traditions. */
+  architecture?: ArchitectureMetrics;
 }
 
 /** The usual window of each kind of building, in metres, and how far apart they stand. What isn't listed has the plain one. */
@@ -2335,7 +2344,10 @@ export function blueprintFor(input: BlueprintInput): BuildingBlueprint {
   const w = Math.max(4.5, round2(input.w));
   const d = Math.max(4.5, round2(input.d));
   const requestedStoreys = Math.max(1, Math.min(8, Math.round(input.storeys ?? (category === 'barn' || category === 'sanitation' ? 1 : 2))));
-  const storeyH = stylePack.storeyH;
+  const arch = input.architecture && input.scaleTraditionId !== 'standard' ? input.architecture : undefined;
+  const vRatio = arch ? Math.max(0.72, Math.min(1.55, arch.storeyHeightM / 2.8)) : 1;
+  const hRatio = arch ? Math.max(0.76, Math.min(1.65, arch.doorWidthM / 0.9)) : 1;
+  const storeyH = arch ? round2(Math.max(arch.doorHeightM + 0.36, Math.min(5.6, stylePack.storeyH * vRatio))) : stylePack.storeyH;
   const front = input.front ?? 'south';
 
   const wallColor = input.wallColor ?? bpPick(stylePack.wallPalette, seed, 1);
@@ -2452,33 +2464,45 @@ export function blueprintFor(input: BlueprintInput): BuildingBlueprint {
     category === 'workshop' || category === 'barn' || category === 'industry' || archetype === 'castle-keep' || archetype === 'stadium-arena';
   const primaryVol = massing.volumes[0];
   const isRoundPrimary = primaryVol?.kind === 'drum' || primaryVol?.kind === 'bowl';
+  const doorW = arch ? round2(Math.max(0.68, Math.min(2.4, arch.doorWidthM))) : DOOR.w;
+  const doorH = arch ? round2(Math.min(arch.doorHeightM, storeyH - 0.28)) : Math.min(DOOR.h, storeyH - 0.35);
+  const wideDoorW = arch ? Math.min(3.4, Math.max(1.5, w * 0.28 * Math.min(1.2, hRatio))) : Math.min(2.8, Math.max(1.8, w * 0.28));
+  const wideDoorH = arch ? Math.min(arch.doorHeightM * 1.18, storeyH - 0.24) : Math.min(2.45, storeyH - 0.35);
   const doors: BlueprintOpening[] = [
     {
       kind: isWideDoor ? 'wide-door' : 'door',
       storey: 0,
       side: 's',
       offset: 0,
-      w: isWideDoor ? Math.min(2.8, Math.max(1.8, w * 0.28)) : DOOR.w,
-      h: isWideDoor ? Math.min(2.45, storeyH - 0.35) : Math.min(DOOR.h, storeyH - 0.35),
+      w: isWideDoor ? wideDoorW : doorW,
+      h: isWideDoor ? wideDoorH : doorH,
       ...(primaryVol ? { volumeId: primaryVol.id } : {}),
       ...(isRoundPrimary ? { angleRad: Math.PI / 2 } : {}),
     },
   ];
   if (category === 'industry' || category === 'workshop') {
-    doors.push({ kind: 'door', storey: 0, side: 'n', offset: 0, w: DOOR.w, h: Math.min(DOOR.h, storeyH - 0.35) });
+    doors.push({ kind: 'door', storey: 0, side: 'n', offset: 0, w: doorW, h: doorH });
   }
 
   const windows: BlueprintOpening[] = [];
-  const win = WINDOWS[kit] ?? PLAIN_WINDOW;
+  const baseWin = WINDOWS[kit] ?? PLAIN_WINDOW;
+  const win = arch
+    ? {
+        w: round2(baseWin.w * vRatio),
+        h: round2(Math.min(baseWin.h * vRatio, Math.max(0.55, storeyH - baseWin.sill * vRatio - 0.22))),
+        sill: round2(Math.min(baseWin.sill * vRatio, storeyH - 0.78)),
+        apart: round2(Math.max(1.6, baseWin.apart * vRatio)),
+      }
+    : baseWin;
   let bays = Math.max(2, Math.floor((w - 1.2) / win.apart));
   // Mostly a window over the door and as many on either side of it.
   if (WINDOWS[kit] && bays % 2 === 0 && seed % 4) bays += w / (bays + 1) > win.w + 0.75 ? 1 : bays > 2 ? -1 : 0;
-  const sideBays = Math.max(1, Math.floor((d - 1.2) / 3.4));
-  const doorRoom = isWideDoor ? 1.8 : WINDOWS[kit] ? DOOR.w / 2 + win.w / 2 + 0.3 : 1.35;
+  const sideBays = Math.max(1, Math.floor((d - 1.2) / (arch ? Math.max(2.2, 3.4 * vRatio) : 3.4)));
+  const doorRoom = isWideDoor ? (arch ? Math.max(1.3, 1.8 * hRatio) : 1.8) : WINDOWS[kit] ? doorW / 2 + win.w / 2 + 0.3 : 1.35 * hRatio;
   const balconies = kit === 'modern' && storeys > 1 && (category === 'home' || category === 'infill') && (seed >>> 3) % 5 < 2;
   const plain = (scale: number) => ({
     w: round2(win.w * scale),
-    h: round2(win.h * (scale < 1 ? 0.96 : 1)),
+    h: round2(Math.min(win.h * (scale < 1 ? 0.96 : 1), storeyH - (WINDOWS[kit] ? win.sill : 0) - 0.22)),
     ...(WINDOWS[kit] ? { sill: win.sill } : {}),
   });
   for (let fl = 0; fl < Math.min(storeys, 4); fl++) {
@@ -2486,9 +2510,25 @@ export function blueprintFor(input: BlueprintInput): BuildingBlueprint {
       const off = -w / 2 + ((i + 0.5) * w) / bays;
       if (fl === 0 && Math.abs(off) < doorRoom) continue;
       if (fl === 0 && hasShopfront) {
-        windows.push({ kind: 'shopfront', storey: fl, side: 's', offset: round2(off), w: Math.min(2.1, w / bays - 0.5), h: 1.85 });
+        windows.push({
+          kind: 'shopfront',
+          storey: fl,
+          side: 's',
+          offset: round2(off),
+          w: Math.min(2.1, w / bays - 0.5),
+          h: round2(Math.min(1.85 * vRatio, storeyH - 0.28)),
+        });
       } else if (balconies && fl > 0 && i % 2 === (bays > 3 ? 1 : 0)) {
-        windows.push({ kind: 'window', storey: fl, side: 's', offset: round2(off), w: 1.5, h: 2.1, sill: 0.08, balcony: true });
+        windows.push({
+          kind: 'window',
+          storey: fl,
+          side: 's',
+          offset: round2(off),
+          w: round2(1.5 * hRatio),
+          h: round2(Math.min(2.1 * vRatio, storeyH - 0.24)),
+          sill: round2(0.08 * vRatio),
+          balcony: true,
+        });
       } else {
         windows.push({ kind: 'window', storey: fl, side: 's', offset: round2(off), ...plain(1) });
       }
@@ -2530,5 +2570,7 @@ export function blueprintFor(input: BlueprintInput): BuildingBlueprint {
     archetype,
     massing,
     seed,
+    ...(arch && input.scaleTraditionId ? { scaleTraditionId: input.scaleTraditionId } : {}),
+    ...(arch ? { architecture: arch } : {}),
   };
 }

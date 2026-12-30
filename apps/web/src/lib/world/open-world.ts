@@ -52,6 +52,15 @@ import {
   type SanitationEra,
   type SanitationKind,
   type VehicleEra,
+  BUILTIN_SCALE_TRADITIONS,
+  SCALE_TRADITIONS_FLAG,
+  architectureForTradition,
+  isStandardTradition,
+  resolveBuildingTraditionForWorld,
+  resolveDistrictTraditionForWorld,
+  worldScaleModeFromWorld,
+  type ArchitectureMetrics,
+  type ScaleTraditionDef,
   blueprintFor,
   externalBuildingExtensionsOf,
   inferBuildingCategory,
@@ -1283,7 +1292,13 @@ export function buildOutdoorChunk(
   techAge?: string,
   /** Optional lookup providing real `roomsOfPlace` definitions so modular buildings match game rooms. */
   roomsForPlace?: (placeId: string) => { id: string; name: string; kind: string; storey?: number; purposeTags?: string[] }[] | undefined,
+  /** Optional lookup returning non-standard founding scale tradition metrics for buildings in this chunk. */
+  scaleFor?: (placeId?: string) => { id: string; architecture: ArchitectureMetrics } | undefined,
 ): OutdoorChunk {
+  const scaleFields = (placeId?: string) => {
+    const s = scaleFor?.(placeId);
+    return s ? { scaleTraditionId: s.id, architecture: s.architecture } : {};
+  };
   const U = METRES_PER_UNIT;
   const ox = chunk.cx * CHUNK_METRES;
   const oz = chunk.cy * CHUNK_METRES;
@@ -2032,6 +2047,7 @@ export function buildOutdoorChunk(
       ...(style.shopfront !== undefined ? { shopfront: style.shopfront } : {}),
       ...(ruined ? { tended } : {}),
       ...(extRooms ? { externalRooms: extRooms } : {}),
+      ...scaleFields(named?.placeId),
       seed,
     });
     const built = buildMidFacade(bp, { named: !!named, land: chunk.land });
@@ -2132,6 +2148,7 @@ export function buildOutdoorChunk(
           storeys: targetStoreys,
           front: pl.front,
           ...(extRooms ? { externalRooms: extRooms } : {}),
+          ...scaleFields(pl.placeId),
           seed,
         });
         const built = buildMidFacade(bp, { named: true, land: chunk.land });
@@ -2165,6 +2182,7 @@ export function buildOutdoorChunk(
           d: 9,
           storeys: 1,
           front: pl.front,
+          ...scaleFields(pl.placeId),
           seed: chunk.seed,
         });
         standBuilding(
@@ -2359,6 +2377,7 @@ export function buildOutdoorChunk(
         d,
         storeys: b.floors,
         front: b.front,
+        ...scaleFields(),
         seed,
       });
       const midInfill = buildMidFacade(bp, { named: false, land: chunk.land });
@@ -2768,6 +2787,7 @@ export function buildOutdoorChunk(
       d: 5.4,
       storeys: 1,
       front: 'south',
+      ...scaleFields(),
     });
     const far = buildFarHull(bp);
     const midBase = buildMidFacade(bp, { named: true });
@@ -3126,6 +3146,8 @@ export class OpenWorld implements ChunkStreamer {
   private covered = new Set<string>();
   private layout: TownLayout | null = null;
   private look: Look | null = null;
+  private scaleFlagRef: unknown = undefined;
+  private scaleModeRef: string = 'standard';
   version = 0;
   private id: string | null = null;
   /** Parked cars and the like, kept up to date by whoever moves them. */
@@ -3196,7 +3218,30 @@ export class OpenWorld implements ChunkStreamer {
     private readonly world: World,
     private readonly plants: readonly WildPlant[] = WILD_PLANTS,
     private readonly houseBook: Book = usualBook,
+    private readonly scaleTraditions: readonly ScaleTraditionDef[] = BUILTIN_SCALE_TRADITIONS,
   ) {}
+
+  /** Resolve the founding scale tradition for a district or specific building in this world. */
+  traditionFor(districtId?: string, placeId?: string): ScaleTraditionDef {
+    if (placeId) return resolveBuildingTraditionForWorld(this.world, placeId, districtId, this.scaleTraditions);
+    if (districtId) return resolveDistrictTraditionForWorld(this.world, districtId, this.scaleTraditions);
+    const mode = worldScaleModeFromWorld(this.world);
+    return this.scaleTraditions.find((t) => t.id === mode) ?? BUILTIN_SCALE_TRADITIONS[0]!;
+  }
+
+  /** Return non-standard `ArchitectureMetrics` at a world position, or null when `'standard'`. */
+  architectureAt(x: number, z: number, y?: number): ArchitectureMetrics | null {
+    if (y !== undefined) {
+      const b = this.buildingAt(x, z, y);
+      const bpArch = b?.obj?.blueprint?.architecture;
+      if (bpArch) return bpArch;
+    }
+    const cx = Math.floor(x / CHUNK_METRES);
+    const cy = Math.floor(z / CHUNK_METRES);
+    const dist = this.chunks.get(this.key(cx, cy))?.district ?? worldMapChunkDb.getChunk(this.world, cx, cy).districtId;
+    const trad = this.traditionFor(dist);
+    return isStandardTradition(trad) ? null : architectureForTradition(trad);
+  }
 
   /** The same for everyone who has exactly this town, so people only meet where their streets agree. */
   get townId(): string {
@@ -3228,6 +3273,17 @@ export class OpenWorld implements ChunkStreamer {
           this.version++;
         }
         this.lampsCounted = counted;
+      }
+    }
+    const scaleModeNow = worldScaleModeFromWorld(this.world);
+    const scaleFlagNow = this.world.flags[SCALE_TRADITIONS_FLAG];
+    if (scaleModeNow !== this.scaleModeRef || scaleFlagNow !== this.scaleFlagRef) {
+      const had = this.scaleFlagRef !== undefined || this.scaleModeRef !== 'standard';
+      this.scaleModeRef = scaleModeNow;
+      this.scaleFlagRef = scaleFlagNow;
+      if (had) {
+        this.forget();
+        this.version++;
       }
     }
     this.clearTrees();
@@ -3840,7 +3896,9 @@ export class OpenWorld implements ChunkStreamer {
     kind: BigBuilding,
     yard = 0,
   ): (TrueSize & { x: number; z: number }) | null {
-    for (const size of trueSizes(kind, districtKitOf(this.world, c.district)?.id)) {
+    const trad = this.traditionFor(c.district);
+    const lotScale = isStandardTradition(trad) ? 1 : Math.max(0.8, Math.min(1.25, architectureForTradition(trad).storeyHeightM / 2.8));
+    for (const size of trueSizes(kind, districtKitOf(this.world, c.district)?.id, lotScale)) {
       const lot = this.findWorkLot(c, solids, objects, door.x, door.z, size.w, size.d + yard);
       if (lot) return { ...size, x: lot.x, z: lot.z - yard / 2 };
     }
@@ -3906,6 +3964,8 @@ export class OpenWorld implements ChunkStreamer {
     archetype?: BuildingArchetypeId,
   ): { obj: OutdoorObject; solids: WorldAABB[]; doorX: number; doorZ: number } {
     const kit = districtKitOf(this.world, c.district)?.id ?? 'modern';
+    const trad = this.traditionFor(c.district);
+    const arch = isStandardTradition(trad) ? undefined : architectureForTradition(trad);
     const bp = blueprintFor({
       id,
       category,
@@ -3916,6 +3976,7 @@ export class OpenWorld implements ChunkStreamer {
       storeys,
       front: 'south',
       ...(archetype ? { archetype } : {}),
+      ...(arch ? { scaleTraditionId: trad.id, architecture: arch } : {}),
     });
     const far = buildFarHull(bp);
     const mid = [...buildMidFacade(bp, { named: true }), ...extraParts];
@@ -4833,7 +4894,9 @@ export class OpenWorld implements ChunkStreamer {
     let added = false;
     for (const sp of specs) {
       const [ax, az] = [sp.anchorX ?? ox + 96, sp.anchorZ ?? oz + 96];
-      const lot = trueSizes(sp.size, districtKitOf(this.world, d)?.id)
+      const lmTrad = this.traditionFor(d);
+      const lmScale = isStandardTradition(lmTrad) ? 1 : Math.max(0.8, Math.min(1.25, architectureForTradition(lmTrad).storeyHeightM / 2.8));
+      const lot = trueSizes(sp.size, districtKitOf(this.world, d)?.id, lmScale)
         .map((size) => () => {
           const at = this.findLandmarkLot(c, solids, objects, ax, az, size.w, size.d, 2.2);
           return at && { ...size, ...at };
@@ -5054,6 +5117,10 @@ export class OpenWorld implements ChunkStreamer {
             storey: typeof r.level === 'number' ? r.level : idx >= 2 && rms.length >= 4 ? 1 : 0,
             purposeTags: [r.kind],
           }));
+        },
+        (placeId) => {
+          const trad = this.traditionFor(chunkData.districtId, placeId);
+          return isStandardTradition(trad) ? undefined : { id: trad.id, architecture: architectureForTradition(trad) };
         },
       );
       if (this.look && !isOffworldChunk) {

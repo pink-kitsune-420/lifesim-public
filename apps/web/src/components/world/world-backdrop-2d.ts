@@ -7,7 +7,7 @@ import { fieldRows } from './paint-fields-2d';
 import { applyPixelArtPass, pixelArtTargetHeight } from '../../lib/rig2d/pixel-art-pass';
 import type { RenderStyleOverlayPass } from '../../lib/rig3d/render-styles';
 import type { OpenWorld } from '../../lib/world/open-world';
-import { glowOf, WALL_HEIGHT } from '../../lib/world/scene-plan';
+import { glowOf, wallHeightOf } from '../../lib/world/scene-plan';
 import { turnedParts, type LooseThing } from '../../lib/world/street-things';
 import type { InteriorZone } from '../../lib/world/world-controller';
 import {
@@ -99,7 +99,7 @@ export function paintVnBackdrop(
   if (zone.plan) {
     const { minX, maxX, minZ } = zone.bounds;
     // Fill the frame with the back wall, floor line low behind the speakers.
-    const s = Math.max(width / (maxX - minX), (height * 0.8) / WALL_HEIGHT);
+    const s = Math.max(width / (maxX - minX), (height * 0.8) / wallHeightOf(zone.plan));
     // What doesn't fit is left out at both sides, or at the side away from the stairs.
     const toward = zone.flights.reduce((n, f) => n + (f.side === 'left' ? -1 : 1), 0);
     const middle = (minX + maxX) / 2 + (Math.sign(toward) * Math.max(0, maxX - minX - width / s)) / 2;

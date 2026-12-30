@@ -11,8 +11,8 @@ import { paintWindowSky, type HeavenlySky } from './heavens';
 import { createEraAtmosphereParticles } from './atmosphere-particles';
 import { createRoomOccupancy, findOpenFloorSlots, findWallSlot } from './room-slot-solver';
 import { externalBuildingExtensionsOf } from '@lifesim/bundled';
-import { propColorsFor, WALL_HEIGHT } from './scene-plan';
-import { around, openingOf, STOREY } from './stairs';
+import { propColorsFor, wallHeightOf } from './scene-plan';
+import { around, flightStorey, openingOf, STOREY } from './stairs';
 export { resolveRoomTemplateKind, resolveRoomThemePalette, type RoomTemplateKind, type RoomThemePalette } from './room-themes';
 
 type WallId = 'back' | 'left' | 'right' | 'front';
@@ -40,7 +40,7 @@ export interface BuiltArchitecturalRoom {
 }
 
 /** Paint a floor or wall surface at real scale: `metres` is how much of the room one tile of the texture covers. */
-function createSurfaceTexture(theme: RoomThemePalette, kind: 'floor' | 'wall'): { tex: THREE.CanvasTexture; metres: number } | null {
+function createSurfaceTexture(theme: RoomThemePalette, kind: 'floor' | 'wall', wallH = 2.75): { tex: THREE.CanvasTexture; metres: number } | null {
   if (typeof document === 'undefined') return null;
   const S = 512;
   const canvas = document.createElement('canvas');
@@ -54,12 +54,12 @@ function createSurfaceTexture(theme: RoomThemePalette, kind: 'floor' | 'wall'): 
   ctx.fillStyle = kind === 'floor' ? (under === 'flags' ? shade(theme.floorAccentHex, -0.18) : theme.floorHex) : theme.wallHex;
   ctx.fillRect(0, 0, S, S);
   if (kind === 'wall') {
-    metres = WALL_HEIGHT;
-    const y = S * (1 - 0.95 / WALL_HEIGHT);
+    metres = wallH;
+    const y = S * (1 - 0.95 / wallH);
     const panelled = isPanelled(theme);
-    const px = S / WALL_HEIGHT;
+    const px = S / wallH;
     if (theme.finish)
-      for (const m of wallMarks(theme, 0, WALL_HEIGHT, WALL_HEIGHT)) {
+      for (const m of wallMarks(theme, 0, wallH, wallH)) {
         ctx.fillStyle = m.c;
         ctx.fillRect(m.a0 * px, S - m.y1 * px, (m.a1 - m.a0) * px, (m.y1 - m.y0) * px);
       }
@@ -214,20 +214,24 @@ export function buildArchitecturalRoom(opts: {
   const w = b.maxX - b.minX;
   const d = b.maxZ - b.minZ;
   const [midX, midZ] = [(b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2];
-  const wallH = theme.isOutdoor ? 0.9 : WALL_HEIGHT;
+  const roomWallH = wallHeightOf(zone.plan);
+  const wallH = theme.isOutdoor ? 0.9 : roomWallH;
   const firstPerson = cameraMode === 'first-person' && !theme.isOutdoor;
 
   const surface = (kind: 'floor' | 'wall') =>
-    mats.surface(`${kind}:${theme.templateKind}:${theme.floorHex}:${theme.wallHex}`, () => {
-      const made = createSurfaceTexture(theme, kind);
-      const m = new THREE.MeshStandardMaterial({
-        color: made ? '#ffffff' : kind === 'floor' ? theme.floorHex : theme.wallHex,
-        map: made?.tex ?? null,
-        roughness: kind === 'floor' ? 0.7 : 0.95,
-      });
-      m.userData.metres = made?.metres ?? 1;
-      return m;
-    });
+    mats.surface(
+      `${kind}:${theme.templateKind}:${theme.floorHex}:${theme.wallHex}${kind === 'wall' && roomWallH !== 2.75 ? `:${roomWallH.toFixed(2)}` : ''}`,
+      () => {
+        const made = createSurfaceTexture(theme, kind, roomWallH);
+        const m = new THREE.MeshStandardMaterial({
+          color: made ? '#ffffff' : kind === 'floor' ? theme.floorHex : theme.wallHex,
+          map: made?.tex ?? null,
+          roughness: kind === 'floor' ? 0.7 : 0.95,
+        });
+        m.userData.metres = made?.metres ?? 1;
+        return m;
+      },
+    );
   const plain = (hex: string, roughness: number) =>
     mats.surface(`plain:${hex}:${roughness}`, () => new THREE.MeshStandardMaterial({ color: hex, roughness }));
   /** Repeat the pattern at its real size, so one material suits rooms of any size. */
@@ -261,9 +265,10 @@ export function buildArchitecturalRoom(opts: {
   if (steps.length) group.add(buildPartsMesh(steps, mats));
   const sunk = pieces.filter((p) => p.sunk);
   if (sunk.length) under.add(buildPartsMesh(sunk, mats));
+  const shaftStorey = zone.flights[0] ? flightStorey(zone.flights[0]) : STOREY;
   for (const h of down) {
     const [hw, hd, x, z] = [h.maxX - h.minX, h.maxZ - h.minZ, (h.minX + h.maxX) / 2, (h.minZ + h.maxZ) / 2];
-    const shaft = new THREE.BoxGeometry(hw, STOREY, hd);
+    const shaft = new THREE.BoxGeometry(hw, shaftStorey, hd);
     const sides = shaft.clone();
     // All but its lid: that is where you look in.
     sides.setIndex([...shaft.index!.array].filter((_, i) => i < 12 || i >= 18));
@@ -273,7 +278,7 @@ export function buildArchitecturalRoom(opts: {
     const unseen = mats.surface('shaft:outside', () => new THREE.MeshStandardMaterial({ colorWrite: false }));
     for (const material of [dark, unseen]) {
       const side = new THREE.Mesh(material === unseen ? sides : shaft, material);
-      side.position.set(x, -STOREY / 2 - 0.03, z);
+      side.position.set(x, -shaftStorey / 2 - 0.03, z);
       if (material === unseen) side.renderOrder = -1;
       under.add(side);
     }

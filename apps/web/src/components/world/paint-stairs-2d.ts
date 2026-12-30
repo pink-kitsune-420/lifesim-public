@@ -96,8 +96,9 @@ export function cutBetween(
   upper: { z: number; d: number; y: number },
   t: number,
   proj: Projection2D,
+  wallH = WALL_HEIGHT,
 ): number {
-  const from = py(proj, WALL_HEIGHT + lower.y, lower.z - lower.d / 2);
+  const from = py(proj, wallH + lower.y, lower.z - lower.d / 2);
   const to = py(proj, upper.y, upper.z + upper.d / 2);
   return from + (to - from) * smooth((t - 0.1) / 0.8);
 }

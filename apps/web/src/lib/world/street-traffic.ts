@@ -5,7 +5,11 @@ import { stagecoachDeck } from './land-decks';
 import { teamReach, type Pulled } from './teams';
 import { leyDeck, workDeck } from './work-decks';
 import {
+  isStandardTradition,
+  resolveDistrictTradition,
   roadCartOf,
+  scaleTraditionById,
+  worldScaleModeOf,
   cutIn,
   horseDrawn,
   signalPosts,
@@ -60,15 +64,20 @@ export const DRIVERS_SEEN = 75;
 /** Of those in a solar town, the ones on a bicycle. */
 const cycles = (mode: TrafficMode, look: number) => mode === 'solarpunk' && look % 10 < 6;
 /** How a car in traffic is built; null where what goes by is something else. */
-function buildOf(game: Game, c: TrafficCar): CarBuild | null {
+function buildOf(game: Game, c: TrafficCar, districtId?: string): CarBuild | null {
   const mode = trafficModeOf(game.world);
   const pick = Math.floor(c.look / 10) % 24;
   const size = { w: c.w, d: c.d };
-  if (mode === 'solarpunk') return cycles(mode, c.look) ? null : { body: 'pod', w: 1.6, d: 3.1, paint: POD_COLORS[c.look % POD_COLORS.length]! };
-  if (mode === 'scifi') return { body: 'buggy', ...size, paint: CAR_COLORS[c.look % CAR_COLORS.length]! };
-  if (mode === 'vintage') return { body: pick % 4 === 3 ? 'pickup' : 'sedan', ...size, paint: VINTAGE_COLORS[c.look % VINTAGE_COLORS.length]! };
+  const trad = districtId ? resolveDistrictTradition(game, districtId) : scaleTraditionById(game.content, worldScaleModeOf(game));
+  const scale = isStandardTradition(trad) ? undefined : Math.max(0.78, Math.min(1.35, trad.occupant.heightM / 1.7));
+  const scaled = scale !== undefined ? { scale } : {};
+  if (mode === 'solarpunk')
+    return cycles(mode, c.look) ? null : { body: 'pod', w: 1.6, d: 3.1, paint: POD_COLORS[c.look % POD_COLORS.length]!, ...scaled };
+  if (mode === 'scifi') return { body: 'buggy', ...size, paint: CAR_COLORS[c.look % CAR_COLORS.length]!, ...scaled };
+  if (mode === 'vintage')
+    return { body: pick % 4 === 3 ? 'pickup' : 'sedan', ...size, paint: VINTAGE_COLORS[c.look % VINTAGE_COLORS.length]!, ...scaled };
   if (mode !== 'modern') return null;
-  return { body: bodyFor(((pick * 7) % 24) / 24), ...size, paint: CAR_COLORS[c.look % CAR_COLORS.length]! };
+  return { body: bodyFor(((pick * 7) % 24) / 24), ...size, paint: CAR_COLORS[c.look % CAR_COLORS.length]!, ...scaled };
 }
 const coaches = new Map<string, Deck>();
 interface Decked {
@@ -116,8 +125,8 @@ function deckedOf(game: Game, c: TrafficCar): Decked | null {
   return coachOf(game, c);
 }
 /** The seats of something in traffic and where it stands, for whoever drives it. */
-export function trafficDeckOf(game: Game, c: TrafficCar): { deck: Deck; at: { x: number; z: number; yawRad: number } } | null {
-  const build = buildOf(game, c);
+export function trafficDeckOf(game: Game, c: TrafficCar, districtId?: string): { deck: Deck; at: { x: number; z: number; yawRad: number } } | null {
+  const build = buildOf(game, c, districtId);
   return build ? { deck: carDeck(build), at: { x: c.x, z: c.z, yawRad: c.yaw } } : deckedOf(game, c);
 }
 /** What in the traffic has horses before it. */
@@ -209,7 +218,8 @@ export function streetMovers(game: Game, open: OpenWorld, x: number, z: number):
     let parts: PropPart[];
     let h = 1.7;
     let at = { x: c.x, z: c.z };
-    const build = buildOf(game, c);
+    const distId = open.chunkAt(c.x, c.z).district;
+    const build = buildOf(game, c, distId);
     const decked = build ? null : deckedOf(game, c);
     if (build) {
       // Somebody at the wheel needs an inside to sit in; without anybody there is less of it, and from far off none.
@@ -228,6 +238,7 @@ export function streetMovers(game: Game, open: OpenWorld, x: number, z: number):
       model = `cyclist:${shirt}`;
       parts = modelOf(model, () => cyclistParts(shirt));
     }
+    const carScale = build?.scale ?? 1;
     out.push({
       id: `car:${c.id}`,
       model,
@@ -235,8 +246,8 @@ export function streetMovers(game: Game, open: OpenWorld, x: number, z: number):
       y: open.groundAt(at.x, at.z),
       z: at.z,
       yawRad: c.yaw,
-      w: c.w,
-      d: decked?.deck.team ? decked.deck.sides.at(-1)![0] - decked.deck.sides[0]![0] : c.d,
+      w: c.w * carScale,
+      d: (decked?.deck.team ? decked.deck.sides.at(-1)![0] - decked.deck.sides[0]![0] : c.d) * carScale,
       h,
       parts,
     });

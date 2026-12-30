@@ -45,6 +45,8 @@ export interface ActivityStation {
   z: number;
   radiusM: number;
   posture: WorldPosture;
+  /** Physical seat height above floor in metres (used on non-standard scaled furniture). */
+  seatHeightM?: number;
   mechanic?: MinigameMechanic;
   minigameSpec?: MinigameSpec;
   tableId?: string;

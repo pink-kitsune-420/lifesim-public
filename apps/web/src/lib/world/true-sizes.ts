@@ -61,7 +61,15 @@ const CAMP: Partial<Record<BigBuilding, readonly TrueSize[]>> = {
   garage: [size(9, 7, 1)],
 };
 
-export function trueSizes(kind: BigBuilding, kit: WorldKitId | null | undefined): readonly TrueSize[] {
+export function trueSizes(kind: BigBuilding, kit: WorldKitId | null | undefined, scale = 1): readonly TrueSize[] {
   const own = kit === 'primitive' ? CAMP : kit === 'medieval' || kit === 'fey' ? VILLAGE : null;
-  return own?.[kind] ?? TOWN[kind];
+  const list = own?.[kind] ?? TOWN[kind];
+  if (Math.abs(scale - 1) < 1e-4) return list;
+  const s = Math.max(0.78, Math.min(1.3, scale));
+  const roundHalf = (v: number) => Math.round(v * 2) / 2;
+  return list.map((sz) => ({
+    w: Math.max(6, roundHalf(sz.w * s)),
+    d: Math.max(5, roundHalf(sz.d * s)),
+    storeys: sz.storeys,
+  }));
 }

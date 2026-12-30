@@ -468,16 +468,17 @@ export function frontParts(bp: Dressable, tier: FrontTier, shows: ShowsOpening, 
   level = 0;
   if (door && door.kind === 'door') {
     const wide = door.w;
-    const hoodY = HOOD_Y;
+    const hoodY = hoodYOf(bp);
     const deep = HOOD[bp.kit]!;
     const posts = (c: string, pw: number, deep: number) => {
       for (const k of [-1, 1]) put(on('s', k * (wide / 2 + pw / 2 + 0.06), 0, pw, doorTop + 0.02, deep, c));
       put(on('s', 0, doorTop + 0.02, wide + pw * 2 + 0.2, 0.16, deep + 0.04, c));
     };
+    const lampY = isScaled(bp) ? Math.min(1.92, doorTop - 0.14) : 1.92;
     const lamp = (k: number, c = '#ffd98f') =>
       put(
-        on('s', k * (wide / 2 + 0.52), 1.92, 0.16, 0.26, 0.16, c, { glow: true }, 0.04),
-        on('s', k * (wide / 2 + 0.52), 2.18, 0.22, 0.05, 0.24, IRON),
+        on('s', k * (wide / 2 + 0.52), lampY, 0.16, 0.26, 0.16, c, { glow: true }, 0.04),
+        on('s', k * (wide / 2 + 0.52), lampY + 0.26, 0.22, 0.05, 0.24, IRON),
       );
     if (bp.kit === 'medieval') {
       posts(OAK, 0.16, 0.12);
@@ -551,6 +552,9 @@ export function frontParts(bp: Dressable, tier: FrontTier, shows: ShowsOpening, 
 /** How far the hood over a home's front door stands out, and with it the plate that hangs from it. */
 const HOOD: Record<string, number> = { modern: 0.85, medieval: 0.72, industrial: 0.42, steampunk: 0.5, arcane: 0.34, solarpunk: 1 };
 const HOOD_Y = 2.94;
+const isScaled = (bp: Pick<BuildingBlueprint, 'scaleTraditionId'>): boolean => !!bp.scaleTraditionId && bp.scaleTraditionId !== 'standard';
+const hoodYOf = (bp: Pick<BuildingBlueprint, 'storeyH' | 'scaleTraditionId'>): number =>
+  isScaled(bp) ? Math.min(HOOD_Y, 0.3 + bp.storeyH - 0.34) : HOOD_Y;
 
 /** The board a building's name is on: small and by the door on somebody's home, across the front of a shop. Above it nothing sticks out. */
 export function nameBoard(bp: BuildingBlueprint): PropPart[] {
@@ -566,7 +570,7 @@ export function nameBoard(bp: BuildingBlueprint): PropPart[] {
   const wood = bp.kit === 'medieval' || bp.kit === 'solarpunk' ? { finish: 'boards' as const } : {};
   if (bp.category === 'home') {
     const deep = HOOD[bp.kit] ?? 0.4;
-    return [{ ...box(0, HOOD_Y - 0.3, d / 2 + deep + 0.03, 1.9, 0.3, 0.06, c), ...wood, board: true }];
+    return [{ ...box(0, hoodYOf(bp) - 0.3, d / 2 + deep + 0.03, 1.9, 0.3, 0.06, c), ...wood, board: true }];
   }
   const wide = Math.min(w - 1.6, 5.6);
   // On a low house the board hangs before the gutter, which would lie over its upper edge otherwise.
@@ -574,10 +578,11 @@ export function nameBoard(bp: BuildingBlueprint): PropPart[] {
   // Beside the board there has to be wall left for the arm.
   const arm = wide / 2 + 0.3;
   const hangs = bp.kit !== 'modern' && emblemOf(bp.placeKind, bp.kit) && arm < w / 2 - 0.1;
+  const boardY = isScaled(bp) ? Math.min(2.78, 0.3 + bp.storeyH - 0.72) : 2.78;
   return [
-    { ...box(0, 2.78, d / 2 + 0.12 + low, wide, 0.62, 0.24, c), ...wood, board: true },
-    box(0, 3.4, d / 2 + 0.15 + low, wide + 0.12, 0.07, 0.3, shade(c, 0.2)),
-    ...(hangs ? hangingSign(arm, 2.66, d / 2, c, IRON).map((p) => ({ ...p, ...(p.hangs ? wood : {}) })) : []),
+    { ...box(0, boardY, d / 2 + 0.12 + low, wide, 0.62, 0.24, c), ...wood, board: true },
+    box(0, boardY + 0.62, d / 2 + 0.15 + low, wide + 0.12, 0.07, 0.3, shade(c, 0.2)),
+    ...(hangs ? hangingSign(arm, boardY - 0.12, d / 2, c, IRON).map((p) => ({ ...p, ...(p.hangs ? wood : {}) })) : []),
   ];
 }
 
@@ -585,12 +590,13 @@ export function nameBoard(bp: BuildingBlueprint): PropPart[] {
 export function awningParts(bp: BuildingBlueprint): PropPart[] {
   const { w, d } = bp.footprint;
   const n = Math.max(4, Math.round(w / 0.9));
+  const awnY = isScaled(bp) ? Math.min(2.55, 0.3 + bp.storeyH - 0.42) : 2.55;
   return Array.from({ length: n }, (_, i) => {
     const c = i % 2 ? '#fbf3e2' : bp.accentColor;
     const x = -w / 2 + (i + 0.5) * (w / n);
     return [
-      { ...box(x, 2.55, d / 2 + 1.05, w / n, 0.2, 0.05, c), lean: [0, -1] as [number, number] },
-      box(x, 2.4, d / 2 + 1.06, w / n, 0.16, 0.04, shade(c, -0.08)),
+      { ...box(x, awnY, d / 2 + 1.05, w / n, 0.2, 0.05, c), lean: [0, -1] as [number, number] },
+      box(x, awnY - 0.15, d / 2 + 1.06, w / n, 0.16, 0.04, shade(c, -0.08)),
     ];
   }).flat();
 }

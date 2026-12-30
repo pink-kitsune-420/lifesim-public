@@ -79,6 +79,10 @@ export interface WorldStageActor {
   mood01: number;
   speedMps: number;
   rides?: WorldActorState['rides'];
+  /** Physical standing height in metres when different from standard 1.70 m. */
+  physicalHeightM?: number;
+  /** True while stooping through a tight doorway. */
+  ducking?: boolean;
 }
 
 export interface WorldRoomTab {
@@ -488,6 +492,8 @@ export function projectWorldStageSnapshot(params: {
       speedMps: a.speedMps ?? 0,
       ...(a.rides ? { rides: a.rides } : {}),
       ...(a.doing ? { doing: a.doing } : {}),
+      ...(a.physicalHeightM !== undefined ? { physicalHeightM: a.physicalHeightM } : {}),
+      ...(a.ducking ? { ducking: true } : {}),
       ...(fight ? { fight } : {}),
       ...(a.motion === 'fallen' ? { fallen: true } : {}),
       ...(a.motion === 'adrift' && a.locomotion === 'idle' ? { adrift: true } : {}),

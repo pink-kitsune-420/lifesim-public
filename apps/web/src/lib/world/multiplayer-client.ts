@@ -126,6 +126,10 @@ export interface RemotePeerState {
   posture: WorldPosture;
   /** Metres above the ground. */
   up?: number;
+  /** Physical standing height in millimetres when different from standard 1700 mm. */
+  heightMm?: number;
+  /** True while stooping through a tight doorway. */
+  duck?: boolean;
   locomotion: WorldLocomotion;
   /** What they are busy with, if anything. */
   motion?: string;
@@ -463,6 +467,8 @@ export class WorldMultiplayerClient {
       xMm: number;
       zMm: number;
       upMm?: number;
+      heightMm?: number;
+      duck?: boolean;
       yawMrad: number;
       posture: WorldPosture;
       locomotion: WorldLocomotion;
@@ -484,6 +490,8 @@ export class WorldMultiplayerClient {
       x: raw.transform.xMm / 1000,
       z: raw.transform.zMm / 1000,
       up: (raw.transform.upMm ?? 0) / 1000,
+      ...(typeof raw.transform.heightMm === 'number' ? { heightMm: raw.transform.heightMm } : {}),
+      ...(raw.transform.duck ? { duck: true } : {}),
       yawRad: raw.transform.yawMrad / 1000,
       posture: raw.transform.posture,
       locomotion: raw.transform.locomotion,
@@ -561,6 +569,8 @@ export class WorldMultiplayerClient {
         xMm: number;
         zMm: number;
         upMm?: number;
+        heightMm?: number;
+        duck?: boolean;
         yawMrad: number;
         posture: WorldPosture;
         locomotion: WorldLocomotion;
@@ -572,6 +582,8 @@ export class WorldMultiplayerClient {
         peer.x = t.xMm / 1000;
         peer.z = t.zMm / 1000;
         peer.up = (t.upMm ?? 0) / 1000;
+        if (typeof t.heightMm === 'number') peer.heightMm = t.heightMm;
+        peer.duck = !!t.duck;
         peer.yawRad = t.yawMrad / 1000;
         peer.posture = t.posture;
         peer.locomotion = t.locomotion;
@@ -647,6 +659,10 @@ export class WorldMultiplayerClient {
     z: number;
     /** Above the ground: jumping, flying or on a roof. */
     up?: number;
+    /** Physical standing height in millimetres when shared across worlds by size. */
+    heightMm?: number;
+    /** True while stooping through a tight doorway. */
+    duck?: boolean;
     yawRad: number;
     posture: WorldPosture;
     locomotion: WorldLocomotion;
@@ -669,6 +685,8 @@ export class WorldMultiplayerClient {
       x: input.x,
       z: input.z,
       up: input.up ?? 0,
+      ...(input.heightMm !== undefined ? { heightMm: input.heightMm } : {}),
+      ...(input.duck ? { duck: true } : {}),
       yawRad: input.yawRad,
       posture: input.posture,
       locomotion: input.locomotion,

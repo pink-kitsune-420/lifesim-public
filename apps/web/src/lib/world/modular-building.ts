@@ -20,7 +20,7 @@ import {
 } from '@lifesim/bundled';
 import type { PlacedProp } from './scene-plan';
 import type { ActivityStation } from './activity-stations';
-import { flat, lonely, RoomSetter, wishesFor, type FurnSpec, type PlacedSet } from './room-sets';
+import { flat, lonely, RoomSetter, scaleWish, wishesFor, type FurnSpec, type PlacedSet } from './room-sets';
 import { buildPrimitiveHut, primitiveHearthAccents, primitiveRidgePoles } from './era-buildings';
 import { buildFutureBuilding, FUTURE_PLACES, FUTURE_SHOP } from './future-buildings';
 import type { HouseRoomZone } from './house-furnish';
@@ -51,8 +51,11 @@ import {
   hashText,
   openTrussParts,
   propEraForKit,
+  propHorizontalScale,
+  propVerticalScale,
   ringWallParts,
   roofCapParts,
+  scalePropParts,
   seededRandom,
   shade,
   tieredBowlWedgeParts,
@@ -687,7 +690,8 @@ function opensWall(bp: BuildingBlueprint, stair: ReturnType<typeof modularStairS
 /** The board for a name on buildings that aren't dressed by `frontParts`. */
 function plainBoard(bp: BuildingBlueprint): PropPart[] {
   const { w, d } = bp.footprint;
-  return [{ ...box(0, 2.78, d / 2 + 0.08, Math.min(w - 0.6, 5.8), 0.62, 0.16, shade(bp.trimColor, -0.45)), board: true }];
+  const boardY = bp.scaleTraditionId && bp.scaleTraditionId !== 'standard' ? Math.min(2.78, PLINTH_H + bp.storeyH - 0.72) : 2.78;
+  return [{ ...box(0, boardY, d / 2 + 0.08, Math.min(w - 0.6, 5.8), 0.62, 0.16, shade(bp.trimColor, -0.45)), board: true }];
 }
 
 /** Build one exterior wall segment split cleanly around its real door & window openings. */
@@ -1284,7 +1288,8 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
         (vol.role === 'grand-hall' || vol.role === 'keep' || vol.role === 'courtroom')
       ) {
         const g = grandStair(vol);
-        for (const p of flightParts(g.x, y0, g.z, g.run, g.w, fH, bp.kit)) {
+        const stairArch = bp.scaleTraditionId && bp.scaleTraditionId !== 'standard' ? bp.architecture : undefined;
+        for (const p of flightParts(g.x, y0, g.z, g.run, g.w, fH, bp.kit, stairArch?.stairRiserM)) {
           p.houseLayer = { level: baseSt + lv, role: 'stair', volumeId: vid };
           parts.push(p);
         }
@@ -1368,10 +1373,11 @@ function grandStair(vol: MassingVolume): { x: number; z: number; run: number; w:
   return { x: vol.x + side * (vol.w / 2 - WALL_T - 0.1 - w / 2), z: vol.z + run / 2, run, w };
 }
 /** Ten steps up towards the back, boarded in below, each with a nose on its tread, and a rail on the open side. */
-function flightParts(x: number, y0: number, z0: number, run: number, w: number, fH: number, kit: BuildingVisualKit): PropPart[] {
-  const steps = 10;
+function flightParts(x: number, y0: number, z0: number, run: number, w: number, fH: number, kit: BuildingVisualKit, riserM?: number): PropPart[] {
+  const steps = riserM ? Math.max(8, Math.round(fH / riserM)) : 10;
   const treadD = run / steps;
   const rise = fH / steps;
+  const railH = riserM ? 0.92 * (fH / 2.8) : 0.92;
   const [wood, dark] = WOODS[propEraForKit(kit)] ?? ['#b98a58', '#8a6238'];
   const out: PropPart[] = [];
   for (let i = 0; i < steps; i++) {
@@ -1383,8 +1389,8 @@ function flightParts(x: number, y0: number, z0: number, run: number, w: number, 
   const railX = x + w / 2 - 0.05;
   for (let i = 0; i < steps; i += 3) {
     const z = z0 - (i + 0.5) * treadD;
-    out.push(box(railX, y0 + (i + 1) * rise, z, 0.07, 0.92, 0.07, dark));
-    if (i + 3 < steps) out.push(box(railX, y0 + (i + 2.5) * rise + 0.78, z - 1.5 * treadD, 0.05, 0.06, 3 * treadD, wood));
+    out.push(box(railX, y0 + (i + 1) * rise, z, 0.07, railH, 0.07, dark));
+    if (i + 3 < steps) out.push(box(railX, y0 + (i + 2.5) * rise + railH - 0.14, z - 1.5 * treadD, 0.05, 0.06, 3 * treadD, wood));
   }
   return out;
 }
@@ -1554,8 +1560,10 @@ function nearModularShell(bp: BuildingBlueprint, named?: { placeId: string; labe
               maxZ: stair.bottomLanding.maxZ,
             }
           : null;
+      const partArch = bp.scaleTraditionId && bp.scaleTraditionId !== 'standard' ? bp.architecture : undefined;
+      const partDoorGap = partArch ? Math.max(0.92, partArch.doorWidthM + 0.24) : 1.3;
       const pushPartitionFrameZ = (px: number, zA1: number, zB0: number) => {
-        const frameH = Math.min(2.08, fH - 0.22);
+        const frameH = Math.min(partArch ? partArch.doorHeightM : 2.08, fH - 0.22);
         const frameC = shade(bp.trimColor, -0.14);
         const jambA = box(px, y0, zA1 + 0.03, INNER_WALL_T + 0.04, frameH, 0.06, frameC);
         const jambB = box(px, y0, zB0 - 0.03, INNER_WALL_T + 0.04, frameH, 0.06, frameC);
@@ -1566,7 +1574,7 @@ function nearModularShell(bp: BuildingBlueprint, named?: { placeId: string; labe
         parts.push(jambA, jambB, lintel);
       };
       const pushPartitionFrameX = (pz: number, xA1: number, xB0: number) => {
-        const frameH = Math.min(2.08, fH - 0.22);
+        const frameH = Math.min(partArch ? partArch.doorHeightM : 2.08, fH - 0.22);
         const frameC = shade(bp.trimColor, -0.14);
         const jambA = box(xA1 + 0.03, y0, pz, 0.06, frameH, INNER_WALL_T + 0.04, frameC);
         const jambB = box(xB0 - 0.03, y0, pz, 0.06, frameH, INNER_WALL_T + 0.04, frameC);
@@ -1596,7 +1604,7 @@ function nearModularShell(bp: BuildingBlueprint, named?: { placeId: string; labe
           const ek = `v:${xRight.toFixed(1)}:${rm.rect.z.toFixed(1)}`;
           if (!seenEdges.has(ek)) {
             seenEdges.add(ek);
-            const segLen = Math.max(0.2, (rm.rect.d - 1.3) / 2);
+            const segLen = Math.max(0.2, (rm.rect.d - partDoorGap) / 2);
             const zA0 = rm.rect.z - rm.rect.d / 2;
             const zA1 = zA0 + segLen;
             const zB1 = rm.rect.z + rm.rect.d / 2;
@@ -1619,7 +1627,7 @@ function nearModularShell(bp: BuildingBlueprint, named?: { placeId: string; labe
           const ek = `h:${zBack.toFixed(1)}:${rm.rect.x.toFixed(1)}`;
           if (!seenEdges.has(ek)) {
             seenEdges.add(ek);
-            const segLen = Math.max(0.2, (rm.rect.w - 1.3) / 2);
+            const segLen = Math.max(0.2, (rm.rect.w - partDoorGap) / 2);
             const xA0 = rm.rect.x - rm.rect.w / 2;
             const xA1 = xA0 + segLen;
             const xB1 = rm.rect.x + rm.rect.w / 2;
@@ -1639,7 +1647,8 @@ function nearModularShell(bp: BuildingBlueprint, named?: { placeId: string; labe
 
     // Internal wooden stair flight connecting multi-storey buildings (10 clean treads aligned to stairwell opening)
     if (lv < maxStairLv && stair) {
-      for (const p of flightParts(stair.cx, y0, stair.startZ, stair.run, stair.w, fH, bp.kit)) {
+      const stairArch = bp.scaleTraditionId && bp.scaleTraditionId !== 'standard' ? bp.architecture : undefined;
+      for (const p of flightParts(stair.cx, y0, stair.startZ, stair.run, stair.w, fH, bp.kit, stairArch?.stairRiserM)) {
         p.houseLayer = { level: lv, role: 'stair' };
         parts.push(p);
       }
@@ -1663,23 +1672,24 @@ function nearModularShell(bp: BuildingBlueprint, named?: { placeId: string; labe
     if (bp.hasSmokestack) addRoof(cyl(w * 0.34, roofY, -d * 0.24, 0.72, 4.6, bp.trimColor, 0.72));
     return turnParts(parts, bp.front === 'north' ? 2 : 0);
   }
+  const roofScale = bp.scaleTraditionId && bp.scaleTraditionId !== 'standard' ? Math.max(0.72, Math.min(1.45, fH / bp.stylePack.storeyH)) : 1;
   if (bp.roof === 'conical') {
-    addRoof(cyl(0, roofY, 0, Math.min(w, d) * 1.08, 2.2, bp.roofColor, 0.08));
+    addRoof(cyl(0, roofY, 0, Math.min(w, d) * 1.08, 2.2 * roofScale, bp.roofColor, 0.08));
   } else if (bp.roof === 'dome') {
     addRoof(box(0, roofY, 0, w + 0.16, 0.28, d + 0.16, bp.trimColor));
-    addRoof(cyl(0, roofY + 0.28, 0, Math.min(w, d) * 0.72, 1.9, bp.roofColor, 0.34));
+    addRoof(cyl(0, roofY + 0.28, 0, Math.min(w, d) * 0.72, 1.9 * roofScale, bp.roofColor, 0.34));
   } else if (bp.roof === 'spire') {
-    addRoof(box(0, roofY, 0, w + 0.18, 0.72, d + 0.18, bp.roofColor));
-    addRoof(cyl(0, roofY + 0.72, 0, 0.62, 2.8, bp.accentColor, 0.16, true));
+    addRoof(box(0, roofY, 0, w + 0.18, 0.72 * roofScale, d + 0.18, bp.roofColor));
+    addRoof(cyl(0, roofY + 0.72 * roofScale, 0, 0.62, 2.8 * roofScale, bp.accentColor, 0.16, true));
   } else if (bp.roof === 'sawtooth') {
     addRoof(box(0, roofY, 0, w + 0.24, 0.28, d + 0.24, bp.trimColor));
     const bays = Math.max(2, Math.round(w / 3.4));
     for (let i = 0; i < bays; i++) {
       const rx = -w / 2 + ((i + 0.5) * w) / bays;
-      addRoof({ s: 'gable', x: rx, y: roofY + 0.28, z: 0, w: w / bays - 0.12, h: 1.35, d: d - 0.2, c: bp.roofColor, across: true });
+      addRoof({ s: 'gable', x: rx, y: roofY + 0.28, z: 0, w: w / bays - 0.12, h: 1.35 * roofScale, d: d - 0.2, c: bp.roofColor, across: true });
     }
   } else if (bp.roof === 'gable') {
-    addRoof({ s: 'gable', x: 0, y: roofY, z: 0, w: w + 0.5, h: Math.min(2.8, d * 0.32), d: d + 0.7, c: bp.roofColor });
+    addRoof({ s: 'gable', x: 0, y: roofY, z: 0, w: w + 0.5, h: Math.min(2.8, d * 0.32) * roofScale, d: d + 0.7, c: bp.roofColor });
   } else if (bp.roof === 'green') {
     addRoof(box(0, roofY, 0, w + 0.2, 0.22, d + 0.2, bp.roofColor));
     addRoof(box(-w * 0.2, roofY + 0.28, 0, 1.9, 0.08, 1.2, '#1e3a5f'));
@@ -2732,6 +2742,8 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
   const flip = bp.front === 'north' ? 2 : 0;
 
   const stair = modularStairSpec(bp);
+  const arch = bp.scaleTraditionId && bp.scaleTraditionId !== 'standard' ? bp.architecture : undefined;
+  const furnHScale = arch ? propHorizontalScale(arch) : 1;
   const { w: bw, d: bd } = bp.footprint;
   const walls = isComposableArchetype(bp) ? composableWallSolids({ ...bp, front: 'south' }, 0, 0, 0) : null;
   const TALL_PROP_SHAPES = new Set<string>([
@@ -2990,11 +3002,12 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
       seated: boolean,
     ) => {
       const isWallMount = sp.shape === 'clock';
-      const mountY = isWallMount ? yOff + 1.65 : yOff;
+      const mountY = isWallMount ? yOff + (arch ? 1.65 * (bp.storeyH / 2.8) : 1.65) : yOff;
       if (!flat(sp.shape))
         placedAABBs.push({ roomId: rm.id, id: sp.id, minX: slot.aabb.minX, maxX: slot.aabb.maxX, minZ: slot.aabb.minZ, maxZ: slot.aabb.maxZ });
       const turns = (((Math.round(slot.yaw / (Math.PI / 2)) % 4) + 4) % 4) as 0 | 1 | 2 | 3;
-      const raw = buildCustomWorkProp(sp.shape, sw, sd, bp, rm.kind);
+      const vScale = arch ? propVerticalScale(sp.shape, arch) : 1;
+      const raw = scalePropParts(buildCustomWorkProp(sp.shape, sw, sd, bp, rm.kind), 1, vScale, 1);
       const turned = turnParts(raw, turns);
       let topH = 0;
       for (const p of turned) {
@@ -3009,7 +3022,7 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
         const wMinZ = worldZ + (flip ? -slot.aabb.maxZ : slot.aabb.minZ);
         const wMaxZ = worldZ + (flip ? -slot.aabb.minZ : slot.aabb.maxZ);
         // Chairs are pushed aside.
-        if (!seat) solids.push({ minX: wMinX, maxX: wMaxX, minZ: wMinZ, maxZ: wMaxZ, baseM: groundY + yOff, heightM: Math.max(0.5, topH) });
+        if (!seat) solids.push({ minX: wMinX, maxX: wMaxX, minZ: wMinZ, maxZ: wMaxZ, baseM: groundY + yOff, heightM: Math.max(0.4, topH) });
         const wx = worldX + (flip ? -slot.x : slot.x);
         const wz = worldZ + (flip ? -slot.z : slot.z);
         const top = MODULAR_SURFACE_TOPS[sp.shape];
@@ -3026,7 +3039,7 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
             z: wz,
             w: surfW,
             d: surfD,
-            y: groundY + yOff + top[1],
+            y: groundY + yOff + top[1] * vScale,
             fixed: [],
             ...(top[2] && !isKitchenTable ? { round: true } : {}),
           });
@@ -3079,6 +3092,7 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
           z: worldZ + (flip ? -slot.z : slot.z),
           radiusM: 1.4,
           posture: sp.station.posture,
+          ...(arch && (sp.station.posture === 'sit' || sp.station.posture === 'lie') ? { seatHeightM: arch.seatHeightM } : {}),
           seats: 1,
           yaw: slot.yaw,
         });
@@ -3110,7 +3124,7 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
       ways.map((z) => ({ x: (z.minX + z.maxX) / 2, z: (z.minZ + z.maxZ) / 2 })),
     );
     const laid: PlacedSet[] = [];
-    for (const wish of wishes ?? lonely(specsForBlueprintRoom(rm, bp))) laid.push(...setter.grant(wish));
+    for (const wish of wishes ?? lonely(specsForBlueprintRoom(rm, bp))) laid.push(...setter.grant(arch ? scaleWish(wish, furnHScale) : wish));
     let bare = true;
     for (const { rug } of laid) if (rug) (spread(rug.x, rug.z, rug.w, rug.d), (bare = false));
     if (bare && rw >= 3.2 && rd >= 3 && ['bedroom', 'suite', 'study', 'library'].includes(rk))
@@ -3137,6 +3151,7 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
           z: anchorZ,
           radiusM: 1.5,
           posture: 'sit',
+          ...(arch ? { seatHeightM: arch.seatHeightM } : {}),
           mechanic: mg.mechanic,
           minigameSpec: mg,
           seats: 1,

@@ -3,7 +3,7 @@ import { SNOW_FROM } from '../../lib/world/skyline';
 import { boardOf, rockFaces, shade, type PropPart } from '../../lib/world/prop-parts';
 import { CHUNK_METRES, isTree, type OutdoorChunk, type OutdoorObject } from '../../lib/world/open-world';
 import { flagstones, floorKind, isPanelled, wallMarks } from '../../lib/world/room-themes';
-import { WALL_HEIGHT, type PlacedProp, type ScenePlan } from '../../lib/world/scene-plan';
+import { wallHeightOf, type PlacedProp, type ScenePlan } from '../../lib/world/scene-plan';
 import { getHazeOrigin, onFloor, paintGroundSpun, paintObjectSpun, paintPartsAt, registerHazeClone, spun, spunBox, type Spin } from './paint-spin-2d';
 import { perfProfiler } from '../../lib/perf-profiler';
 import { leafyRing, paintCrown, paintLimb, paintSoft, type SoftAt } from './paint-plants-2d';
@@ -741,7 +741,7 @@ export function paintRoomShell(
   ctx.restore();
 
   // Walls
-  const H = WALL_HEIGHT;
+  const H = wallHeightOf(plan);
   const dado = isPanelled(theme);
   ctx.fillStyle = theme.wallHex;
   ctx.fillRect(X(minX), Y(H, minZ), W * proj.s, H * proj.s * proj.ky + 0.5);
@@ -943,7 +943,7 @@ export class RoomShellCache {
     const flare = 0.34 * (b.maxZ - b.minZ) * Math.min(1, proj.ky);
     const pad = 0.02;
     const x = px(proj, b.minX - flare - pad);
-    const y = py(proj, WALL_HEIGHT + 0.2, b.minZ);
+    const y = py(proj, wallHeightOf(plan) + 0.2, b.minZ);
     const w = px(proj, b.maxX + flare + pad) - x;
     const h = py(proj, 0, b.maxZ + pad) - y;
     const key = [proj.ky, proj.kz, dpr, look.ink, look.style?.key, look.daylight.toFixed(2), sky.top, sky.horizon].join();

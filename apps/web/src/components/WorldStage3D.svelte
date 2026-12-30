@@ -26,7 +26,9 @@
     waxHairZones,
     type RigPalette,
     figureKeyOf,
+    scaleTraditionById,
     weatherOver,
+    worldScaleModeOf,
     asWorn,
     tintedBySpills,
   } from '@lifesim/bundled';
@@ -281,8 +283,13 @@
     }),
   );
   const chibiStyle = $derived(!!activeRenderStyle.bodyShape.chibiMode && !art.render.body);
+  const worldScaleChibi = $derived(scaleTraditionById(session.game?.content, worldScaleModeOf(session.game)).visualDefault === 'chibi');
   const figure = $derived<FigureLook>(
-    chosenFigure && !(chibiStyle && chosenFigure === 'regular') ? chosenFigure : chibiStyle || cameraMode === 'top-down' ? 'anime' : 'regular',
+    chosenFigure && !(chibiStyle && chosenFigure === 'regular')
+      ? chosenFigure
+      : chibiStyle || worldScaleChibi || cameraMode === 'top-down'
+        ? 'anime'
+        : 'regular',
   );
   const chibiOn = $derived(figure !== 'regular');
   const useChibiFor = (pal: RigPalette) => chibiOn && !!worldMats && pal.dressState !== 'uncensored';
@@ -768,11 +775,17 @@
   }
   /** Short legs: up onto the seat or the bed they're using. */
   const lifted = (ctrl: WorldController) => ctrl.getCreatures().map((c) => ({ ...c, y: ctrl.groundAt(c.x, c.z) + c.up }));
-  function liftOntoSeat(rig: Rig3DInstance, bodyLoop: string, floorY: number, isChibi: boolean) {
-    if (!isChibi || !needsSeatLift(bodyLoop)) return;
+  function liftOntoSeat(rig: Rig3DInstance, bodyLoop: string, floorY: number, isChibi: boolean, localSeatH?: number) {
+    if (!isChibi) {
+      if (localSeatH !== undefined && localSeatH < 0.42 && (bodyLoop === 'seated' || bodyLoop === 'lounging')) {
+        sitAtHeight(rig, floorY + localSeatH + 0.09);
+      }
+      return;
+    }
+    if (!needsSeatLift(bodyLoop)) return;
     const { lHip, rHip } = rig.getJointWorldPositions();
     if (!lHip || !rHip) return;
-    const lift = seatLift(bodyLoop, (lHip.y + rHip.y) / 2 - floorY);
+    const lift = seatLift(bodyLoop, (lHip.y + rHip.y) / 2 - floorY, localSeatH);
     if (lift > 0) {
       rig.root.position.y += lift;
       rig.root.updateMatrixWorld(true);
@@ -901,7 +914,11 @@
     // Anime figures share the room's light, so they wait for the room.
     if (!scene || !worldCtrl || (figure === 'anime' && !worldMats)) return;
     const p = worldCtrl.getPlayer();
-    const pal = resolveActorPaletteForWorld(session.game, p, activeWear, adultAllowed);
+    const basePal = resolveActorPaletteForWorld(session.game, p, activeWear, adultAllowed);
+    const pal =
+      !useChibiFor(basePal) && p.physicalHeightM !== undefined && Math.abs(p.physicalHeightM - 1.7) >= 0.02 && basePal.heightScale === undefined
+        ? { ...basePal, heightScale: Math.max(0.55, Math.min(2.2, p.physicalHeightM / 1.7)) }
+        : basePal;
     const key = figureKey(p, pal);
     if (playerRig && playerRigKey === key) return playerChibi ? undefined : playerRig.setWet?.(pal.wet ?? 0, pal);
     if (playerRig) {
@@ -991,7 +1008,14 @@
     let visCount = 0;
     let cullCount = 0;
     for (const actor of drawn) {
-      const pal = palettes.of(session.game, session.version, actor, undefined, adultAllowed);
+      const basePal = palettes.of(session.game, session.version, actor, undefined, adultAllowed);
+      const pal =
+        !useChibiFor(basePal) &&
+        actor.physicalHeightM !== undefined &&
+        Math.abs(actor.physicalHeightM - 1.7) >= 0.02 &&
+        basePal.heightScale === undefined
+          ? { ...basePal, heightScale: Math.max(0.55, Math.min(2.2, actor.physicalHeightM / 1.7)) }
+          : basePal;
       const key = figureKey(actor, pal);
       const actorDist = gap(actor);
       const screenPx = tallOnScreen(actor.x, actor.y, actor.z);
@@ -1135,7 +1159,7 @@
       const angVel = actor.angularVelRadPerSec ?? (dt > 1e-4 ? (entry.yawRad - prevYaw) / dt : 0);
       const vit = actorVitalityOf(actor.kind === 'npc' ? actor.id : undefined);
 
-      entry.rig.root.position.set(entry.x, actor.y, entry.z);
+      entry.rig.root.position.set(entry.x, actor.y + (actor.ducking ? -0.18 : 0), entry.z);
       const sway = leanOf(entry, actor.stance || actor.posture !== 'stand' ? 0 : speedMps, angVel, dt);
       entry.rig.root.rotation.set(sway.pitch, entry.yawRad, sway.roll, 'YXZ');
       // Frustum cull off-screen secondary NPCs (skip rig.update & matrixWorld recompute!).
@@ -1196,7 +1220,10 @@
       } else if (act?.pose && actor.rides && !actor.rides.spec.deck) sitAtHeight(entry.rig, actor.y + HIP_HEIGHT);
       else if (act?.pose && !(entry.chibi && actor.posture === 'sit'))
         setDown(entry.rig, act.pose, { x: entry.x, y: actor.y, z: entry.z, yawRad: entry.yawRad });
-      else liftOntoSeat(entry.rig, act?.pose ? 'seated' : bodyLoop, actor.y, entry.chibi);
+      else {
+        const localSeatH = worldCtrl?.localSeatHeightAt(actor.x, actor.z, actor.y, actor.rides);
+        liftOntoSeat(entry.rig, act?.pose ? 'seated' : bodyLoop, actor.y, entry.chibi, localSeatH);
+      }
       if (fighting) armed.push({ id: actor.id, at: actor, stance: actor.stance!, body: fighting, joints: entry.rig.getJointWorldPositions() });
       else workWith(entry.rig, { motion: actor.motion, yawRad: entry.yawRad }, elapsed);
     }
@@ -1970,7 +1997,7 @@
       if (playerRig) {
         const vit = actorVitalityOf();
         playerRig.root.visible = !ride || ride.spec.seatY !== null;
-        playerRig.root.position.set(player.x, player.y, player.z);
+        playerRig.root.position.set(player.x, player.y + (player.ducking ? -0.18 : 0), player.z);
         const upright = act || ride || player.stance || player.posture !== 'stand' || player.y > (player.floorY ?? player.y) + 0.05;
         const sway = leanOf(playerLean, upright ? 0 : (player.speedMps ?? 0), player.angularVelRadPerSec ?? 0, animDt);
         playerRig.root.rotation.set(sway.pitch, player.yawRad, sway.roll, 'YXZ');
@@ -2020,7 +2047,10 @@
         else if (fighting && !playerRig.applyJoints) setDown(playerRig, fighting.pose, player);
         else if (fighting || flat) handled = true;
         else if (swim) floatAt(playerRig, player, animDt);
-        else if (!air) liftOntoSeat(playerRig, act && perch?.posture === 'sit' ? 'seated' : bodyLoop, player.y, playerChibi);
+        else if (!air) {
+          const localSeatH = worldCtrl.localSeatHeightAt(player.x, player.z, player.y, player.rides);
+          liftOntoSeat(playerRig, act && perch?.posture === 'sit' ? 'seated' : bodyLoop, player.y, playerChibi, localSeatH);
+        }
         if (fighting) armed.push({ id: player.id, at: player, stance: player.stance!, body: fighting, joints: playerRig.getJointWorldPositions() });
       }
 

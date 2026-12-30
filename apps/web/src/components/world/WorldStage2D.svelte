@@ -44,7 +44,7 @@
   import { paintCover } from './paint-cover-2d';
   import { breezeOver } from '../../lib/world/seasonal';
   import { buildProp, DEFAULT_PROP_COLORS, hexToRgb, turnParts, type PropPart } from '../../lib/world/prop-parts';
-  import { glowOf, WALL_HEIGHT, type PlacedProp, type StairProp } from '../../lib/world/scene-plan';
+  import { glowOf, wallHeightOf, type PlacedProp, type StairProp } from '../../lib/world/scene-plan';
   import { mouthOf, otherStorey, progress } from '../../lib/world/stairs';
   import { cutBetween, nearEdge, paintOpenings, paintStair, paintStorey } from './paint-stairs-2d';
   import { StreetState } from '../../lib/world/street.svelte';
@@ -1168,7 +1168,8 @@
         });
       const over = beyond?.over ?? 0;
       // Step back a little if that brings the far wall, and whoever works there, into view.
-      const whole = (d: number) => Math.max(s * 0.88, Math.min(s, (ch - 60) / (d * kz + WALL_HEIGHT * ky)));
+      const roomWallH = wallHeightOf(zone.plan);
+      const whole = (d: number) => Math.max(s * 0.88, Math.min(s, (ch - 60) / (d * kz + roomWallH * ky)));
       if (!outside) s = lies2 ? whole(lies.d) + (whole(lies2.d) - whole(lies.d)) * over : whole(lies.d);
       // Keep clear of the controls.
       const covered = actPanelInsets(cw, ch, ui.narrow, !!partner, street.covers);
@@ -1252,7 +1253,7 @@
         return {
           ox: frame1((room.x - room.w / 2 - flare) * s - margin, (room.x + room.w / 2 + flare) * s + margin, eye.x * s, vw, 0.5),
           oy: frame1(
-            (room.z - room.d / 2) * s * kz - (WALL_HEIGHT + y) * s * ky - margin,
+            (room.z - room.d / 2) * s * kz - (roomWallH + y) * s * ky - margin,
             (room.z + room.d / 2) * s * kz - y * s * ky + margin,
             eye.z * s * kz - underfoot * s * ky,
             vh,
@@ -1508,12 +1509,14 @@
           const custom = rig && 'look' in rig ? rig : null;
           const actor = regular ? { ...sourceActor, palette: regularPalette(sourceActor.palette, regular.details) } : sourceActor;
           const actorStyle = regular?.style ?? art;
-          const tall = rig ? (figureH * rig.height) / 1.68 : defaultTall;
+          const physScale = !rig && actor.physicalHeightM !== undefined ? Math.max(0.55, Math.min(2.2, actor.physicalHeightM / 1.7)) : 1;
+          const hasPhysScale = Math.abs(physScale - 1) >= 0.015;
+          const tall = rig ? (figureH * rig.height) / 1.68 : hasPhysScale ? figureH * physScale : defaultTall;
           const on = actor.rides?.spec;
           if (on?.seatY === null) continue;
           const at = spun(spin, actor.x, actor.z);
           const ax = projX(proj, at.x);
-          const feet = projY(proj, actor.y, at.z);
+          const feet = projY(proj, actor.y, at.z) + (actor.ducking ? 0.12 * s * ky : 0);
           const above = Math.max(0, actor.y - actor.floorY);
           const selected = actor.id === selectedNpcId;
           const facesDeg = figureYawDeg(tilted, actor.yawRad + (spin?.a ?? 0), !lean);
@@ -1549,6 +1552,8 @@
                   : custom
                     ? shaped(jointsFromPose(actor.pose))
                     : null;
+          const actorRepMode = !rig && chibi > 0.5 ? 'chibi' : 'anime';
+          const actorFigureH = hasPhysScale ? (figureH * physScale) / (actorRepMode === 'chibi' && !posed && !bodyShape ? 0.78 : 1) : figureH;
           const makeFig = (gy = feet) =>
             evaluateRig2DFrame({
               actorId: actor.id,
@@ -1558,9 +1563,9 @@
               stageHeight: ch,
               centerX: ax,
               groundY: gy,
-              figureHeightPx: figureH,
+              figureHeightPx: actorFigureH,
               yawDeg,
-              representationMode: !rig && chibi > 0.5 ? 'chibi' : 'anime',
+              representationMode: actorRepMode,
               showVitalsFx: true,
               elapsedSeconds: animElapsed,
               animationState: { bodyLoop },
@@ -1585,7 +1590,7 @@
             z: wPos.z,
             floorY: actor.floorY,
             yawDeg,
-            figureH,
+            figureH: actorFigureH,
             tall,
             chibi: rig ? 0 : chibi,
             bodyLoop,
@@ -2868,7 +2873,9 @@
         const custom = rig && 'look' in rig ? rig : null;
         const actor = regular ? { ...sourceActor, palette: regularPalette(sourceActor.palette, regular.details) } : sourceActor;
         const actorStyle = regular?.style ?? art;
-        const tall = rig ? (figureH * rig.height) / 1.68 : defaultTall;
+        const physScale = !rig && actor.physicalHeightM !== undefined ? Math.max(0.55, Math.min(2.2, actor.physicalHeightM / 1.7)) : 1;
+        const hasPhysScale = Math.abs(physScale - 1) >= 0.015;
+        const tall = rig ? (figureH * rig.height) / 1.68 : hasPhysScale ? figureH * physScale : defaultTall;
         const on = actor.rides?.spec;
         if (on?.seatY === null) continue;
         const at = spun(spin, actor.x, actor.z);
@@ -2877,14 +2884,17 @@
         const under = isUnder(actor);
         const loose = actor.motion === 'drifting';
         const waterline = actor.water === undefined || under ? null : projY(proj, actor.water, at.z);
+        const duckShift = actor.ducking ? 0.12 * s * ky : 0;
         const feet =
-          waterline === null ? projY(proj, actor.y, at.z) : waterline + tall * (0.76 - 0.08 * chibi) * Math.min(1, (actor.water! - actor.y) / AFLOAT);
+          (waterline === null
+            ? projY(proj, actor.y, at.z)
+            : waterline + tall * (0.76 - 0.08 * chibi) * Math.min(1, (actor.water! - actor.y) / AFLOAT)) + duckShift;
         const above = Math.max(0, actor.y - actor.floorY);
         const rise = Math.max(0, actor.y - (outside ? lift(actor.x, actor.z) : 0));
         // Someone else on the stairs goes out of sight behind the floor, or the ceiling.
         const stepped = !outside && !actor.isPlayer && !over ? lift(actor.x, actor.z) : 0;
         const floorLine = stepped < -0.02 && seen.plan ? nearEdge(turnPlan(seen.plan, turn), actor.x, actor.z, proj, spin) : null;
-        const ceiling = stepped > 0.9 ? projY(proj, WALL_HEIGHT, lies.z - lies.d / 2) : null;
+        const ceiling = stepped > 0.9 ? projY(proj, roomWallH, lies.z - lies.d / 2) : null;
         const land = projY(proj, actor.floorY, at.z);
         // In a boat, its near side hides the legs.
         const hull = on?.by === 'boat' && !on.deck ? on : null;
@@ -2933,6 +2943,8 @@
                     : custom
                       ? shaped(jointsFromPose(actor.pose))
                       : null;
+        const actorRepMode = !rig && chibi > 0.5 ? 'chibi' : 'anime';
+        const actorFigureH = hasPhysScale ? (figureH * physScale) / (actorRepMode === 'chibi' && !posed && !bodyShape ? 0.78 : 1) : figureH;
         const figure = (groundY = feet) =>
           evaluateRig2DFrame({
             actorId: actor.id,
@@ -2942,9 +2954,9 @@
             stageHeight: ch,
             centerX: ax,
             groundY,
-            figureHeightPx: figureH,
+            figureHeightPx: actorFigureH,
             yawDeg,
-            representationMode: !rig && chibi > 0.5 ? 'chibi' : 'anime',
+            representationMode: actorRepMode,
             showVitalsFx: true,
             elapsedSeconds: animElapsed,
             animationState: { bodyLoop },

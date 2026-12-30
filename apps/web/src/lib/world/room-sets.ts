@@ -1128,3 +1128,23 @@ export class RoomSetter {
     return [];
   }
 }
+
+/** Scale a furniture wish horizontally so RoomSetter packs furniture cleanly with matching clearances. */
+export function scaleWish(wish: Wish, hScale: number): Wish {
+  if (Math.abs(hScale - 1) < 1e-4) return wish;
+  return wish.map((set) => ({
+    ...set,
+    w: set.w * hScale,
+    d: set.d * hScale,
+    ...(set.front !== undefined ? { front: set.front * hScale } : {}),
+    ...(set.gap ? { gap: [set.gap[0] * hScale, set.gap[1] * hScale] as const } : {}),
+    ...(set.rug ? { rug: { w: set.rug.w * hScale, d: set.rug.d * hScale, z: set.rug.z * hScale } } : {}),
+    pieces: set.pieces.map((p) => ({
+      ...p,
+      w: p.w * hScale,
+      d: p.d * hScale,
+      x: p.x * hScale,
+      z: p.z * hScale,
+    })),
+  }));
+}

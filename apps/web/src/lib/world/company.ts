@@ -155,15 +155,18 @@ export function shareWhereabouts(ctrl: WorldController): void {
           },
         }
       : {};
-  const { x, y, z, yawRad, posture, locomotion, wearMode, motion } = ctrl.getPlayer();
+  const { x, y, z, yawRad, posture, locomotion, wearMode, motion, physicalHeightM, ducking } = ctrl.getPlayer();
   // In open space, below the ship is as good a place to be as above it.
   const up = ctrl.weightless ? y : Math.max(0, y - ctrl.groundAt(x, z));
+  const heightMm = physicalHeightM !== undefined && Math.abs(physicalHeightM - 1.7) >= 0.01 ? Math.round(physicalHeightM * 1000) : undefined;
   worldMultiplayer.sendTransform({
     roomId: sharedRoomId(ctrl),
     outdoors: ctrl.isOutside,
     x,
     z,
     up,
+    ...(heightMm !== undefined ? { heightMm } : {}),
+    ...(ducking ? { duck: true } : {}),
     yawRad,
     posture,
     locomotion,
@@ -268,7 +271,18 @@ export function companyHere(ctrl: WorldController): WorldActorState[] {
     ...[...worldMultiplayer.peers.values()]
       .filter((p) => !p.hidden && p.roomId === here && isStillHere(ctrl, p.who))
       .flatMap((p) => {
-        const who = actor('peer', { ...p, id: p.who ?? p.id }, { locomotion: p.locomotion, wearMode: p.wearMode, motion: p.motion, up: p.up });
+        const who = actor(
+          'peer',
+          { ...p, id: p.who ?? p.id },
+          {
+            locomotion: p.locomotion,
+            wearMode: p.wearMode,
+            motion: p.motion,
+            up: p.up,
+            ...(typeof p.heightMm === 'number' ? { physicalHeightM: p.heightMm / 1000 } : {}),
+            ...(p.duck ? { ducking: true } : {}),
+          },
+        );
         return (p.ride || p.aboard ? seatedOn(who, p.id, p.aboard) : who) ?? [];
       }),
   ]);

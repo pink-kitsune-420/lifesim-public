@@ -1,4 +1,4 @@
-import { parseLateralTag, sewerFlowOf, type WorldKitId } from '@lifesim/bundled';
+import { parseLateralTag, sewerFlowOf, type ArchitectureMetrics, type WorldKitId } from '@lifesim/bundled';
 import type { Place, RoomDef } from '@lifesim/engine';
 import type { ActivityStation } from './activity-stations';
 import { CELL_D, cellRow, cellsAmong, cellsIn, type Cell } from './cells';
@@ -6,6 +6,9 @@ import {
   DEFAULT_PROP_COLORS,
   buildProp,
   hashText,
+  propHorizontalScale,
+  propVerticalScale,
+  scalePropParts,
   seededRandom,
   turnParts,
   type PropColors,
@@ -19,6 +22,7 @@ import type { WorldAABB, WorldPortal } from './world-interfaces';
 
 /** Interior wall height in metres, shared by every view. */
 export const WALL_HEIGHT = 2.75;
+export const wallHeightOf = (plan?: Pick<ScenePlan, 'wallHeight'> | null): number => plan?.wallHeight ?? WALL_HEIGHT;
 
 export interface PlacedProp {
   id: string;
@@ -58,6 +62,10 @@ export interface ScenePlan {
   colliders: WorldAABB[];
   /** Quarter turns it is seen at, when it isn't seen from the front. */
   turned?: 0 | 1 | 2 | 3;
+  /** Optional room wall height for non-standard scaled buildings (defaults to `WALL_HEIGHT`). */
+  wallHeight?: number;
+  /** Optional non-standard physical architecture profile used to build this room. */
+  architecture?: ArchitectureMetrics;
 }
 
 /** How the room is, said the same way as what stands in it: the heating is on, the drain has backed up. */
@@ -109,6 +117,8 @@ export interface ScenePlanInput {
   banners?: readonly { main: string; trim: string }[];
   /** Live shop stockroom fullness (0..1) from the industry supply-chain module. */
   stockRatio?: number;
+  /** Optional non-standard physical architecture metrics (omitted for `'standard'`). */
+  architecture?: ArchitectureMetrics;
 }
 
 const THEME_COLORS: Partial<Record<RoomTemplateKind, Partial<PropColors>>> = {
@@ -208,6 +218,9 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
   const D = maxZ - minZ;
   const props: PlacedProp[] = [];
 
+  const arch = input.architecture;
+  const wallH = arch ? Math.max(2.05, Math.min(4.8, arch.storeyHeightM - 0.05)) : WALL_HEIGHT;
+  const hScale = arch ? propHorizontalScale(arch) : 1;
   const make = (
     kind: PropKind,
     x: number,
@@ -217,16 +230,20 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     o: Partial<Pick<PlacedProp, 'y' | 'turns' | 'solid' | 'wall' | 'stationId' | 'portalId'>> & { flag?: PropColors['flag'] } = {},
   ): PlacedProp => {
     const turns = o.turns ?? 0;
-    const parts = turnParts(buildProp(kind, w, d, o.flag ? { ...colors, flag: o.flag } : colors, seed + props.length * 131), turns);
+    const sw = arch ? w * hScale : w;
+    const sd = arch ? d * hScale : d;
+    const vScale = arch ? propVerticalScale(kind, arch) : 1;
+    const raw = scalePropParts(buildProp(kind, sw, sd, o.flag ? { ...colors, flag: o.flag } : colors, seed + props.length * 131), 1, vScale, 1);
+    const parts = turnParts(raw, turns);
     const swap = turns % 2 !== 0;
     return {
       id: `${kind}:${props.length}`,
       kind,
       x,
-      y: o.y ?? 0,
+      y: o.y !== undefined ? (arch && o.wall ? o.y * (wallH / WALL_HEIGHT) : o.y) : 0,
       z,
-      w: swap ? d : w,
-      d: swap ? w : d,
+      w: swap ? sd : sw,
+      d: swap ? sw : sd,
       h: partsHeight(parts),
       turns,
       parts,
@@ -880,7 +897,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
         [0.52, 0.14],
         [0.8, 0.3],
       ] as const)
-        add('glow-worms', minX + W * fx, minZ + D * fz, 1.6, 0.8, { y: WALL_HEIGHT - 0.7, solid: false });
+        add('glow-worms', minX + W * fx, minZ + D * fz, 1.6, 0.8, { y: wallH - 0.7, solid: false });
     if (!props.some((p) => p.kind === 'flat-rock'))
       fit('flat-rock', minX + W * 0.72, minZ + D * 0.32, 1.1, 0.7) ?? fit('flat-rock', minX + W * 0.28, minZ + D * 0.32, 1.1, 0.7);
     for (const [fx, fz] of [
@@ -892,8 +909,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     ] as const)
       if (rnd() < 0.75) fit('stalagmite', minX + W * fx, minZ + D * fz, 0.4 + rnd() * 0.25, 0.4);
     if (!has('glow-worms'))
-      for (const f of [0.18, 0.44, 0.82])
-        add('stalactites', minX + W * f, minZ + 0.5 + rnd() * 0.6, 0.9, 0.3, { y: WALL_HEIGHT - 1.1, solid: false });
+      for (const f of [0.18, 0.44, 0.82]) add('stalactites', minX + W * f, minZ + 0.5 + rnd() * 0.6, 0.9, 0.3, { y: wallH - 1.1, solid: false });
     if (has('cave-mouth')) for (const f of [0.35, 0.7]) fit('grass', minX + W * f, minZ + D * 0.82, 0.5, 0.4, { solid: false });
   }
 
@@ -1000,7 +1016,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
       hang('clock', 0.34, 2.1, 0.34, [0.5, 0.42, 0.6]);
     else if (templateKind !== 'bathroom') hang('picture', 0.72, 1.55, 0.52, [0.5, 0.45, 0.58, 0.14]);
     if (['cafe', 'bar', 'kitchen', 'store', 'library', 'hall', 'smithy'].includes(templateKind))
-      for (const f of [0.28, 0.72]) add('pendant', minX + W * f, minZ + D * 0.45, 0.36, 0.36, { y: WALL_HEIGHT - 0.86, solid: false });
+      for (const f of [0.28, 0.72]) add('pendant', minX + W * f, minZ + D * 0.45, 0.36, 0.36, { y: wallH - 0.86, solid: false });
     // Whoever meets here has hung something up. A hall has banners already: theirs go in place of those.
     const plain = props.filter((p) => p.kind === 'banner');
     banners.forEach((flag, i) => {
@@ -1058,6 +1074,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
       };
     }),
     rug,
+    ...(arch ? { wallHeight: wallH, architecture: arch } : {}),
     ...(cells ? { cells } : {}),
     colliders: [
       ...props

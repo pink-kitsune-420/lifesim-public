@@ -281,7 +281,7 @@ export function furnitureFitsOccupant(furnitureFits: readonly FurnitureFitTag[],
  * - `'blocked'`: too wide or far too tall to pass physically.
  */
 export function doorClearanceFor(door: { w: number; h: number }, occupant: OccupantProfile): 'clear' | 'duck' | 'blocked' {
-  if (occupant.widthM > door.w * 1.02) return 'blocked';
+  if (occupant.widthM > door.w * 0.96) return 'blocked';
   if (occupant.heightM > door.h * 1.38) return 'blocked';
   if (occupant.heightM > door.h * 0.98) return 'duck';
   return 'clear';
@@ -440,9 +440,22 @@ export function scaleTraditionsOf(content: Content | null | undefined): readonly
   return content?.customRegistry<ScaleTraditionDef>('scale-traditions')?.all() ?? BUILTIN_SCALE_TRADITIONS;
 }
 
+export function scaleTraditionFromList(traditions: readonly ScaleTraditionDef[], id: string | undefined): ScaleTraditionDef {
+  if (!id) return traditions[0] ?? BUILTIN_SCALE_TRADITIONS[0]!;
+  return traditions.find((t) => t.id === id) ?? BUILTIN_SCALE_TRADITIONS[0]!;
+}
+
 export function scaleTraditionById(content: Content | null | undefined, id: string | undefined): ScaleTraditionDef {
-  if (!id) return BUILTIN_SCALE_TRADITIONS[0]!;
-  return scaleTraditionsOf(content).find((t) => t.id === id) ?? BUILTIN_SCALE_TRADITIONS[0]!;
+  return scaleTraditionFromList(scaleTraditionsOf(content), id);
+}
+
+export function isStandardTradition(tradition: ScaleTraditionDef | null | undefined): boolean {
+  return !tradition || tradition.id === 'standard';
+}
+
+export function worldScaleModeFromWorld(world: Game['world'] | null | undefined): string {
+  const v = world?.options?.[WORLD_SCALE_OPTION_ID];
+  return typeof v === 'string' && v ? v : 'standard';
 }
 
 export function worldScaleModeOf(game: Game | null | undefined): string {
@@ -451,7 +464,7 @@ export function worldScaleModeOf(game: Game | null | undefined): string {
   return typeof v === 'string' && v ? v : 'standard';
 }
 
-function deriveSpeciesTraditionId(game: Game, districtId: Id): string {
+function deriveSpeciesTraditionIdForWorld(world: Game['world'], districtId: Id): string {
   const counts = new Map<string, number>();
   const tally = (speciesModel: string | undefined) => {
     const entry = speciesModel ? getSpeciesEntry(speciesModel) : undefined;
@@ -462,37 +475,105 @@ function deriveSpeciesTraditionId(game: Game, districtId: Id): string {
     else if ((entry.stature?.height ?? 1) <= 0.85) tid = 'chibi';
     counts.set(tid, (counts.get(tid) ?? 0) + 1);
   };
-  for (const ch of Object.values(game.world.characters)) {
-    const home = ch.homeId ? game.world.places[ch.homeId] : undefined;
+  for (const ch of Object.values(world.characters)) {
+    const home = ch.homeId ? world.places[ch.homeId] : undefined;
     if (home?.district !== districtId) continue;
     tally(typeof ch.flags.speciesModel === 'string' ? ch.flags.speciesModel : undefined);
   }
   if (!counts.size) {
-    const p = game.player;
-    tally(typeof p.flags.speciesModel === 'string' ? p.flags.speciesModel : undefined);
+    const p = world.characters[world.playerId];
+    tally(typeof p?.flags.speciesModel === 'string' ? p.flags.speciesModel : undefined);
   }
   if (counts.size > 1) return 'cosmopolitan';
   return counts.keys().next().value ?? 'standard';
 }
 
+/** Resolve a district's founding scale tradition from raw `World` state (zero RNG draws). */
+export function resolveDistrictTraditionForWorld(
+  world: Game['world'],
+  districtId: Id,
+  traditions: readonly ScaleTraditionDef[] = BUILTIN_SCALE_TRADITIONS,
+): ScaleTraditionDef {
+  const override = stateOf(world).districts[districtId];
+  if (override) return scaleTraditionFromList(traditions, override);
+  const mode = worldScaleModeFromWorld(world);
+  if (mode === 'species-driven') return scaleTraditionFromList(traditions, deriveSpeciesTraditionIdForWorld(world, districtId));
+  return scaleTraditionFromList(traditions, mode);
+}
+
+/** Resolve a building's frozen scale tradition from raw `World` state (zero RNG draws). */
+export function resolveBuildingTraditionForWorld(
+  world: Game['world'],
+  placeId: Id,
+  districtId?: Id,
+  traditions: readonly ScaleTraditionDef[] = BUILTIN_SCALE_TRADITIONS,
+): ScaleTraditionDef {
+  const state = stateOf(world);
+  const own = state.buildings[placeId];
+  if (own) return scaleTraditionFromList(traditions, own);
+  const dId = districtId ?? world.places[placeId]?.district;
+  if (dId) return resolveDistrictTraditionForWorld(world, dId, traditions);
+  const mode = worldScaleModeFromWorld(world);
+  return scaleTraditionFromList(traditions, mode === 'species-driven' ? 'standard' : mode);
+}
+
 /** Resolve a district's founding scale tradition: explicit override → worldScale option → species-driven → 'standard'. */
 export function resolveDistrictTradition(game: Game, districtId: Id): ScaleTraditionDef {
-  const override = stateOf(game.world).districts[districtId];
-  if (override) return scaleTraditionById(game.content, override);
-  const mode = worldScaleModeOf(game);
-  if (mode === 'species-driven') return scaleTraditionById(game.content, deriveSpeciesTraditionId(game, districtId));
-  return scaleTraditionById(game.content, mode);
+  return resolveDistrictTraditionForWorld(game.world, districtId, scaleTraditionsOf(game.content));
 }
 
 /** Resolve a building's frozen scale tradition: building override → district tradition → worldScale → 'standard'. */
 export function resolveBuildingTradition(game: Game, placeId: Id, districtId?: Id): ScaleTraditionDef {
-  const state = stateOf(game.world);
-  const own = state.buildings[placeId];
-  if (own) return scaleTraditionById(game.content, own);
-  const dId = districtId ?? game.world.places[placeId]?.district;
-  if (dId) return resolveDistrictTradition(game, dId);
-  const mode = worldScaleModeOf(game);
-  return scaleTraditionById(game.content, mode === 'species-driven' ? 'standard' : mode);
+  return resolveBuildingTraditionForWorld(game.world, placeId, districtId, scaleTraditionsOf(game.content));
+}
+
+function scaleOccupantProfile(base: OccupantProfile, heightScale?: number, buildScale?: number): OccupantProfile {
+  const hs = typeof heightScale === 'number' && Number.isFinite(heightScale) ? clamp(heightScale, 0.55, 2.5) : 1;
+  const bs = typeof buildScale === 'number' && Number.isFinite(buildScale) ? clamp(buildScale, 0.65, 2.2) : 1;
+  if (hs === 1 && bs === 1) return base;
+  return {
+    ...base,
+    heightM: round3(base.heightM * hs),
+    widthM: round3(base.widthM * bs),
+    depthM: round3(base.depthM * Math.max(hs * 0.7 + 0.3, bs * 0.8)),
+    seatHeightM: round3(base.seatHeightM * hs),
+    elbowHeightM: round3(base.elbowHeightM * hs),
+    reachM: round3(base.reachM * hs),
+    strideScale: round3(clamp(base.strideScale * hs, 0.35, 2.8)),
+  };
+}
+
+/**
+ * Derive an adult character's physical `OccupantProfile` (kept constant as they travel).
+ * Non-human species keep their species body plan & stature. Human characters carry any explicit
+ * `flags.scaleTradition`, else inherit their home/world founding scale tradition when non-standard.
+ */
+export function occupantProfileForCharacter(game: Game | null | undefined, characterId?: Id): OccupantProfile {
+  if (!game) return STANDARD_OCCUPANT;
+  const ch = characterId ? game.world.characters[characterId] : game.player;
+  if (!ch) return STANDARD_OCCUPANT;
+  const speciesModel = typeof ch.flags.speciesModel === 'string' ? ch.flags.speciesModel : undefined;
+  const heightScale = typeof ch.flags.heightScale === 'number' ? ch.flags.heightScale : undefined;
+  const buildScale = typeof ch.flags.buildScale === 'number' ? ch.flags.buildScale : undefined;
+  const isHuman = !speciesModel || speciesModel === 'human';
+
+  if (isHuman) {
+    const explicitTrad = typeof ch.flags.scaleTradition === 'string' ? ch.flags.scaleTradition : undefined;
+    if (explicitTrad) {
+      const t = scaleTraditionById(game.content, explicitTrad);
+      return scaleOccupantProfile(t.occupant, heightScale, buildScale);
+    }
+    const homeTrad = ch.homeId ? resolveBuildingTradition(game, ch.homeId) : scaleTraditionById(game.content, worldScaleModeOf(game));
+    if (!isStandardTradition(homeTrad)) {
+      return scaleOccupantProfile(homeTrad.occupant, heightScale, buildScale);
+    }
+    return scaleOccupantProfile(STANDARD_OCCUPANT, heightScale, buildScale);
+  }
+
+  return occupantProfileFromSpecies(speciesModel, {
+    ...(heightScale !== undefined ? { heightScale } : {}),
+    ...(buildScale !== undefined ? { buildScale } : {}),
+  });
 }
 
 export function setDistrictTradition(game: Game, districtId: Id, traditionId: Id | null): void {

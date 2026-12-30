@@ -23,6 +23,7 @@ import { BOUGH_S, boughsFalling, cutTreeParts, cutTreesAround, FALL_S, justFell 
 import { bedsAround } from './growing';
 import { scuffleStance, squaredUp } from './scuffle';
 import {
+  canFitInDeck,
   deckBody,
   deckTop,
   keepOnDeck,
@@ -111,6 +112,14 @@ import {
   type WorldPosition,
   type Slip,
   type WildPlant,
+  architectureForTradition,
+  doorClearanceFor,
+  isStandardTradition,
+  occupantProfileForCharacter,
+  resolveBuildingTradition,
+  scaleTraditionsOf,
+  type ArchitectureMetrics,
+  type OccupantProfile,
 } from '@lifesim/bundled';
 import type { Game, Place, RoomDef, RoomSpotDef } from '@lifesim/engine';
 import { garmentSpace, roomDimensions, type GarmentSpace } from '../garment-space';
@@ -203,6 +212,14 @@ export interface WorldActorState {
   rides?: { spec: RideSpec; at?: { x: number; z: number; yaw: number } };
   /** The same in words: "cooking". */
   doing?: string;
+  /** Physical standing height in metres (defaults to 1.70 m standard). */
+  physicalHeightM?: number;
+  /** Stride speed multiplier relative to a 1.70 m standard human. */
+  strideScale?: number;
+  /** True while stooping through a low doorway. */
+  ducking?: boolean;
+  /** Physical seat height when resting on scaled furniture or vehicle deck. */
+  seatHeightM?: number;
 }
 
 export interface WorldMoveInput extends AirInput {
@@ -368,7 +385,7 @@ export function goToBuildingRoomForGame(game: Game, roomId: string): boolean {
 function openOutside(game: Game): OutsideState {
   const known = outsideOf.get(game);
   if (known) return known;
-  const open = new OpenWorld(game.world, game.content.customRegistry<WildPlant>('wild-plants')?.all(), bookOf(game));
+  const open = new OpenWorld(game.world, game.content.customRegistry<WildPlant>('wild-plants')?.all(), bookOf(game), scaleTraditionsOf(game.content));
   const out: OutsideState = {
     open,
     shoving: new Shoving(game, open),
@@ -692,6 +709,8 @@ export function buildInteriorZone(
   banners: readonly { main: string; trim: string }[] = [],
   /** Live shop stockroom fullness ratio (0..1). */
   stockRatio?: number,
+  /** Optional non-standard physical architecture profile for scaled buildings. */
+  architecture?: ArchitectureMetrics,
 ): InteriorZone {
   const spots = spotsOfRoom(room);
   const laid = spaceOf(room, fpRoom);
@@ -703,7 +722,7 @@ export function buildInteriorZone(
     maxX: space.width / 2,
     minZ: -space.depth / 2,
     maxZ: space.depth / 2,
-    heightM: 2.9,
+    heightM: architecture ? Math.max(2.1, architecture.storeyHeightM) : 2.9,
   };
   const bounds = { ...inner };
 
@@ -724,7 +743,15 @@ export function buildInteriorZone(
           const other = fp.rooms.find((fr) => fr.room.id === targetRoomId);
           const run = runBetween(space.depth, other ? spaceOf(other.room, other).depth : space.depth);
           const id = `stairs:${room.id}->${targetRoomId}`;
-          const flight = flightIn(inner, side, up, run, id, targetRoomId);
+          const flight = flightIn(
+            inner,
+            side,
+            up,
+            run,
+            id,
+            targetRoomId,
+            architecture ? { storeyH: architecture.storeyHeightM, riserM: architecture.stairRiserM } : undefined,
+          );
           const base = up ? room : (targetRoom ?? room);
           const kind = resolveRoomTemplateKind(place, base);
           flight.look = { colors: propColorsFor(kind, kit), stone: roomTheme(kind, kit).finish === 'stone' };
@@ -843,7 +870,20 @@ export function buildInteriorZone(
     clampPosition,
   };
   const stations = buildRoomActivityStations(place, room, base, kit);
-  const plan = buildScenePlan({ kit, place, room, bounds: inner, portals, flights, stations, fixtures: space.furniture, owned, banners, stockRatio });
+  const plan = buildScenePlan({
+    kit,
+    place,
+    room,
+    bounds: inner,
+    portals,
+    flights,
+    stations,
+    fixtures: space.furniture,
+    owned,
+    banners,
+    stockRatio,
+    ...(architecture ? { architecture } : {}),
+  });
   // From here on only what is really there is in the way.
   colliders.splice(0, colliders.length, ...plan.colliders);
   return { ...base, stations, plan };
@@ -1209,7 +1249,7 @@ export class WorldController {
     }
     const street = this.outside.active;
     const [x, z] = [me.x + f.vx * dt, me.z + f.vz * dt];
-    const at = street ? this.outside.open.slide(me.x, me.z, x, z, 0.34) : this.zone.clampPosition(x, z);
+    const at = street ? this.outside.open.slide(me.x, me.z, x, z, this.playerRadius()) : this.zone.clampPosition(x, z, this.playerRadius());
     Object.assign(me, {
       x: at.x,
       z: at.z,
@@ -2424,6 +2464,10 @@ export class WorldController {
       this.height.notice = 'Wait until the vehicle stops before boarding.';
       return false;
     }
+    if (!canFitInDeck(v.deck, this.playerProfile())) {
+      this.height.notice = 'Too large to fit inside this cab.';
+      return false;
+    }
     const spec: RideSpec = {
       mode:
         v.mode === 'stagecoach'
@@ -2765,6 +2809,15 @@ export class WorldController {
   walkIntoBuildingRoom(placeId: string, roomId?: string): boolean {
     const b = this.outside.open.buildingOf(placeId);
     if (!b || b.solid || !b.lod?.interiorBuilder) return false;
+    const door = b.blueprint?.doors[0];
+    if (door) {
+      const clearance = doorClearanceFor({ w: door.w, h: door.h }, this.playerProfile());
+      if (clearance === 'blocked') {
+        this.height.notice = 'This doorway is too small to pass through.';
+        return false;
+      }
+      this.player.ducking = clearance === 'duck';
+    }
     const rooms = b.lod.interiorBuilder().rooms;
     if (!rooms.length) return false;
     const place = this.game.world.places[placeId];
@@ -2776,7 +2829,7 @@ export class WorldController {
       rooms[0]!;
     const cx = (rm.minX + rm.maxX) / 2;
     const cz = (rm.minZ + rm.maxZ) / 2;
-    const spot = this.outside.open.nearestFree(cx, cz, 0.34);
+    const spot = this.outside.open.nearestFree(cx, cz, this.playerRadius());
     if (this.game.player.location !== placeId && place) {
       this.game.emit('move', { who: this.game.player.id, to: placeId });
     }
@@ -2828,6 +2881,10 @@ export class WorldController {
   /** Get on. `from` is where the vehicle stands; without it, it's one you had with you. */
   mount(spec: RideSpec, from?: { x: number; z: number; yawRad: number }): boolean {
     if (!this.outside.active || this.height.aloft) return false;
+    if (spec.deck && !canFitInDeck(spec.deck, this.playerProfile())) {
+      this.height.notice = 'Too large to fit inside this cab.';
+      return false;
+    }
     // It isn't in its own way.
     if (from) {
       this.outside.open.parked = this.outside.open.afloat = [];
@@ -3163,11 +3220,35 @@ export class WorldController {
     return this.zone;
   }
 
+  /** Current physical occupant profile for the player (kept constant across districts). */
+  playerProfile(): OccupantProfile {
+    return occupantProfileForCharacter(this.game, this.game.player.id);
+  }
+
+  /** Horizontal collision radius derived from the player's physical shoulder width (`0.34` exact for standard). */
+  playerRadius(): number {
+    return Math.max(0.24, Math.min(0.52, this.playerProfile().widthM * 0.68));
+  }
+
+  /** Physical seat height in metres at a world position (or `undefined` for legacy standard seats). */
+  localSeatHeightAt(x: number, z: number, y: number, ride?: WorldActorState['rides']): number | undefined {
+    if (ride?.spec.deck?.seatHeightM !== undefined) return ride.spec.deck.seatHeightM;
+    if (!this.outside.active) return this.zone.plan?.architecture?.seatHeightM;
+    return this.outside.open.architectureAt(x, z, y)?.seatHeightM;
+  }
+
   getPlayer(): WorldActorState {
     const ride = this.getRide();
     const at = ride?.spec.deck && (ride.aboard ?? { ...ride.spec.deck.helm, yaw: 0 });
     const rides = ride ? { rides: { spec: ride.spec, ...(at ? { at: { x: at.x, z: at.z, yaw: at.yaw } } : {}) } } : {};
-    return { ...this.player, ...rides, ...(this.angling?.seated ? { motion: 'fishing-afloat' } : {}) };
+    const profile = this.playerProfile();
+    return {
+      ...this.player,
+      ...rides,
+      physicalHeightM: profile.heightM,
+      strideScale: profile.strideScale,
+      ...(this.angling?.seated ? { motion: 'fishing-afloat' } : {}),
+    };
   }
 
   /** How high the ground is here: hills outdoors, and in a room 0 but for its stairs. */
@@ -3322,7 +3403,13 @@ export class WorldController {
     if (!other || other.posture === 'lie') return list;
     // In conversation they turn to you, and stay seated if they were.
     const yawRad = other.posture === 'stand' ? Math.atan2(this.player.x - other.x, this.player.z - other.z) : other.yawRad;
-    return list.map((n) => (n === other ? { ...n, yawRad, motion: 'talking', locomotion: 'idle' as const } : n));
+    return list
+      .map((n) => (n === other ? { ...n, yawRad, motion: 'talking', locomotion: 'idle' as const } : n))
+      .map((n) => {
+        if (n.physicalHeightM !== undefined || n.kind === 'peer' || !this.game.world.characters[n.id]) return n;
+        const p = occupantProfileForCharacter(this.game, n.id);
+        return Math.abs(p.heightM - 1.7) < 0.01 && p.strideScale === 1 ? n : { ...n, physicalHeightM: p.heightM, strideScale: p.strideScale };
+      });
   }
 
   /** Two squared up to each other, or two residents fighting; `t` counts the seconds. */
@@ -3655,9 +3742,11 @@ export class WorldController {
       ...(climate?.coolingActive ? [{ id: 'climate:cool-active', slot: 'climate:cool-active', name: 'cooling', roomId: room.id }] : []),
     ];
     const banners = bannersIn(this.game, place, room);
-    const key = `${place.id}:${room.id}:${room.kind}:${place.name}:${owned.map((f) => f.id).join(',')}:${banners.map((b) => b.main).join(',')}`;
+    const trad = resolveBuildingTradition(this.game, place.id);
+    const arch = isStandardTradition(trad) ? undefined : architectureForTradition(trad);
+    const key = `${place.id}:${room.id}:${room.kind}:${place.name}:${trad.id}:${owned.map((f) => f.id).join(',')}:${banners.map((b) => b.main).join(',')}`;
     if (key !== this.zoneKey) {
-      this.zone = buildInteriorZone(place, room, fpRoom, owned, kitId, banners, shopFullnessOf(this.game.world, place.id));
+      this.zone = buildInteriorZone(place, room, fpRoom, owned, kitId, banners, shopFullnessOf(this.game.world, place.id), arch);
       this.zoneKey = key;
       this.bare = null;
     }
@@ -4251,6 +4340,9 @@ export class WorldController {
     const wading = street && !this.height.aloft ? 1 - (0.62 * this.outside.open.sinkAt(this.player.x, this.player.z)) / AFLOAT : 1;
     const climbing = !street && this.onStairs(this.player.x, this.player.z) ? 0.66 : 1;
     const by = street ? this.byNow() : 'foot';
+    const profile = this.playerProfile();
+    const bodyRadius = Math.max(0.24, Math.min(0.52, profile.widthM * 0.68));
+    const stride = profile.strideScale;
     const stroke = (this.swim.can.speed || 0.5) * (input.sprint ? 1.45 : 1);
 
     let desiredVx = 0;
@@ -4271,7 +4363,7 @@ export class WorldController {
             : 7.5
           : afloat
             ? stroke
-            : (street ? (desiredSprint ? 5.2 : STREET_WALK) : desiredSprint ? 3.4 : ROOM_WALK) * this.pace * climbing * wading;
+            : (street ? (desiredSprint ? 5.2 : STREET_WALK) : desiredSprint ? 3.4 : ROOM_WALK) * this.pace * stride * climbing * wading;
       const nx = mx / manualMag;
       const nz = mz / manualMag;
       desiredVx = nx * targetSpeed;
@@ -4293,7 +4385,7 @@ export class WorldController {
             : 7.5
           : afloat
             ? stroke
-            : (street ? (desiredSprint ? 5.2 : STREET_WALK) : desiredSprint ? 3.2 : ROOM_WALK) * this.pace * climbing * wading;
+            : (street ? (desiredSprint ? 5.2 : STREET_WALK) : desiredSprint ? 3.2 : ROOM_WALK) * this.pace * stride * climbing * wading;
         // Slowing down for the last of it, so nobody has to turn back.
         const last = this.walkWaypoints.length === 1 ? 0.3 + dist * 4.5 : Infinity;
         const speed = Math.min(maxSpeed, last, dist / Math.max(0.016, dt));
@@ -4328,8 +4420,8 @@ export class WorldController {
 
     if (Math.hypot(nextVx, nextVz) > 0.02) {
       let next = street
-        ? this.outside.open.slide(prevX, prevZ, prevX + nextVx * dt, prevZ + nextVz * dt, 0.34, this.height.y, by)
-        : this.zone.clampPosition(prevX + nextVx * dt, prevZ + nextVz * dt);
+        ? this.outside.open.slide(prevX, prevZ, prevX + nextVx * dt, prevZ + nextVz * dt, bodyRadius, this.height.y, by)
+        : this.zone.clampPosition(prevX + nextVx * dt, prevZ + nextVz * dt, bodyRadius);
       // Walking at the end of a banister leads round it, onto the stairs.
       if (!street && Math.abs(desiredVz) > Math.abs(desiredVx) && Math.abs(next.z - prevZ) < Math.abs(nextVz) * dt * 0.3)
         for (const f of this.zone.flights) {
@@ -4355,8 +4447,8 @@ export class WorldController {
       Object.assign(
         this.player,
         street
-          ? this.outside.open.slide(this.player.x, this.player.z, aside.x, aside.z, 0.34, undefined, by)
-          : this.zone.clampPosition(aside.x, aside.z),
+          ? this.outside.open.slide(this.player.x, this.player.z, aside.x, aside.z, bodyRadius, undefined, by)
+          : this.zone.clampPosition(aside.x, aside.z, bodyRadius),
       );
       moved = true;
     }
@@ -4435,6 +4527,26 @@ export class WorldController {
       }
       const inRoom = this.outside.open.houseAt(this.player.x, this.player.z, this.player.y);
       if (this.outside.open.setInsideHouse(inRoom?.houseId ?? null)) this.things = null;
+      // Check physical doorway clearance & ducking around nearby modular building doors.
+      let duckingNow = false;
+      for (const ch of this.outside.open.near(this.player.x, this.player.z, 2)) {
+        for (const d of ch.doors) {
+          if (Math.hypot(d.x - this.player.x, d.z - this.player.z) > 0.95) continue;
+          const bObj = d.placeId ? this.outside.open.buildingOf(d.placeId) : null;
+          const doorOp = bObj?.blueprint?.doors[0];
+          if (!doorOp) continue;
+          const clearance = doorClearanceFor({ w: doorOp.w, h: doorOp.h }, profile);
+          if (clearance === 'duck') {
+            duckingNow = true;
+            break;
+          }
+          if (clearance === 'blocked' && Math.hypot(d.x - this.player.x, d.z - this.player.z) < 0.72 && !inRoom) {
+            this.height.notice = 'This doorway is too small to pass through.';
+          }
+        }
+        if (duckingNow) break;
+      }
+      this.player.ducking = duckingNow || undefined;
       // Seamless open-world indoor sync: walking through a named building doorway updates game location & room without teleporting.
       if (inRoom?.placeId && this.game.world.places[inRoom.placeId]) {
         const pDef = this.game.world.places[inRoom.placeId]!;
@@ -4604,6 +4716,8 @@ export class WorldController {
         const room = fp?.rooms.find((r) => r.room.id === flight.to);
         if (!place || !room) return [];
         const owned = furniture.filter((f) => f.roomId === flight.to);
+        const trad = resolveBuildingTradition(this.game, place.id);
+        const arch = isStandardTradition(trad) ? undefined : architectureForTradition(trad);
         const zone = buildInteriorZone(
           place,
           room.room,
@@ -4612,6 +4726,7 @@ export class WorldController {
           roomKitOf(this.game.world, place)?.id,
           bannersIn(this.game, place, room.room),
           shopFullnessOf(this.game.world, place.id),
+          arch,
         );
         const back = zone.flights.find((f) => f.to === this.zone.room.id);
         return back ? [{ zone, flight, back, at: shiftBetween(flight, back) }] : [];

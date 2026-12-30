@@ -11,6 +11,10 @@ import {
   containerContents,
   districtKitOf,
   groundPiles,
+  isStandardTradition,
+  resolveDistrictTradition,
+  scaleTraditionById,
+  worldScaleModeOf,
   kindOf,
   rideCheck,
   rideReason,
@@ -173,7 +177,22 @@ export function rideSpecOf(game: Game, v: OwnedVehicle): RideSpec | null {
     const build = CAR_LOOK[v.kind] ?? CAR_LOOK.car!;
     const future = kit === 'sci-fi' || kit === 'station' || kit === 'otherworld';
     const body = future && !v.mods?.includes('offroad-tires') && build.body === 'hatch' ? 'buggy' : build.body;
-    Object.assign(spec, { w: build.w, d: build.d, deck: carDeck({ ...build, body, paint, mods: v.mods, wear: kit === 'ruined' ? 2 : wearOf(v) }) });
+    const placeDistrict = game.world.places[game.player.location]?.district;
+    const trad = placeDistrict ? resolveDistrictTradition(game, placeDistrict) : scaleTraditionById(game.content, worldScaleModeOf(game));
+    const carScale = isStandardTradition(trad) ? undefined : Math.max(0.78, Math.min(1.35, trad.occupant.heightM / 1.7));
+    Object.assign(spec, {
+      w: carScale ? build.w * carScale : build.w,
+      d: carScale ? build.d * carScale : build.d,
+      ...(carScale ? { radius: Math.round(spec.radius * carScale * 100) / 100 } : {}),
+      deck: carDeck({
+        ...build,
+        body,
+        paint,
+        mods: v.mods,
+        wear: kit === 'ruined' ? 2 : wearOf(v),
+        ...(carScale ? { scale: carScale } : {}),
+      }),
+    });
   } else if (other) Object.assign(spec, other);
   const deck = spec.deck && def.mode !== 'car' && { deck: deckOf(spec, paint) };
   const pulls = spec.deck?.team;

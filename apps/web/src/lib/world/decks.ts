@@ -1,4 +1,5 @@
-import type { PropPart } from './prop-parts';
+import type { OccupantProfile } from '@lifesim/bundled';
+import { scalePropParts, type PropPart } from './prop-parts';
 import type { Team } from './teams';
 
 // Something that moves and has a floor to walk on. A deck is laid out round the middle of what it belongs to, with the
@@ -47,6 +48,75 @@ export interface Deck {
   cab?: true;
   /** It has nothing to get onto: whoever has the helm walks there, and it comes along. */
   afoot?: true;
+  /** Physical seat height above deck floor when scaled for a non-standard tradition. */
+  seatHeightM?: number;
+  /** Physical interior cabin headroom when scaled for a non-standard tradition. */
+  headroomM?: number;
+  /** Scale multiplier relative to standard vehicle dimensions (1 when unscaled). */
+  scale?: number;
+}
+
+/** Scale a vehicle deck and its hull, fixtures, cabin, seats, and rotors by `(sx, sy, sz)`. */
+export function scaleDeck(deck: Deck, sx: number, sy: number, sz = sx): Deck {
+  if (Math.abs(sx - 1) < 1e-4 && Math.abs(sy - 1) < 1e-4 && Math.abs(sz - 1) < 1e-4) return deck;
+  const sParts = (ps: readonly PropPart[]) => scalePropParts(ps, sx, sy, sz);
+  return {
+    ...deck,
+    y: deck.y * sy,
+    sides: deck.sides.map(([z, half]) => [z * sz, half * sx] as const),
+    helm: { x: deck.helm.x * sx, z: deck.helm.z * sz },
+    ...(deck.helmUp !== undefined ? { helmUp: deck.helmUp * sy } : {}),
+    seats: deck.seats.map((st) => ({ x: st.x * sx, z: st.z * sz, yaw: st.yaw })),
+    hull: sParts(deck.hull),
+    fixtures: deck.fixtures.map((f) => ({
+      ...f,
+      x: f.x * sx,
+      z: f.z * sz,
+      w: f.w * sx,
+      d: f.d * sz,
+      y: f.y * sy,
+      h: f.h * sy,
+      parts: sParts(f.parts),
+    })),
+    ...(deck.cabin
+      ? {
+          cabin: {
+            h: deck.cabin.h * sy,
+            above: deck.cabin.above * sy,
+            roof: sParts(deck.cabin.roof),
+            sides: deck.cabin.sides.map((side) => ({
+              ...side,
+              x: side.x * sx,
+              z: side.z * sz,
+              w: side.w * sx,
+              d: side.d * sz,
+              h: side.h * sy,
+              parts: sParts(side.parts),
+            })),
+          },
+        }
+      : {}),
+    ...(deck.rotors
+      ? {
+          rotors: deck.rotors.map((r) => ({
+            ...r,
+            x: r.x * sx,
+            y: r.y * sy,
+            z: r.z * sz,
+            reach: r.reach * Math.max(sx, sz),
+            parts: sParts(r.parts),
+          })),
+        }
+      : {}),
+  };
+}
+
+/** True when an occupant physically fits inside this vehicle deck's cabin (open decks always fit). */
+export function canFitInDeck(deck: Deck, occupant: OccupantProfile): boolean {
+  if (!deck.cabin || deck.afoot) return true;
+  const cabW = deck.sides.length ? Math.max(...deck.sides.map(([, half]) => half * 2)) : 1.6;
+  const head = deck.headroomM ?? deck.cabin.h;
+  return occupant.widthM <= cabW * 0.92 && occupant.heightM <= head * 1.65;
 }
 /** Whether there is anywhere on it for somebody who comes along. */
 export const takesGuests = (deck: Deck): boolean => !deck.afoot && !(deck.low && !deck.seats.length);

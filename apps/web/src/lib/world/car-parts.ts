@@ -1,4 +1,4 @@
-import type { Cabin, CabinSide, Deck, Fixture } from './decks';
+import { scaleDeck, type Cabin, type CabinSide, type Deck, type Fixture } from './decks';
 import { shade, type PropPart } from './prop-parts';
 
 // Cars, put together from what they are made of: a body, a size, a colour, what the workshop has fitted, and how it has
@@ -17,6 +17,8 @@ export interface CarBuild {
   mods?: readonly string[];
   /** 0 looked after, 1 worn, 2 falling apart. */
   wear?: 0 | 1 | 2;
+  /** Optional physical scale factor for non-standard world traditions (1 = exact legacy car). */
+  scale?: number;
 }
 
 interface Shape {
@@ -372,7 +374,9 @@ function insides(b: CarBuild): { fixtures: Fixture[]; seats: Deck['seats']; helm
 }
 
 const decks = new Map<string, Deck>();
-export const carKey = (b: CarBuild): string => `${b.body}|${b.w}|${b.d}|${b.paint}|${[...(b.mods ?? [])].sort().join()}|${b.wear ?? 0}`;
+const hasCustomScale = (b: CarBuild): boolean => b.scale !== undefined && Math.abs(b.scale - 1) >= 1e-4;
+export const carKey = (b: CarBuild): string =>
+  `${b.body}|${b.w}|${b.d}|${b.paint}|${[...(b.mods ?? [])].sort().join()}|${b.wear ?? 0}${hasCustomScale(b) ? `|s${b.scale!.toFixed(3)}` : ''}`;
 
 /** A car with its inside: where to sit, and sides and a roof that come off to look at whoever is in there. */
 export function carDeck(b: CarBuild): Deck {
@@ -413,6 +417,17 @@ export function carDeck(b: CarBuild): Deck {
     fixtures,
     ...(cabin ? { cabin } : {}),
   };
+  if (hasCustomScale(b)) {
+    const s = Math.max(0.76, Math.min(1.38, b.scale!));
+    const sy = Math.max(0.84, Math.min(1.32, 0.56 + 0.44 * s));
+    const scaled = scaleDeck(deck, s, sy, s);
+    deck = {
+      ...scaled,
+      seatHeightM: Math.round(0.44 * s * 1000) / 1000,
+      headroomM: Math.round((deck.cabin?.h ?? 1.15) * sy * 1000) / 1000,
+      scale: s,
+    };
+  }
   if (decks.size > 240) decks.clear();
   decks.set(key, deck);
   return deck;
@@ -423,10 +438,12 @@ function seatsIn(b: CarBuild): PropPart[] {
   const deck = carDeck(b);
   const cowl = SHAPES[b.body].cowl * b.d;
   const up = liftOf(b);
+  const s = hasCustomScale(b) ? Math.max(0.76, Math.min(1.38, b.scale!)) : 1;
+  const sy = hasCustomScale(b) ? Math.max(0.84, Math.min(1.32, 0.56 + 0.44 * s)) : 1;
   return [
     ...deck.fixtures.flatMap((f) => f.parts.filter((p) => p.s === 'box' && !p.glow && Math.min(p.w, p.h) > 0.06)),
     // The wheel, edge on to the seat.
-    bit(deck.helm.x, 0.68 + up, Math.min(cowl - 0.2, deck.helm.z + 0.42), 0.32, 0.26, 0.03, '#15181d'),
+    bit(deck.helm.x, (0.68 + up) * sy, Math.min(cowl * s - 0.2 * s, deck.helm.z + 0.42 * s), 0.32 * s, 0.26 * sy, 0.03 * s, '#15181d'),
     // Behind glass nobody sees whether an edge is rounded.
   ].map((p) => ({ ...p, fine: true, sharp: true }));
 }
