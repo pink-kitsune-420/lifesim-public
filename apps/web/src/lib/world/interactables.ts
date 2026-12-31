@@ -1571,6 +1571,47 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     }
   }
   const myHouseRoom = ctrl.isOutside ? ctrl.getOpenWorld().houseAt(me.x, me.z, me.y) : null;
+  const insidePlaceId = myHouseRoom?.placeId ?? game.player.location;
+  const jobState = game.player.flags.job as { id?: string } | undefined;
+  const jobDef = jobState?.id
+    ? game.content.customRegistry<{ id: string; title: string; placeId: string; wagePerHour: number }>('jobs')?.get(jobState.id)
+    : undefined;
+  if (jobDef && jobDef.placeId === insidePlaceId && (!ctrl.isOutside || myHouseRoom)) {
+    const placeTags = game.world.places[insidePlaceId]?.tags ?? [];
+    const workKind =
+      placeTags.includes('cafe') || placeTags.includes('bar') || placeTags.includes('shop')
+        ? 'cafe-bar'
+        : placeTags.includes('office') || placeTags.includes('library') || placeTags.includes('study')
+          ? 'course'
+          : 'workstation';
+    const counter = zone.stations.find((s) => s.kind === 'shop' || s.kind === 'cafe-bar' || s.kind === 'workstation' || s.kind === 'course');
+    const sx = counter?.x ?? me.x;
+    const sz = counter?.z ?? me.z;
+    if (!out.some((i) => i.id === 'work:live-shift')) {
+      out.push({
+        id: 'work:live-shift',
+        kind: 'station',
+        label: jobDef.title,
+        detail: `€${jobDef.wagePerHour}/h shift`,
+        verb: 'Start Shift',
+        x: sx,
+        z: sz,
+        blocked: null,
+        station: {
+          id: `${insidePlaceId}:work-shift`,
+          roomId: myHouseRoom?.roomId ?? zone.room.id,
+          label: jobDef.title,
+          kind: workKind,
+          furnitureType: 'counter',
+          x: sx,
+          z: sz,
+          radiusM: 2.5,
+          posture: 'stand',
+          seats: 1,
+        },
+      });
+    }
+  }
   for (const st of zone.stations) {
     if (far(st) > reach(Math.max(REACH.station, st.radiusM ?? 0)) || (st.y !== undefined && Math.abs(me.y - st.y) >= 1.6)) continue;
     // Isolate indoor/outdoor stations so exterior building walls never leak indoor furniture prompts onto the street.

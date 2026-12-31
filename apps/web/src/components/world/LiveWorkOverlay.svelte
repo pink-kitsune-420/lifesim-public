@@ -1,5 +1,7 @@
 <script lang="ts">
   import {
+    cancelLiveInteraction,
+    cancelWorkLive,
     jobRolesOf,
     liveInteractionOf,
     selectWorkstationDef,
@@ -58,6 +60,14 @@
     const processes = work.domain === 'workstation' && work.workstationDefId ? stationProcessesFor(g, work.workstationDefId) : [];
     const roles = jobRolesOf(g).slice(0, 12);
     const activeRole = work.roleId ? roles.find((r) => r.id === work.roleId) : roles[0];
+    const totalSteps = work.domain === 'workstation' || work.domain === 'cafe-bar' ? 3 : 2;
+    const stepNum = Math.min(totalSteps, work.step + 1);
+    const pct = Math.min(100, Math.round((Math.min(work.step, totalSteps) / totalSteps) * 100));
+    const payBadge = activeRole
+      ? `€${activeRole.wagePerHour}/h${work.earnedTotal > 0 ? ` · +€${work.earnedTotal}` : ''}`
+      : work.earnedTotal > 0
+        ? `+€${work.earnedTotal}`
+        : '';
     const domainTitle =
       work.domain === 'workstation'
         ? labels.workstation
@@ -72,8 +82,24 @@
                 ? labels.ledger
                 : labels.desk
             : labels.gym;
-    return { work, labels, workstations, processes, roles, activeRole, domainTitle };
+    return { work, labels, workstations, processes, roles, activeRole, totalSteps, stepNum, pct, payBadge, domainTitle };
   });
+
+  function exitWork() {
+    session.mutate((g) => {
+      cancelWorkLive(g, g.player.id);
+      cancelLiveInteraction(g, g.player.id);
+    });
+    notice = '';
+  }
+
+  function onWorkKeyDown(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || !view) return;
+    const target = e.target as HTMLElement | null;
+    if (target && /^(INPUT|SELECT|TEXTAREA)$/i.test(target.tagName)) return;
+    e.preventDefault();
+    exitWork();
+  }
 
   function pickPlayMode(mode: WorldVerbPlayMode) {
     session.mutate((g) => {
@@ -172,6 +198,8 @@
   }
 </script>
 
+<svelte:window onkeydown={onWorkKeyDown} />
+
 {#if view}
   <aside class="work-dock" class:collapsed={dockCollapsed} aria-label={view.domainTitle} data-testid="live-work-overlay">
     <div class="wd-head">
@@ -183,6 +211,15 @@
 
     {#if !dockCollapsed}
       <div class="wd-body">
+        <div class="wd-progress-head" data-testid="work-progress-bar">
+          <span>{view.work.domain === 'workout' ? 'Set' : 'Step'} {view.stepNum}/{view.totalSteps}</span>
+          {#if view.payBadge && view.work.domain !== 'workout'}
+            <strong class="wd-pay">{view.payBadge}</strong>
+          {/if}
+        </div>
+        <div class="wd-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={view.pct}>
+          <i style="width:{view.pct}%"></i>
+        </div>
         <div class="wd-pills" role="group" aria-label="WorldVerb play mode">
           {#each PLAY_MODES as pm}
             <button type="button" class:active={view.work.playMode === pm.id} onclick={() => pickPlayMode(pm.id)}>{pm.label}</button>
@@ -236,6 +273,7 @@
                     : 'Work Step'}
             </button>
             <button type="button" onclick={() => advanceWs(true)}>Finish</button>
+            <button type="button" data-testid="work-live-done-btn" onclick={exitWork}>Done (Esc)</button>
           </div>
         {:else if view.work.domain === 'cafe-bar'}
           <div class="wd-pills" role="group" aria-label="Counter mode">
@@ -255,7 +293,9 @@
                     ? 'Serve Patron'
                     : 'Ring Up Till'}
             </button>
+            <button type="button" data-testid="work-quick-finish-btn" onclick={() => advanceCafe(true)}>Quick Finish</button>
             <button type="button" onclick={() => ui.open('shop', null)}>Shop Menu</button>
+            <button type="button" data-testid="work-live-done-btn" onclick={exitWork}>Done (Esc)</button>
           </div>
         {:else if view.work.domain === 'desk'}
           <div class="wd-pills" role="group" aria-label="Desk activity">
@@ -277,6 +317,7 @@
               {view.work.step >= 1 ? 'Complete Block' : 'Work Step'}
             </button>
             <button type="button" onclick={() => advanceDesk(true)}>Finish</button>
+            <button type="button" data-testid="work-live-done-btn" onclick={exitWork}>Done (Esc)</button>
           </div>
         {:else if view.work.domain === 'workout'}
           <div class="wd-pills" role="group" aria-label="Training mode">
@@ -294,6 +335,7 @@
               {view.work.step >= 1 ? 'Finish Set' : 'Next Set'}
             </button>
             <button type="button" onclick={() => ui.open('train', null)}>Workout Planner</button>
+            <button type="button" data-testid="work-live-done-btn" onclick={exitWork}>Done (Esc)</button>
           </div>
         {/if}
 
@@ -359,6 +401,36 @@
   .wd-meta {
     font-size: 0.72rem;
     color: #cbd5e1;
+  }
+  .wd-progress-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.71rem;
+    color: #cbd5e1;
+  }
+  .wd-pay {
+    color: #86efac;
+    font-weight: 700;
+  }
+  .wd-progress {
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+    overflow: hidden;
+  }
+  .wd-progress i {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, #f0c46a, #38bdf8);
+    transition: width 180ms ease;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .wd-progress i {
+      transition: none;
+    }
   }
   .wd-pills {
     display: flex;

@@ -6,8 +6,11 @@
     openKitchenPickerLive,
     placeVenueKind,
     startBedLive,
+    startCafeBarLive,
+    startDeskLive,
     startGroomingLive,
     startSinkDishwashLive,
+    startWorkstationLive,
     todaysScheduledRoutines,
     weatherOver,
   } from '@lifesim/bundled';
@@ -42,7 +45,11 @@
     const dayNum = dayOf(g.world.time) + 1;
     const opts = g.options(me.id);
     const shiftOpt = opts.find((o) => o.enabled && /^work\.(shift|clock-in|work)(\b|$)/i.test(o.actionId));
-    const hasJob = !!me.flags.job || !!shiftOpt;
+    const jobState = me.flags.job as { id?: string; owed?: number } | undefined;
+    const jobDef = jobState?.id
+      ? g.content.customRegistry<{ id: string; title: string; placeId: string; wagePerHour: number }>('jobs')?.get(jobState.id)
+      : undefined;
+    const hasJob = !!jobState || !!shiftOpt;
 
     const liveWorld = isWalkableWorldMode(ui.worldViewMode) && interactionModeOf(g) === 'live';
 
@@ -80,7 +87,48 @@
         },
       });
     }
-    if (shiftOpt && suggestions.length < 2) {
+    if (jobDef && me.location === jobDef.placeId && suggestions.length < 2) {
+      suggestions.push({
+        id: 'start-shift',
+        label: 'Start Shift',
+        hint: `${jobDef.title} · €${jobDef.wagePerHour}/h`,
+        run: (el) => {
+          if (liveWorld) {
+            session.mutate((game) => {
+              const p = game.place(game.player.location);
+              if (p.tags.includes('cafe') || p.tags.includes('bar') || p.tags.includes('shop')) {
+                startCafeBarLive(game, game.player.id, { mode: p.tags.includes('shop') ? 'shop-clerk' : 'barista' });
+              } else if (p.tags.includes('office') || p.tags.includes('library') || p.tags.includes('study')) {
+                startDeskLive(game, game.player.id, { mode: 'computer' });
+              } else {
+                startWorkstationLive(game, game.player.id);
+              }
+            });
+          } else if (shiftOpt) {
+            void session.perform(shiftOpt.key);
+          } else {
+            ui.open('act', el);
+          }
+        },
+      });
+    } else if (jobDef && me.location !== jobDef.placeId && suggestions.length < 2) {
+      const workPlaceName = g.world.places[jobDef.placeId]?.name ?? jobDef.title;
+      const travelOpt = opts.find(
+        (o) =>
+          o.enabled &&
+          (o.actionId === 'core-life.travel' || o.actionId === 'core-life.arrive') &&
+          (o.variant === jobDef.placeId || o.variant?.endsWith(`:${jobDef.placeId}`)),
+      );
+      suggestions.push({
+        id: 'go-to-work',
+        label: 'Go to Work',
+        hint: workPlaceName,
+        run: (el) => {
+          if (travelOpt) void session.perform(travelOpt.key);
+          else ui.open('act', el, { path: ['Go'] });
+        },
+      });
+    } else if (shiftOpt && suggestions.length < 2) {
       suggestions.push({
         id: 'work-shift',
         label: 'Work Shift',
@@ -168,7 +216,7 @@
   });
 </script>
 
-{#if info && info.dayNum <= 2 && !ui.guideDismissed}
+{#if info && info.dayNum <= 3 && !ui.guideDismissed}
   <section class="guide-bar" data-testid="play-guide-bar" aria-label="Quick guide and suggested next steps">
     <div class="gb-top">
       <div class="gb-chips">

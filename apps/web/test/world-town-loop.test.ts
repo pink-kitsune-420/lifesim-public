@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { BUNDLED_MODS, DEFAULT_MODS } from '@lifesim/bundled';
-import { Game, loadMods } from '@lifesim/engine';
+import {
+  BUNDLED_MODS,
+  DEFAULT_MODS,
+  cancelWorkLive,
+  passTimeResting,
+  startBedLive,
+  startCafeBarLive,
+  stepCafeBarLive,
+  workLiveOf,
+} from '@lifesim/bundled';
+import { Game, dayOf, loadMods } from '@lifesim/engine';
 import { WorldController, recordWorldPosition } from '../src/lib/world/world-controller';
 
 function makeGame() {
@@ -93,5 +102,41 @@ describe('Slice 3 — outdoor nearby places & resident quick-talk loop', () => {
       const shopStations = interior?.stations.filter((s) => s.kind === 'shop') ?? [];
       expect(shopStations.length).toBeGreaterThanOrEqual(1);
     }
+  });
+
+  it('wakes cleanly on Day 2 07:00 after evening sleep-alarm and pays café shift wages to the ledger', () => {
+    const g = makeGame();
+    const pid = g.player.id;
+
+    // 1. Live café barista shift -> ledger records +€18 and state clears
+    const beforeBal = g.stat(pid, 'money');
+    const started = startCafeBarLive(g, pid, { mode: 'barista' });
+    expect(started.domain).toBe('cafe-bar');
+    expect(workLiveOf(g.world, pid)).not.toBeNull();
+    const res = stepCafeBarLive(g, pid, { finish: true });
+    expect(res.done).toBe(true);
+    expect(res.earned).toBe(18);
+    expect(g.stat(pid, 'money')).toBeCloseTo(beforeBal + 18, 2);
+    expect(workLiveOf(g.world, pid)).toBeNull();
+    const ledger = g.world.flags.ledger as { lines?: { account: string; amount: number }[] } | undefined;
+    expect((ledger?.lines ?? []).some((l) => l.account === 'money' && l.amount === 18)).toBe(true);
+
+    // 2. cancelWorkLive exits cleanly mid-shift
+    startCafeBarLive(g, pid, { mode: 'barista' });
+    expect(workLiveOf(g.world, pid)).not.toBeNull();
+    cancelWorkLive(g, pid);
+    expect(workLiveOf(g.world, pid)).toBeNull();
+
+    // 3. Evening sleep-alarm at 22:30 wakes on Day 2 07:00
+    const curMod = g.world.time % 1440;
+    const to2230 = (22 * 60 + 30 - curMod + 1440) % 1440;
+    g.advance(to2230);
+    expect(dayOf(g.world.time)).toBe(0);
+    startBedLive(g, pid, { mode: 'sleep' });
+    const slept = passTimeResting(g, pid, 'sleep-alarm');
+    expect(slept.ok).toBe(true);
+    expect(dayOf(g.world.time)).toBe(1);
+    expect(g.world.time % 1440).toBe(7 * 60);
+    expect(g.stat(pid, 'need.energy')).toBeGreaterThanOrEqual(70);
   });
 });

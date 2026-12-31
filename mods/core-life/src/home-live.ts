@@ -1216,7 +1216,15 @@ export function passTimeResting(
   if (kind === 'sleep-alarm') {
     const mul = cur.domain === 'bed' ? (cur.bedComfortMul ?? 1.0) : 1.0;
     const bonusNote = cur.bedAttire === 'pajamas' ? ' (cozy pajamas +18%)' : cur.bedAttire === 'underwear' ? ' (breathable +12%)' : '';
-    game.advance(420);
+    const alarmMin = (cur.alarmHour ?? 7) * 60;
+    const curMod = game.world.time % 1440;
+    let sleepMin = 420;
+    if (curMod >= 1080 || curMod < alarmMin) {
+      let delta = alarmMin - curMod;
+      if (delta <= 0) delta += 1440;
+      sleepMin = Math.max(360, Math.min(570, delta));
+    }
+    game.advance(sleepMin);
     game.addStats(actorId, { 'need.energy': Math.round(75 * mul) });
     addConditionIfRegistered(game, actorId, 'well-rested', 10);
     writeState(game, { ...cur, restPose: 'seated' });

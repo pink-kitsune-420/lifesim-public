@@ -28,6 +28,7 @@
   import PersonPop from './PersonPop.svelte';
   import PlacePop from './PlacePop.svelte';
   import PlayGuideBar from './PlayGuideBar.svelte';
+  import MorningSummaryBanner from './MorningSummaryBanner.svelte';
   import Pop from './Pop.svelte';
   import Scene from './Scene.svelte';
   import StatePop from './StatePop.svelte';
@@ -304,6 +305,7 @@
   {/if}
   <div class="chrome-wrap" inert={modalOpen} aria-hidden={modalOpen ? 'true' : undefined}>
     <PlayGuideBar />
+    <MorningSummaryBanner />
   </div>
   {#if perfEnabled}
     <PerfOverlay />
