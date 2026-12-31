@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import {
   carriedPlateOf,
   closetGarmentsOf,
+  dishwareStateOf,
   fridgeShelvesOf,
   homeLiveOf,
   kitchenLiveOf,
@@ -17,6 +18,7 @@ import {
   stepKitchenPrep,
   stepKitchenStove,
   stepLaundryLive,
+  stepSinkDishwashLive,
   stepTidyLive,
   stepCafeBarLive,
   stepDeskLive,
@@ -50,6 +52,8 @@ export interface LivePickPayload {
     | 'kitchen-oven-door'
     | 'kitchen-plate'
     | 'kitchen-bite'
+    | 'kitchen-wash-step'
+    | 'kitchen-dry-rack'
     | 'fridge-pick'
     | 'home-bed-step'
     | 'home-groom-step'
@@ -281,7 +285,7 @@ export class LiveStation3DProps {
       : tt
         ? `c:${hasPerch}:${tt.gameKind}:${tt.moveCount}:${censorStyle}:${opts?.censorActive ? 1 : 0}`
         : kState
-          ? `k:${hasPerch}:${snappedTurns}:${kState.stage}:${kState.cookingStyle ?? ''}:${kState.gatherIndex ?? 0}:${kState.miseEnPlaceReady ? 1 : 0}:${kState.counterMessLevel ?? 0}:${kState.midCookDash?.active ? 1 : 0}:${kState.prepMethod ?? ''}:${kState.cookMethod ?? ''}:${kState.ovenDoorOpen ? 1 : 0}:${kState.panScorched ? 1 : 0}:${kState.rinsed ? 1 : 0}:${kState.mixed ? 1 : 0}:${kState.chopsDone}:${kState.donenessPct}:${kState.pickedItems.join(',')}:${kState.seasoningIds.join(',')}:${shelfCount}`
+          ? `k:${hasPerch}:${snappedTurns}:${kState.stage}:${kState.sinkState?.step ?? ''}:${kState.sinkState?.waterFilled ? 1 : 0}:${kState.sinkState?.washedCount ?? 0}:${kState.stage === 'sink' ? `${dishwareStateOf(game.world, kState.placeId).dirtyQueue?.length ?? 0}:${dishwareStateOf(game.world, kState.placeId).dryingPlates}` : ''}:${kState.cookingStyle ?? ''}:${kState.gatherIndex ?? 0}:${kState.miseEnPlaceReady ? 1 : 0}:${kState.counterMessLevel ?? 0}:${kState.midCookDash?.active ? 1 : 0}:${kState.prepMethod ?? ''}:${kState.cookMethod ?? ''}:${kState.ovenDoorOpen ? 1 : 0}:${kState.panScorched ? 1 : 0}:${kState.rinsed ? 1 : 0}:${kState.mixed ? 1 : 0}:${kState.chopsDone}:${kState.donenessPct}:${kState.pickedItems.join(',')}:${kState.seasoningIds.join(',')}:${shelfCount}`
           : hState
             ? `h:${hasPerch}:${snappedTurns}:${hState.domain}:${hState.step}:${hState.doorOpen ? 1 : 0}:${hState.groomingActivity ?? ''}:${hState.laundryStage ?? ''}:${hState.couchProp ?? ''}:${hState.domain === 'tidy' ? roomClutterOf(game.world, hState.placeId, hState.roomId) : 0}:${hState.heldGarmentId ?? ''}`
             : wState
@@ -953,6 +957,58 @@ export class LiveStation3DProps {
       );
       fork.position.set(0.19, eatY + 0.016, eatZ);
       this.group.add(food, fork);
+    } else if (stage === 'sink') {
+      const dw = dishwareStateOf(game.world, kState.placeId);
+      const queue = dw.dirtyQueue ?? [];
+      const ss = kState.sinkState;
+      // Left side: stacked dirty/greasy/burnt dishes
+      const grimeHex: Record<string, number> = { dirty: 0xf1f5f9, greasy: 0xd97706, burnt: 0x292524 };
+      queue.slice(0, 5).forEach((item, i) => {
+        const plate = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.105, 0.088, 0.022, 14),
+          new THREE.MeshStandardMaterial({ color: grimeHex[item.grime] ?? 0xf1f5f9, roughness: item.grime === 'burnt' ? 0.92 : 0.48 }),
+        );
+        plate.position.set(-0.26, surfaceY + 0.018 + i * 0.024, -0.02);
+        this.group.add(plate);
+      });
+      // Center basin: soapy water & bubbles when filled + clickable sponge/active dish
+      if (ss?.waterFilled) {
+        const water = new THREE.Mesh(
+          new THREE.BoxGeometry(0.32, 0.016, 0.28),
+          new THREE.MeshStandardMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.72, roughness: 0.22 }),
+        );
+        water.position.set(0, surfaceY + 0.008, 0);
+        this.group.add(water);
+        const bubbleMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, emissive: 0xe0f2fe, emissiveIntensity: 0.25, roughness: 0.35 });
+        for (let i = 0; i < 4; i++) {
+          const b = new THREE.Mesh(new THREE.SphereGeometry(0.026 + (i % 2) * 0.008, 8, 6), bubbleMat);
+          b.position.set(-0.08 + i * 0.055, surfaceY + 0.022, i % 2 === 0 ? -0.05 : 0.05);
+          this.group.add(b);
+        }
+      }
+      addHotspot(new THREE.BoxGeometry(0.095, 0.042, 0.068), 0xfacc15, 0.02, surfaceY + 0.032, 0.04, {
+        kind: 'kitchen-wash-step',
+        label: 'Wash / scrub dishes',
+      });
+      // Right side: slatted Drying Rack with gleaming upright white plates
+      const rack = new THREE.Mesh(
+        new THREE.BoxGeometry(0.24, 0.026, 0.26),
+        new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.52, metalness: 0.35 }),
+      );
+      rack.position.set(0.28, surfaceY + 0.015, 0);
+      this.group.add(rack);
+      if (dw.dryingPlates > 0) {
+        const cleanMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, emissive: 0xbae6fd, emissiveIntensity: 0.18, roughness: 0.25 });
+        const count = Math.min(5, dw.dryingPlates);
+        for (let i = 0; i < count; i++) {
+          const upright = new THREE.Mesh(new THREE.CylinderGeometry(0.098, 0.098, 0.014, 14), cleanMat);
+          upright.rotation.z = Math.PI / 2 - 0.18;
+          upright.position.set(0.21 + i * 0.036, surfaceY + 0.095, 0);
+          upright.userData.livePick = { kind: 'kitchen-dry-rack', label: 'Towel-dry & put away' } satisfies LivePickPayload;
+          this.pickables.push(upright);
+          this.group.add(upright);
+        }
+      }
     }
   }
 
@@ -1230,7 +1286,24 @@ export class LiveStation3DProps {
         else if (payload.kind === 'kitchen-oven-door') stepKitchenStove(game, game.player.id, 'toggle-oven-door');
         else if (payload.kind === 'kitchen-plate') plateKitchenMeal(game, game.player.id);
         else if (payload.kind === 'kitchen-bite') takePlatedBite(game, game.player.id);
-        else if (payload.kind === 'home-bed-step') stepBedLive(game, game.player.id);
+        else if (payload.kind === 'kitchen-wash-step') {
+          const ss = kitchenLiveOf(game.world, game.player.id)?.sinkState;
+          const act =
+            ss?.step === 'stack'
+              ? 'stack'
+              : ss?.step === 'water-soap'
+                ? 'water-soap'
+                : ss?.step === 'soak'
+                  ? 'soak'
+                  : ss?.step === 'rinse'
+                    ? 'rinse'
+                    : ss?.step === 'dry'
+                      ? 'put-away-dry'
+                      : 'scrub';
+          stepSinkDishwashLive(game, game.player.id, act);
+        } else if (payload.kind === 'kitchen-dry-rack') {
+          stepSinkDishwashLive(game, game.player.id, 'put-away-dry');
+        } else if (payload.kind === 'home-bed-step') stepBedLive(game, game.player.id);
         else if (payload.kind === 'home-groom-step') stepGroomingLive(game, game.player.id);
         else if (payload.kind === 'home-wardrobe-pick') {
           const entry = closetGarmentsOf(game, game.player.id)[payload.index ?? 0];

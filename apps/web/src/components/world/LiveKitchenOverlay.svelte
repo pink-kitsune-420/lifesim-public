@@ -16,6 +16,7 @@
     fridgeShelvesOf,
     grabCleanPlate,
     isRawIllnessRiskItem,
+    isSparklingKitchen,
     kitchenEraLabelsOf,
     kitchenLiveOf,
     kitchenReachOf,
@@ -40,8 +41,10 @@
     startKitchenPrep,
     startKitchenStove,
     startLiveInteraction,
+    startSinkDishwashLive,
     stepKitchenPrep,
     stepKitchenStove,
+    stepSinkDishwashLive,
     suggestCookingStyleFor,
     suggestKitchenActionsFor,
     takePlatedBite,
@@ -56,6 +59,7 @@
     type KitchenSuggestion,
     type MealPortions,
     type PrepMethod,
+    type SinkWashAction,
   } from '@lifesim/bundled';
   import { session } from '../../lib/session.svelte';
   import { ui } from '../../lib/ui.svelte';
@@ -154,6 +158,7 @@
     const sensory = cookSensoryStageOf(state);
     const storageGroups = foodSourcesGroupedOf(g, g.player.id, state.placeId);
     const dishware = dishwareStateOf(g.world, state.placeId);
+    const sparkling = isSparklingKitchen(g.world, state.placeId);
     const activePrep = prepMethods.find((m) => m.id === (state.prepMethod ?? 'cutting-board')) ?? prepMethods[0]!;
     const activeCook = cookMethods.find((m) => m.id === (state.cookMethod ?? 'skillet')) ?? cookMethods[0]!;
     const shelves = fridgeShelvesOf(g, g.player.id);
@@ -202,6 +207,7 @@
       sensory,
       storageGroups,
       dishware,
+      sparkling,
       cookMethods,
       activePrep,
       activeCook,
@@ -487,21 +493,19 @@
     atmosphereAudio.playFoley('complete');
   }
 
+  function doSinkStep(action: SinkWashAction) {
+    session.mutate((g) => {
+      const res = stepSinkDishwashLive(g, g.player.id, action);
+      say(res.notice, res.ok ? 'ok' : 'warn');
+    });
+    atmosphereAudio.playFoley(action === 'put-away-dry' || action === 'stack' ? 'clink' : 'splash');
+  }
+
   function toSink() {
     session.mutate((g) => {
       const placeId = view?.state.placeId ?? g.player.location;
       eatPlatedMeal(g, g.player.id);
-      startLiveInteraction(g, {
-        actorId: g.player.id,
-        stationKind: 'kitchen-sink',
-        stationId: `${placeId}:sink`,
-        label: view?.labels.sink ?? 'Kitchen Sink',
-        placeId,
-        focusCamera: true,
-      });
-      if (dirtyDishesAt(g, placeId) > 0) {
-        washKitchenDishes(g, g.player.id, placeId, { scrubbed: true });
-      }
+      startSinkDishwashLive(g, g.player.id, placeId);
     });
     atmosphereAudio.playFoley('splash');
   }
@@ -551,6 +555,10 @@
             <span class="ko-pill">{view.dirtyCount} dirty dish(es)</span>
           {:else if st.stage === 'eat' && st.platedMeal}
             <span class="ko-pill">{st.platedMeal.bitesLeft}/3 bites · {st.platedMeal.tierLabel}</span>
+          {:else if st.stage === 'sink'}
+            <span class="ko-pill" class:gold={view.sparkling}>
+              {view.dishware.dirtyQueue?.length ?? view.dishware.dirtyPlates} dirty · {view.dishware.dryingPlates} wet · {view.dishware.cleanPlates} clean
+            </span>
           {/if}
         {/if}
         {#if isPlanner}
@@ -585,6 +593,11 @@
           <button type="button" onclick={doWalkAway}>Cancel</button>
         </div>
       {:else if st.stage === 'fridge' || isPlanner}
+        {#if view.sparkling}
+          <div class="ko-reach" data-testid="sparkling-kitchen-badge">
+            <span>Sparkling Kitchen active (+10% cooking quality &amp; joy!)</span>
+          </div>
+        {/if}
         {#if isPlanner}
           <div class="ko-style-box" data-testid="kitchen-style-selector">
             <div class="ko-row" role="group" aria-label="Cooking style">
@@ -789,6 +802,11 @@
           </button>
         </div>
       {:else if st.stage === 'stove'}
+        {#if view.sparkling}
+          <div class="ko-reach" data-testid="sparkling-kitchen-badge">
+            <span>Sparkling Kitchen active (+10% cooking quality &amp; joy!)</span>
+          </div>
+        {/if}
         {#if st.midCookDash?.active}
           <div class="ko-reach warn" data-testid="kitchen-dash-banner">
             <span>{st.midCookDash.caption} (pan is still heating!)</span>
@@ -922,6 +940,52 @@
           {/if}
           <button type="button" data-testid="kitchen-eat-btn" onclick={doEat}>Finish Eating</button>
           <button type="button" data-testid="kitchen-to-sink-btn" onclick={toSink}>Wash at {view.labels.sink}</button>
+        </div>
+      {:else if st.stage === 'sink'}
+        {@const ss = st.sinkState}
+        {@const q = view.dishware.dirtyQueue ?? []}
+        <div class="ko-row" data-testid="kitchen-sink-counts">
+          <span class="ko-pill">Sink: {q.length} dirty</span>
+          <span class="ko-pill">Drying Rack: {view.dishware.dryingPlates} wet</span>
+          <span class="ko-pill">Cupboard: {view.dishware.cleanPlates} clean</span>
+        </div>
+        {#if q.length > 0}
+          <div class="ko-shelves" data-testid="kitchen-sink-grime-list">
+            {#each q.slice(0, 6) as d (d.id)}
+              <span class="ko-item" class:picked={d.grime === 'burnt'}>
+                {d.label}
+                <small>{d.grime === 'burnt' ? (d.soaked ? 'Soaked' : 'Burnt — Soak!') : d.grime === 'greasy' ? 'Greasy' : 'Dirty'}</small>
+              </span>
+            {/each}
+          </div>
+        {/if}
+        {#if st.roleplayCaption}<p class="ko-muted">{st.roleplayCaption}</p>{/if}
+        <div class="ko-row">
+          {#if ss?.step === 'stack'}
+            <button type="button" class="primary" data-testid="sink-step-btn" onclick={() => doSinkStep('stack')}>Stack by Sink</button>
+          {:else if ss?.step === 'water-soap'}
+            <button type="button" class="primary" data-testid="sink-step-btn" onclick={() => doSinkStep('water-soap')}>
+              {ss.eraBasin ? 'Fill Washbasin' : 'Fill Warm Water & Soap'}
+            </button>
+          {:else if ss?.step === 'soak'}
+            <button type="button" class="primary" data-testid="sink-step-btn" onclick={() => doSinkStep('soak')}>Soak Burnt Pan</button>
+          {:else if ss?.step === 'scrub'}
+            <button type="button" class="primary" data-testid="sink-step-btn" onclick={() => doSinkStep('scrub')}>Scrub Dish</button>
+          {:else if ss?.step === 'rinse'}
+            <button type="button" class="primary" data-testid="sink-step-btn" onclick={() => doSinkStep('rinse')}>Rinse to Drying Rack</button>
+          {:else if ss?.step === 'dry' || view.dishware.dryingPlates > 0}
+            <button type="button" class="primary" data-testid="sink-dry-rack-btn" onclick={() => doSinkStep('put-away-dry')}>
+              Towel-Dry &amp; Put Away
+            </button>
+          {:else}
+            <button type="button" class="primary" data-testid="sink-done-btn" onclick={doWalkAway}>Done (Spotless!)</button>
+          {/if}
+          {#if ss?.dishwasherAvailable && (q.length > 0 || view.dishware.dryingPlates > 0)}
+            <button type="button" data-testid="sink-dishwasher-btn" onclick={() => doSinkStep('dishwasher')}>Dishwasher (2 min)</button>
+          {/if}
+          {#if q.length > 0 || view.dishware.dryingPlates > 0}
+            <button type="button" data-testid="sink-quick-wash-btn" onclick={() => doSinkStep('quick-wash')}>Quick Wash All</button>
+          {/if}
         </div>
       {/if}
       {#if notice}<p class="ko-note" class:warn={noticeTone === 'warn'} role="status">{notice}</p>{/if}

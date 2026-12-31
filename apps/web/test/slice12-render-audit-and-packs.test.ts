@@ -35,11 +35,13 @@ import {
   startKitchenGatherAndCook,
   startKitchenPrep,
   startKitchenStove,
+  startSinkDishwashLive,
   startTabletopSession,
   startWorkstationLive,
   stepBedLive,
   stepKitchenPrep,
   stepKitchenStove,
+  stepSinkDishwashLive,
   stepWorkstationLive,
   tabletopSessionForActor,
   workEraLabelsOf,
@@ -533,6 +535,38 @@ describe('Slice 12 — render audit fixes, 13-pack live sweep & MP parity', () =
     // Pedestal table has top + 4 legs at height ~0.78; hearth stone sits low at y=0.025
     const hasHighPedestal = liveProps.group.children.some((c) => c instanceof THREE.Mesh && c.position.y > 0.7 && c.position.y < 0.8);
     expect(hasHighPedestal).toBe(false);
+
+    liveProps.dispose(scene);
+    cancelKitchenLive(game, pid);
+    cancelLiveInteraction(game, pid);
+  });
+
+  it('Slice 12d-2: renders 3D sink soapy water, dirty/greasy/burnt stack & clickable drying rack without fake table', () => {
+    const { game } = makeDefaultGame(458);
+    const pid = game.player.id;
+    const scene = new THREE.Scene();
+    const liveProps = new LiveStation3DProps();
+
+    game.give(pid, 'groceries', 2);
+    openKitchenPickerLive(game, pid);
+    setKitchenCookingStyle(game, pid, 'sloppy');
+    startKitchenGatherAndCook(game, pid, { cookMethod: 'skillet' });
+    expect(plateKitchenMeal(game, pid).ok).toBe(true);
+
+    startSinkDishwashLive(game, pid, game.player.location);
+    stepSinkDishwashLive(game, pid, 'stack');
+    stepSinkDishwashLive(game, pid, 'water-soap');
+    const liveSink = liveInteractionOf(game.world, pid);
+    const perch: Perch = {
+      x: 1.0,
+      z: 1.0,
+      yaw: 0,
+      posture: 'stand',
+      on: { surface: 0.91, reach: { x: 0, z: 0.35 }, foot: { x: 1.0, z: 0.5, w: 0.8, d: 0.6 }, turns: 0 },
+    };
+    liveProps.sync(scene, game, liveSink, { x: 1.0, y: 0, z: 1.0, yawRad: 0 }, { perch });
+    expect(liveProps.group.parent).toBe(scene);
+    expect(liveProps.group.children.length).toBeGreaterThanOrEqual(7);
 
     liveProps.dispose(scene);
     cancelKitchenLive(game, pid);

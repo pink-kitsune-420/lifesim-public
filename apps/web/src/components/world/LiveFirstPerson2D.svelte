@@ -10,8 +10,10 @@
     checkersRules,
     chessRules,
     clearActiveTabletopGame,
+    dishwareStateOf,
     eatPlatedMeal,
     fridgeShelvesOf,
+    isSparklingKitchen,
     isTabletopAssistAllowed,
     joinTabletopSeat,
     kitchenEraLabelsOf,
@@ -42,6 +44,7 @@
     startTabletopSession,
     stepKitchenPrep,
     stepKitchenStove,
+    stepSinkDishwashLive,
     tabletopSessionForActor,
     takePlatedBite,
     toggleFridgePick,
@@ -872,6 +875,64 @@
                 </button>
               </div>
               {#if notice}<p class="fpv2d-notice">{notice}</p>{/if}
+            </div>
+          {:else if ks.stage === 'sink' && session.game}
+            {@const dw = dishwareStateOf(session.game.world, ks.placeId)}
+            {@const ss = ks.sinkState}
+            {@const sparkling = isSparklingKitchen(session.game.world, ks.placeId)}
+            <div class="fpv2d-dining" data-testid="fpv2d-sink">
+              <div class="fpv2d-row">
+                <span class="fpv2d-pill">Sink: {dw.dirtyQueue?.length ?? dw.dirtyPlates} dirty</span>
+                <span class="fpv2d-pill">Drying Rack: {dw.dryingPlates} wet</span>
+                <span class="fpv2d-pill">Clean: {dw.cleanPlates}</span>
+                {#if sparkling}<span class="fpv2d-pill">Sparkling (+10%)</span>{/if}
+              </div>
+              <p class="fpv2d-notice">{ks.roleplayCaption ?? 'Wash dishes cleanly step-by-step.'}</p>
+              <div class="fpv2d-row">
+                {#if ss && ss.step !== 'done'}
+                  <button
+                    type="button"
+                    class="primary"
+                    onclick={() =>
+                      session.mutate((g) => {
+                        const act =
+                          ss.step === 'stack'
+                            ? 'stack'
+                            : ss.step === 'water-soap'
+                              ? 'water-soap'
+                              : ss.step === 'soak'
+                                ? 'soak'
+                                : ss.step === 'rinse'
+                                  ? 'rinse'
+                                  : ss.step === 'dry'
+                                    ? 'put-away-dry'
+                                    : 'scrub';
+                        const r = stepSinkDishwashLive(g, g.player.id, act);
+                        notice = r.notice;
+                      })}
+                  >
+                    {ss.step === 'stack'
+                      ? 'Stack by Sink'
+                      : ss.step === 'water-soap'
+                        ? 'Warm Water & Soap'
+                        : ss.step === 'soak'
+                          ? 'Soak Burnt Pan'
+                          : ss.step === 'rinse'
+                            ? 'Rinse to Rack'
+                            : ss.step === 'dry'
+                              ? 'Towel-Dry & Shelve'
+                              : 'Scrub Dish'}
+                  </button>
+                {/if}
+                {#if ss?.dishwasherAvailable && ((dw.dirtyQueue?.length ?? 0) > 0 || dw.dryingPlates > 0)}
+                  <button type="button" onclick={() => session.mutate((g) => stepSinkDishwashLive(g, g.player.id, 'dishwasher'))}>
+                    Dishwasher (2 min)
+                  </button>
+                {/if}
+                <button type="button" onclick={() => session.mutate((g) => stepSinkDishwashLive(g, g.player.id, 'quick-wash'))}>
+                  Quick Wash All
+                </button>
+              </div>
             </div>
           {:else}
             <div class="fpv2d-center-card">

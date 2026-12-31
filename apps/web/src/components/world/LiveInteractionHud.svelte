@@ -49,6 +49,7 @@
     stepKitchenPrep,
     stepKitchenStove,
     stepLaundryLive,
+    stepSinkDishwashLive,
     stepTidyLive,
     stepWorkoutLive,
     stepWorkstationLive,
@@ -240,6 +241,16 @@
       }
       if (kitchenLive.stage === 'plate') return 'Carry to Table';
       if (kitchenLive.stage === 'eat') return 'Take Bite';
+      if (kitchenLive.stage === 'sink') {
+        const s = kitchenLive.sinkState?.step;
+        if (s === 'stack') return 'Stack';
+        if (s === 'water-soap') return 'Water & Soap';
+        if (s === 'soak') return 'Soak';
+        if (s === 'scrub') return 'Scrub';
+        if (s === 'rinse') return 'Rinse';
+        if (s === 'dry') return 'Dry & Shelve';
+        return 'Done';
+      }
     }
     return active && active.stepIndex + 1 >= active.steps.length ? 'Complete' : 'Next Step';
   });
@@ -286,6 +297,7 @@
       }
       if (kitchenLive.stage === 'plate') return 'Plated — ready to eat or share';
       if (kitchenLive.stage === 'eat' && kitchenLive.platedMeal) return `${kitchenLive.platedMeal.bitesLeft}/3 bite(s) left`;
+      if (kitchenLive.stage === 'sink') return kitchenLive.roleplayCaption ?? 'Multi-step dishwashing';
     }
     return active && currentStep ? `Step ${active.stepIndex + 1}/${active.steps.length} · ${currentStep.label}` : '';
   });
@@ -300,6 +312,10 @@
       if (kitchenLive.stage === 'stove') return Math.round(kitchenLive.donenessPct);
       if (kitchenLive.stage === 'plate') return 100;
       if (kitchenLive.stage === 'eat' && kitchenLive.platedMeal) return Math.round(((3 - kitchenLive.platedMeal.bitesLeft) / 3) * 100);
+      if (kitchenLive.stage === 'sink') {
+        const s = kitchenLive.sinkState?.step;
+        return s === 'stack' ? 10 : s === 'water-soap' ? 28 : s === 'soak' ? 45 : s === 'scrub' ? 62 : s === 'rinse' ? 80 : s === 'dry' ? 92 : 100;
+      }
     }
     return active ? Math.round(((active.stepIndex + 0.5) / Math.max(1, active.steps.length)) * 100) : 0;
   });
@@ -328,6 +344,7 @@
       }
       if (kitchenLive.stage === 'plate') return 'Carry plate to the table';
       if (kitchenLive.stage === 'eat') return 'Enjoying your meal';
+      if (kitchenLive.stage === 'sink') return kitchenLive.sinkState?.eraBasin ? 'Washing at the basin' : 'Washing dishes at the sink';
     }
     return currentStep?.foley ? foleyCaption(currentStep.foley) : 'Ready';
   });
@@ -420,6 +437,9 @@
               effectiveProp = 'rinse-hands';
             }
           }
+        } else if (kState.stage === 'sink') {
+          clip = 'wash-scrub';
+          effectiveProp = 'sink';
         }
       }
       if (hState) {
@@ -554,6 +574,27 @@
         } else if (k.stage === 'eat') {
           const bite = takePlatedBite(g, pid);
           if (bite.done) finished = true;
+        } else if (k.stage === 'sink') {
+          const s = k.sinkState?.step;
+          if (s === 'done') {
+            cancelKitchenLive(g, pid);
+            cancelLiveInteraction(g, pid);
+            finished = true;
+          } else {
+            const act =
+              s === 'stack'
+                ? 'stack'
+                : s === 'water-soap'
+                  ? 'water-soap'
+                  : s === 'soak'
+                    ? 'soak'
+                    : s === 'rinse'
+                      ? 'rinse'
+                      : s === 'dry'
+                        ? 'put-away-dry'
+                        : 'scrub';
+            stepSinkDishwashLive(g, pid, act);
+          }
         }
         return;
       }

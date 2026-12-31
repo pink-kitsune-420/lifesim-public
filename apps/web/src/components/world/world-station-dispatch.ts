@@ -16,6 +16,7 @@ import {
   startKitchenStove,
   startLaundryLive,
   startLiveInteraction,
+  startSinkDishwashLive,
   startTabletopSession,
   startTidyLive,
   startWardrobeLive,
@@ -342,6 +343,22 @@ export function dispatchWorldStation(worldCtrl: WorldController | null, station:
     const noticeLabel =
       curStage === 'stove' ? station.label : curStage === 'fridge' ? kitchenEraLabelsOf(g.world).coldStorage : 'What would you like to cook?';
     opts.onNotice?.(`${noticeLabel} — choose ingredients or cooking style (Esc to close).`);
+    return;
+  }
+
+  // Multi-step in-world Dishwashing at the real kitchen sink / washbasin (Live mode)
+  if (station.kind === 'dishwash' && mode === 'live') {
+    session.mutate((game) => {
+      startSinkDishwashLive(game, game.player.id, game.player.location);
+    });
+    const started = g.world.flags.liveInteractions as Record<string, { id: string }> | undefined;
+    const liveId = started?.[g.player.id]?.id;
+    if (liveId) {
+      sessionHooks.set(liveId, {
+        onOpenClassic: () => openClassicStation(station, opts),
+      });
+    }
+    opts.onNotice?.(`${kitchenEraLabelsOf(g.world).sink} — step-by-step dishwashing (Esc to close).`);
     return;
   }
 
