@@ -3,6 +3,7 @@ import { limbEdgesAt, modelSheetFor, pelvisMidlineAt, type LimbSegment } from '.
 import { buildPelvisOcclusionBuffer, drawPelvisWrap2D } from './pelvis-wrap-2d';
 import type { VectorParts } from './vector-parts';
 import { chibiIllustrator } from './chibi-illustrator';
+import { fitChibi, supportsChibi, type ChibiRig } from './chibi-rig';
 import { illustrator, type Illustration } from './illustration';
 import type { ModelShape } from '@lifesim/images';
 // Modern Anime & Multi-Style 2D Skeletal Puppet Renderer (HTML5 Canvas 2D).
@@ -68,6 +69,8 @@ export interface Rig2DPuppetActorInput {
   illustration?: Illustration;
   shape?: ModelShape;
   parts?: VectorParts;
+  chibiRig?: ChibiRig | null;
+  tailoredWaist?: number;
 }
 
 export interface Rig2DStageRenderOptions {
@@ -867,8 +870,15 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
   const figureH = height * (hasCompanion ? 0.65 : 0.68);
   const actorGroundY = height * 0.78;
 
-  const project = (yawDeg?: number) =>
-    evaluateRig2DFrame({
+  const useActorChibi = (actor: Rig2DPuppetActorInput) =>
+    !!actor.chibiRig && (!actor.palette.dressState || actor.palette.dressState === 'clothed') && supportsChibi(actor.palette);
+  const applyActorRig = (frame: Rig2DActorFrame, actor: Rig2DPuppetActorInput): Rig2DActorFrame => {
+    if (useActorChibi(actor)) return fitChibi(frame, actor.chibiRig!);
+    if (actor.tailoredWaist !== undefined) return { ...frame, tailoredWaist: actor.tailoredWaist };
+    return frame;
+  };
+  const project = (yawDeg?: number) => {
+    const base = evaluateRig2DFrame({
       actorId: primary.actorId ?? 'player',
       pose: primary.pose,
       keyframed: primary.keyframed,
@@ -893,7 +903,10 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
       liveJoints3D: primary.liveJoints3D,
       liveMotion: primary.liveMotion,
       body: style.render.body?.shape,
+      body2D: useActorChibi(primary) ? primary.chibiRig!.body : undefined,
     });
+    return applyActorRig(base, primary);
+  };
 
   const yaw = primary.yawDeg;
   let primaryFrame = project(cameraMode === 'rear' && yaw !== undefined && !hasCompanion ? yaw + 180 : yaw);
@@ -927,31 +940,35 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
   }
 
   const companionFrame = companion
-    ? evaluateRig2DFrame({
-        actorId: companion.actorId ?? 'companion',
-        pose: companion.pose,
-        keyframed: companion.keyframed,
-        palette: companion.palette,
-        stageWidth: width,
-        stageHeight: height,
-        centerX: width * (pairActionId ? 0.56 : 0.66),
-        groundY: actorGroundY,
-        figureHeightPx: figureH,
-        viewAngle: companion.viewAngle ?? 'three-quarter',
-        yawDeg: companion.yawDeg,
-        pitchDeg: companion.pitchDeg,
-        representationMode,
-        posePreset,
-        showVitalsFx,
-        flipX: companion.flipX ?? true,
-        elapsedSeconds,
-        animationState: companion.animationState,
-        oralState: companion.oralState,
-        expressionOverride: companion.expressionOverride,
-        modAnimations,
-        liveJoints3D: companion.liveJoints3D,
-        body: style.render.body?.shape,
-      })
+    ? applyActorRig(
+        evaluateRig2DFrame({
+          actorId: companion.actorId ?? 'companion',
+          pose: companion.pose,
+          keyframed: companion.keyframed,
+          palette: companion.palette,
+          stageWidth: width,
+          stageHeight: height,
+          centerX: width * (pairActionId ? 0.56 : 0.66),
+          groundY: actorGroundY,
+          figureHeightPx: figureH,
+          viewAngle: companion.viewAngle ?? 'three-quarter',
+          yawDeg: companion.yawDeg,
+          pitchDeg: companion.pitchDeg,
+          representationMode,
+          posePreset,
+          showVitalsFx,
+          flipX: companion.flipX ?? true,
+          elapsedSeconds,
+          animationState: companion.animationState,
+          oralState: companion.oralState,
+          expressionOverride: companion.expressionOverride,
+          modAnimations,
+          liveJoints3D: companion.liveJoints3D,
+          body: style.render.body?.shape,
+          body2D: useActorChibi(companion) ? companion.chibiRig!.body : undefined,
+        }),
+        companion,
+      )
     : null;
 
   ctx.save();

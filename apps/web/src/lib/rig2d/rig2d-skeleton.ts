@@ -263,6 +263,8 @@ export interface Rig2DDriverInput {
    * they do off a 3D rig, and `reshapeJoints` gives them to a pose in ordinary measurements.
    */
   body?: Readonly<Record<string, number>>;
+  /** Optional precomputed Body2D proportions (e.g. ChibiRig.body). */
+  body2D?: import('./body-2d').Body2D | null;
 }
 
 const FRONT_PITCH = (4 * Math.PI) / 180;
@@ -1332,7 +1334,7 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
   const vitals = resolveRig2DVitals(palette, animationState);
   const isChibi = representationMode === 'chibi';
   // A chibi 3D rig brings its own short joints. Everyone else gets the proportions here.
-  const body = body2DOf(input.body ?? (isChibi && !liveJoints3D ? CHIBI_SHAPE : undefined));
+  const body = input.body2D ?? body2DOf(input.body ?? (isChibi && !liveJoints3D ? CHIBI_SHAPE : undefined));
   const centerX = input.centerX ?? stageWidth * 0.5;
   const groundY = input.groundY ?? stageHeight * 0.91;
   const figureHeightPx = (input.figureHeightPx ?? stageHeight * 0.8) * scales.heightFactor * (isChibi && !input.stageMetres && !body ? 0.78 : 1);

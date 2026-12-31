@@ -19,7 +19,29 @@ export function portrait(
   medium: 'ink' | 'paint' | 'cel' | 'pixel',
   parts: VectorParts,
   zoom = 1,
+  split?: (name: string) => CanvasRenderingContext2D,
 ) {
+  function onLayer(name: string | null, fn: () => void) {
+    if (!split || !name) {
+      fn();
+      return;
+    }
+    const prev = c;
+    const next = split(name);
+    next.save();
+    if (typeof prev.getTransform === 'function' && typeof next.setTransform === 'function') {
+      next.setTransform(prev.getTransform());
+    }
+    next.lineCap = prev.lineCap;
+    next.lineJoin = prev.lineJoin;
+    c = next;
+    try {
+      fn();
+    } finally {
+      next.restore();
+      c = prev;
+    }
+  }
   const r = style.render,
     face = f.face,
     paint = medium === 'paint',
@@ -159,76 +181,82 @@ export function portrait(
   }
   function eye(x: number, side: number, visibility: number) {
     if (visibility < 0.08) return;
-    c.save();
-    c.translate(x, 6 - 3 * q);
-    const size = clamp((pixel ? 0.96 : 0.84) * r.eyeScale, 0.65, 1.19) * (kind ? 1 + 0.4 * kind.eyesSize : 1);
-    c.scale(side * visibility * size, 1);
-    if (kind) c.rotate(-0.22 * kind.eyesTilt);
-    const up = face.browsUp * 12,
-      inner = face.browsFurrow * 13 - up,
-      outer = -up * 0.5;
-    fill(
-      `M-21 ${-21 + inner} Q3 ${-36 + outer} 24 ${-22 + outer} Q6 ${-30 + outer} -15 ${-18 + inner} Q-20 ${-16 + inner} -21 ${-21 + inner}Z`,
-      strand,
-    );
-    const blink = dir * side > 0 ? face.blinkL : face.blinkR;
-    const open = clamp((1 - blink) * (1 + face.wideEyes * 0.42 - face.eyeSquint * 0.41), 0, 1.3);
-    if (open < 0.09) {
-      fill('M-21 2 Q1 12 27 -3 Q4 18 -21 2', dark);
-      c.restore();
-      return;
-    }
-    const round = parts.eyes === 'Round',
-      wing = parts.eyes === 'Winged',
-      narrow = parts.eyes === 'Narrow';
-    const tall =
-      (pixel ? 1.16 : 1) * shape.eyes * (0.8 + 0.2 * size) * (round ? 1.24 : narrow ? 0.7 : wing ? 0.95 : 1) * (kind ? 1 + 0.4 * kind.eyesHeight : 1);
-    c.scale(1, tall);
-    const y = 10 * (1 - open);
-    const top = round
-      ? `M-21 ${y + 2} C-20 ${y - 18 * open} 14 ${y - 21 * open} 20 ${y + open}`
-      : wing
-        ? `M-22 ${y + 3} Q-8 ${y - 8 * open} 7 ${y - 10 * open} L23 ${y - 11 * open}`
-        : narrow
-          ? `M-22 ${y + 1} Q-3 ${y - 9 * open} 22 ${y - 8 * open}`
-          : `M-22 ${y + 2} C-17 ${y - 12 * open} 7 ${y - 19 * open} 21 ${y - 5 * open}`;
-    const lid =
-      top +
-      (round
-        ? `C17 ${y + 16 * open} -17 ${y + 17 * open} -21 ${y + 2}Z`
+    onLayer(dir * side > 0 ? 'Eyes_L' : 'Eyes_R', () => {
+      c.save();
+      c.translate(x, 6 - 3 * q);
+      const size = clamp((pixel ? 0.96 : 0.84) * r.eyeScale, 0.65, 1.19) * (kind ? 1 + 0.4 * kind.eyesSize : 1);
+      c.scale(side * visibility * size, 1);
+      if (kind) c.rotate(-0.22 * kind.eyesTilt);
+      const up = face.browsUp * 12,
+        inner = face.browsFurrow * 13 - up,
+        outer = -up * 0.5;
+      fill(
+        `M-21 ${-21 + inner} Q3 ${-36 + outer} 24 ${-22 + outer} Q6 ${-30 + outer} -15 ${-18 + inner} Q-20 ${-16 + inner} -21 ${-21 + inner}Z`,
+        strand,
+      );
+      const blink = dir * side > 0 ? face.blinkL : face.blinkR;
+      const open = clamp((1 - blink) * (1 + face.wideEyes * 0.42 - face.eyeSquint * 0.41), 0, 1.3);
+      if (open < 0.09) {
+        fill('M-21 2 Q1 12 27 -3 Q4 18 -21 2', dark);
+        c.restore();
+        return;
+      }
+      const round = parts.eyes === 'Round',
+        wing = parts.eyes === 'Winged',
+        narrow = parts.eyes === 'Narrow';
+      const tall =
+        (pixel ? 1.16 : 1) *
+        shape.eyes *
+        (0.8 + 0.2 * size) *
+        (round ? 1.24 : narrow ? 0.7 : wing ? 0.95 : 1) *
+        (kind ? 1 + 0.4 * kind.eyesHeight : 1);
+      c.scale(1, tall);
+      const y = 10 * (1 - open);
+      const top = round
+        ? `M-21 ${y + 2} C-20 ${y - 18 * open} 14 ${y - 21 * open} 20 ${y + open}`
         : wing
-          ? `Q8 ${y + 15 * open} -22 ${y + 3}Z`
-          : ` Q15 ${y + 11 * open} -4 ${y + 9 * open} Q-16 ${y + 8 * open} -22 ${y + 2}Z`);
-    c.save();
-    c.clip(fill(lid, ramp(0, -10, 0, 9, '#c6b7c4', '#fff9f4', '#fffdfa')));
-    const { offset: ix, width, light } = eyeProjection(yaw, side, face.gazeX);
-    const iy = face.gazeY * 4 - 1;
-    c.translate(ix, 0);
-    c.scale(width, 1);
-    const iris = grade(p.eyeColor ?? '#3e7294');
-    const base = mix(iris, '#48a2b4', 0.23);
-    const glow = mix(base, '#fff0ae', 0.51);
-    ellipse(0, iy, 12.8, 14.7, dark);
-    ellipse(0, iy, 11.1, 13.4, r.irisGradient ? ramp(0, -11, 0, 12, dark, base, glow) : iris);
-    ellipse(0, iy - 2, round ? 8 : wing ? 4.6 : 6.3, round ? 10 : 9, dark);
-    fill(`M-9 2 q8 9 18 0 q-9 13 -18 0`, alpha(glow, 0.92));
-    fill(`M-64 -22 H64 V0 Q5 -7 -64 3Z`, alpha(dark, r.shading * 0.49));
-    ellipse(-light * 5, iy - 4, pixel ? 4.7 : 4.1, pixel ? 4.6 : 3.8, '#fffefa');
-    if (!pixel && r.catchlights === 2) ellipse(light * 6, iy + 4, 2.15, 2, '#fffde4');
-    c.restore();
-    if (wing) fill(top + ` L32 ${y - 17 * open} Q27 ${y - 5 * open} 14 ${y - 4 * open} Q-4 ${y - 5 * open} -22 ${y + 3}Z`, dark);
-    else if (!round && !narrow)
-      fill(top + ` L28 ${y - 9 * open} Q22 ${y - 3 * open} 17 ${y} C14 ${y - 13 * open} -12 ${y - 15 * open} -22 ${y + 2}`, dark);
-    line(top, dark, (pixel ? 4.2 : 1.0 + 1.85 * r.lashes) * zScale);
-    if (open > 0.45 && round) {
-      line('M11 -10 L15 -15 M15 -7 L20 -12 M18 -4 L24 -6', alpha(dark, r.lashes), 1.7 * zScale);
-      line('M-11 9 Q6 16 16 6', alpha(edge, 0.68), 1.25 * zScale);
-    } else if (open > 0.45 && !narrow) {
-      fill('M12 -11 L23 -13 17 -8 26 -11 18 -5Z', alpha(dark, r.lashes * open));
-      line('M-14 -13 Q1 -22 15 -15', alpha(edge, 0.48 * open), 1.05 * zScale);
-      line('M7 8 Q15 7 19 1', alpha(edge, 0.91 * open), 1.45 * zScale);
-    }
-    c.restore();
+          ? `M-22 ${y + 3} Q-8 ${y - 8 * open} 7 ${y - 10 * open} L23 ${y - 11 * open}`
+          : narrow
+            ? `M-22 ${y + 1} Q-3 ${y - 9 * open} 22 ${y - 8 * open}`
+            : `M-22 ${y + 2} C-17 ${y - 12 * open} 7 ${y - 19 * open} 21 ${y - 5 * open}`;
+      const lid =
+        top +
+        (round
+          ? `C17 ${y + 16 * open} -17 ${y + 17 * open} -21 ${y + 2}Z`
+          : wing
+            ? `Q8 ${y + 15 * open} -22 ${y + 3}Z`
+            : ` Q15 ${y + 11 * open} -4 ${y + 9 * open} Q-16 ${y + 8 * open} -22 ${y + 2}Z`);
+      c.save();
+      c.clip(fill(lid, ramp(0, -10, 0, 9, '#c6b7c4', '#fff9f4', '#fffdfa')));
+      const { offset: ix, width, light } = eyeProjection(yaw, side, face.gazeX);
+      const iy = face.gazeY * 4 - 1;
+      c.translate(ix, 0);
+      c.scale(width, 1);
+      const iris = grade(p.eyeColor ?? '#3e7294');
+      const base = mix(iris, '#48a2b4', 0.23);
+      const glow = mix(base, '#fff0ae', 0.51);
+      ellipse(0, iy, 12.8, 14.7, dark);
+      ellipse(0, iy, 11.1, 13.4, r.irisGradient ? ramp(0, -11, 0, 12, dark, base, glow) : iris);
+      ellipse(0, iy - 2, round ? 8 : wing ? 4.6 : 6.3, round ? 10 : 9, dark);
+      fill(`M-9 2 q8 9 18 0 q-9 13 -18 0`, alpha(glow, 0.92));
+      fill(`M-64 -22 H64 V0 Q5 -7 -64 3Z`, alpha(dark, r.shading * 0.49));
+      ellipse(-light * 5, iy - 4, pixel ? 4.7 : 4.1, pixel ? 4.6 : 3.8, '#fffefa');
+      if (!pixel && r.catchlights === 2) ellipse(light * 6, iy + 4, 2.15, 2, '#fffde4');
+      c.restore();
+      if (wing) fill(top + ` L32 ${y - 17 * open} Q27 ${y - 5 * open} 14 ${y - 4 * open} Q-4 ${y - 5 * open} -22 ${y + 3}Z`, dark);
+      else if (!round && !narrow)
+        fill(top + ` L28 ${y - 9 * open} Q22 ${y - 3 * open} 17 ${y} C14 ${y - 13 * open} -12 ${y - 15 * open} -22 ${y + 2}`, dark);
+      line(top, dark, (pixel ? 4.2 : 1.0 + 1.85 * r.lashes) * zScale);
+      if (open > 0.45 && round) {
+        line('M11 -10 L15 -15 M15 -7 L20 -12 M18 -4 L24 -6', alpha(dark, r.lashes), 1.7 * zScale);
+        line('M-11 9 Q6 16 16 6', alpha(edge, 0.68), 1.25 * zScale);
+      } else if (open > 0.45 && !narrow) {
+        fill('M12 -11 L23 -13 17 -8 26 -11 18 -5Z', alpha(dark, r.lashes * open));
+        line('M-14 -13 Q1 -22 15 -15', alpha(edge, 0.48 * open), 1.05 * zScale);
+        line('M7 8 Q15 7 19 1', alpha(edge, 0.91 * open), 1.45 * zScale);
+      }
+      c.restore();
+    });
   }
   function fringe() {
     c.save();
@@ -397,48 +425,50 @@ export function portrait(
     eye(far, 1, visible);
     eye(near, -1, 1 - t * 0.12);
     if ((p.glasses || (p.glassesStyle && p.glassesStyle !== 'none')) && !back && t < 0.78) {
-      const gStyle = p.glassesStyle ?? 'round';
-      const isSun = gStyle === 'sunglasses';
-      const isRect = gStyle === 'rectangular' || gStyle === 'square';
-      const frameCol = gStyle === 'wire' ? '#cbd5e1' : '#252936';
-      const gStroke = Math.max(1.8 * zScale, weight * (gStyle === 'wire' ? 0.52 : 0.92));
-      const lensFill = isSun ? 'rgba(18, 22, 34, 0.86)' : 'rgba(220, 238, 255, 0.16)';
-      const drawLens = (lx: number, vis: number) => {
-        if (vis < 0.08) return;
-        const lw = 22 * vis;
-        const lh = isRect ? 15 : 19;
-        c.save();
-        c.translate(lx, 6 - 3 * q);
-        c.fillStyle = lensFill;
+      onLayer('Accessories', () => {
+        const gStyle = p.glassesStyle ?? 'round';
+        const isSun = gStyle === 'sunglasses';
+        const isRect = gStyle === 'rectangular' || gStyle === 'square';
+        const frameCol = gStyle === 'wire' ? '#cbd5e1' : '#252936';
+        const gStroke = Math.max(1.8 * zScale, weight * (gStyle === 'wire' ? 0.52 : 0.92));
+        const lensFill = isSun ? 'rgba(18, 22, 34, 0.86)' : 'rgba(220, 238, 255, 0.16)';
+        const drawLens = (lx: number, vis: number) => {
+          if (vis < 0.08) return;
+          const lw = 22 * vis;
+          const lh = isRect ? 15 : 19;
+          c.save();
+          c.translate(lx, 6 - 3 * q);
+          c.fillStyle = lensFill;
+          c.strokeStyle = frameCol;
+          c.lineWidth = gStroke;
+          c.beginPath();
+          if (isRect) c.roundRect(-lw, -lh, lw * 2, lh * 2, 5);
+          else c.ellipse(0, 0, lw, lh, 0, 0, Math.PI * 2);
+          c.fill();
+          c.stroke();
+          c.restore();
+        };
+        drawLens(far, visible);
+        drawLens(near, 1 - t * 0.12);
+        if (visible > 0.2) {
+          const bx1 = near + 21 * (1 - t * 0.12);
+          const bx2 = far - 21 * visible;
+          const by = 4 - 3 * q;
+          c.strokeStyle = frameCol;
+          c.lineWidth = gStroke * 0.9;
+          c.beginPath();
+          c.moveTo(Math.min(bx1, bx2), by);
+          c.quadraticCurveTo((bx1 + bx2) * 0.5, by - 4, Math.max(bx1, bx2), by);
+          c.stroke();
+        }
+        // Near temple arm toward the ear
         c.strokeStyle = frameCol;
-        c.lineWidth = gStroke;
+        c.lineWidth = gStroke * 0.82;
         c.beginPath();
-        if (isRect) c.roundRect(-lw, -lh, lw * 2, lh * 2, 5);
-        else c.ellipse(0, 0, lw, lh, 0, 0, Math.PI * 2);
-        c.fill();
+        c.moveTo(near - 21 * (1 - t * 0.12), 2 - 3 * q);
+        c.lineTo(-78 + 60 * t, (10 - 14 * front) / (1 + 0.19 * front));
         c.stroke();
-        c.restore();
-      };
-      drawLens(far, visible);
-      drawLens(near, 1 - t * 0.12);
-      if (visible > 0.2) {
-        const bx1 = near + 21 * (1 - t * 0.12);
-        const bx2 = far - 21 * visible;
-        const by = 4 - 3 * q;
-        c.strokeStyle = frameCol;
-        c.lineWidth = gStroke * 0.9;
-        c.beginPath();
-        c.moveTo(Math.min(bx1, bx2), by);
-        c.quadraticCurveTo((bx1 + bx2) * 0.5, by - 4, Math.max(bx1, bx2), by);
-        c.stroke();
-      }
-      // Near temple arm toward the ear
-      c.strokeStyle = frameCol;
-      c.lineWidth = gStroke * 0.82;
-      c.beginPath();
-      c.moveTo(near - 21 * (1 - t * 0.12), 2 - 3 * q);
-      c.lineTo(-78 + 60 * t, (10 - 14 * front) / (1 + 0.19 * front));
-      c.stroke();
+      });
     }
     const noseScale = clamp(1 - nose, 0, 1);
     if (noseScale > 0.12 && !muzzle && !beaked) {
@@ -464,28 +494,32 @@ export function portrait(
       else drawBeak2D(c, t, inkOpts);
       if (!animalEars) drawEar();
       c.restore();
-      fringe();
+      onLayer('Hair_Front', fringe);
       c.restore();
       return;
     }
-    c.translate(t * 63, 53);
-    c.scale(1 - t * 0.34, 1);
-    const y = -smile * 9,
-      mid = 4 + smile * 9;
-    const lip = `M-20 ${y} Q0 ${mid} 20 ${y}`;
-    if (open > 0.08) {
+    onLayer('Mouth', () => {
       c.save();
-      c.clip(fill(lip + ` Q0 ${mid + open * 46} -20 ${y}`, '#612339', 1.6 * zScale, edge));
-      line(lip, '#fffbec', open * 10);
-      ellipse(0, mid * 0.5 + open * 22, 15, open * 9, '#ed7881');
+      c.translate(t * 63, 53);
+      c.scale(1 - t * 0.34, 1);
+      const y = -smile * 9,
+        mid = 4 + smile * 9;
+      const lip = `M-20 ${y} Q0 ${mid} 20 ${y}`;
+      if (open > 0.08) {
+        c.save();
+        c.clip(fill(lip + ` Q0 ${mid + open * 46} -20 ${y}`, '#612339', 1.6 * zScale, edge));
+        line(lip, '#fffbec', open * 10);
+        ellipse(0, mid * 0.5 + open * 22, 15, open * 9, '#ed7881');
+        c.restore();
+      }
+      line(lip, mix(edge, '#992b42', 0.4), (pixel ? 4.4 : 2.3) * zScale);
+      line(`M-5 ${10 + open * 21} q5 1 9 -1`, alpha(warm, 0.71), 2.1 * zScale);
       c.restore();
-    }
-    line(lip, mix(edge, '#992b42', 0.4), (pixel ? 4.4 : 2.3) * zScale);
-    line(`M-5 ${10 + open * 21} q5 1 9 -1`, alpha(warm, 0.71), 2.1 * zScale);
+    });
     c.restore();
     if (!animalEars) drawEar();
     c.restore();
-    fringe();
+    onLayer('Hair_Front', fringe);
     c.restore();
   }
   function drawEar() {
