@@ -4,18 +4,34 @@ import {
   BUILTIN_POSES,
   BUNDLED_MODS,
   DEFAULT_MODS,
+  advanceKitchenGatherStep,
   cancelHomeLive,
   cancelLiveInteraction,
+  carryPlateToTable,
+  eatPlatedMeal,
+  foodSourcesGroupedOf,
+  kitchenLiveOf,
   liveInteractionOf,
+  openKitchenPickerLive,
+  plateKitchenMeal,
+  setKitchenCookingStyle,
   startBedLive,
   startCouchLive,
   startGroomingLive,
+  startKitchenGatherAndCook,
+  startKitchenStove,
   startLaundryLive,
+  startSinkDishwashLive,
   startTidyLive,
   startWardrobeLive,
+  stepKitchenPrep,
+  stepKitchenStove,
   toggleBedBlanket,
+  toggleFridgePick,
+  unpackGroceriesBag,
 } from '@lifesim/bundled';
 import { Game, loadMods, type Place, type RoomDef } from '@lifesim/engine';
+import { readSavedDressState, safeWorldDressState, setSavedDressState } from '../src/components/world/world-stage-state';
 import { buildProp, computeThrowPillowPos, type ThrowPillowSpec } from '../src/lib/world/prop-parts';
 import { actProps } from '../src/lib/world/act-props';
 import { buildRoomActivityStations } from '../src/lib/world/activity-stations';
@@ -154,5 +170,58 @@ describe('Slice 10 — home live 3D/2D props, hotspots, and room stations', () =
     expect(aside.x).toBeLessThan(-0.5);
     expect(aside.y).toBe(0);
     expect(computeThrowPillowPos(chairSpec, [])).toEqual({ x: -0.06, y: 0.47, z: -0.05, yaw: 0 });
+  });
+
+  it('stocks food sources across pockets/fridge/pantry after unpacking starter groceries and advances cleanly through the full meal loop', () => {
+    const g = makeGame();
+    const pid = g.player.id;
+    const unpacked = unpackGroceriesBag(g, pid);
+    expect(unpacked.ok).toBe(true);
+    const groups = foodSourcesGroupedOf(g, pid, g.player.location);
+    const kinds = new Set(groups.map((grp) => grp.unit.kind));
+    expect(kinds.has('pockets')).toBe(true);
+    expect(kinds.has('fridge')).toBe(true);
+    expect(kinds.has('pantry')).toBe(true);
+    expect(kinds.has('freezer')).toBe(true);
+    const totalItems = groups.reduce((sum, grp) => sum + grp.items.length, 0);
+    expect(totalItems).toBeGreaterThan(6);
+
+    const fridgeItem = groups.find((grp) => grp.unit.kind === 'fridge')?.items[0];
+    expect(fridgeItem).toBeDefined();
+
+    openKitchenPickerLive(g, pid, g.player.location);
+    setKitchenCookingStyle(g, pid, 'mise-en-place');
+    toggleFridgePick(g, pid, fridgeItem!.itemId);
+    startKitchenGatherAndCook(g, pid);
+    advanceKitchenGatherStep(g, pid, { skipAll: true });
+    expect(kitchenLiveOf(g.world, pid)?.stage).toBe('prep');
+
+    stepKitchenPrep(g, pid, 'chop');
+    stepKitchenPrep(g, pid, 'season', 'salt');
+    startKitchenStove(g, pid, 'skillet');
+    expect(kitchenLiveOf(g.world, pid)?.stage).toBe('stove');
+    stepKitchenStove(g, pid, 'heat');
+    stepKitchenStove(g, pid, 'stir');
+    const plated = plateKitchenMeal(g, pid);
+    expect(plated.summary).toBeDefined();
+    expect(kitchenLiveOf(g.world, pid)?.stage).toBe('plate');
+
+    carryPlateToTable(g, pid);
+    expect(kitchenLiveOf(g.world, pid)?.stage).toBe('eat');
+
+    eatPlatedMeal(g, pid);
+    startSinkDishwashLive(g, pid, g.player.location);
+    expect(kitchenLiveOf(g.world, pid)?.stage).toBe('sink');
+  });
+
+  it('persists wardrobe quick-dress modes and strictly guards uncensored for minors or disabled adult mode', () => {
+    const g = makeGame();
+    setSavedDressState(g, 'basewear');
+    expect(readSavedDressState(g)).toBe('basewear');
+    setSavedDressState(g, 'clothed');
+    expect(readSavedDressState(g)).toBe('clothed');
+    expect(safeWorldDressState('uncensored', 16, true)).toBe('clothed');
+    expect(safeWorldDressState('uncensored', 25, false)).toBe('clothed');
+    expect(safeWorldDressState('uncensored', 25, true)).toBe('uncensored');
   });
 });

@@ -11,6 +11,7 @@
     homeEraLabelsOf,
     homeLiveOf,
     homeSpeciesFitOf,
+    isAdultHooksAllowed,
     liveInteractionOf,
     passTimeResting,
     roomClutterOf,
@@ -39,6 +40,7 @@
   import { ui } from '../../lib/ui.svelte';
   import { atmosphereAudio } from '../../lib/world/atmosphere-audio';
   import { peekLiveSessionHooks } from './world-station-dispatch';
+  import { readSavedDressState, safeWorldDressState, setSavedDressState, type WorldDressState } from './world-stage-state';
 
   const ALARM_HOURS = [5, 6, 7, 8, 9, 10] as const;
   const LAUNDRY_STAGES: readonly { id: LaundryStage; label: string }[] = [
@@ -92,8 +94,19 @@
               : home.domain === 'tidy'
                 ? labels.tidy
                 : labels.couch;
-    return { home, live, labels, fit, closet, clutter, hasHairHook, domainTitle };
+    const adultAllowed = isAdultHooksAllowed(g.player.age ?? 0);
+    const activeDress = safeWorldDressState(readSavedDressState(g), g.player.age, adultAllowed);
+    return { home, live, labels, fit, closet, clutter, hasHairHook, domainTitle, adultAllowed, activeDress };
   });
+
+  function setDressMode(next: WorldDressState) {
+    session.mutate((g) => {
+      const safe = safeWorldDressState(next, g.player.age, isAdultHooksAllowed(g.player.age ?? 0));
+      setSavedDressState(g, safe);
+    });
+    atmosphereAudio.playFoley('clink');
+    notice = next === 'basewear' ? 'Changed to loungewear.' : next === 'uncensored' ? 'Undressed (18+).' : 'Wearing full outfit.';
+  }
 
   function pickRestPose(pose: RestPoseId) {
     session.mutate((g) => {
@@ -438,13 +451,25 @@
               {#if view.hasHairHook}
                 <button type="button" onclick={openHairCare}>Hair &amp; Razor</button>
               {/if}
+              <button type="button" data-testid="home-live-done-btn" onclick={standUp}>Done (Esc)</button>
             </div>
           {:else if view.home.domain === 'wardrobe'}
+            <div class="hd-meta">Quick Dress</div>
+            <div class="hd-pills" role="group" aria-label="Quick dress mode" data-testid="wardrobe-quick-dress">
+              <button type="button" class:active={view.activeDress === 'clothed'} onclick={() => setDressMode('clothed')}>Outfit</button>
+              <button type="button" class:active={view.activeDress === 'basewear'} onclick={() => setDressMode('basewear')}>Loungewear</button>
+              {#if view.adultAllowed}
+                <button type="button" class:active={view.activeDress === 'uncensored'} onclick={() => setDressMode('uncensored')}>
+                  Uncensored (18+)
+                </button>
+              {/if}
+            </div>
             <div class="hd-actions">
               <button type="button" class="primary" onclick={toggleDoors}>
                 {view.home.doorOpen !== false ? 'Close Doors' : 'Open Doors'}
               </button>
               <button type="button" onclick={() => ui.open('storage', null, { id: 'closet' })}>Closet Storage</button>
+              <button type="button" data-testid="home-live-done-btn" onclick={standUp}>Done (Esc)</button>
             </div>
             {#if view.home.doorOpen !== false}
               <ul class="hd-closet" aria-label="Hanging garments">
@@ -475,6 +500,7 @@
                 {view.home.laundryStage === 'fold' ? 'Finish Laundry' : 'Next Laundry Step'}
               </button>
               <button type="button" onclick={() => advanceLaundry(true)}>Quick Finish</button>
+              <button type="button" data-testid="home-live-done-btn" onclick={standUp}>Done (Esc)</button>
             </div>
           {:else if view.home.domain === 'tidy'}
             <div class="hd-row">
@@ -487,6 +513,7 @@
             <div class="hd-actions">
               <button type="button" class="primary" onclick={() => sweepRoom(false)}>Sweep Floor</button>
               <button type="button" onclick={() => sweepRoom(true)}>Tidy All</button>
+              <button type="button" data-testid="home-live-done-btn" onclick={standUp}>Done (Esc)</button>
             </div>
           {:else if view.home.domain === 'couch'}
             <div class="hd-meta">Position / Animation</div>

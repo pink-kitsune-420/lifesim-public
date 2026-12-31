@@ -108,7 +108,7 @@
     const g = session.game;
     if (!g || autoUnpackedOnce) return;
     const st = kitchenLiveOf(g.world, g.player.id);
-    if (!st || st.stage !== 'fridge') return;
+    if (!st || (st.stage !== 'fridge' && st.stage !== 'picker')) return;
     const me = g.player;
     if (!me.homeId || me.location !== me.homeId) return;
     const shelves = fridgeShelvesOf(g, me.id);
@@ -157,6 +157,31 @@
     const styleSuggestion = suggestCookingStyleFor(g, g.player.id);
     const sensory = cookSensoryStageOf(state);
     const storageGroups = foodSourcesGroupedOf(g, g.player.id, state.placeId);
+    const seenAll = new Set<string>();
+    const allStorageItems = storageGroups.flatMap((grp) =>
+      grp.items
+        .filter((it) => {
+          const key = `${grp.unit.id}:${it.itemId}`;
+          if (seenAll.has(key)) return false;
+          seenAll.add(key);
+          return true;
+        })
+        .map((it) => ({ ...it, sourceId: grp.unit.id, sourceLabel: grp.unit.label })),
+    );
+    const itemLabelsById = new Map<string, string>();
+    for (const it of allStorageItems) {
+      if (!itemLabelsById.has(it.itemId)) itemLabelsById.set(it.itemId, it.label);
+    }
+    const mealStep =
+      state.stage === 'prep'
+        ? 2
+        : state.stage === 'stove'
+          ? 3
+          : state.stage === 'plate' || state.stage === 'eat'
+            ? 4
+            : state.stage === 'sink'
+              ? 5
+              : 1;
     const dishware = dishwareStateOf(g.world, state.placeId);
     const sparkling = isSparklingKitchen(g.world, state.placeId);
     const activePrep = prepMethods.find((m) => m.id === (state.prepMethod ?? 'cutting-board')) ?? prepMethods[0]!;
@@ -206,6 +231,9 @@
       styleSuggestion,
       sensory,
       storageGroups,
+      allStorageItems,
+      itemLabelsById,
+      mealStep,
       dishware,
       sparkling,
       cookMethods,
@@ -420,6 +448,15 @@
     atmosphereAudio.playFoley('clink');
   }
 
+  function clearPickedItems() {
+    const ids = [...(view?.state.pickedItems ?? [])];
+    if (!ids.length) return;
+    session.mutate((g) => {
+      for (const id of ids) toggleFridgePick(g, g.player.id, id);
+    });
+    atmosphereAudio.playFoley('clink');
+  }
+
   function doGatherAndCook(skipGather = false) {
     session.mutate((g) => {
       startKitchenGatherAndCook(g, g.player.id, { skipGather });
@@ -571,6 +608,15 @@
       </div>
     </div>
     {#if isPlanner || !dockCollapsed}
+      <ol class="ko-progress" data-testid="kitchen-progress-bar" aria-label="Meal progress">
+        {#each ['Pick', 'Prep', 'Cook', 'Eat', 'Wash'] as stepLabel, idx (stepLabel)}
+          {@const stepNum = idx + 1}
+          <li class:active={view.mealStep === stepNum} class:done={view.mealStep > stepNum}>
+            <span aria-hidden="true">{view.mealStep > stepNum ? '✓' : stepNum}.</span>
+            {stepLabel}
+          </li>
+        {/each}
+      </ol>
       {#if !isPlanner && (view.reach.needsStepStool || view.reach.actorHeightM >= 2.05)}
         <div class="ko-reach" class:warn={view.reach.blockedHighReach}>
           <span>{view.reach.note}</span>
@@ -627,7 +673,7 @@
             data-testid="storage-tab-all"
             onclick={() => doSelectSource('all')}
           >
-            All
+            All ({view.allStorageItems.length})
           </button>
           {#each view.storageGroups as grp (grp.unit.id)}
             <button
@@ -666,11 +712,19 @@
             <option value="4">Feast ×4</option>
           </select>
         </div>
-        {#if view.shelves.length > 0}
+        {#if view.allStorageItems.length > 0}
           {@const visibleItems =
-            activeSourceTab === 'all' ? view.shelves : (view.storageGroups.find((g) => g.unit.id === activeSourceTab)?.items ?? view.shelves)}
-          <div class="ko-shelves">
-            {#each visibleItems as item (`${item.shelf}:${item.itemId}`)}
+            activeSourceTab === 'all'
+              ? view.allStorageItems
+              : (view.storageGroups
+                  .find((g) => g.unit.id === activeSourceTab)
+                  ?.items.map((it) => ({
+                    ...it,
+                    sourceId: activeSourceTab,
+                    sourceLabel: view.storageGroups.find((g) => g.unit.id === activeSourceTab)?.unit.label ?? it.shelf,
+                  })) ?? view.allStorageItems)}
+          <div class="ko-shelves" class:ko-shelves-scroll={isPlanner}>
+            {#each visibleItems as item (`${item.sourceId}:${item.itemId}`)}
               {@const picked = st.pickedItems.includes(item.itemId)}
               {@const needed = view.neededIds.has(item.itemId)}
               <div class="ko-chip-group">
@@ -684,7 +738,7 @@
                 >
                   <i class="ko-dot" style="background:{item.colorHex}"></i>
                   <span>{item.label} ×{item.qty}</span>
-                  <small>{item.shelf}</small>
+                  <small>{activeSourceTab === 'all' ? item.sourceLabel : item.shelf}</small>
                 </button>
                 {#if item.itemId === 'groceries'}
                   <button type="button" class="ko-eat" onclick={doUnpackGroceries}>Unpack</button>
@@ -696,6 +750,12 @@
           </div>
         {:else}
           <p class="ko-muted">Empty shelves — you can still head to the stove or buy groceries.</p>
+        {/if}
+        {#if st.pickedItems.length > 0}
+          <div class="ko-picked-summary" data-testid="kitchen-picked-summary">
+            <span>Picked: {st.pickedItems.map((id) => view.itemLabelsById.get(id) ?? id).join(', ')}</span>
+            <button type="button" class="ko-toggle" onclick={clearPickedItems}>Clear</button>
+          </div>
         {/if}
         {#if view.suggestions.length > 0}
           <div class="ko-suggest-wrap">
@@ -939,7 +999,9 @@
             <button type="button" data-testid="kitchen-share-btn" onclick={doShare}>Share Extra (×{meal.servingsLeft - 1})</button>
           {/if}
           <button type="button" data-testid="kitchen-eat-btn" onclick={doEat}>Finish Eating</button>
-          <button type="button" data-testid="kitchen-to-sink-btn" onclick={toSink}>Wash at {view.labels.sink}</button>
+          <button type="button" class:primary={Boolean(meal && meal.bitesLeft <= 1)} data-testid="kitchen-to-sink-btn" onclick={toSink}>
+            {meal && meal.bitesLeft <= 1 ? 'Eat & Wash Plate' : `Wash at ${view.labels.sink}`}
+          </button>
         </div>
       {:else if st.stage === 'sink'}
         {@const ss = st.sinkState}
@@ -1280,5 +1342,50 @@
     font-size: 0.7rem;
     color: var(--muted, #9aa4b2);
     cursor: pointer;
+  }
+  .ko-progress {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0.24rem;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .ko-progress li {
+    text-align: center;
+    padding: 0.16rem 0.22rem;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.03);
+    color: var(--muted, #9aa4b2);
+    font-size: 0.65rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .ko-progress li.active {
+    border-color: rgba(240, 196, 106, 0.8);
+    background: rgba(240, 196, 106, 0.18);
+    color: #fde68a;
+  }
+  .ko-progress li.done {
+    border-color: rgba(134, 239, 172, 0.45);
+    color: #86efac;
+  }
+  .ko-shelves-scroll {
+    max-height: 11.5rem;
+    overflow-y: auto;
+    padding-right: 0.2rem;
+  }
+  .ko-picked-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.24rem 0.48rem;
+    border-radius: 7px;
+    border: 1px solid rgba(134, 239, 172, 0.35);
+    background: rgba(134, 239, 172, 0.08);
+    color: #bbf7d0;
+    font-size: 0.7rem;
   }
 </style>
