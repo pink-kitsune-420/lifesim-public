@@ -22,6 +22,18 @@ export type MealQualityKind = 'raw' | 'burnt' | 'bland' | 'tasty' | 'spiced-feas
 export type MealPortions = 1 | 2 | 4;
 export type PrepMethod = 'cutting-board' | 'mixing-bowl' | 'sink-rinse' | 'cold-plate';
 export type CookMethod = 'cold-plate' | 'skillet' | 'saucepan' | 'oven' | 'kettle' | 'microwave' | 'grill-hearth';
+export type BurnerLevel = 'off' | 'low' | 'med' | 'high';
+export type CookSensoryStage = 'cold' | 'warming' | 'cooking' | 'ready' | 'smoking' | 'scorched';
+
+export interface KitchenSuggestion {
+  id: string;
+  label: string;
+  kind: 'prep' | 'cook' | 'plate-cold';
+  prepMethod?: PrepMethod;
+  cookMethod?: CookMethod;
+  primary?: boolean;
+  reason: string;
+}
 
 export interface PrepMethodSpec {
   id: PrepMethod;
@@ -87,6 +99,9 @@ export interface KitchenLiveState {
   portions: MealPortions;
   prepMethod?: PrepMethod;
   cookMethod?: CookMethod;
+  burnerLevel?: BurnerLevel;
+  prepProgressPct?: number;
+  prepDone?: boolean;
   rinsed?: boolean;
   mixed?: boolean;
   ovenDoorOpen?: boolean;
@@ -283,6 +298,237 @@ export function cookMethodsForWorld(world: World): CookMethodSpec[] {
 /** Return only the cooking methods available in the current world's era. */
 export function availableCookMethodsForWorld(world: World): CookMethodSpec[] {
   return cookMethodsForWorld(world).filter((m) => m.eraAvailable);
+}
+
+const EGG_RE = /\b(egg|eggs)\b/i;
+const LIQUID_DAIRY_RE = /\b(milk|cream|honey|butter|oil|broth|water|syrup|juice|sauce)\b/i;
+const PRODUCE_RE =
+  /\b(tomato|tomatoes|spinach|berry|berries|potato|potatoes|mushroom|mushrooms|garlic|onion|herb|herbs|lettuce|carrot|pepper|apple|salad|basil|lemon)\b/i;
+const BREAD_CHEESE_RE = /\b(sourdough|bread|toast|bun|cheddar|parmesan|cheese|tortilla|bagel|croissant)\b/i;
+const MEAT_FISH_RE = /\b(chicken|beef|pork|salmon|fish|shrimp|prawn|duck|lamb|turkey|bacon|sausage|meat|seafood|poultry|steak|fillet|tofu)\b/i;
+const DRY_BOIL_RE = /\b(oat|oats|pasta|noodle|noodles|spaghetti|rice|tea|coffee|soup|ramen)\b/i;
+
+function classifyPickedItems(game: Game, pickedIds: readonly Id[]) {
+  const res = {
+    eggs: false,
+    liquidOrDairy: false,
+    produce: false,
+    breadOrCheese: false,
+    rawMeatFish: false,
+    dryBoil: false,
+    groceries: false,
+    produceNames: [] as string[],
+    hasRawRisk: false,
+  };
+  for (const id of pickedIds) {
+    if (id === 'groceries') {
+      res.groceries = true;
+      res.hasRawRisk = true;
+      continue;
+    }
+    const def = game.content.items.get(id);
+    const label = def?.label ?? id;
+    const text = `${id} ${label}`;
+    const tags = def?.tags ?? [];
+    if (isRawIllnessRiskItem(game, id)) res.hasRawRisk = true;
+    if (EGG_RE.test(text) || tags.includes('egg') || tags.includes('eggs')) res.eggs = true;
+    else if (MEAT_FISH_RE.test(text) || tags.some((t) => t === 'meat' || t === 'raw-meat' || t === 'poultry' || t === 'seafood' || t === 'fish'))
+      res.rawMeatFish = true;
+    else if (DRY_BOIL_RE.test(text)) res.dryBoil = true;
+    else if (BREAD_CHEESE_RE.test(text) || tags.includes('bread') || tags.includes('baked')) res.breadOrCheese = true;
+    else if (LIQUID_DAIRY_RE.test(text) || tags.includes('dairy')) res.liquidOrDairy = true;
+    else if (PRODUCE_RE.test(text) || tags.includes('produce')) {
+      res.produce = true;
+      res.produceNames.push(label.replace(/^fresh\s+/i, ''));
+    } else {
+      res.produce = true;
+    }
+  }
+  return res;
+}
+
+/** Return only the prep methods that make real sense for the picked ingredients. */
+export function recommendedPrepMethodsFor(game: Game, pickedIds: readonly Id[]): PrepMethod[] {
+  if (pickedIds.length === 0) return ['cutting-board', 'mixing-bowl', 'sink-rinse', 'cold-plate'];
+  const c = classifyPickedItems(game, pickedIds);
+  const out: PrepMethod[] = [];
+  if (c.produce || c.rawMeatFish || c.groceries) out.push('cutting-board');
+  if (c.eggs || c.liquidOrDairy || c.dryBoil || c.groceries) out.push('mixing-bowl');
+  if (c.produce) out.push('sink-rinse');
+  if (!c.hasRawRisk && (c.breadOrCheese || c.produce)) out.push('cold-plate');
+  return out.length > 0 ? out : ['mixing-bowl'];
+}
+
+/**
+ * Ingredient-aware natural-language suggestions:
+ * - Eggs alone: NEVER suggests Cutting Board; offers Crack & Whisk in Bowl, Fry in Skillet, Boil in Pot, Bake in Oven.
+ * - Eggs + Tomatoes: Chop Tomatoes on Board, Crack & Whisk in Bowl, Cook in Skillet.
+ * - Bread + Cheese / Produce (no raw meat/eggs): Assemble Cold Plate / Sandwich, Grill in Skillet.
+ */
+export function suggestKitchenActionsFor(game: Game, pickedIds: readonly Id[]): KitchenSuggestion[] {
+  if (pickedIds.length === 0) return [];
+  const avail = new Set(availableCookMethodsForWorld(game.world).map((m) => m.id));
+  const c = classifyPickedItems(game, pickedIds);
+  const out: KitchenSuggestion[] = [];
+  const push = (s: KitchenSuggestion) => {
+    if (s.cookMethod && !avail.has(s.cookMethod)) return;
+    if (!out.some((x) => x.id === s.id)) out.push(s);
+  };
+
+  if (c.eggs && !c.produce && !c.rawMeatFish && !c.groceries) {
+    push({
+      id: 'egg-whisk',
+      label: 'Crack & Whisk in Bowl',
+      kind: 'prep',
+      prepMethod: 'mixing-bowl',
+      cookMethod: 'skillet',
+      primary: true,
+      reason: 'Best for scrambled eggs or omelettes',
+    });
+    push({ id: 'egg-skillet', label: 'Fry in Skillet', kind: 'cook', cookMethod: 'skillet', reason: 'Quick sunny-side or fried eggs' });
+    push({ id: 'egg-pot', label: 'Boil in Saucepan', kind: 'cook', cookMethod: 'saucepan', reason: 'Soft- or hard-boiled eggs' });
+    push({ id: 'egg-oven', label: 'Bake in Oven', kind: 'cook', cookMethod: 'oven', reason: 'Baked eggs or frittata' });
+    return out;
+  }
+
+  if (c.eggs && c.produce) {
+    const prodLabel = c.produceNames[0] ? `Chop ${c.produceNames[0]} on Board` : 'Chop Produce on Board';
+    push({
+      id: 'prep-board',
+      label: prodLabel,
+      kind: 'prep',
+      prepMethod: 'cutting-board',
+      cookMethod: 'skillet',
+      primary: true,
+      reason: 'Dice before cooking with eggs',
+    });
+    push({
+      id: 'prep-whisk',
+      label: 'Crack & Whisk in Bowl',
+      kind: 'prep',
+      prepMethod: 'mixing-bowl',
+      cookMethod: 'skillet',
+      reason: 'Beat eggs & mix together',
+    });
+    push({ id: 'cook-skillet', label: 'Cook in Skillet', kind: 'cook', cookMethod: 'skillet', reason: 'Quick veggie scramble' });
+    return out;
+  }
+
+  if (!c.hasRawRisk && c.breadOrCheese && !c.dryBoil && !c.rawMeatFish) {
+    if (c.produce) {
+      push({
+        id: 'prep-rinse',
+        label: 'Rinse Produce',
+        kind: 'prep',
+        prepMethod: 'sink-rinse',
+        cookMethod: 'cold-plate',
+        reason: 'Quick fresh rinse',
+      });
+    }
+    push({
+      id: 'cold-sandwich',
+      label: c.produce ? 'Assemble Cold Plate / Sandwich' : 'Assemble Cold Sandwich',
+      kind: 'plate-cold',
+      prepMethod: 'cold-plate',
+      cookMethod: 'cold-plate',
+      primary: true,
+      reason: 'Fresh, safe, no cooking needed',
+    });
+    push({ id: 'grill-skillet', label: 'Grill in Skillet', kind: 'cook', cookMethod: 'skillet', reason: 'Warm & crispy melt' });
+    return out;
+  }
+
+  if (c.produce && !c.hasRawRisk && !c.dryBoil && !c.rawMeatFish && !c.groceries) {
+    push({
+      id: 'prep-rinse',
+      label: 'Rinse Fresh at Sink',
+      kind: 'prep',
+      prepMethod: 'sink-rinse',
+      cookMethod: 'cold-plate',
+      primary: true,
+      reason: 'Wash fresh produce cleanly',
+    });
+    push({
+      id: 'prep-board',
+      label: 'Chop on Board',
+      kind: 'prep',
+      prepMethod: 'cutting-board',
+      cookMethod: 'cold-plate',
+      reason: 'Slice for salad or cooking',
+    });
+    push({
+      id: 'cold-salad',
+      label: 'Assemble Cold Salad',
+      kind: 'plate-cold',
+      prepMethod: 'cold-plate',
+      cookMethod: 'cold-plate',
+      reason: 'Fresh & safe no-cook plate',
+    });
+    push({ id: 'cook-skillet', label: 'Sauté in Skillet', kind: 'cook', cookMethod: 'skillet', reason: 'Warm, savory veggies' });
+    return out;
+  }
+
+  if (c.rawMeatFish) {
+    push({
+      id: 'prep-season-board',
+      label: 'Season & Prep on Board',
+      kind: 'prep',
+      prepMethod: 'cutting-board',
+      cookMethod: 'skillet',
+      primary: true,
+      reason: 'Trim & season before cooking',
+    });
+    push({ id: 'cook-sear', label: 'Sear in Skillet', kind: 'cook', cookMethod: 'skillet', reason: 'Fast golden crust' });
+    push({ id: 'cook-oven', label: 'Roast in Oven', kind: 'cook', cookMethod: 'oven', reason: 'Even, juicy bake' });
+    push({ id: 'cook-grill', label: 'Grill / Hearth', kind: 'cook', cookMethod: 'grill-hearth', reason: 'Smoky open-heat sear' });
+    push({ id: 'cook-simmer', label: 'Simmer in Pot', kind: 'cook', cookMethod: 'saucepan', reason: 'Tender stew or braise' });
+    return out;
+  }
+
+  if (c.dryBoil) {
+    push({ id: 'cook-boil', label: 'Boil in Saucepan', kind: 'cook', cookMethod: 'saucepan', primary: true, reason: 'Classic boil or simmer' });
+    push({ id: 'cook-kettle', label: 'Steep with Kettle', kind: 'cook', cookMethod: 'kettle', reason: 'Fast hot water prep' });
+    push({ id: 'cook-micro', label: 'Quick Reheat (Microwave)', kind: 'cook', cookMethod: 'microwave', reason: 'Fast modern heat-up' });
+    return out;
+  }
+
+  // Fallback for unpacked groceries bag or liquid/dairy combo
+  if (c.liquidOrDairy && !c.groceries) {
+    push({
+      id: 'prep-mix',
+      label: 'Mix in Bowl',
+      kind: 'prep',
+      prepMethod: 'mixing-bowl',
+      cookMethod: 'saucepan',
+      primary: true,
+      reason: 'Blend liquids & dairy smoothly',
+    });
+    push({ id: 'cook-simmer', label: 'Warm in Saucepan', kind: 'cook', cookMethod: 'saucepan', reason: 'Gentle warming' });
+    return out;
+  }
+  push({ id: 'cook-skillet', label: 'Cook in Skillet', kind: 'cook', cookMethod: 'skillet', primary: true, reason: 'All-purpose everyday meal' });
+  push({ id: 'prep-board', label: 'Prep on Board', kind: 'prep', prepMethod: 'cutting-board', cookMethod: 'skillet', reason: 'Chop & season first' });
+  push({ id: 'cook-oven', label: 'Bake in Oven', kind: 'cook', cookMethod: 'oven', reason: 'Hands-off roast' });
+  return out;
+}
+
+/** Human-readable sensory stage for the burner dial & cooking HUD. */
+export function cookSensoryStageOf(state: Pick<KitchenLiveState, 'cookMethod' | 'burnerLevel' | 'heatPct' | 'donenessPct' | 'panScorched'>): {
+  stage: CookSensoryStage;
+  label: string;
+} {
+  const cm = state.cookMethod ?? 'skillet';
+  if (cm === 'cold-plate') return { stage: 'ready', label: 'Chilled & Ready!' };
+  if (state.panScorched || state.heatPct >= 108) return { stage: 'scorched', label: 'Smoking / Scorched!' };
+  if (state.heatPct >= 98) return { stage: 'smoking', label: 'Getting Hot — Stir or Lower Heat!' };
+  if (state.donenessPct >= 82) return { stage: 'ready', label: 'Golden & Ready!' };
+  if (state.donenessPct >= 35) {
+    const verb =
+      cm === 'oven' ? 'Roasting nicely' : cm === 'saucepan' ? 'Simmering gently' : cm === 'kettle' ? 'Boiling steadily' : 'Sizzling nicely';
+    return { stage: 'cooking', label: verb };
+  }
+  if ((state.burnerLevel ?? 'med') === 'off') return { stage: 'cold', label: 'Burner Off (Holding warm)' };
+  return { stage: 'warming', label: 'Warming up…' };
 }
 
 const RAW_RISK_RE = /\b(egg|eggs|chicken|beef|pork|salmon|fish|shrimp|prawn|duck|lamb|turkey|bacon|sausage|meat|seafood|poultry|steak|fillet)\b/i;
@@ -505,12 +751,27 @@ export function toggleFridgePick(game: Game, actorId: Id, itemId: Id, recipeId?:
 /** Select the optional prep method (`cutting-board`, `mixing-bowl`, `sink-rinse`, `cold-plate`). */
 export function setKitchenPrepMethod(game: Game, actorId: Id, method: PrepMethod): KitchenLiveState | null {
   const cur = kitchenLiveOf(game.world, actorId) ?? openFridgeLive(game, actorId);
+  const changed = cur.prepMethod !== method;
   const next: KitchenLiveState = {
     ...cur,
     prepMethod: method,
+    ...(changed ? { prepProgressPct: 0, prepDone: false } : {}),
     ...(method === 'cold-plate' ? { cookMethod: 'cold-plate' as CookMethod } : {}),
   };
   writeState(game, next);
+  if (changed && cur.stage === 'prep' && actorId === game.player.id) {
+    const spec = prepMethodsForWorld(game.world).find((m) => m.id === method);
+    const keepFpv = Boolean(liveInteractionOf(game.world, actorId)?.firstPerson);
+    startLiveInteraction(game, {
+      actorId,
+      stationKind: 'kitchen-prep',
+      stationId: `${cur.placeId}:prep`,
+      label: spec?.label ?? kitchenEraLabelsOf(game.world).prep,
+      placeId: cur.placeId,
+      focusCamera: true,
+      ...(keepFpv ? { firstPerson: true } : {}),
+    });
+  }
   return next;
 }
 
@@ -519,11 +780,55 @@ export function setKitchenCookMethod(game: Game, actorId: Id, method: CookMethod
   const cur = kitchenLiveOf(game.world, actorId) ?? openFridgeLive(game, actorId);
   const spec = cookMethodsForWorld(game.world).find((m) => m.id === method);
   const resolved: CookMethod = spec && spec.eraAvailable ? method : 'skillet';
+  const changed = cur.cookMethod !== resolved;
   const next: KitchenLiveState = {
     ...cur,
     cookMethod: resolved,
-    ...(resolved === 'cold-plate' ? { heatPct: 0, donenessPct: 100 } : {}),
+    ...(resolved === 'cold-plate' ? { heatPct: 0, donenessPct: 100, burnerLevel: 'off' as BurnerLevel } : {}),
     ...(resolved === 'oven' ? { ovenDoorOpen: true } : {}),
+  };
+  writeState(game, next);
+  if (changed && cur.stage === 'stove' && actorId === game.player.id) {
+    const activeSpec = cookMethodsForWorld(game.world).find((m) => m.id === resolved);
+    const keepFpv = Boolean(liveInteractionOf(game.world, actorId)?.firstPerson);
+    startLiveInteraction(game, {
+      actorId,
+      stationKind: 'kitchen-stove',
+      stationId: `${cur.placeId}:stove`,
+      label: activeSpec?.label ?? kitchenEraLabelsOf(game.world).stove,
+      placeId: cur.placeId,
+      focusCamera: true,
+      ...(keepFpv ? { firstPerson: true } : {}),
+    });
+  }
+  return next;
+}
+
+/** Set the physical burner/heat dial (`off | low | med | high`) during live cooking. */
+export function setKitchenBurnerLevel(game: Game, actorId: Id, level: BurnerLevel): KitchenLiveState | null {
+  const cur = kitchenLiveOf(game.world, actorId);
+  if (!cur) return null;
+  let heatPct = cur.heatPct;
+  if (level === 'off') heatPct = Math.min(heatPct, 40);
+  else if (level === 'low') heatPct = Math.max(50, Math.min(68, heatPct || 58));
+  else if (level === 'med') heatPct = Math.max(68, Math.min(82, heatPct || 74));
+  else heatPct = Math.max(88, heatPct);
+  const next: KitchenLiveState = { ...cur, burnerLevel: level, heatPct };
+  writeState(game, next);
+  return next;
+}
+
+/** 1-click Quick Finish: brings any active heated dish cleanly to Golden & Ready! (never burns). */
+export function quickFinishKitchenCook(game: Game, actorId: Id = game.player.id): KitchenLiveState | null {
+  const cur = kitchenLiveOf(game.world, actorId);
+  if (!cur || cur.stage !== 'stove') return cur;
+  const next: KitchenLiveState = {
+    ...cur,
+    donenessPct: 92,
+    heatPct: 78,
+    qualityScore: Math.max(cur.qualityScore, 80),
+    burnerLevel: 'off',
+    panScorched: false,
   };
   writeState(game, next);
   return next;
@@ -534,11 +839,14 @@ export function startKitchenPrep(game: Game, actorId: Id = game.player.id, metho
   const cur = kitchenLiveOf(game.world, actorId);
   if (!cur) return null;
   const prepMethod: PrepMethod = method ?? cur.prepMethod ?? 'cutting-board';
+  const changedMethod = cur.prepMethod !== prepMethod;
   const spec = prepMethodsForWorld(game.world).find((m) => m.id === prepMethod);
   const next: KitchenLiveState = {
     ...cur,
     stage: 'prep',
     prepMethod,
+    prepProgressPct: changedMethod ? 0 : (cur.prepProgressPct ?? 0),
+    prepDone: changedMethod ? false : Boolean(cur.prepDone),
     ...(prepMethod === 'cold-plate' ? { cookMethod: 'cold-plate' as CookMethod } : {}),
   };
   writeState(game, next);
@@ -557,34 +865,50 @@ export function startKitchenPrep(game: Game, actorId: Id = game.player.id, metho
   return next;
 }
 
-/** Perform an interactive prep step (`chop`, `mix`, `rinse`, or `season`). */
+/** Perform an interactive finite prep step (`chop` x3, `mix` x2, `rinse` x2 -> 100% Done, or `season`). */
 export function stepKitchenPrep(game: Game, actorId: Id, action: 'chop' | 'season' | 'mix' | 'rinse', seasoningId?: Id): KitchenLiveState | null {
   const cur = kitchenLiveOf(game.world, actorId);
   if (!cur) return null;
   let chopsDone = cur.chopsDone;
   let rinsed = cur.rinsed;
   let mixed = cur.mixed;
+  let prepProgressPct = cur.prepProgressPct ?? 0;
+  let prepDone = Boolean(cur.prepDone);
   const seasoningIds = [...cur.seasoningIds];
   let qualityScore = cur.qualityScore;
-  if (action === 'chop') {
+
+  if (action === 'season') {
+    if (seasoningId && !seasoningIds.includes(seasoningId)) {
+      seasoningIds.push(seasoningId);
+      qualityScore = Math.min(100, qualityScore + 5);
+    }
+  } else if (prepDone) {
+    // Finite prep complete — prevent spamming past 100% / '20 prep'!
+    return cur;
+  } else if (action === 'chop') {
     chopsDone += 1;
+    prepProgressPct = Math.min(100, prepProgressPct + 34);
+    prepDone = prepProgressPct >= 100;
     qualityScore = Math.min(100, qualityScore + 6);
   } else if (action === 'mix') {
     mixed = true;
     chopsDone += 1;
+    prepProgressPct = Math.min(100, prepProgressPct + 50);
+    prepDone = prepProgressPct >= 100;
     qualityScore = Math.min(100, qualityScore + 7);
   } else if (action === 'rinse') {
+    prepProgressPct = Math.min(100, prepProgressPct + 50);
+    prepDone = prepProgressPct >= 100;
     qualityScore = Math.min(100, qualityScore + (rinsed ? 2 : 6));
     rinsed = true;
-  } else if (action === 'season' && seasoningId && !seasoningIds.includes(seasoningId)) {
-    seasoningIds.push(seasoningId);
-    qualityScore = Math.min(100, qualityScore + 5);
   }
   const next: KitchenLiveState = {
     ...cur,
     chopsDone,
     seasoningIds,
     qualityScore,
+    prepProgressPct,
+    prepDone,
     ...(rinsed !== undefined ? { rinsed } : {}),
     ...(mixed !== undefined ? { mixed } : {}),
   };
@@ -604,6 +928,7 @@ export function startKitchenStove(game: Game, actorId: Id = game.player.id, meth
     ...cur,
     stage: 'stove',
     cookMethod,
+    burnerLevel: isCold ? 'off' : (cur.burnerLevel ?? 'med'),
     heatPct: isCold ? 0 : Math.max(55, cur.heatPct),
     donenessPct: isCold ? 100 : Math.max(10, cur.donenessPct),
     ...(isOven ? { ovenDoorOpen: true } : {}),
@@ -767,30 +1092,41 @@ export function tickKitchenLiveHeat(game: Game, actorId: Id = game.player.id, dt
   if (method === 'cold-plate' || dtSec <= 0) return cur;
 
   const realism = economyRealismOf(game);
+  const burner: BurnerLevel = cur.burnerLevel ?? 'med';
   const dt = Math.min(10, dtSec);
   let heatPct = cur.heatPct;
   let donenessPct = cur.donenessPct;
   let qualityScore = cur.qualityScore;
   let panScorched = Boolean(cur.panScorched);
 
-  if (realism === 'cozy') {
-    donenessPct = Math.min(100, donenessPct + dt * 5);
-    heatPct = Math.min(92, heatPct + dt * 1.5);
+  if (burner === 'off') {
+    heatPct = Math.max(35, heatPct - dt * 5);
+  } else if (burner === 'low') {
+    donenessPct = Math.min(100, donenessPct + dt * 4.5);
+    heatPct = Math.min(74, Math.max(heatPct, 52) + dt * 1.2);
+  } else if (realism === 'cozy') {
+    const rate = burner === 'high' ? 11 : 7.5;
+    donenessPct = Math.min(100, donenessPct + dt * rate);
+    heatPct = Math.min(92, heatPct + dt * (burner === 'high' ? 3 : 1.5));
     panScorched = false;
   } else if (method === 'kettle') {
-    donenessPct = Math.min(100, donenessPct + dt * 8);
+    donenessPct = Math.min(100, donenessPct + dt * 8.5);
     heatPct = Math.min(100, heatPct + dt * 3);
   } else {
     const isHardcore = realism === 'hardcore';
-    donenessPct = Math.min(100, donenessPct + dt * 6);
-    const overThreshold = isHardcore ? 90 : 95;
+    const isHigh = burner === 'high';
+    donenessPct = Math.min(100, donenessPct + dt * (isHigh ? 12 : 7.5));
+    const overThreshold = isHigh ? 88 : isHardcore ? 90 : 95;
     if (donenessPct >= overThreshold) {
-      heatPct = Math.min(130, heatPct + dt * (isHardcore ? 7 : 4));
+      heatPct = Math.min(130, heatPct + dt * (isHigh ? (isHardcore ? 10 : 6.5) : isHardcore ? 7 : 4));
       const scorchAt = isHardcore ? 104 : 108;
       if (heatPct >= scorchAt && !panScorched) {
         panScorched = true;
         qualityScore = Math.max(15, qualityScore - (isHardcore ? 10 : 6));
       }
+    } else if (isHigh && heatPct < 96) {
+      heatPct = Math.min(96, heatPct + dt * 3.5);
+      qualityScore = Math.min(100, qualityScore + 1);
     }
   }
 

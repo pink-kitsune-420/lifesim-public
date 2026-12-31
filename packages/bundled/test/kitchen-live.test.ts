@@ -7,6 +7,7 @@ import {
   cancelKitchenLive,
   carryPlateToTable,
   cookMethodsForWorld,
+  cookSensoryStageOf,
   DEFAULT_MODS,
   dirtyDishesAt,
   eatPlatedMeal,
@@ -22,7 +23,10 @@ import {
   openFridgeLive,
   plateKitchenMeal,
   prepMethodsForWorld,
+  quickFinishKitchenCook,
+  recommendedPrepMethodsFor,
   selectKitchenRecipeGuide,
+  setKitchenBurnerLevel,
   setKitchenCookMethod,
   setKitchenPortions,
   setKitchenPrepMethod,
@@ -32,6 +36,7 @@ import {
   startKitchenStove,
   stepKitchenPrep,
   stepKitchenStove,
+  suggestKitchenActionsFor,
   takePlatedBite,
   tickKitchenLiveHeat,
   toggleFridgePick,
@@ -318,5 +323,68 @@ describe('Hero live Kitchen & Food loop', () => {
     const replayed = Game.replay(city.content, g.log);
     expect(kitchenLiveOf(replayed.world, pid)?.panScorched).toBe(true);
     expect(kitchenLiveOf(replayed.world, pid)?.cookMethod).toBe('oven');
+  });
+
+  it('Slice 12c-polish: suggests smart ingredient-aware stations, caps finite prep at 100%, and obeys burner dial', () => {
+    const city = bootSetting('city');
+    const g = city.game;
+    const pid = g.player.id;
+    const rngBefore = JSON.stringify(g.rng);
+
+    // Eggs alone -> NEVER suggests Cutting Board!
+    const eggSuggestions = suggestKitchenActionsFor(g, ['ing.eggs']);
+    expect(eggSuggestions.some((s) => s.prepMethod === 'mixing-bowl')).toBe(true);
+    expect(eggSuggestions.some((s) => s.cookMethod === 'skillet')).toBe(true);
+    expect(eggSuggestions.some((s) => s.prepMethod === 'cutting-board')).toBe(false);
+    expect(recommendedPrepMethodsFor(g, ['ing.eggs'])).not.toContain('cutting-board');
+
+    // Eggs + Tomatoes -> offers Chop Tomatoes on Board + Whisk in Bowl
+    const eggTom = suggestKitchenActionsFor(g, ['ing.eggs', 'ing.tomatoes']);
+    expect(eggTom.some((s) => s.prepMethod === 'cutting-board')).toBe(true);
+    expect(eggTom.some((s) => s.prepMethod === 'mixing-bowl')).toBe(true);
+
+    // Bread + Cheddar -> cold sandwich & grill
+    const breadCheese = suggestKitchenActionsFor(g, ['ing.sourdough', 'ing.cheddar']);
+    expect(breadCheese.some((s) => s.kind === 'plate-cold')).toBe(true);
+    expect(breadCheese.some((s) => s.cookMethod === 'skillet')).toBe(true);
+
+    // Finite prep caps cleanly at 100% / prepDone (no '20 prep' spam!)
+    openFridgeLive(g, pid);
+    startKitchenPrep(g, pid, 'mixing-bowl');
+    stepKitchenPrep(g, pid, 'mix');
+    expect(kitchenLiveOf(g.world, pid)?.prepProgressPct).toBe(50);
+    expect(kitchenLiveOf(g.world, pid)?.prepDone).toBe(false);
+    for (let i = 0; i < 10; i++) stepKitchenPrep(g, pid, 'mix');
+    expect(kitchenLiveOf(g.world, pid)?.prepProgressPct).toBe(100);
+    expect(kitchenLiveOf(g.world, pid)?.prepDone).toBe(true);
+    expect(kitchenLiveOf(g.world, pid)?.chopsDone).toBe(2);
+
+    // Switching to Oven updates LiveInteraction label cleanly
+    startKitchenStove(g, pid, 'skillet');
+    setKitchenCookMethod(g, pid, 'oven');
+    expect(kitchenLiveOf(g.world, pid)?.cookMethod).toBe('oven');
+
+    // Burner Dial: Off cools & never burns; Low simmers safely; Quick Finish completes cleanly
+    g.setOption(ECONOMY_REALISM_OPTION, 'living');
+    setKitchenBurnerLevel(g, pid, 'off');
+    for (let i = 0; i < 5; i++) tickKitchenLiveHeat(g, pid, 2.0);
+    expect(kitchenLiveOf(g.world, pid)!.heatPct).toBeLessThanOrEqual(40);
+    expect(kitchenLiveOf(g.world, pid)!.panScorched).toBeFalsy();
+    expect(cookSensoryStageOf(kitchenLiveOf(g.world, pid)!).stage).toBe('cold');
+
+    setKitchenBurnerLevel(g, pid, 'low');
+    for (let i = 0; i < 12; i++) tickKitchenLiveHeat(g, pid, 2.0);
+    expect(kitchenLiveOf(g.world, pid)!.panScorched).toBeFalsy();
+    expect(kitchenLiveOf(g.world, pid)!.donenessPct).toBeGreaterThanOrEqual(82);
+    expect(cookSensoryStageOf(kitchenLiveOf(g.world, pid)!).stage).toBe('ready');
+
+    // Quick Finish brings dish cleanly to Golden & Ready and switches dial off
+    startKitchenStove(g, pid, 'skillet');
+    const qf = quickFinishKitchenCook(g, pid)!;
+    expect(qf.donenessPct).toBe(92);
+    expect(qf.burnerLevel).toBe('off');
+    expect(qf.panScorched).toBe(false);
+    expect(JSON.stringify(g.rng)).toBe(rngBefore);
+    cancelKitchenLive(g, pid);
   });
 });
