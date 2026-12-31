@@ -14,7 +14,9 @@
     applyLaserHairReduction,
     artStyleForCharacter,
     bodyHairOf,
+    cancelHomeLive,
     cancelKitchenLive,
+    cancelLiveInteraction,
     carriedPlateOf,
     cardCensorStyleOf,
     cardPrivacyOf,
@@ -23,6 +25,7 @@
     furnitureInPlace,
     hairVisualStage,
     hairZoneLabel,
+    homeLiveOf,
     isAdultHooksAllowed,
     kitchenLiveOf,
     kitchenReachOf,
@@ -206,6 +209,7 @@
     styleDirty = true;
   }
   let activePosture = $state<WorldPosture>('stand');
+  let postureVariant = $state<BodyAnimationId | null>(null);
   let activeRoomId = $state('');
   /** What other players know this room or street by. */
   let sharedRoom = $state('');
@@ -1654,6 +1658,11 @@
     if (isMove && live) {
       session.mutate((g) => {
         cancelKitchenLive(g, g.player.id);
+        const h = homeLiveOf(g.world, g.player.id);
+        if (h?.domain === 'bed' || h?.domain === 'couch') {
+          cancelHomeLive(g, g.player.id);
+          cancelLiveInteraction(g, g.player.id);
+        }
         if (live.stationKind === 'tabletop-game') clearActiveTabletopGame(g);
         leaveTabletopSession(g, g.player.id);
       });
@@ -2087,20 +2096,34 @@
         const fighting = !act && !air && player.stance ? takeStance(playerRig, player) : null;
         const flat = !act && !air && !fighting && layDown(playerRig, player);
         const hands = act || air || fighting || !isHandling(player) ? null : actingOf(player, animElapsed);
-        const isLyingAct = Boolean(act && perch?.posture === 'lie');
-        if (act && !isLyingAct) playerRig.applyPose(act.pose);
-        else if (air?.pose ?? hands?.pose) playerRig.applyPose((air?.pose ?? hands?.pose)!);
-        else if (wasActing && !fighting && !flat) playerRig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
+        const homeForRest = session.game ? homeLiveOf(session.game.world, session.game.player.id) : null;
+        const isRestLive = Boolean(act && (homeForRest?.domain === 'bed' || homeForRest?.domain === 'couch'));
+        const restLoop = isRestLive
+          ? ((homeForRest!.restPose ?? (homeForRest!.domain === 'bed' ? 'lying-reclined' : 'lounging')) as BodyAnimationId)
+          : null;
+        const isLyingAct = Boolean(
+          (act && perch?.posture === 'lie' && !isRestLive) ||
+          (restLoop && (restLoop === 'lying' || restLoop === 'lying-reclined' || restLoop === 'sleeping')),
+        );
+        if (player.locomotion !== 'idle' && postureVariant !== null) postureVariant = null;
+        if (act && !isLyingAct && !isRestLive) playerRig.applyPose(act.pose);
+        else if (!isRestLive && (air?.pose ?? hands?.pose)) playerRig.applyPose((air?.pose ?? hands?.pose)!);
+        else if (wasActing && !fighting && !flat && !isRestLive)
+          playerRig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
         wasActing = !!(act ?? air?.pose ?? hands?.pose ?? fighting) || flat;
-        const bodyLoop: BodyAnimationId = isLyingAct
-          ? 'sleeping'
-          : act || fighting || flat
-            ? 'pose-static'
-            : directorBodyLoop !== 'auto'
-              ? (directorBodyLoop as BodyAnimationId)
-              : ride?.spec.prop === 'bike'
-                ? 'seated'
-                : (air?.bodyLoop ?? hands?.bodyLoop ?? postureToBodyLoop(...standingUp(player)));
+        const bodyLoop: BodyAnimationId = restLoop
+          ? restLoop
+          : isLyingAct
+            ? 'sleeping'
+            : act || fighting || flat
+              ? 'pose-static'
+              : directorBodyLoop !== 'auto'
+                ? (directorBodyLoop as BodyAnimationId)
+                : ride?.spec.prop === 'bike'
+                  ? 'seated'
+                  : postureVariant && player.locomotion === 'idle' && activePosture !== 'stand'
+                    ? postureVariant
+                    : (air?.bodyLoop ?? hands?.bodyLoop ?? postureToBodyLoop(...standingUp(player)));
         playerRig.setAnimationState?.({
           bodyLoop,
           activeModAnimationId: directorModAnim || null,
@@ -2986,6 +3009,7 @@
               class:active={activePosture === pId}
               onclick={() => {
                 activePosture = pId as WorldPosture;
+                postureVariant = null;
                 worldCtrl?.setPosture(activePosture);
               }}
             >
@@ -2993,6 +3017,33 @@
             </button>
           {/each}
         </div>
+        {#if activePosture !== 'stand'}
+          {@const styles =
+            activePosture === 'sit'
+              ? ([
+                  ['seated', 'Upright'],
+                  ['lounging', 'Lounge'],
+                  ['leaning', 'Lean'],
+                ] as const)
+              : activePosture === 'lie'
+                ? ([
+                    ['lying', 'Flat'],
+                    ['lying-reclined', 'Reclined'],
+                    ['sleeping', 'Sleep'],
+                  ] as const)
+                : ([
+                    ['kneeling', 'Kneel'],
+                    ['kneeling-spread', 'Spread'],
+                    ['stretching', 'Stretch'],
+                  ] as const)}
+          <div class="pill-group" role="group" aria-label="Pose style" data-testid="posture-style-group">
+            {#each styles as [sId, sLabel] (sId)}
+              <button type="button" class:active={(postureVariant ?? styles[0]![0]) === sId} onclick={() => (postureVariant = sId)}>
+                {sLabel}
+              </button>
+            {/each}
+          </div>
+        {/if}
         <div class="pill-group" role="group" aria-label="Presentation">
           <button type="button" class:active={activeWear === 'clothed'} onclick={() => changeWear('clothed')}>Clothed</button>
           <button type="button" class:active={activeWear === 'basewear'} onclick={() => changeWear('basewear')}>Loungewear</button>

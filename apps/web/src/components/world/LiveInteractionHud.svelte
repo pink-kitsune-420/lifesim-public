@@ -118,6 +118,11 @@
     const g = session.game;
     return g ? kitchenLiveOf(g.world, g.player.id) : null;
   });
+  const homeLive = $derived.by(() => {
+    session.version;
+    const g = session.game;
+    return g ? homeLiveOf(g.world, g.player.id) : null;
+  });
   const parkedSlots = $derived.by(() => {
     session.version;
     const g = session.game;
@@ -790,7 +795,7 @@
     <LiveKitchenOverlay />
     <LiveTabletopOverlay />
   {/if}
-  {#if kitchenLive?.stage !== 'picker'}
+  {#if kitchenLive?.stage !== 'picker' && homeLive?.domain !== 'bed' && homeLive?.domain !== 'couch'}
     <div class="live-hud" role="region" aria-label="Active station interaction" data-testid="live-interaction-hud">
       <div class="live-top">
         <div class="live-title">

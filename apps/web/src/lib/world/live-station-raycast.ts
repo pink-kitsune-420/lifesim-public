@@ -287,7 +287,7 @@ export class LiveStation3DProps {
         : kState
           ? `k:${hasPerch}:${snappedTurns}:${kState.stage}:${kState.sinkState?.step ?? ''}:${kState.sinkState?.waterFilled ? 1 : 0}:${kState.sinkState?.washedCount ?? 0}:${kState.stage === 'sink' ? `${dishwareStateOf(game.world, kState.placeId).dirtyQueue?.length ?? 0}:${dishwareStateOf(game.world, kState.placeId).dryingPlates}` : ''}:${kState.cookingStyle ?? ''}:${kState.gatherIndex ?? 0}:${kState.miseEnPlaceReady ? 1 : 0}:${kState.counterMessLevel ?? 0}:${kState.midCookDash?.active ? 1 : 0}:${kState.prepMethod ?? ''}:${kState.cookMethod ?? ''}:${kState.ovenDoorOpen ? 1 : 0}:${kState.panScorched ? 1 : 0}:${kState.rinsed ? 1 : 0}:${kState.mixed ? 1 : 0}:${kState.chopsDone}:${kState.donenessPct}:${kState.pickedItems.join(',')}:${kState.seasoningIds.join(',')}:${shelfCount}`
           : hState
-            ? `h:${hasPerch}:${snappedTurns}:${hState.domain}:${hState.step}:${hState.doorOpen ? 1 : 0}:${hState.groomingActivity ?? ''}:${hState.laundryStage ?? ''}:${hState.couchProp ?? ''}:${hState.domain === 'tidy' ? roomClutterOf(game.world, hState.placeId, hState.roomId) : 0}:${hState.heldGarmentId ?? ''}`
+            ? `h:${hasPerch}:${snappedTurns}:${hState.domain}:${hState.step}:${hState.restPose ?? ''}:${hState.doorOpen ? 1 : 0}:${hState.groomingActivity ?? ''}:${hState.laundryStage ?? ''}:${hState.couchProp ?? ''}:${hState.domain === 'tidy' ? roomClutterOf(game.world, hState.placeId, hState.roomId) : 0}:${hState.heldGarmentId ?? ''}`
             : wState
               ? `w:${hasPerch}:${snappedTurns}:${wState.domain}:${wState.step}:${wState.playMode}:${wState.workstationDefId ?? ''}:${wState.cafeMode ?? ''}:${wState.deskMode ?? ''}:${wState.workoutMode ?? ''}:${wState.stockStaged ? 1 : 0}`
               : `s:${hasPerch}:${live.stationKind}:${live.stepIndex}`;
@@ -302,7 +302,7 @@ export class LiveStation3DProps {
       !perchOn &&
       (Boolean(board) ||
         Boolean(tt) ||
-        Boolean(hState && (hState.domain === 'grooming' || hState.domain === 'couch')) ||
+        Boolean(hState && hState.domain === 'grooming') ||
         Boolean(wState && (wState.domain === 'cafe-bar' || wState.domain === 'desk')));
     if (needsPedestal) {
       this.addGroundedPedestal(surfaceY, Boolean(tt || board) ? 0.82 : 0.74, Boolean(tt || board) ? 0.62 : 0.5);
@@ -1131,6 +1131,7 @@ export class LiveStation3DProps {
         label: `Sweep clutter (${clutter}%)`,
       });
     } else if (hState.domain === 'couch') {
+      if (!hState.couchProp || hState.couchProp === 'none') return;
       const props: [CouchPropKind, number, string, number][] = [
         ['tv', 0x60a5fa, 'Watch TV', -0.27],
         ['mug', 0xf8fafc, 'Warm Mug', -0.09],

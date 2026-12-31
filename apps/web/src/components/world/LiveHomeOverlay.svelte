@@ -1,26 +1,29 @@
 <script lang="ts">
   import {
+    BED_REST_POSES,
+    COUCH_REST_POSES,
+    cancelHomeLive,
+    cancelLiveInteraction,
     closetGarmentsOf,
     homeEraLabelsOf,
     homeLiveOf,
     homeSpeciesFitOf,
     liveInteractionOf,
+    passTimeResting,
     roomClutterOf,
     setBedAlarm,
-    setBedMode,
     setCouchProp,
     setGroomingActivity,
-    stepBedLive,
-    stepCouchLive,
+    setHomeRestPose,
     stepGroomingLive,
     stepLaundryLive,
     stepTidyLive,
     toggleWardrobeDoors,
     wearClosetItem,
-    type BedMode,
     type CouchPropKind,
     type GroomingActivity,
     type LaundryStage,
+    type RestPoseId,
   } from '@lifesim/bundled';
   import { session } from '../../lib/session.svelte';
   import { ui } from '../../lib/ui.svelte';
@@ -81,11 +84,26 @@
     return { home, live, labels, fit, closet, clutter, hasHairHook, domainTitle };
   });
 
-  function pickBedMode(mode: BedMode) {
+  function pickRestPose(pose: RestPoseId) {
     session.mutate((g) => {
-      setBedMode(g, g.player.id, mode);
+      setHomeRestPose(g, g.player.id, pose);
     });
     notice = '';
+  }
+
+  function doPassRest(kind: 'rest-15m' | 'nap-1h' | 'sleep-alarm' | 'unwind-15m') {
+    session.mutate((g) => {
+      const res = passTimeResting(g, g.player.id, kind);
+      notice = res.message;
+    });
+    atmosphereAudio.playFoley(kind === 'sleep-alarm' ? 'alarm-chime' : 'complete');
+  }
+
+  function standUp() {
+    session.mutate((g) => {
+      cancelHomeLive(g, g.player.id);
+      cancelLiveInteraction(g, g.player.id);
+    });
   }
 
   function pickAlarm(e: Event) {
@@ -95,14 +113,6 @@
     });
     atmosphereAudio.playFoley('alarm-chime');
     notice = `Alarm set for ${String(hour).padStart(2, '0')}:00.`;
-  }
-
-  function advanceBed(finish = false) {
-    session.mutate((g) => {
-      const res = stepBedLive(g, g.player.id, { finish });
-      notice = res.message;
-    });
-    atmosphereAudio.playFoley('alarm-chime');
   }
 
   function pickGroom(act: GroomingActivity) {
@@ -164,14 +174,6 @@
     atmosphereAudio.playFoley(prop === 'mug' ? 'clink' : 'complete');
     notice = '';
   }
-
-  function relaxCouch() {
-    session.mutate((g) => {
-      const res = stepCouchLive(g, g.player.id);
-      notice = res.message;
-    });
-    atmosphereAudio.playFoley('complete');
-  }
 </script>
 
 {#if view}
@@ -190,10 +192,18 @@
         </div>
 
         {#if view.home.domain === 'bed'}
-          <div class="hd-pills" role="group" aria-label="Rest mode">
-            <button type="button" class:active={view.home.bedMode === 'nap'} onclick={() => pickBedMode('nap')}>Nap 1h</button>
-            <button type="button" class:active={view.home.bedMode === 'sleep'} onclick={() => pickBedMode('sleep')}>Full Sleep</button>
-            <button type="button" class:active={view.home.bedMode === 'breathe'} onclick={() => pickBedMode('breathe')}>Wind Down</button>
+          <div class="hd-meta">Position / Animation</div>
+          <div class="hd-pills" role="group" aria-label="Bed position and animation">
+            {#each BED_REST_POSES as p (p.id)}
+              <button
+                type="button"
+                class:active={(view.home.restPose ?? 'lying-reclined') === p.id}
+                data-testid="rest-pose-{p.id}"
+                onclick={() => pickRestPose(p.id)}
+              >
+                {p.label}
+              </button>
+            {/each}
           </div>
           <label class="hd-row">
             <span>{view.labels.alarm}</span>
@@ -204,10 +214,12 @@
             </select>
           </label>
           <div class="hd-actions">
-            <button type="button" class="primary" onclick={() => advanceBed(false)}>
-              {view.home.step >= 2 ? 'Wake Up' : 'Next Rest Step'}
+            <button type="button" onclick={() => doPassRest('rest-15m')}>Wind Down (15m)</button>
+            <button type="button" onclick={() => doPassRest('nap-1h')}>Nap (1h)</button>
+            <button type="button" class="primary" onclick={() => doPassRest('sleep-alarm')}>
+              Sleep Until {String(view.home.alarmHour ?? 7).padStart(2, '0')}:00
             </button>
-            <button type="button" onclick={() => advanceBed(true)}>Wake Now</button>
+            <button type="button" data-testid="rest-stand-up-btn" onclick={standUp}>Stand Up (Esc)</button>
           </div>
         {:else if view.home.domain === 'grooming'}
           <div class="hd-pills" role="group" aria-label="Bathroom activity">
@@ -283,14 +295,50 @@
             <button type="button" onclick={() => sweepRoom(true)}>Tidy All</button>
           </div>
         {:else if view.home.domain === 'couch'}
+          <div class="hd-meta">Position / Animation</div>
+          <div class="hd-pills" role="group" aria-label="Sitting position and animation">
+            {#each COUCH_REST_POSES as p (p.id)}
+              <button
+                type="button"
+                class:active={(view.home.restPose ?? 'lounging') === p.id}
+                data-testid="rest-pose-{p.id}"
+                onclick={() => pickRestPose(p.id)}
+              >
+                {p.label}
+              </button>
+            {/each}
+          </div>
+          <div class="hd-meta">Optional Prop</div>
           <div class="hd-pills" role="group" aria-label="Lounge prop">
-            <button type="button" class:active={view.home.couchProp === 'tv'} onclick={() => pickCouchProp('tv')}>{view.labels.tv}</button>
-            <button type="button" class:active={view.home.couchProp === 'mug'} onclick={() => pickCouchProp('mug')}>{view.labels.mug}</button>
-            <button type="button" class:active={view.home.couchProp === 'book'} onclick={() => pickCouchProp('book')}>{view.labels.book}</button>
-            <button type="button" class:active={view.home.couchProp === 'phone'} onclick={() => pickCouchProp('phone')}>{view.labels.phone}</button>
+            <button
+              type="button"
+              class:active={(view.home.couchProp ?? 'none') === 'none'}
+              data-testid="couch-prop-none"
+              onclick={() => pickCouchProp('none')}
+            >
+              None
+            </button>
+            <button type="button" class:active={view.home.couchProp === 'tv'} data-testid="couch-prop-tv" onclick={() => pickCouchProp('tv')}>
+              {view.labels.tv}
+            </button>
+            <button type="button" class:active={view.home.couchProp === 'mug'} data-testid="couch-prop-mug" onclick={() => pickCouchProp('mug')}>
+              {view.labels.mug}
+            </button>
+            <button type="button" class:active={view.home.couchProp === 'book'} data-testid="couch-prop-book" onclick={() => pickCouchProp('book')}>
+              {view.labels.book}
+            </button>
+            <button
+              type="button"
+              class:active={view.home.couchProp === 'phone'}
+              data-testid="couch-prop-phone"
+              onclick={() => pickCouchProp('phone')}
+            >
+              {view.labels.phone}
+            </button>
           </div>
           <div class="hd-actions">
-            <button type="button" class="primary" onclick={relaxCouch}>Relax &amp; Unwind</button>
+            <button type="button" class="primary" onclick={() => doPassRest('unwind-15m')}>Relax (15m)</button>
+            <button type="button" data-testid="rest-stand-up-btn" onclick={standUp}>Stand Up (Esc)</button>
           </div>
         {/if}
 

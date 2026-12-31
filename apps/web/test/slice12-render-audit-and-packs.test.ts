@@ -31,6 +31,7 @@ import {
   setKitchenPrepMethod,
   setMpTabletopPolicy,
   startBedLive,
+  startCouchLive,
   startDeskLive,
   startKitchenGatherAndCook,
   startKitchenPrep,
@@ -570,6 +571,22 @@ describe('Slice 12 — render audit fixes, 13-pack live sweep & MP parity', () =
 
     liveProps.dispose(scene);
     cancelKitchenLive(game, pid);
+    cancelLiveInteraction(game, pid);
+  });
+
+  it('Slice 12e: couch spawns zero fake brown pedestal table and honors couchProp === none', () => {
+    const { game } = makeDefaultGame(459);
+    const pid = game.player.id;
+    const scene = new THREE.Scene();
+    const liveProps = new LiveStation3DProps();
+
+    startCouchLive(game, pid);
+    const live = liveInteractionOf(game.world, pid);
+    liveProps.sync(scene, game, live, { x: 1.0, y: 0, z: 1.0, yawRad: 0 }, { perch: null });
+    expect(liveProps.group.children.length).toBe(0);
+
+    liveProps.dispose(scene);
+    cancelHomeLive(game, pid);
     cancelLiveInteraction(game, pid);
   });
 });
