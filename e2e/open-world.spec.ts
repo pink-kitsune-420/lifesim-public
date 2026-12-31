@@ -69,6 +69,7 @@ test('a park opens in every view, and 3D offers Top, Side and Chibi', async ({ p
     // The first 3D load also downloads the renderer and compiles its shaders.
     await expect(page.getByTestId(id)).toBeVisible({ timeout: 20_000 });
   }
+  await page.getByTestId('world-3d-controls-toggle').click();
   const camera = page.getByRole('group', { name: 'Camera perspective' });
   const people = camera.getByRole('combobox', { name: 'Characters' });
   await expect(people).toHaveValue('regular');

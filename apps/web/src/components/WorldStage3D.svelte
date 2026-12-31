@@ -233,6 +233,7 @@
   let hairStationModal = $state<'grooming' | 'clinic-hair' | null>(null);
   let statusNotice = $state<string | null>(null);
   let mpRevision = $state(0);
+  let viewControlsOpen = $state(false);
   let directorOpen = $state(false);
   let tvStudioOpen = $state(false);
   let directorBodyLoop = $state<string>('auto');
@@ -3158,133 +3159,149 @@
 
     <div class="hud-top-bar" hidden={ui.stageInWorld || !!talkingWith}>
       <div class="hud-top-left">
-        <h1 class="stage-place-heading">
-          <button type="button" class="stage-place-btn" onclick={(e) => ui.open('place', e.currentTarget)}>
-            {placeName}
-          </button>
-        </h1>
-        {#if roomsInPlace.length > 1 && !street.area && !street.riding}
-          <div class="pill-group" role="group" aria-label="Rooms">
-            {#each roomsInPlace as r (r.id)}
-              <button
-                type="button"
-                class:active={(street.insideBuilding ? street.insideRoomId : activeRoomId) === r.id}
-                onclick={() => {
-                  session.mutate(() => {
-                    worldCtrl?.enterRoomById(r.id);
-                  });
-                }}
-              >
-                {r.name}
-              </button>
-            {/each}
-          </div>
-        {/if}
-        <div class="pill-group" role="group" aria-label="Camera perspective">
-          {#each [['third-person', '3rd Person'], ['first-person', '1st Person (POV)'], ['top-down', 'Top'], ['side', 'Side'], ['isometric-25d', '2.5D Iso'], ['free-orbit', 'Free Orbit']] as [id, label] (id)}
-            <button type="button" class:active={cameraMode === id} onclick={() => (cameraMode = id as WorldCameraMode)}>
-              {label}
+        <div class="hud-top-row">
+          <h1 class="stage-place-heading">
+            <button type="button" class="stage-place-btn" onclick={(e) => ui.open('place', e.currentTarget)}>
+              {placeName}
             </button>
-          {/each}
-          <select
-            class="iso-snap"
-            aria-label="Camera help"
-            title={CAMERA_HELP.find((h) => h.id === help)?.about}
-            value={help}
-            onchange={(e) => setHelp(e.currentTarget.value as CameraHelp)}
-          >
-            {#each CAMERA_HELP as h (h.id)}
-              <option value={h.id}>{h.label}</option>
-            {/each}
-          </select>
-          <select
-            class="iso-snap"
-            aria-label="Characters"
-            title={FIGURES.find((f) => f.id === figure)?.about}
-            value={figure}
-            onchange={(e) => setFigure(e.currentTarget.value)}
-          >
-            {#each FIGURES as f (f.id)}
-              <option value={f.id} disabled={chibiStyle && f.id === 'regular'}>
-                {f.label}{chibiStyle && f.id === 'regular' ? ' (not in the Chibi art style)' : ''}
-              </option>
-            {/each}
-          </select>
-          {#if cameraMode === 'isometric-25d'}
-            <select
-              class="iso-snap"
-              aria-label="2.5D turning"
-              title="Turn freely, or snap to set directions when you let go"
-              value={isoSnap}
-              onchange={(e) => setIsoSnap(e.currentTarget.value)}
-            >
-              <option value="free">Turn freely</option>
-              {#each isoSnapSets as s (s.id)}
-                <option value={s.id}>Snap: {s.label}</option>
+          </h1>
+          {#if roomsInPlace.length > 1 && !street.area && !street.riding}
+            <div class="pill-group" role="group" aria-label="Rooms">
+              {#each roomsInPlace as r (r.id)}
+                <button
+                  type="button"
+                  class:active={(street.insideBuilding ? street.insideRoomId : activeRoomId) === r.id}
+                  onclick={() => {
+                    session.mutate(() => {
+                      worldCtrl?.enterRoomById(r.id);
+                    });
+                  }}
+                >
+                  {r.name}
+                </button>
               {/each}
-            </select>
-            {#if worldAiSpriteAvailable}
-              <button
-                type="button"
-                class:active={showWorldAiSprite}
-                aria-pressed={showWorldAiSprite}
-                title="Display cached AI-polished sprite frames in 2.5D mode when standing/walking at a matching angle"
-                onclick={() => (showWorldAiSprite = !showWorldAiSprite)}
-              >
-                AI Sprite
-              </button>
-            {/if}
+            </div>
           {/if}
+          <button
+            type="button"
+            class="hud-btn hud-controls-toggle"
+            class:active={viewControlsOpen}
+            aria-expanded={viewControlsOpen}
+            data-testid="world-3d-controls-toggle"
+            onclick={() => (viewControlsOpen = !viewControlsOpen)}
+          >
+            View &amp; Pose
+          </button>
         </div>
-        <div class="pill-group" role="group" aria-label="Posture">
-          {#each [['stand', 'Stand'], ['sit', 'Sit'], ['lie', 'Lie'], ['kneel', 'Kneel']] as [pId, pLabel] (pId)}
-            <button
-              type="button"
-              class:active={activePosture === pId}
-              onclick={() => {
-                activePosture = pId as WorldPosture;
-                postureVariant = null;
-                worldCtrl?.setPosture(activePosture);
-              }}
-            >
-              {pLabel}
-            </button>
-          {/each}
-        </div>
-        {#if activePosture !== 'stand' && !isMinimalHomeRest}
-          {@const styles =
-            activePosture === 'sit'
-              ? ([
-                  ['seated', 'Upright'],
-                  ['lounging', 'Lounge'],
-                  ['leaning', 'Lean'],
-                ] as const)
-              : activePosture === 'lie'
-                ? ([
-                    ['lying', 'Flat'],
-                    ['lying-reclined', 'Reclined'],
-                    ['sleeping', 'Sleep'],
-                  ] as const)
-                : ([
-                    ['kneeling', 'Kneel'],
-                    ['kneeling-spread', 'Spread'],
-                    ['stretching', 'Stretch'],
-                  ] as const)}
-          <div class="pill-group" role="group" aria-label="Pose style" data-testid="posture-style-group">
-            {#each styles as [sId, sLabel] (sId)}
-              <button type="button" class:active={(postureVariant ?? styles[0]![0]) === sId} onclick={() => (postureVariant = sId)}>
-                {sLabel}
-              </button>
-            {/each}
+        {#if viewControlsOpen}
+          <div class="hud-view-controls" data-testid="world-3d-controls-panel">
+            <div class="pill-group" role="group" aria-label="Camera perspective">
+              {#each [['third-person', '3rd Person'], ['first-person', '1st Person (POV)'], ['top-down', 'Top'], ['side', 'Side'], ['isometric-25d', '2.5D Iso'], ['free-orbit', 'Free Orbit']] as [id, label] (id)}
+                <button type="button" class:active={cameraMode === id} onclick={() => (cameraMode = id as WorldCameraMode)}>
+                  {label}
+                </button>
+              {/each}
+              <select
+                class="iso-snap"
+                aria-label="Camera help"
+                title={CAMERA_HELP.find((h) => h.id === help)?.about}
+                value={help}
+                onchange={(e) => setHelp(e.currentTarget.value as CameraHelp)}
+              >
+                {#each CAMERA_HELP as h (h.id)}
+                  <option value={h.id}>{h.label}</option>
+                {/each}
+              </select>
+              <select
+                class="iso-snap"
+                aria-label="Characters"
+                title={FIGURES.find((f) => f.id === figure)?.about}
+                value={figure}
+                onchange={(e) => setFigure(e.currentTarget.value)}
+              >
+                {#each FIGURES as f (f.id)}
+                  <option value={f.id} disabled={chibiStyle && f.id === 'regular'}>
+                    {f.label}{chibiStyle && f.id === 'regular' ? ' (not in the Chibi art style)' : ''}
+                  </option>
+                {/each}
+              </select>
+              {#if cameraMode === 'isometric-25d'}
+                <select
+                  class="iso-snap"
+                  aria-label="2.5D turning"
+                  title="Turn freely, or snap to set directions when you let go"
+                  value={isoSnap}
+                  onchange={(e) => setIsoSnap(e.currentTarget.value)}
+                >
+                  <option value="free">Turn freely</option>
+                  {#each isoSnapSets as s (s.id)}
+                    <option value={s.id}>Snap: {s.label}</option>
+                  {/each}
+                </select>
+                {#if worldAiSpriteAvailable}
+                  <button
+                    type="button"
+                    class:active={showWorldAiSprite}
+                    aria-pressed={showWorldAiSprite}
+                    title="Display cached AI-polished sprite frames in 2.5D mode when standing/walking at a matching angle"
+                    onclick={() => (showWorldAiSprite = !showWorldAiSprite)}
+                  >
+                    AI Sprite
+                  </button>
+                {/if}
+              {/if}
+            </div>
+            <div class="pill-group" role="group" aria-label="Posture">
+              {#each [['stand', 'Stand'], ['sit', 'Sit'], ['lie', 'Lie'], ['kneel', 'Kneel']] as [pId, pLabel] (pId)}
+                <button
+                  type="button"
+                  class:active={activePosture === pId}
+                  onclick={() => {
+                    activePosture = pId as WorldPosture;
+                    postureVariant = null;
+                    worldCtrl?.setPosture(activePosture);
+                  }}
+                >
+                  {pLabel}
+                </button>
+              {/each}
+            </div>
+            {#if activePosture !== 'stand' && !isMinimalHomeRest}
+              {@const styles =
+                activePosture === 'sit'
+                  ? ([
+                      ['seated', 'Upright'],
+                      ['lounging', 'Lounge'],
+                      ['leaning', 'Lean'],
+                    ] as const)
+                  : activePosture === 'lie'
+                    ? ([
+                        ['lying', 'Flat'],
+                        ['lying-reclined', 'Reclined'],
+                        ['sleeping', 'Sleep'],
+                      ] as const)
+                    : ([
+                        ['kneeling', 'Kneel'],
+                        ['kneeling-spread', 'Spread'],
+                        ['stretching', 'Stretch'],
+                      ] as const)}
+              <div class="pill-group" role="group" aria-label="Pose style" data-testid="posture-style-group">
+                {#each styles as [sId, sLabel] (sId)}
+                  <button type="button" class:active={(postureVariant ?? styles[0]![0]) === sId} onclick={() => (postureVariant = sId)}>
+                    {sLabel}
+                  </button>
+                {/each}
+              </div>
+            {/if}
+            <div class="pill-group" role="group" aria-label="Presentation">
+              <button type="button" class:active={activeWear === 'clothed'} onclick={() => changeWear('clothed')}>Clothed</button>
+              <button type="button" class:active={activeWear === 'basewear'} onclick={() => changeWear('basewear')}>Loungewear</button>
+              {#if adultAllowed}
+                <button type="button" class:active={activeWear === 'uncensored'} onclick={() => changeWear('uncensored')}>Uncensored (18+)</button>
+              {/if}
+            </div>
           </div>
         {/if}
-        <div class="pill-group" role="group" aria-label="Presentation">
-          <button type="button" class:active={activeWear === 'clothed'} onclick={() => changeWear('clothed')}>Clothed</button>
-          <button type="button" class:active={activeWear === 'basewear'} onclick={() => changeWear('basewear')}>Loungewear</button>
-          {#if adultAllowed}
-            <button type="button" class:active={activeWear === 'uncensored'} onclick={() => changeWear('uncensored')}>Uncensored (18+)</button>
-          {/if}
-        </div>
       </div>
 
       <div class="hud-top-right">
@@ -3519,10 +3536,34 @@
   .hud-top-left {
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
+    gap: 0.3rem;
     pointer-events: auto;
     min-width: 0;
     max-width: calc(100% - 7.5rem);
+  }
+  .hud-top-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.28rem;
+    min-width: 0;
+  }
+  .hud-controls-toggle.active {
+    background: var(--sodium);
+    color: var(--ink-on-accent);
+    border-color: transparent;
+    font-weight: 700;
+  }
+  .hud-view-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 0.28rem;
+    padding: 0.38rem;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(15, 23, 42, 0.72);
+    backdrop-filter: blur(8px);
+    max-width: 100%;
   }
   .hud-top-right {
     display: flex;
@@ -3608,8 +3649,16 @@
     .desktop-only-hud {
       display: none;
     }
+    .hud-top-bar {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.24rem;
+    }
     .hud-top-left {
-      max-width: calc(100% - 4.7rem);
+      max-width: 100%;
+    }
+    .hud-top-right {
+      justify-content: flex-end;
     }
     .pill-group {
       flex-wrap: nowrap;

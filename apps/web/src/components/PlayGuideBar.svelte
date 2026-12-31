@@ -1,8 +1,18 @@
 <script lang="ts">
   import { dayOf, owns } from '@lifesim/engine';
-  import { dirtyDishesAt, placeVenueKind, todaysScheduledRoutines, weatherOver } from '@lifesim/bundled';
+  import {
+    dirtyDishesAt,
+    interactionModeOf,
+    openKitchenPickerLive,
+    placeVenueKind,
+    startBedLive,
+    startGroomingLive,
+    startSinkDishwashLive,
+    todaysScheduledRoutines,
+    weatherOver,
+  } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
-  import { ui } from '../lib/ui.svelte';
+  import { isWalkableWorldMode, ui } from '../lib/ui.svelte';
   import { isOnStreet } from '../lib/world/world-controller';
 
   interface Suggestion {
@@ -34,6 +44,8 @@
     const shiftOpt = opts.find((o) => o.enabled && /^work\.(shift|clock-in|work)(\b|$)/i.test(o.actionId));
     const hasJob = !!me.flags.job || !!shiftOpt;
 
+    const liveWorld = isWalkableWorldMode(ui.worldViewMode) && interactionModeOf(g) === 'live';
+
     const suggestions: Suggestion[] = [];
 
     if (atHome && food < 58 && place.tags.includes('kitchen')) {
@@ -41,7 +53,31 @@
         id: 'cook',
         label: 'Cook a meal',
         hint: `Food ${food}%`,
-        run: (el) => ui.open('kitchen', el),
+        run: (el) => {
+          if (liveWorld) {
+            session.mutate((game) => {
+              openKitchenPickerLive(game, game.player.id, place.id);
+            });
+          } else {
+            ui.open('kitchen', el);
+          }
+        },
+      });
+    }
+    if (atHome && energy < 40 && suggestions.length < 2) {
+      suggestions.push({
+        id: 'sleep',
+        label: 'Sleep / Rest',
+        hint: `Energy ${energy}%`,
+        run: (el) => {
+          if (liveWorld) {
+            session.mutate((game) => {
+              startBedLive(game, game.player.id, { mode: 'sleep' });
+            });
+          } else {
+            ui.open('act', el);
+          }
+        },
       });
     }
     if (shiftOpt && suggestions.length < 2) {
@@ -72,7 +108,15 @@
         id: 'wash',
         label: 'Freshen up',
         hint: `Hygiene ${hygiene}%`,
-        run: (el) => ui.open('act', el),
+        run: (el) => {
+          if (liveWorld) {
+            session.mutate((game) => {
+              startGroomingLive(game, game.player.id, { activity: 'shower' });
+            });
+          } else {
+            ui.open('act', el);
+          }
+        },
       });
     }
     if (dishes >= 3) {
@@ -80,7 +124,15 @@
         id: 'dishes',
         label: `Wash dishes (${dishes})`,
         hint: 'Clear sink',
-        run: (el) => ui.open('kitchen', el),
+        run: (el) => {
+          if (liveWorld) {
+            session.mutate((game) => {
+              startSinkDishwashLive(game, game.player.id, place.id);
+            });
+          } else {
+            ui.open('kitchen', el);
+          }
+        },
       });
     }
     if (venue && energy >= 22 && (todayRoutines.length > 0 || venue === 'gym' || venue === 'dojo') && suggestions.length < 2) {

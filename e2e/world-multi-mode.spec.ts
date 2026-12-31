@@ -135,6 +135,7 @@ test('Phase 2A: drawers, clothes, talking and the art style carry over from mode
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('stage-drawer')).toHaveCount(0);
 
+  await page.getByTestId('world-3d-controls-toggle').click();
   await page.getByRole('group', { name: 'Presentation' }).getByRole('button', { name: 'Loungewear', exact: true }).click();
   await expect(page.getByRole('group', { name: 'Presentation' }).getByRole('button', { name: 'Loungewear', exact: true })).toHaveClass(/active/);
 
@@ -179,6 +180,7 @@ test('Phase 2A: drawers, clothes, talking and the art style carry over from mode
   await expect(page.getByTestId('world-stage-top-down')).toBeVisible();
   await switchWorldMode(page, '3D World');
   await expect(page.getByTestId('world-stage-3d')).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId('world-3d-controls-toggle').click();
   await expect(page.getByRole('group', { name: 'Presentation' }).getByRole('button', { name: 'Loungewear', exact: true })).toHaveClass(/active/);
 
   // Switch back cleanly to Text

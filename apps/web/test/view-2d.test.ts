@@ -13,7 +13,9 @@ import {
 } from '../src/components/world/prop-paint-2d';
 import { buildProp, turnParts, type PropPart } from '../src/lib/world/prop-parts';
 import { orderFrom, spinAbout, spun, spunBox } from '../src/components/world/paint-spin-2d';
-import { footAngleForShin, headRollAngle, type Rig2DActorFrame } from '../src/lib/rig2d/rig2d-skeleton';
+import { evaluateRig2DFrame, footAngleForShin, headRollAngle, type Rig2DActorFrame } from '../src/lib/rig2d/rig2d-skeleton';
+import { illustrator } from '../src/lib/rig2d/illustration';
+import { BUILTIN_POSES, resolveArtStyle, rigPaletteFromVisualSpec } from '@lifesim/bundled';
 import {
   adaptiveChibi2D,
   chibiAt,
@@ -467,5 +469,70 @@ describe('a house in front of you', () => {
     const spin = spinAbout(Math.PI / 4, 0, 0);
     expect(coversSomeone(house, { x: -4.6, z: -9.5 }, side, spin)).toBe(false);
     expect(coversSomeone(house, { x: -2, z: -5 }, side, spin)).toBe(true);
+  });
+});
+
+describe('2D bare-hand shading', () => {
+  it('uses a side-lit horizontal wash on bare hands instead of a dark top-to-bottom glove gradient', () => {
+    const gradients: Array<[number, number, number, number]> = [];
+    const fakeGrad = { addColorStop() {} };
+    const baseCtx: Record<string, unknown> = {
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      lineCap: 'round',
+      lineJoin: 'round',
+      createLinearGradient(x0: number, y0: number, x1: number, y1: number) {
+        gradients.push([x0, y0, x1, y1]);
+        return fakeGrad;
+      },
+    };
+    const ctx = new Proxy(baseCtx, {
+      get(target, prop) {
+        if (prop in target) return target[prop as string];
+        return () => {};
+      },
+      set(target, prop, value) {
+        target[prop as string] = value;
+        return true;
+      },
+    }) as unknown as CanvasRenderingContext2D;
+    const origPath2D = globalThis.Path2D;
+    const origDOMMatrix = globalThis.DOMMatrix;
+    globalThis.Path2D = class MockPath2D {
+      addPath() {}
+    } as unknown as typeof Path2D;
+    globalThis.DOMMatrix = class MockDOMMatrix {
+      translate() {
+        return this;
+      }
+      rotate() {
+        return this;
+      }
+      scale() {
+        return this;
+      }
+    } as unknown as typeof DOMMatrix;
+    try {
+      const palette = rigPaletteFromVisualSpec({ speciesModel: 'human', skin: 'warm-ivory' });
+      const style = resolveArtStyle({ id: 'soft-anime-cel' });
+      const realFrame = evaluateRig2DFrame({
+        palette,
+        pose: BUILTIN_POSES['studio-stand']!,
+        stageWidth: 200,
+        stageHeight: 200,
+        centerX: 100,
+        groundY: 185,
+        figureHeightPx: 168,
+        elapsedSeconds: 0,
+      });
+      const draw = illustrator(ctx, realFrame, palette, style, 'cel', false);
+      draw.arm('l');
+      expect(gradients.some(([, y0, , y1]) => y0 === 5 && y1 === 5)).toBe(true);
+      expect(gradients.some(([x0, y0, x1, y1]) => x0 === -3 && y0 === 1 && x1 === 3 && y1 === 6)).toBe(false);
+    } finally {
+      globalThis.Path2D = origPath2D;
+      globalThis.DOMMatrix = origDOMMatrix;
+    }
   });
 });

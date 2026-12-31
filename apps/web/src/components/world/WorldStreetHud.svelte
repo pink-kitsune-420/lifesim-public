@@ -282,11 +282,29 @@
     gap: 0.7rem;
     max-width: 100%;
     padding: 0.45rem 0.75rem;
-    border: 1px solid var(--sodium);
+    border: 1px solid color-mix(in srgb, var(--sodium) 85%, white);
     border-radius: 10px;
-    background: color-mix(in srgb, var(--sunken) 92%, transparent);
+    background: color-mix(in srgb, var(--sunken) 94%, transparent);
     color: var(--paper);
     font-size: 0.82rem;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34);
+    transition:
+      transform 0.12s ease,
+      border-color 0.12s ease;
+  }
+  .prompt:hover {
+    transform: translateY(-1px);
+    border-color: var(--sodium);
+  }
+  .kbd {
+    display: inline-block;
+    padding: 0.04rem 0.28rem;
+    margin-right: 0.28rem;
+    border-radius: 4px;
+    background: rgba(15, 23, 42, 0.22);
+    font-size: 0.7rem;
+    font-weight: 800;
+    letter-spacing: 0.02em;
   }
   .prompt small {
     display: block;

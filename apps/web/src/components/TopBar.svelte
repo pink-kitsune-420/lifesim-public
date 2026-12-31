@@ -107,6 +107,19 @@
     const carry = carrySummary(g, me.id);
     const bagCount = carry.items.reduce((s, it) => s + it.qty, 0);
     const device = pocketDeviceReport(g, me.id);
+    const clampPct = (val: number) => Math.max(0, Math.min(100, Math.round(Number.isFinite(val) ? val : 0)));
+    const vitals = (
+      [
+        ['food', 'Food', clampPct(g.stat(me.id, 'need.food'))],
+        ['energy', 'Energy', clampPct(g.stat(me.id, 'need.energy'))],
+        ['hygiene', 'Hygiene', clampPct(g.stat(me.id, 'need.hygiene'))],
+      ] as const
+    ).map(([id, label, pct]) => ({
+      id,
+      label,
+      pct,
+      level: pct < 25 ? 'low' : pct < 45 ? 'warn' : 'good',
+    }));
     return {
       clock: fmtClock(t),
       day: `${WEEKDAYS[weekdayOf(t)]}, day ${dayOf(t) + 1}`,
@@ -118,6 +131,7 @@
       overloaded: carry.loadLevel === 'overloaded' || carry.loadLevel === 'heavy',
       sky: skyOver(g.world),
       mood,
+      vitals,
       chips,
       look: g.look().look,
       device,
@@ -323,6 +337,21 @@
         <strong>{v.mood.word}</strong>{#if session.showNumbers}<span class="num"> ({Math.round(v.mood.value)})</span>{/if}
       </span>
     {/if}
+    <button
+      type="button"
+      class="topbar-vitals"
+      data-testid="topbar-vitals"
+      aria-label="Daily vitals: {v.vitals.map((x) => `${x.label} ${x.pct}%`).join(', ')}. Open stats"
+      onclick={(e) => (ui.narrow ? ui.open('stats', e.currentTarget) : workspace.update('life.stats', { open: true }))}
+    >
+      {#each v.vitals as vt (vt.id)}
+        <span class="vital-item" class:warn={vt.level === 'warn'} class:low={vt.level === 'low'} title="{vt.label}: {vt.pct}%">
+          <span class="vital-label">{vt.label.slice(0, 1)}</span>
+          <i class="vital-bar" style:--pct="{vt.pct}%"></i>
+          <span class="vital-pct">{vt.pct}%</span>
+        </span>
+      {/each}
+    </button>
     {#if !statsOpenOnDesktop}
       <button
         type="button"
@@ -1128,5 +1157,66 @@
   .ed-modal-body {
     padding: 0.35rem 1rem 1rem;
     overflow-y: auto;
+  }
+  .topbar-vitals {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.48rem;
+    min-height: 2rem;
+    padding: 0.18rem 0.52rem;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+    background: color-mix(in srgb, var(--sunken) 82%, transparent);
+    color: var(--paper);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .topbar-vitals:hover {
+    border-color: var(--sodium);
+  }
+  .vital-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.24rem;
+    font-size: 0.72rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .vital-label {
+    font-weight: 800;
+    opacity: 0.78;
+  }
+  .vital-bar {
+    width: 1.9rem;
+    height: 0.36rem;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #4ade80 var(--pct), color-mix(in srgb, var(--paper) 16%, transparent) var(--pct));
+  }
+  .vital-item.warn .vital-bar {
+    background: linear-gradient(90deg, #fbbf24 var(--pct), color-mix(in srgb, var(--paper) 16%, transparent) var(--pct));
+  }
+  .vital-item.low .vital-bar {
+    background: linear-gradient(90deg, #f87171 var(--pct), color-mix(in srgb, var(--paper) 16%, transparent) var(--pct));
+  }
+  .vital-item.low .vital-pct {
+    color: #fca5a5;
+    font-weight: 700;
+  }
+  .vital-pct {
+    font-size: 0.68rem;
+    opacity: 0.9;
+  }
+  @media (max-width: 1400px) {
+    .vital-bar {
+      display: none;
+    }
+    .topbar-vitals {
+      gap: 0.34rem;
+      padding: 0.14rem 0.42rem;
+    }
+  }
+  @media (max-width: 1080px) {
+    .topbar-vitals {
+      display: none;
+    }
   }
 </style>

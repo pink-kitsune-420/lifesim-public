@@ -11,6 +11,7 @@ test('the 2.5D world turns freely by default and remembers a snap choice', async
   await page.getByTestId('title-play-now').click();
   await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
   await switchWorldMode(page, '2.5D World');
+  await page.getByTestId('world-3d-controls-toggle').click();
   const camera = page.getByRole('group', { name: 'Camera perspective' });
   const turning = camera.getByLabel('2.5D turning', { exact: true });
   // The first 3D load also downloads the renderer and compiles its shaders.
@@ -31,5 +32,6 @@ test('the 2.5D world turns freely by default and remembers a snap choice', async
     .click();
   await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible({ timeout: 20_000 });
   await switchWorldMode(page, '2.5D World');
+  await page.getByTestId('world-3d-controls-toggle').click();
   await expect(camera.getByLabel('2.5D turning', { exact: true })).toHaveValue('top-down-8');
 });
