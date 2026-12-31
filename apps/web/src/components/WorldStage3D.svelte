@@ -2,8 +2,10 @@
   import { talkPartnerOf } from '../lib/world/world-talk';
   import WorldCameraMenu from './world/WorldCameraMenu.svelte';
   import CreatorExportModal, { type CollectedExportScene } from './world/CreatorExportModal.svelte';
-  import { buildDistrictWorldPack, buildPlaceBlueprint } from '../lib/export/asset-catalog-exporter';
+  import { buildDistrictWorldPack, buildPlaceBlueprint, type BuildingBlueprintV1 } from '../lib/export/asset-catalog-exporter';
+  import { canRenderCustomMeshOverrides, customAssetOverrides } from '../lib/export/asset-importer';
   import { exportSceneToGlb, triggerBlobDownload } from '../lib/export/scene-exporter';
+  import { passports } from '../lib/passports.svelte';
   import { propEraForKit } from '../lib/world/era-props';
   import { AFLOAT, isSwimming } from '../lib/world/in-water';
   import { lieOf, MIDDLE } from '../lib/world/swim-body';
@@ -235,6 +237,7 @@
   let sharedRoom = $state('');
   let choreoActiveLabel = $state<string | null>(null);
   let unsubChoreo: (() => void) | null = null;
+  let unsubCustomAssets: (() => void) | null = null;
   let unregChoreoProbe: (() => void) | null = null;
   let hairStationModal = $state<'grooming' | 'clinic-hair' | null>(null);
   let statusNotice = $state<string | null>(null);
@@ -901,6 +904,7 @@
         floorKind: wp.atmosphere.floorKind,
       },
       mats,
+      customPropOverrides: canRenderCustomMeshOverrides(worldMultiplayer.connected) ? customAssetOverrides.getPropBufferMap() : undefined,
     });
     made.group.traverse((o) => {
       o.userData.skipFlat2D = true;
@@ -1963,6 +1967,12 @@
     choreoActiveLabel = worldChoreographySession.active ? (worldChoreographySession.graph?.label ?? 'Activity') : null;
     unsubChoreo = worldChoreographySession.subscribe(() => {
       choreoActiveLabel = worldChoreographySession.active ? (worldChoreographySession.graph?.label ?? 'Activity') : null;
+      styleDirty = true;
+      lastRenderSig = '';
+    });
+    void customAssetOverrides.init();
+    unsubCustomAssets = customAssetOverrides.subscribe(() => {
+      if (scene && worldCtrl && builtRoom) rebuildRoomGeometry();
       styleDirty = true;
       lastRenderSig = '';
     });
@@ -3128,6 +3138,7 @@
     clearBuildPreview();
     unsubPerfPresets3D();
     unsubChoreo?.();
+    unsubCustomAssets?.();
     unregChoreoProbe?.();
     cancelAnimationFrame(rafId);
     street.record();
@@ -3546,7 +3557,30 @@
       <ScreenTheaterModal onClose={() => (tvStudioOpen = false)} />
     {/if}
 
-    <CreatorExportModal open={creatorExportOpen} onClose={() => (creatorExportOpen = false)} collectScene={collectExportScene} />
+    <CreatorExportModal
+      open={creatorExportOpen}
+      onClose={() => (creatorExportOpen = false)}
+      collectScene={collectExportScene}
+      onImportBlueprint={(bp: BuildingBlueprintV1) => {
+        if (bp.houseDraft && session.game) {
+          session.mutate((g) => g.emit('building.drawing', { who: g.player.id, draft: structuredClone(bp.houseDraft) }));
+          return `Imported blueprint “${bp.name}” (${bp.rooms.length} room(s)) & loaded draft into HouseBoard.`;
+        }
+        return `Validated blueprint “${bp.name}” (${bp.rooms.length} room(s), ${bp.furniture.length} fixture(s)).`;
+      }}
+      onImportWorldPack={async (jsonText: string) => {
+        const ok = await session.importPack(new Blob([jsonText], { type: 'application/json' }));
+        return ok ? 'Installed world pack — active on your next new game!' : 'Could not install pack (check pack schema in Pack Studio).';
+      }}
+      onImportPassports={(cards) => {
+        let saved = 0;
+        for (const card of cards) {
+          passports.save(card);
+          saved += 1;
+        }
+        return `Saved ${saved} OC Passport${saved === 1 ? '' : 's'} to your library.`;
+      }}
+    />
 
     {#if directorOpen}
       <div class="director-drawer" data-testid="world-quick-director">

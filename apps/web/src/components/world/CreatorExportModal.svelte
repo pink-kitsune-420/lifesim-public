@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     CREATOR_ASSET_CATALOG,
+    CREATOR_PROP_CATALOG,
     exportBuildingBlueprintJson,
     exportBuildingBundle,
     exportCatalogAsset,
@@ -8,6 +9,17 @@
     type BuildingBlueprintV1,
     type CreatorAssetCategory,
   } from '../../lib/export/asset-catalog-exporter';
+  import {
+    customAssetOverrides,
+    disposeImportedGroup,
+    makeOverrideSlotKey,
+    parseCreatorImportFile,
+    validateAndNormalizeGlb,
+    type CustomMeshOverrideMeta,
+    type CustomMeshSlotCategory,
+    type ParsedCreatorImport,
+  } from '../../lib/export/asset-importer';
+  import type { CharacterCard } from '@lifesim/engine';
   import {
     buildCharacterPassportsBundle,
     exportScene,
@@ -53,14 +65,140 @@
     open,
     onClose,
     collectScene,
+    onImportBlueprint,
+    onImportWorldPack,
+    onImportPassports,
   }: {
     open: boolean;
     onClose: () => void;
     collectScene: () => CollectedExportScene | null;
+    onImportBlueprint?: (bp: BuildingBlueprintV1) => string | Promise<string>;
+    onImportWorldPack?: (jsonText: string) => string | Promise<string>;
+    onImportPassports?: (cards: CharacterCard[]) => string | Promise<string>;
   } = $props();
 
-  type TabId = 'scene' | 'characters' | 'buildings' | 'props' | 'world';
+  type TabId = 'scene' | 'characters' | 'buildings' | 'props' | 'world' | 'import';
   let activeTab = $state<TabId>('scene');
+  let overrideCategory = $state<CustomMeshSlotCategory>('prop');
+  let overrideTargetId = $state<string>(CREATOR_PROP_CATALOG[0]?.id ?? 'sofa');
+  let activeOverrides = $state<CustomMeshOverrideMeta[]>(customAssetOverrides.list());
+
+  $effect(() => {
+    if (!open) return;
+    void customAssetOverrides.init().then(() => {
+      activeOverrides = customAssetOverrides.list();
+    });
+    return customAssetOverrides.subscribe(() => {
+      activeOverrides = customAssetOverrides.list();
+    });
+  });
+
+  async function applyParsedImport(parsed: ParsedCreatorImport): Promise<string[]> {
+    const messages: string[] = [];
+    if (parsed.kind === 'error') {
+      throw new Error(parsed.message);
+    }
+    if (parsed.kind === 'building-blueprint') {
+      messages.push(
+        onImportBlueprint
+          ? await onImportBlueprint(parsed.blueprint)
+          : `Validated blueprint “${parsed.blueprint.name}” (${parsed.blueprint.rooms.length} room(s)).`,
+      );
+    } else if (parsed.kind === 'world-pack') {
+      messages.push(
+        onImportWorldPack ? await onImportWorldPack(parsed.jsonText) : `Validated world pack “${String(parsed.pack.name ?? parsed.filename)}”.`,
+      );
+    } else if (parsed.kind === 'character-passport') {
+      messages.push(onImportPassports ? await onImportPassports([parsed.card]) : `Validated OC Passport “${parsed.card.player.name}”.`);
+    } else if (parsed.kind === 'cast-passports') {
+      messages.push(onImportPassports ? await onImportPassports(parsed.cards) : `Validated ${parsed.cards.length} OC Passport(s).`);
+    } else if (parsed.kind === 'bundle-zip') {
+      for (const item of parsed.items) {
+        if (item.kind === 'glb') {
+          messages.push(`Found ${item.filename} (${fmtSize(item.bytes.byteLength)}) — load it below into a Custom .glb slot.`);
+        } else {
+          messages.push(...(await applyParsedImport(item)));
+        }
+      }
+    } else if (parsed.kind === 'glb') {
+      messages.push(`Use the Custom .glb Mesh Override picker below to bind ${parsed.filename}.`);
+    }
+    return messages;
+  }
+
+  async function handleImportPackFile(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file || busy) return;
+    busy = true;
+    statusTone = 'ok';
+    try {
+      const buf = await file.arrayBuffer();
+      const parsed = await parseCreatorImportFile(file.name, buf);
+      const msgs = await applyParsedImport(parsed);
+      statusText = msgs.join(' ') || `Imported ${file.name}.`;
+    } catch (err) {
+      statusTone = 'warn';
+      statusText = `Import failed: ${(err as Error).message || String(err)}`;
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function handleImportGlbOverride(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file || busy) return;
+    busy = true;
+    statusTone = 'ok';
+    try {
+      const snap = collectScene();
+      const propMeta = CREATOR_PROP_CATALOG.find((p) => p.id === overrideTargetId);
+      const targetId =
+        overrideCategory === 'prop'
+          ? (propMeta?.id ?? 'sofa')
+          : overrideCategory === 'building'
+            ? (snap?.buildingInfo?.placeId ?? 'current-building')
+            : 'player';
+      const label =
+        overrideCategory === 'prop'
+          ? (propMeta?.label ?? targetId)
+          : overrideCategory === 'building'
+            ? (snap?.buildingInfo?.placeName ?? 'Current Building')
+            : (snap?.inputs.characters?.[0]?.name ?? 'Player');
+      const targetDims =
+        overrideCategory === 'prop' && propMeta
+          ? { w: propMeta.defaultW, d: propMeta.defaultD }
+          : overrideCategory === 'character'
+            ? { h: 1.68 }
+            : undefined;
+      const buf = await file.arrayBuffer();
+      const validated = await validateAndNormalizeGlb(buf, { filename: file.name, targetDims });
+      if (!validated.ok) {
+        statusTone = 'warn';
+        statusText = validated.error;
+        return;
+      }
+      disposeImportedGroup(validated.group);
+      const slotKey = makeOverrideSlotKey(overrideCategory, targetId);
+      await customAssetOverrides.setOverride({ slotKey, category: overrideCategory, targetId, label, ...validated.meta }, buf);
+      const warnNote = validated.meta.warnings.length ? ` · ${validated.meta.warnings.join(' ')}` : '';
+      statusText = `Override saved for ${label}: ${file.name} (${validated.meta.triangleCount.toLocaleString()} tris · ${validated.meta.bounds.w}×${validated.meta.bounds.h}×${validated.meta.bounds.d}m)${warnNote}`;
+    } catch (err) {
+      statusTone = 'warn';
+      statusText = `Override failed: ${(err as Error).message || String(err)}`;
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function removeOverrideSlot(slotKey: string) {
+    await customAssetOverrides.removeOverride(slotKey);
+    statusTone = 'ok';
+    statusText = `Restored built-in procedural mesh for ${slotKey}.`;
+  }
   let rigMode = $state<CharacterRigExportMode>('rigged');
   let poseMode = $state<CharacterPoseExportMode>('current-pose');
   let includePassports = $state(true);
@@ -299,7 +437,8 @@
     if (tab === 'characters') return 'Characters';
     if (tab === 'buildings') return 'Buildings & Rooms';
     if (tab === 'props') return 'Props & Vehicles';
-    return 'World / Pack';
+    if (tab === 'world') return 'World / Pack';
+    return 'Import & Overrides';
   }
 </script>
 
@@ -323,7 +462,7 @@
       </header>
 
       <div class="ce-tabs" role="tablist" aria-label="Export categories">
-        {#each ['scene', 'characters', 'buildings', 'props', 'world'] as const as tab (tab)}
+        {#each ['scene', 'characters', 'buildings', 'props', 'world', 'import'] as const as tab (tab)}
           <button
             type="button"
             role="tab"
@@ -652,45 +791,121 @@
               <small>Printable tabletop miniature</small>
             </button>
           </div>
-        {:else if snapshot?.worldInfo && snapshot.buildWorldPack}
-          <div class="ce-summary">
-            <span class="ce-pill">{snapshot.worldInfo.districtName}</span>
-            <span class="ce-pill">{snapshot.worldInfo.placeCount} place(s)</span>
-            <span class="ce-pill">{snapshot.worldInfo.residentCount} adult resident(s)</span>
-            <span class="ce-pill">{snapshot.isOutdoors ? '3D block ready' : 'Pack JSON only indoors'}</span>
-          </div>
-          <div class="ce-section">
-            <span class="ce-label">Town Block Mesh Radius (Outdoors)</span>
-            <div class="ce-pills" role="group" aria-label="Town block radius">
-              {#each [40, 80] as const as r (r)}
-                <button type="button" class="ce-chip" class:active={worldRadiusM === r} onclick={() => (worldRadiusM = r)}>{r}m block</button>
-              {/each}
+        {:else if activeTab === 'world'}
+          {#if snapshot?.worldInfo && snapshot.buildWorldPack}
+            <div class="ce-summary">
+              <span class="ce-pill">{snapshot.worldInfo.districtName}</span>
+              <span class="ce-pill">{snapshot.worldInfo.placeCount} place(s)</span>
+              <span class="ce-pill">{snapshot.worldInfo.residentCount} adult resident(s)</span>
+              <span class="ce-pill">{snapshot.isOutdoors ? '3D block ready' : 'Pack JSON only indoors'}</span>
             </div>
-          </div>
-          <div class="ce-actions ce-actions-2">
-            <button
-              type="button"
-              class="ce-card-btn primary"
-              disabled={busy}
-              data-testid="export-world-zip-btn"
-              onclick={() => void runWorldExport('pack-zip')}
-            >
-              <strong>World &amp; District Bundle (.zip)</strong>
-              <small>Playable lifesim-pack.json + 3D block .glb</small>
-            </button>
-            <button
-              type="button"
-              class="ce-card-btn"
-              disabled={busy}
-              data-testid="export-world-json-btn"
-              onclick={() => void runWorldExport('pack-json')}
-            >
-              <strong>Playable Pack (.lifesim-pack.json)</strong>
-              <small>Shareable district, places &amp; adult cast</small>
-            </button>
-          </div>
+            <div class="ce-section">
+              <span class="ce-label">Town Block Mesh Radius (Outdoors)</span>
+              <div class="ce-pills" role="group" aria-label="Town block radius">
+                {#each [40, 80] as const as r (r)}
+                  <button type="button" class="ce-chip" class:active={worldRadiusM === r} onclick={() => (worldRadiusM = r)}>{r}m block</button>
+                {/each}
+              </div>
+            </div>
+            <div class="ce-actions ce-actions-2">
+              <button
+                type="button"
+                class="ce-card-btn primary"
+                disabled={busy}
+                data-testid="export-world-zip-btn"
+                onclick={() => void runWorldExport('pack-zip')}
+              >
+                <strong>World &amp; District Bundle (.zip)</strong>
+                <small>Playable lifesim-pack.json + 3D block .glb</small>
+              </button>
+              <button
+                type="button"
+                class="ce-card-btn"
+                disabled={busy}
+                data-testid="export-world-json-btn"
+                onclick={() => void runWorldExport('pack-json')}
+              >
+                <strong>Playable Pack (.lifesim-pack.json)</strong>
+                <small>Shareable district, places &amp; adult cast</small>
+              </button>
+            </div>
+          {:else}
+            <p class="ce-empty">Open a 3D World district to export a portable <code>lifesim-pack</code> JSON or town block bundle.</p>
+          {/if}
         {:else}
-          <p class="ce-empty">Open a 3D World district to export a portable <code>lifesim-pack</code> JSON or town block bundle.</p>
+          <div class="ce-section">
+            <span class="ce-label">Import Blueprint, World Pack, or OC Passport (.json / .zip)</span>
+            <label class="ce-file-btn">
+              <input type="file" accept=".json,.zip" disabled={busy} data-testid="import-pack-file-input" onchange={handleImportPackFile} />
+              <strong>Choose .json or .zip bundle…</strong>
+              <small>Auto-detects .lifesim-building.json, .lifesim-pack.json, OC Passports &amp; bundles</small>
+            </label>
+          </div>
+
+          <div class="ce-section">
+            <span class="ce-label">Custom .glb Mesh Override Slot</span>
+            <div class="ce-prop-controls">
+              <select class="ce-select" aria-label="Override category" bind:value={overrideCategory} data-testid="override-category-select">
+                <option value="prop">Prop / Furniture</option>
+                <option value="building">Building</option>
+                <option value="character">Character</option>
+              </select>
+              {#if overrideCategory === 'prop'}
+                <select
+                  class="ce-select"
+                  style="flex: 1 1 auto"
+                  aria-label="Prop override target"
+                  bind:value={overrideTargetId}
+                  data-testid="override-target-select"
+                >
+                  {#each CREATOR_PROP_CATALOG as p (p.id)}
+                    <option value={p.id}>{p.label}</option>
+                  {/each}
+                </select>
+              {:else}
+                <span class="ce-pill">
+                  {overrideCategory === 'building'
+                    ? (snapshot?.buildingInfo?.placeName ?? 'Current Building')
+                    : (snapshot?.inputs.characters?.[0]?.name ?? 'Player')}
+                </span>
+              {/if}
+            </div>
+            <label class="ce-file-btn primary-outline">
+              <input type="file" accept=".glb" disabled={busy} data-testid="import-glb-file-input" onchange={handleImportGlbOverride} />
+              <strong>Upload Custom .glb Mesh…</strong>
+              <small>Max 25 MB · glTF 2.0 · auto-centered &amp; floor-grounded</small>
+            </label>
+          </div>
+
+          <div class="ce-section">
+            <span class="ce-label">Active Local Overrides ({activeOverrides.length})</span>
+            {#if activeOverrides.length > 0}
+              <div class="ce-cast-list" data-testid="override-active-list">
+                {#each activeOverrides as ov (ov.slotKey)}
+                  <div class="ce-cast-row" data-testid="override-row-{ov.slotKey}">
+                    <span class="ce-cast-name">{ov.label} <small class="ce-muted">({ov.filename})</small></span>
+                    <span class="ce-badge">{ov.triangleCount.toLocaleString()} tris</span>
+                    <span class="ce-badge">{ov.bounds.w}×{ov.bounds.h}×{ov.bounds.d}m</span>
+                    <button
+                      type="button"
+                      class="ce-chip ce-chip-sm"
+                      data-testid="override-remove-{ov.slotKey}"
+                      onclick={() => void removeOverrideSlot(ov.slotKey)}
+                    >
+                      Reset
+                    </button>
+                  </div>
+                {/each}
+              </div>
+            {:else}
+              <p class="ce-empty">No custom <code>.glb</code> overrides loaded yet — built-in procedural geometry is active.</p>
+            {/if}
+          </div>
+
+          <p class="ce-tip">
+            Custom <code>.glb</code> overrides are stored locally in your browser (IndexedDB) and automatically fall back to built-in procedural meshes
+            during multiplayer.
+          </p>
         {/if}
 
         {#if statusText}
@@ -930,6 +1145,48 @@
   }
   .ce-actions-2 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ce-file-btn {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 0.14rem;
+    padding: 0.56rem 0.72rem;
+    border-radius: var(--r-md);
+    border: 1px dashed var(--glass-border);
+    background: rgb(255 255 255 / 0.04);
+    color: var(--paper);
+    cursor: pointer;
+    transition:
+      border-color 0.14s ease,
+      background 0.14s ease;
+  }
+  .ce-file-btn:hover {
+    border-color: var(--sodium);
+    background: rgb(255 255 255 / 0.08);
+  }
+  .ce-file-btn.primary-outline {
+    border-color: color-mix(in srgb, var(--sodium) 55%, transparent);
+    background: color-mix(in srgb, var(--sodium) 8%, transparent);
+  }
+  .ce-file-btn input[type='file'] {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .ce-file-btn strong {
+    font-size: 0.78rem;
+  }
+  .ce-file-btn small {
+    font-size: 0.68rem;
+    color: var(--muted);
+  }
+  .ce-muted {
+    color: var(--muted);
+    font-weight: 400;
   }
   .ce-label {
     font-size: 0.68rem;
