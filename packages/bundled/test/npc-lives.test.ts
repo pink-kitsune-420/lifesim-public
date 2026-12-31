@@ -44,7 +44,7 @@ describe('coarse NPC lives', () => {
       expect(g.runtimeProblems).toEqual([]);
     }
     // Three years of a whole town: long on a busy machine, and speed is not what this is about.
-  }, 90_000);
+  }, 180_000);
 
   it('full detail next to the player, coarse elsewhere', () => {
     const g = start();
