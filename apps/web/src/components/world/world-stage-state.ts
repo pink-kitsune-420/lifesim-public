@@ -356,6 +356,7 @@ export function resolveActorPaletteForWorld(
         ? {
             underwearTop: pal.underwearTop && pal.underwearTop !== 'none' ? pal.underwearTop : 'swim-top',
             underwearBottom: pal.underwearBottom ?? 'one-piece',
+            underwearColor: pal.skin,
           }
         : {}),
       ...(wetVal !== undefined ? { wet: wetVal } : {}),
@@ -382,6 +383,7 @@ export function resolveActorPaletteForWorld(
     top: sw.top,
     bottom: sw.bottom,
     ...(privacy?.barefoot ? { shoeLayer: 'removed', shoeStyle: 'barefoot' } : {}),
+    ...(privacy?.forceSwimsuit ? { underwearColor: pal.skin } : {}),
     ...(privacy?.wet !== undefined ? { wet: Math.max(pal.wet ?? 0, privacy.wet) } : {}),
   };
   if (game && isCrew(actor.id)) dressStranger(game, made, actor.id);

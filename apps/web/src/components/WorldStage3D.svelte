@@ -2237,7 +2237,8 @@
             const jw = playerRig.getJointWorldPositions();
             const hipY = jw.lHip && jw.rHip ? (jw.lHip.y + jw.rHip.y) / 2 : player.y + 0.85;
             const neckY = jw.neck?.y ?? hipY + 0.48;
-            privacyMosaic3D.update(true, player.x, hipY * 0.58 + neckY * 0.42, player.z, animElapsed, playerChibi);
+            const mosaicY = playerChibi ? hipY * 0.68 + neckY * 0.32 : hipY * 0.7 + neckY * 0.3;
+            privacyMosaic3D.update(true, player.x, mosaicY, player.z, animElapsed, playerChibi);
           } else {
             privacyMosaic3D.update(false, 0, 0, 0, animElapsed, playerChibi);
           }

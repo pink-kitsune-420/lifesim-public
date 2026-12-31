@@ -5,7 +5,7 @@ const MOSAIC_ROWS = 10;
 const MOSAIC_COLORS = ['#d8b4a0', '#c99f89', '#e2c5b3', '#9aa9bf', '#7f8fa6', '#b89482', '#d2b09c', '#64748b'];
 
 /**
- * Lightweight 3D pixelated privacy mosaic sprite rendered over torso/pelvis in base (SFW) mode
+ * Lightweight 3D pixelated privacy mosaic sprite rendered over torso/pelvis in base mode
  * during shower, bath, and toilet scenes. Zero cost and hidden when inactive.
  */
 export class PrivacyMosaic3D {
@@ -67,8 +67,8 @@ export class PrivacyMosaic3D {
       this.texture.needsUpdate = true;
     }
     this.sprite.position.set(x, y, z);
-    if (isChibi) this.sprite.scale.set(0.4, 0.36, 1);
-    else this.sprite.scale.set(0.46, 0.66, 1);
+    if (isChibi) this.sprite.scale.set(0.34, 0.44, 1);
+    else this.sprite.scale.set(0.38, 0.78, 1);
   }
 
   dispose(): void {

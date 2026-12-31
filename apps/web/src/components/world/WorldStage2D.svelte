@@ -3119,6 +3119,7 @@
                         underwearTop:
                           baseActor.palette.underwearTop && baseActor.palette.underwearTop !== 'none' ? baseActor.palette.underwearTop : 'swim-top',
                         underwearBottom: baseActor.palette.underwearBottom ?? 'one-piece',
+                        underwearColor: baseActor.palette.skin,
                       }
                     : {}),
                 },
@@ -3465,10 +3466,10 @@
               const jH = frame.joints.hips;
               const jC = frame.joints.chest ?? frame.joints.neck;
               if (jH && jC) {
-                const mW = Math.max(26, frame.hipWidthPx * 1.45);
-                const mH = Math.max(36, Math.abs(jH.y - jC.y) * 1.42 + frame.hipWidthPx * 0.55);
+                const mW = Math.max(20, frame.hipWidthPx * 1.12);
+                const mH = Math.max(44, Math.abs(jH.y - jC.y) * 1.55 + frame.hipWidthPx * 0.78);
                 const mX = (jH.x + jC.x) / 2 - mW / 2;
-                const mY = Math.min(jH.y, jC.y) - mH * 0.14;
+                const mY = Math.min(jH.y, jC.y) + Math.abs(jH.y - jC.y) * 0.04;
                 const cols = 6;
                 const rows = 8;
                 const cwCell = mW / cols;
