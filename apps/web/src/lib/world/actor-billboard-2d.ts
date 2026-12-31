@@ -77,6 +77,7 @@ export interface ActorBillboardEntry {
   seatLegs?: 'relaxed' | 'crossed' | 'tucked';
   pitchDeg?: number;
   couchLying?: boolean;
+  restSeatFacingRad?: number;
   illustration: Illustration;
   style: ArtStylePreset;
   styleId: string;
@@ -352,11 +353,14 @@ export class ActorBillboards2D {
       let px = tf.x;
       let py = tf.y;
       let pz = tf.z;
-      if (e.couchLying) {
+      if (e.couchLying || e.restSeatFacingRad !== undefined) {
         const el = Math.atan2(Math.max(0.01, e.kz), Math.max(0.01, ky));
         const cosEl = Math.cos(el);
         const sinEl = Math.sin(el);
-        const bias = 0.28 + 0.22 * sinEl;
+        const camFront = e.restSeatFacingRad !== undefined ? Math.cos(e.restSeatFacingRad + headingRad) : 1;
+        const bias = e.couchLying
+          ? Math.min(0.5, Math.max(0, camFront + 0.35) * 0.34 + sinEl * 0.32)
+          : Math.min(0.46, Math.max(Math.max(0, camFront) * 0.44, sinEl * 0.28));
         px += -Math.sin(headingRad) * cosEl * bias;
         py += sinEl * bias;
         pz += Math.cos(headingRad) * cosEl * bias;

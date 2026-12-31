@@ -1869,6 +1869,7 @@
             seatLegs: actor.isPlayer ? (homeRest2dTop?.seatLegs ?? 'relaxed') : 'relaxed',
             pitchDeg: couchLie2dTop ? camPitchDeg : undefined,
             couchLying: couchLie2dTop,
+            restSeatFacingRad: isRestLive2dTop && perch?.on ? restFacing : undefined,
             illustration: actorIllustration,
             style: actorStyle,
             styleId: regular ? `${actorRenderStyleId}:${regular.key}` : `${actorRenderStyleId}${forceRegular ? ':reg' : ''}`,
