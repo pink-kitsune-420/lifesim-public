@@ -6,6 +6,23 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+## [0.12.1-alpha] - 2026-12-31
+
+### Added
+
+- Polished couch and seating gameplay across 3D and 2D: refined upright, lounge-back, lean-in, 90° supine-sprawl lie-across (default), and kneel-back rest poses with leg style options, dynamic throw pillows, **A/D slot slide**, and zero forced camera focus stealing when sitting down.
+- Added a **Figure** style toggle (`Auto` / `Regular` / `Chibi`) on the 2D view bar with smoother zoom-distance chibi transitions and hidden rest floor rings while seated or lying.
+- Unified 2D and 3D resting poses across **beds** (`Sit on Edge`, `Recline`, `Lie Flat`, `Sleep`, `Stretch`), **hollow bathtubs** (`Soak` lengthwise inside the tub cavity), **showers**, **toilets**, and **couches** with a dedicated furniture audit test suite (`apps/web/test/furniture-audit.test.ts`).
+- Built hollow 4-wall bathtub basins with recessed translucent water across **modern**, **medieval** (oak staves with iron hoop trim), **industrial** (copper with brass faucet), and **arcane** (carved stone with glowing water) eras so characters soak cleanly inside every tub.
+
+### Fixed
+
+- Fixed 2D seated and lying poses across all camera angles and tilts: projected lying poses continuously via 3D joints, aligned lying head, back hair, species ears, and feet with spine/shins, closed the pelvic bridge and front-3/4 outer hip-edge sliver on shorts, relaxed seated arms, pinned hips and knees to cushion height, and faded front-facing orthographic depth bias behind sofa backrests so rear views occlude naturally.
+- Fixed furniture seat heights (`SEAT_SURFACE`) to match built prop geometry for chairs, stools, sofas, armchairs, benches, beds (`0.50m`), toilets (`0.41m`), showers, treadmills, and mats; auto-faced dining chairs toward `long-table`/`island` props; centered bed perches on pillows; and added `vanity` mirror support.
+- Exposed `'toilet'`, `'exam-bed'`, `'treadmill'`, and `'mat'` in modular cutaway `workProps`, removed the brown pedestal table and fake mirror from toilet grooming, matched toilet privacy wear to shower/bath (`basewear` + vertical mosaic in base mode; `uncensored` without mosaic when 18+ uncensored is enabled), and guarded non-bath `lying-reclined` poses from triggering inside vertical shower stalls.
+- Fixed open-world `endAct()` and `settleHeight()` so standing up from upstairs furniture (e.g., bathroom shower, toilet, or sink) preserves the current storey and room bounds instead of dropping through the floor to downstairs or teleporting outside.
+- Increased the 3-year `npc-lives` simulation test timeout to 180s for CI stability.
+
 ## [0.12.0-alpha] - 2026-12-30
 
 ### Added
