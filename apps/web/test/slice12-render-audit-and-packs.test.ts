@@ -40,6 +40,7 @@ import {
   workEraLabelsOf,
 } from '@lifesim/bundled';
 import { Game, loadMods } from '@lifesim/engine';
+import { actProps } from '../src/lib/world/act-props';
 import { ActProps3D } from '../src/lib/world/act-props-3d';
 import { LiveStation3DProps } from '../src/lib/world/live-station-raycast';
 import type { Perch } from '../src/lib/world/perches';
@@ -462,5 +463,24 @@ describe('Slice 12 — render audit fixes, 13-pack live sweep & MP parity', () =
     liveProps.dispose(scene);
     cancelKitchenLive(game, pid);
     cancelLiveInteraction(game, pid);
+  });
+
+  it('Slice 12c-polish: emits matching hand tools (wire whisk, spatula, oven mitts, bare rinse hands) and zero knife for mixing bowl', () => {
+    const hands = { l: { x: -0.2, y: 1.0, z: 0.3 }, r: { x: 0.2, y: 1.0, z: 0.3 } };
+    const pose = Object.values(BUILTIN_POSES)[0]!;
+    const whisk = actProps({ pose, prop: 'mixing-whisk', value: 0.5, active: true, items: [] }, hands, null, 0);
+    expect(whisk.held.length).toBeGreaterThanOrEqual(3);
+    // Whisk uses metallic ball/cyl parts, NEVER the sharp knife blade color `#e8eef4`
+    expect(whisk.held.some((p) => p.c === '#e8eef4')).toBe(false);
+
+    const mitts = actProps({ pose, prop: 'oven-mitts', value: 0.5, active: true, items: [] }, hands, null, 0);
+    expect(mitts.held).toHaveLength(2);
+    expect(mitts.held.every((p) => p.c === '#c2410c')).toBe(true);
+
+    const spatula = actProps({ pose, prop: 'spatula-pan', value: 0.5, active: true, items: [] }, hands, null, 0);
+    expect(spatula.held.length).toBeGreaterThanOrEqual(3);
+
+    const rinse = actProps({ pose, prop: 'rinse-hands', value: 0.5, active: true, items: [] }, hands, null, 0);
+    expect(rinse.held).toHaveLength(0);
   });
 });

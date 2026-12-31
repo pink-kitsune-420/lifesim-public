@@ -15,6 +15,8 @@
     carryPlateToTable,
     clearActiveTabletopGame,
     closetGarmentsOf,
+    cookMethodsForWorld,
+    cookSensoryStageOf,
     eatPlatedMeal,
     fridgeShelvesOf,
     homeLiveOf,
@@ -24,6 +26,7 @@
     leaveTabletopSession,
     liveInteractionOf,
     plateKitchenMeal,
+    prepMethodsForWorld,
     setAutoFpv,
     setInteractionMode,
     setLiveInteractionPov,
@@ -103,20 +106,21 @@
   });
   const primaryBtnLabel = $derived.by(() => {
     if (kitchenLive) {
-      if (kitchenLive.stage === 'fridge') return kitchenLive.cookMethod === 'cold-plate' ? 'Assemble Cold' : 'Prep / Cook';
+      if (kitchenLive.stage === 'fridge') return kitchenLive.cookMethod === 'cold-plate' ? 'Assemble Cold' : 'Start Cooking';
       if (kitchenLive.stage === 'prep') {
         const pm = kitchenLive.prepMethod ?? 'cutting-board';
         if (pm === 'cold-plate') return 'Plate Cold';
-        if (pm === 'sink-rinse') return kitchenLive.rinsed ? (kitchenLive.cookMethod === 'cold-plate' ? 'Plate Cold' : 'Cook') : 'Rinse';
-        if (pm === 'mixing-bowl') return kitchenLive.chopsDone < 2 ? 'Whisk & Toss' : kitchenLive.cookMethod === 'cold-plate' ? 'Plate Cold' : 'Cook';
-        return kitchenLive.chopsDone < 2 ? 'Chop' : kitchenLive.cookMethod === 'cold-plate' ? 'Plate Cold' : 'Cook';
+        if (kitchenLive.prepDone) return kitchenLive.cookMethod === 'cold-plate' ? 'Plate Cold' : 'To Cook';
+        if (pm === 'sink-rinse') return 'Rinse Fresh';
+        if (pm === 'mixing-bowl') return 'Whisk & Toss';
+        return 'Chop';
       }
       if (kitchenLive.stage === 'stove') {
         const cm = kitchenLive.cookMethod ?? 'skillet';
         if (cm === 'cold-plate') return 'Plate Cold';
-        if (kitchenLive.donenessPct >= 75) return 'Plate Meal';
+        if (kitchenLive.donenessPct >= 82) return 'Plate Meal';
         if (cm === 'oven') return 'Baste';
-        if (cm === 'saucepan') return 'Simmer Stir';
+        if (cm === 'saucepan') return 'Stir Pot';
         if (cm === 'kettle') return 'Steep';
         if (cm === 'microwave') return 'Zap 30s';
         if (cm === 'grill-hearth') return 'Turn';
@@ -127,8 +131,81 @@
     }
     return active && active.stepIndex + 1 >= active.steps.length ? 'Complete' : 'Next Step';
   });
-  const progressPct = $derived(active ? Math.round(((active.stepIndex + 0.5) / Math.max(1, active.steps.length)) * 100) : 0);
-  const caption = $derived(currentStep?.foley ? foleyCaption(currentStep.foley) : 'Ready');
+  const hudTitle = $derived.by(() => {
+    if (kitchenLive && session.game) {
+      if (kitchenLive.stage === 'prep') {
+        const pm = prepMethodsForWorld(session.game.world).find((m) => m.id === (kitchenLive.prepMethod ?? 'cutting-board'));
+        if (pm) return pm.label;
+      }
+      if (kitchenLive.stage === 'stove') {
+        const cm = cookMethodsForWorld(session.game.world).find((m) => m.id === (kitchenLive.cookMethod ?? 'skillet'));
+        if (cm) return cm.label;
+      }
+    }
+    return active?.label ?? '';
+  });
+  const hudSub = $derived.by(() => {
+    if (kitchenLive) {
+      if (kitchenLive.stage === 'fridge') return `${kitchenLive.pickedItems.length} item(s) picked`;
+      if (kitchenLive.stage === 'prep') {
+        const pm = kitchenLive.prepMethod ?? 'cutting-board';
+        const pct = kitchenLive.prepProgressPct ?? 0;
+        if (kitchenLive.prepDone) return 'Ready ✓ — pick a cooking station';
+        const verb =
+          pm === 'mixing-bowl'
+            ? 'Whisking in bowl'
+            : pm === 'sink-rinse'
+              ? 'Rinsing fresh'
+              : pm === 'cold-plate'
+                ? 'Assembling cold plate'
+                : 'Chopping on board';
+        return `${verb} · ${pct}%`;
+      }
+      if (kitchenLive.stage === 'stove') {
+        const sensory = cookSensoryStageOf(kitchenLive);
+        const dial = (kitchenLive.burnerLevel ?? 'med').toUpperCase();
+        return kitchenLive.cookMethod === 'cold-plate' ? sensory.label : `${dial} heat · ${sensory.label}`;
+      }
+      if (kitchenLive.stage === 'plate') return 'Plated — ready to eat or share';
+      if (kitchenLive.stage === 'eat' && kitchenLive.platedMeal) return `${kitchenLive.platedMeal.bitesLeft}/3 bite(s) left`;
+    }
+    return active && currentStep ? `Step ${active.stepIndex + 1}/${active.steps.length} · ${currentStep.label}` : '';
+  });
+  const progressPct = $derived.by(() => {
+    if (kitchenLive) {
+      if (kitchenLive.stage === 'prep') return kitchenLive.prepProgressPct ?? 0;
+      if (kitchenLive.stage === 'stove') return Math.round(kitchenLive.donenessPct);
+      if (kitchenLive.stage === 'plate') return 100;
+      if (kitchenLive.stage === 'eat' && kitchenLive.platedMeal) return Math.round(((3 - kitchenLive.platedMeal.bitesLeft) / 3) * 100);
+    }
+    return active ? Math.round(((active.stepIndex + 0.5) / Math.max(1, active.steps.length)) * 100) : 0;
+  });
+  const caption = $derived.by(() => {
+    if (kitchenLive) {
+      if (kitchenLive.stage === 'fridge') return 'Pick ingredients from the shelves';
+      if (kitchenLive.stage === 'prep') {
+        const pm = kitchenLive.prepMethod ?? 'cutting-board';
+        if (kitchenLive.prepDone) return 'Prep finished cleanly';
+        if (pm === 'mixing-bowl') return 'Cracking & whisking in the bowl';
+        if (pm === 'sink-rinse') return 'Rinsing produce under cool water';
+        if (pm === 'cold-plate') return 'Arranging fresh cold plate';
+        return 'Chopping on the cutting board';
+      }
+      if (kitchenLive.stage === 'stove') {
+        const cm = kitchenLive.cookMethod ?? 'skillet';
+        if (cm === 'oven') return 'Roasting inside the oven';
+        if (cm === 'saucepan') return 'Simmering gently in the pot';
+        if (cm === 'kettle') return 'Steeping hot water';
+        if (cm === 'microwave') return 'Warming in the microwave';
+        if (cm === 'grill-hearth') return 'Searing over hot embers';
+        if (cm === 'cold-plate') return 'Chilled & ready to serve';
+        return 'Cooking in the skillet';
+      }
+      if (kitchenLive.stage === 'plate') return 'Carry plate to the table';
+      if (kitchenLive.stage === 'eat') return 'Enjoying your meal';
+    }
+    return currentStep?.foley ? foleyCaption(currentStep.foley) : 'Ready';
+  });
 
   let lastFoleyKey = '';
   let rafId = 0;
@@ -174,6 +251,39 @@
           : [];
       let clip: LivePoseClipId = kState?.stage === 'eat' ? 'eat-utensil' : step.clip;
       let effectiveProp: RigPropKind = kState?.stage === 'eat' ? ('plate-utensil' as RigPropKind) : propKind;
+      if (kState) {
+        if (kState.stage === 'prep') {
+          const pm = kState.prepMethod ?? 'cutting-board';
+          if (pm === 'mixing-bowl') {
+            clip = 'stir';
+            effectiveProp = 'mixing-whisk';
+          } else if (pm === 'sink-rinse') {
+            clip = 'wash-scrub';
+            effectiveProp = 'rinse-hands';
+          } else if (pm === 'cold-plate') {
+            clip = 'reach-shelf';
+            effectiveProp = 'rinse-hands';
+          } else {
+            clip = 'chop';
+            effectiveProp = 'board';
+          }
+        } else if (kState.stage === 'stove') {
+          const cm = kState.cookMethod ?? 'skillet';
+          if (cm === 'oven') {
+            clip = 'reach-shelf';
+            effectiveProp = 'oven-mitts';
+          } else if (cm === 'skillet' || cm === 'grill-hearth') {
+            clip = 'stir';
+            effectiveProp = 'spatula-pan';
+          } else if (cm === 'saucepan') {
+            clip = 'stir';
+            effectiveProp = 'simmer';
+          } else {
+            clip = 'reach-shelf';
+            effectiveProp = 'rinse-hands';
+          }
+        }
+      }
       if (hState) {
         if (hState.domain === 'bed') {
           clip = hState.step >= 2 ? 'sit-lean' : 'lie-down';
@@ -282,20 +392,19 @@
           const pm = k.prepMethod ?? 'cutting-board';
           if (pm === 'cold-plate') {
             plateKitchenMeal(g, pid);
-          } else if (pm === 'sink-rinse' && !k.rinsed) {
+          } else if (k.prepDone) {
+            if (k.cookMethod === 'cold-plate') plateKitchenMeal(g, pid);
+            else startKitchenStove(g, pid, k.cookMethod);
+          } else if (pm === 'sink-rinse') {
             stepKitchenPrep(g, pid, 'rinse');
-          } else if (pm === 'mixing-bowl' && k.chopsDone < 2) {
+          } else if (pm === 'mixing-bowl') {
             stepKitchenPrep(g, pid, 'mix');
-          } else if (pm === 'cutting-board' && k.chopsDone < 2) {
-            stepKitchenPrep(g, pid, 'chop');
-          } else if (k.cookMethod === 'cold-plate') {
-            plateKitchenMeal(g, pid);
           } else {
-            startKitchenStove(g, pid, k.cookMethod);
+            stepKitchenPrep(g, pid, 'chop');
           }
         } else if (k.stage === 'stove') {
           const cm = k.cookMethod ?? 'skillet';
-          if (cm === 'cold-plate' || k.donenessPct >= 75) plateKitchenMeal(g, pid);
+          if (cm === 'cold-plate' || k.donenessPct >= 82) plateKitchenMeal(g, pid);
           else if (cm === 'microwave') stepKitchenStove(g, pid, 'heat');
           else stepKitchenStove(g, pid, 'stir');
         } else if (k.stage === 'plate') {
@@ -495,8 +604,8 @@
   <div class="live-hud" role="region" aria-label="Active station interaction" data-testid="live-interaction-hud">
     <div class="live-top">
       <div class="live-title">
-        <strong>{active.label}</strong>
-        <span>Step {active.stepIndex + 1}/{active.steps.length} · {currentStep.label}</span>
+        <strong>{hudTitle}</strong>
+        <span>{hudSub}</span>
       </div>
       <span class="live-caption" data-testid="live-foley-caption" aria-live="polite">{caption}</span>
     </div>

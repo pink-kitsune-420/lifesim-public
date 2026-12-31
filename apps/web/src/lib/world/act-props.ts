@@ -81,6 +81,34 @@ export function actProps(act: PlayerAct, hands: { l: V; r: V }, perch: Perch | n
       held.push(box(r.x, r.y - 0.02, r.z + 0.12, 0.012, 0.05, 0.2, '#e8eef4'), box(r.x, r.y - 0.015, r.z + 0.01, 0.025, 0.035, 0.09, IRON));
       break;
     }
+    case 'mixing-whisk': {
+      // Wooden-handled metallic wire whisk (NO knife!)
+      held.push(
+        cyl(r.x, r.y - 0.01, r.z + 0.02, 0.026, 0.12, '#92400e'),
+        cyl(r.x, r.y + 0.11, r.z + 0.04, 0.014, 0.08, STEEL),
+        ball(r.x, r.y + 0.19, r.z + 0.05, 0.072, STEEL),
+        ball(r.x, r.y + 0.18, r.z + 0.05, 0.042, '#94a3b8'),
+      );
+      break;
+    }
+    case 'spatula-pan': {
+      // Slotted steel turner spatula for skillet & grill
+      held.push(
+        box(r.x, r.y - 0.02, r.z + 0.02, 0.024, 0.022, 0.13, '#5b4636'),
+        box(r.x, r.y - 0.015, r.z + 0.14, 0.014, 0.014, 0.14, STEEL),
+        box(r.x, r.y - 0.025, r.z + 0.23, 0.075, 0.01, 0.095, '#94a3b8'),
+      );
+      break;
+    }
+    case 'oven-mitts': {
+      // Quilted terracotta oven mitts on both hands
+      held.push(box(l.x, l.y - 0.04, l.z + 0.02, 0.115, 0.12, 0.15, '#c2410c'), box(r.x, r.y - 0.04, r.z + 0.02, 0.115, 0.12, 0.15, '#c2410c'));
+      break;
+    }
+    case 'rinse-hands': {
+      // Bare/wet hands — zero knife, spoon, or spatula
+      break;
+    }
     case 'skillet':
     case 'simmer': {
       const pot = act.prop === 'simmer';

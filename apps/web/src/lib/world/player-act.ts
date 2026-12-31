@@ -15,6 +15,10 @@ export type RigPropKind =
   | 'skillet'
   | 'oven'
   | 'board'
+  | 'mixing-whisk'
+  | 'spatula-pan'
+  | 'oven-mitts'
+  | 'rinse-hands'
   | 'simmer'
   | 'sink'
   | 'cafe-bar'
@@ -79,9 +83,13 @@ const ANYWHERE: ActPlace = { tags: [], kinds: [], side: 'on', posture: 'stand', 
 
 const PLACES: Partial<Record<RigPropKind, ActPlace>> = {
   skillet: KITCHEN,
+  'spatula-pan': KITCHEN,
+  'oven-mitts': KITCHEN,
   simmer: KITCHEN,
   oven: KITCHEN,
   board: BOARD,
+  'mixing-whisk': BOARD,
+  'rinse-hands': { tags: ['dishes', 'cook'], kinds: ['sink', 'kitchen-unit'], side: 'front', posture: 'stand', motion: 'working' },
   sink: { tags: ['dishes'], kinds: ['sink'], side: 'front', posture: 'stand', motion: 'working' },
   barbell: FLOOR,
   'pullup-bar': FLOOR,

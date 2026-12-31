@@ -6,6 +6,7 @@
     cardCensorStyleOf,
     cardPrivacyOf,
     carryPlateToTable,
+    cookSensoryStageOf,
     checkersRules,
     chessRules,
     clearActiveTabletopGame,
@@ -21,11 +22,13 @@
     plateKitchenMeal,
     prepMethodsForWorld,
     qualityTierOf,
+    quickFinishKitchenCook,
     recipesOf,
     recordTabletopMove,
     selectKitchenRecipeGuide,
     setCardCensorStyle,
     setCardPrivacy,
+    setKitchenBurnerLevel,
     setKitchenCookMethod,
     setKitchenPortions,
     setKitchenPrepMethod,
@@ -44,6 +47,7 @@
     toggleFridgePick,
     washKitchenDishes,
     type BoardRules,
+    type BurnerLevel,
     type CardCensorStyle,
     type CardPrivacyMode,
     type CookMethod,
@@ -329,7 +333,13 @@
         <button type="button" onclick={onBanter}>Banter</button>
         <button type="button" onclick={standUp}>Stand Up</button>
       {:else if ks}
-        <strong>{vm.kLabels[ks.stage === 'fridge' ? 'coldStorage' : ks.stage === 'eat' ? 'table' : ks.stage]}</strong>
+        <strong>
+          {ks.stage === 'prep'
+            ? (vm.kPrepMethods.find((m) => m.id === (ks.prepMethod ?? 'cutting-board'))?.label ?? vm.kLabels.prep)
+            : ks.stage === 'stove'
+              ? (vm.kCookMethods.find((m) => m.id === (ks.cookMethod ?? 'skillet'))?.label ?? vm.kLabels.stove)
+              : vm.kLabels[ks.stage === 'fridge' ? 'coldStorage' : ks.stage === 'eat' ? 'table' : ks.stage]}
+        </strong>
         <span class="fpv2d-pill">{qualityTierOf(ks.qualityScore).label} ({ks.qualityScore} pts)</span>
       {:else}
         <strong>{vm.active.label}</strong>
@@ -616,9 +626,19 @@
                   </button>
                 {/each}
               </div>
+              <div class="fpv-meters">
+                <div>
+                  <span>{ks.prepDone ? 'Prep Ready ✓' : `${pm.label} · ${ks.prepProgressPct ?? 0}%`}</span>
+                  <i class="done" style:width="{Math.min(100, ks.prepProgressPct ?? 0)}%"></i>
+                </div>
+              </div>
               <button
                 type="button"
-                class="cutting-board"
+                class:cutting-board={pm.id === 'cutting-board'}
+                class:prep-bowl={pm.id === 'mixing-bowl'}
+                class:prep-colander={pm.id === 'sink-rinse'}
+                class:prep-platter={pm.id === 'cold-plate'}
+                disabled={Boolean(ks.prepDone) && pm.verb !== 'plate-cold'}
                 onclick={() => {
                   const verb = pm.verb;
                   if (verb === 'plate-cold') session.mutate((g) => plateKitchenMeal(g, g.player.id));
@@ -627,13 +647,19 @@
                   atmosphereAudio.playFoley(verb === 'rinse' ? 'splash' : verb === 'mix' ? 'clink' : 'chop');
                 }}
               >
-                <span class="cb-hint">Click to {pm.actionLabel} ({ks.chopsDone} prep)</span>
+                <span class="cb-hint">{ks.prepDone && pm.verb !== 'plate-cold' ? 'Ready ✓' : `Click to ${pm.actionLabel}`}</span>
                 <div class="cb-items">
                   {#each ks.pickedItems as id, idx (id)}
                     <i class="cb-slice" style:background={['#ef4444', '#22c55e', '#f59e0b', '#38bdf8'][idx % 4]}></i>
                   {/each}
                 </div>
-                <span class="cb-knife" aria-hidden="true"><i></i></span>
+                {#if pm.id === 'cutting-board'}
+                  <span class="cb-knife" aria-hidden="true"><i></i></span>
+                {:else if pm.id === 'mixing-bowl'}
+                  <span class="cb-whisk" aria-hidden="true"></span>
+                {:else if pm.id === 'sink-rinse'}
+                  <span class="cb-spray" aria-hidden="true"></span>
+                {/if}
               </button>
               <div class="fpv2d-shakers">
                 {#each SEASONINGS as sp (sp.id)}
@@ -681,26 +707,87 @@
                   </button>
                 {/each}
               </div>
-              <div class="stove-deck" class:hot={ks.heatPct > 85 && cm.id !== 'cold-plate'}>
-                <div class="burner-back" aria-hidden="true"></div>
-                <div
-                  class="burner-glow"
-                  style:opacity={cm.id === 'cold-plate' ? 0 : Math.max(0.2, Math.min(1, ks.heatPct / 100))}
-                  aria-hidden="true"
-                ></div>
-                <div class="fpv-pan">
-                  <div class="steam" class:active={ks.heatPct > 25 && cm.id !== 'cold-plate'}><i></i><i></i><i></i></div>
-                  <div class="pan-wrap">
-                    <div class="pan-bowl">
-                      <span class="pan-food" style:opacity={Math.max(0.45, Math.min(1, ks.donenessPct / 95))}></span>
-                      <span class="pan-readout">{cm.id === 'cold-plate' ? 'Cold Plate' : `${Math.round(ks.donenessPct)}% cooked`}</span>
+              <div class="stove-deck" class:hot={ks.heatPct > 85 && cm.id !== 'cold-plate'} class:oven-mode={cm.id === 'oven'}>
+                {#if cm.id === 'oven'}
+                  <div class="fpv-oven-win" class:open={ks.ovenDoorOpen !== false}>
+                    <div class="oven-glow-bar" aria-hidden="true"></div>
+                    <div class="oven-rack">
+                      <span class="oven-roast" class:scorched={Boolean(ks.panScorched)}>
+                        {Math.round(ks.donenessPct)}% baked
+                      </span>
                     </div>
-                    <span class="pan-handle" aria-hidden="true"></span>
+                    <small>{ks.ovenDoorOpen === false ? 'Door Closed · Roasting' : 'Door Open · Check / Baste'}</small>
                   </div>
-                </div>
-                <div class="stove-knobs" aria-hidden="true"><i></i><i></i><i></i></div>
+                {:else if cm.id === 'microwave'}
+                  <div class="fpv-micro-win">
+                    <div class="micro-inner">
+                      <span class="oven-roast">{Math.round(ks.donenessPct)}% warm</span>
+                    </div>
+                    <div class="micro-pad" aria-hidden="true"><i></i><i></i><i></i></div>
+                  </div>
+                {:else if cm.id === 'saucepan'}
+                  <div class="fpv-pot">
+                    <div class="steam" class:active={ks.heatPct > 25}><i></i><i></i><i></i></div>
+                    <div class="pot-body">
+                      <span class="pot-broth"></span>
+                      <span class="pan-readout">{Math.round(ks.donenessPct)}% simmered</span>
+                    </div>
+                  </div>
+                {:else if cm.id === 'kettle'}
+                  <div class="fpv-kettle">
+                    <div class="steam" class:active={ks.heatPct > 25}><i></i><i></i><i></i></div>
+                    <div class="kettle-body">
+                      <span class="pan-readout">{Math.round(ks.donenessPct)}% boiled</span>
+                    </div>
+                  </div>
+                {:else if cm.id === 'grill-hearth'}
+                  <div class="fpv-grill">
+                    <div class="grill-embers" aria-hidden="true"></div>
+                    <div class="grill-bars">
+                      <span class="oven-roast" class:scorched={Boolean(ks.panScorched)}>{Math.round(ks.donenessPct)}% seared</span>
+                    </div>
+                  </div>
+                {:else if cm.id === 'cold-plate'}
+                  <div class="fpv-cold-plate">
+                    <div class="cold-platter">
+                      <strong>Cold Plate</strong>
+                      <small>Chilled &amp; Ready</small>
+                    </div>
+                  </div>
+                {:else}
+                  <div class="burner-back" aria-hidden="true"></div>
+                  <div class="burner-glow" style:opacity={Math.max(0.2, Math.min(1, ks.heatPct / 100))} aria-hidden="true"></div>
+                  <div class="fpv-pan">
+                    <div class="steam" class:active={ks.heatPct > 25}><i></i><i></i><i></i></div>
+                    <div class="pan-wrap">
+                      <div class="pan-bowl">
+                        <span class="pan-food" style:opacity={Math.max(0.45, Math.min(1, ks.donenessPct / 95))}></span>
+                        <span class="pan-readout">{Math.round(ks.donenessPct)}% cooked</span>
+                      </div>
+                      <span class="pan-handle" aria-hidden="true"></span>
+                    </div>
+                  </div>
+                  <div class="stove-knobs" aria-hidden="true"><i></i><i></i><i></i></div>
+                {/if}
               </div>
               {#if cm.id !== 'cold-plate'}
+                {@const sensory = cookSensoryStageOf(ks)}
+                <div class="fpv2d-row" role="group" aria-label="Burner heat dial">
+                  <span class="fpv2d-pill">{sensory.label}</span>
+                  {#each ['off', 'low', 'med', 'high'] as const as lvl (lvl)}
+                    <button
+                      type="button"
+                      class="shaker"
+                      class:picked={(ks.burnerLevel ?? 'med') === lvl}
+                      onclick={() => session.mutate((g) => setKitchenBurnerLevel(g, g.player.id, lvl as BurnerLevel))}
+                    >
+                      {lvl === 'off' ? 'Off' : lvl === 'low' ? 'Low' : lvl === 'med' ? 'Med' : 'High'}
+                    </button>
+                  {/each}
+                  {#if ks.donenessPct < 82}
+                    <button type="button" onclick={() => session.mutate((g) => quickFinishKitchenCook(g, g.player.id))}>Quick Finish</button>
+                  {/if}
+                </div>
                 <div class="fpv-meters">
                   <div>
                     <span>Heat {Math.round(ks.heatPct)}%{ks.panScorched ? ' · SCORCHED' : ''}</span><i style:width="{Math.min(100, ks.heatPct)}%"></i>
@@ -1141,6 +1228,182 @@
     border-radius: 4px 4px 6px 6px;
     border-top: 3px solid rgba(255, 255, 255, 0.55);
     background: linear-gradient(135deg, color-mix(in srgb, var(--jar-col) 92%, #fff), var(--jar-col));
+  }
+  .prep-bowl,
+  .prep-colander,
+  .prep-platter {
+    position: relative;
+    width: min(88%, 22rem);
+    min-height: 7rem;
+    padding: 0.75rem 1rem;
+    border-radius: 999px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+    cursor: pointer;
+  }
+  .prep-bowl {
+    border: 5px solid #cbd5e1;
+    background: radial-gradient(circle at 50% 35%, #fef9c3 0%, #fde68a 58%, #d97706 100%);
+    color: #451a03;
+  }
+  .prep-colander {
+    border: 4px solid #0284c7;
+    background: radial-gradient(circle, rgba(186, 230, 253, 0.9) 25%, rgba(56, 189, 248, 0.75) 100%);
+    color: #0c4a6e;
+  }
+  .prep-platter {
+    border: 4px solid #cbd5e1;
+    background: radial-gradient(circle, #f8fafc 40%, #e2e8f0 100%);
+    color: #0f172a;
+  }
+  .cb-whisk {
+    width: 3.2rem;
+    height: 0.28rem;
+    border-radius: 999px;
+    background: #92400e;
+    box-shadow: 2.2rem 0 0 0.26rem rgba(203, 213, 225, 0.85);
+    transform: rotate(-28deg);
+  }
+  .cb-spray {
+    width: 3.5rem;
+    height: 0.4rem;
+    border-radius: 999px;
+    background: linear-gradient(90deg, transparent, #bae6fd, #38bdf8, #bae6fd, transparent);
+  }
+  .fpv-oven-win,
+  .fpv-micro-win,
+  .fpv-pot,
+  .fpv-kettle,
+  .fpv-grill,
+  .fpv-cold-plate {
+    position: relative;
+    width: 100%;
+    min-height: 7.4rem;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    border-radius: 10px;
+    padding: 0.65rem;
+  }
+  .fpv-oven-win {
+    border: 3px solid #475569;
+    background: linear-gradient(180deg, #451a03 0%, #7c2d12 55%, #1c1917 100%);
+    color: #ffedd5;
+  }
+  .fpv-oven-win.open {
+    box-shadow:
+      inset 0 -10px 0 rgba(148, 163, 184, 0.35),
+      0 0 18px rgba(251, 146, 60, 0.35);
+  }
+  .oven-glow-bar {
+    width: 72%;
+    height: 0.45rem;
+    border-radius: 999px;
+    background: #fb923c;
+    box-shadow: 0 0 16px #f97316;
+  }
+  .oven-rack {
+    width: 76%;
+    height: 3.2rem;
+    border-radius: 6px;
+    border: 3px solid #94a3b8;
+    background: rgba(15, 23, 42, 0.45);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .oven-roast {
+    padding: 0.38rem 0.9rem;
+    border-radius: 8px;
+    background: #d97706;
+    color: #fff;
+    font-weight: 700;
+    font-size: 0.78rem;
+  }
+  .oven-roast.scorched {
+    background: #292524;
+    color: #fca5a5;
+  }
+  .fpv-micro-win {
+    flex-direction: row;
+    gap: 0.75rem;
+    border: 3px solid #cbd5e1;
+    background: #e2e8f0;
+    color: #0f172a;
+  }
+  .micro-inner {
+    flex: 1;
+    min-height: 5rem;
+    border-radius: 8px;
+    border: 3px solid #334155;
+    background: radial-gradient(circle, #fde68a 0%, #f59e0b 65%, #78350f 100%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .micro-pad {
+    display: grid;
+    gap: 0.3rem;
+  }
+  .micro-pad i {
+    width: 1.5rem;
+    height: 0.9rem;
+    border-radius: 4px;
+    background: #475569;
+  }
+  .pot-body {
+    width: 8rem;
+    height: 4.8rem;
+    border-radius: 8px 8px 24px 24px;
+    border: 4px solid #cbd5e1;
+    background: linear-gradient(180deg, #f59e0b 0%, #b45309 35%, #475569 36%, #334155 100%);
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding-bottom: 0.45rem;
+  }
+  .kettle-body {
+    width: 6.4rem;
+    height: 5.2rem;
+    border-radius: 44% 44% 26% 26%;
+    border: 4px solid #cbd5e1;
+    background: linear-gradient(180deg, #38bdf8 0%, #64748b 45%, #334155 100%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .fpv-grill {
+    background: #1c1917;
+    border: 3px solid #44403c;
+  }
+  .grill-embers {
+    width: 80%;
+    height: 0.7rem;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #dc2626, #f97316, #facc15, #f97316, #dc2626);
+    box-shadow: 0 0 18px rgba(249, 115, 22, 0.75);
+  }
+  .grill-bars {
+    width: 84%;
+    min-height: 3.6rem;
+    border-radius: 6px;
+    background: repeating-linear-gradient(90deg, #1e293b 0 8px, transparent 8px 18px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .cold-platter {
+    padding: 1.1rem 2.2rem;
+    border-radius: 999px;
+    border: 4px solid #cbd5e1;
+    background: #f8fafc;
+    color: #0f172a;
+    text-align: center;
   }
   .cutting-board {
     position: relative;

@@ -728,7 +728,6 @@ export function buildProp(
         parts.push(box(x, 0.7, d / 2 + 0.02, 0.16, 0.025, 0.02, METAL));
       }
       parts.push(cyl(-w * 0.3, 0.91, -d * 0.1, 0.14, 0.2, '#c9694f'), cyl(-w * 0.3 + 0.2, 0.91, -d * 0.14, 0.12, 0.16, trim));
-      parts.push(box(w * 0.2, 0.91, 0.02, 0.36, 0.025, 0.24, wood));
       return parts;
     }
     case 'stove': {

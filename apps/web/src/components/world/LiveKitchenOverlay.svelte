@@ -3,6 +3,7 @@
     acquireStepStool,
     availableCookMethodsForWorld,
     carryPlateToTable,
+    cookSensoryStageOf,
     dirtyDishesAt,
     eatKitchenItem,
     eatPlatedMeal,
@@ -16,8 +17,11 @@
     plateKitchenMeal,
     prepMethodsForWorld,
     qualityTierOf,
+    quickFinishKitchenCook,
     recipesOf,
+    recommendedPrepMethodsFor,
     selectKitchenRecipeGuide,
+    setKitchenBurnerLevel,
     setKitchenCookMethod,
     setKitchenPortions,
     setKitchenPrepMethod,
@@ -27,12 +31,15 @@
     startLiveInteraction,
     stepKitchenPrep,
     stepKitchenStove,
+    suggestKitchenActionsFor,
     takePlatedBite,
     tickKitchenLiveHeat,
     toggleFridgePick,
     unpackGroceriesBag,
     washKitchenDishes,
+    type BurnerLevel,
     type CookMethod,
+    type KitchenSuggestion,
     type MealPortions,
     type PrepMethod,
   } from '@lifesim/bundled';
@@ -50,6 +57,7 @@
   let notice = $state('');
   let noticeTone = $state<'ok' | 'warn'>('ok');
   let dockCollapsed = $state(false);
+  let showAllStations = $state(false);
   let lastAutoCollapse3d = false;
   let autoUnpackedOnce = false;
   let lastStage = '';
@@ -124,6 +132,9 @@
     const labels = kitchenEraLabelsOf(g.world);
     const prepMethods = prepMethodsForWorld(g.world);
     const cookMethods = availableCookMethodsForWorld(g.world);
+    const recommendedPrepIds = new Set(recommendedPrepMethodsFor(g, state.pickedItems));
+    const suggestions = suggestKitchenActionsFor(g, state.pickedItems);
+    const sensory = cookSensoryStageOf(state);
     const activePrep = prepMethods.find((m) => m.id === (state.prepMethod ?? 'cutting-board')) ?? prepMethods[0]!;
     const activeCook = cookMethods.find((m) => m.id === (state.cookMethod ?? 'skillet')) ?? cookMethods[0]!;
     const shelves = fridgeShelvesOf(g, g.player.id);
@@ -166,6 +177,9 @@
       state,
       labels,
       prepMethods,
+      recommendedPrepIds,
+      suggestions,
+      sensory,
       cookMethods,
       activePrep,
       activeCook,
@@ -248,6 +262,47 @@
       setKitchenCookMethod(g, g.player.id, method);
     });
     atmosphereAudio.playFoley(method === 'cold-plate' ? 'clink' : 'sizzle');
+  }
+
+  function applySuggestion(s: KitchenSuggestion) {
+    if (s.kind === 'plate-cold') {
+      session.mutate((g) => {
+        setKitchenPrepMethod(g, g.player.id, 'cold-plate');
+        setKitchenCookMethod(g, g.player.id, 'cold-plate');
+        startKitchenPrep(g, g.player.id, 'cold-plate');
+      });
+      atmosphereAudio.playFoley('clink');
+      return;
+    }
+    if (s.kind === 'prep' && s.prepMethod) {
+      session.mutate((g) => {
+        if (s.cookMethod) setKitchenCookMethod(g, g.player.id, s.cookMethod);
+        startKitchenPrep(g, g.player.id, s.prepMethod);
+      });
+      atmosphereAudio.playFoley('fridge-close');
+      return;
+    }
+    if (s.cookMethod) {
+      session.mutate((g) => {
+        startKitchenStove(g, g.player.id, s.cookMethod);
+      });
+      atmosphereAudio.playFoley(s.cookMethod === 'oven' ? 'clink' : 'sizzle');
+    }
+  }
+
+  function setBurner(level: BurnerLevel) {
+    session.mutate((g) => {
+      setKitchenBurnerLevel(g, g.player.id, level);
+    });
+    atmosphereAudio.playFoley(level === 'off' ? 'clink' : 'sizzle');
+  }
+
+  function doQuickFinish() {
+    session.mutate((g) => {
+      quickFinishKitchenCook(g, g.player.id);
+    });
+    atmosphereAudio.playFoley('complete');
+    say('Golden & Ready! Plate whenever you like.');
   }
 
   function toPrep() {
@@ -371,14 +426,16 @@
           {#if st.stage === 'fridge'}
             <span class="ko-pill">{st.pickedItems.length}/5 picked</span>
           {:else if st.stage === 'prep'}
-            <span class="ko-pill">{st.chopsDone} prep · {st.seasoningIds.length} spice(s) · {st.qualityScore} pts</span>
+            <span class="ko-pill" class:gold={Boolean(st.prepDone)}>
+              {st.prepDone ? 'Ready ✓' : `${st.prepProgressPct ?? 0}%`} · {st.seasoningIds.length} spice(s)
+            </span>
           {:else if st.stage === 'stove'}
             <span
               class="ko-pill"
-              class:warn={st.panScorched || (st.donenessPct < 50 && view.hasRawRisk) || st.heatPct > 105}
-              class:gold={st.donenessPct >= 75 && st.seasoningIds.length >= 2 && st.qualityScore >= 85 && !st.panScorched}
+              class:warn={view.sensory.stage === 'scorched' || view.sensory.stage === 'smoking' || (st.donenessPct < 50 && view.hasRawRisk)}
+              class:gold={view.sensory.stage === 'ready'}
             >
-              {view.realism === 'cozy' ? 'COZY (Safe)' : view.realism.toUpperCase()} · {view.spiceHint}
+              {view.realism === 'cozy' ? 'COZY' : view.realism.toUpperCase()} · {view.sensory.label}
             </span>
           {:else if st.stage === 'plate'}
             <span class="ko-pill">{view.dirtyCount} dirty dish(es)</span>
@@ -449,46 +506,86 @@
         {:else}
           <p class="ko-muted">Empty shelves — you can still head to the stove or buy groceries.</p>
         {/if}
+        {#if view.suggestions.length > 0}
+          <div class="ko-suggest-wrap">
+            <span class="ko-muted">Best ways to make this:</span>
+            <div class="ko-row" role="group" aria-label="Suggested actions">
+              {#each view.suggestions as sg (sg.id)}
+                <button
+                  type="button"
+                  class:primary={sg.primary}
+                  data-testid="kitchen-suggestion-btn"
+                  title={sg.reason}
+                  onclick={() => applySuggestion(sg)}
+                >
+                  {sg.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+        {/if}
         <div class="ko-row">
-          <select
-            value={view.activePrep.id}
-            aria-label="Prep method"
-            data-testid="kitchen-prep-method-select"
-            onchange={(e) => pickPrepMethod((e.currentTarget as HTMLSelectElement).value as PrepMethod)}
-          >
-            {#each view.prepMethods as pm (pm.id)}
-              <option value={pm.id}>Prep: {pm.label}</option>
-            {/each}
-          </select>
-          <select
-            value={view.activeCook.id}
-            aria-label="Cooking method"
-            data-testid="kitchen-cook-method-select"
-            onchange={(e) => pickCookMethod((e.currentTarget as HTMLSelectElement).value as CookMethod)}
-          >
-            {#each view.cookMethods as cm (cm.id)}
-              <option value={cm.id}>Cook: {cm.shortLabel}</option>
-            {/each}
-          </select>
-        </div>
-        <div class="ko-row">
-          <button type="button" class="primary" data-testid="kitchen-to-prep-btn" disabled={st.pickedItems.length === 0} onclick={toPrep}>
-            Prep: {view.activePrep.label}
-          </button>
-          <button type="button" data-testid="kitchen-to-stove-btn" onclick={toStove}>
-            {view.activeCook.id === 'cold-plate' ? 'Plate Cold Meal' : `Cook: ${view.activeCook.shortLabel}`}
+          <button type="button" class="ko-toggle" data-testid="kitchen-more-stations-btn" onclick={() => (showAllStations = !showAllStations)}>
+            {showAllStations ? 'Hide other stations' : 'More stations…'}
           </button>
         </div>
+        {#if showAllStations}
+          <div class="ko-row">
+            <select
+              value={view.activePrep.id}
+              aria-label="Prep method"
+              data-testid="kitchen-prep-method-select"
+              onchange={(e) => pickPrepMethod((e.currentTarget as HTMLSelectElement).value as PrepMethod)}
+            >
+              {#each view.prepMethods as pm (pm.id)}
+                <option value={pm.id}>Prep: {pm.label}</option>
+              {/each}
+            </select>
+            <select
+              value={view.activeCook.id}
+              aria-label="Cooking method"
+              data-testid="kitchen-cook-method-select"
+              onchange={(e) => pickCookMethod((e.currentTarget as HTMLSelectElement).value as CookMethod)}
+            >
+              {#each view.cookMethods as cm (cm.id)}
+                <option value={cm.id}>Cook: {cm.shortLabel}</option>
+              {/each}
+            </select>
+          </div>
+          <div class="ko-row">
+            <button type="button" data-testid="kitchen-to-prep-btn" disabled={st.pickedItems.length === 0} onclick={toPrep}>
+              Prep: {view.activePrep.label}
+            </button>
+            <button type="button" data-testid="kitchen-to-stove-btn" onclick={toStove}>
+              {view.activeCook.id === 'cold-plate' ? 'Plate Cold Meal' : `Cook: ${view.activeCook.shortLabel}`}
+            </button>
+          </div>
+        {/if}
       {:else if st.stage === 'prep'}
+        <div class="ko-meter" class:done={Boolean(st.prepDone)}>
+          <span>{st.prepDone ? 'Prep Ready ✓' : `${view.activePrep.label} · ${st.prepProgressPct ?? 0}%`}</span>
+          <div><i class="done" style="width:{Math.min(100, st.prepProgressPct ?? 0)}%"></i></div>
+        </div>
         <div class="ko-row" role="group" aria-label="Prep method">
-          {#each view.prepMethods as pm (pm.id)}
+          {#each view.prepMethods.filter((pm) => showAllStations || view.recommendedPrepIds.has(pm.id) || pm.id === view.activePrep.id) as pm (pm.id)}
             <button type="button" class="ko-item" class:picked={view.activePrep.id === pm.id} onclick={() => pickPrepMethod(pm.id)}>
               {pm.label}
             </button>
           {/each}
+          <button type="button" class="ko-toggle" onclick={() => (showAllStations = !showAllStations)}>
+            {showAllStations ? 'Less' : 'More…'}
+          </button>
         </div>
         <div class="ko-row">
-          <button type="button" class="primary" data-testid="kitchen-chop-btn" onclick={doPrepAction}>{view.activePrep.actionLabel}</button>
+          <button
+            type="button"
+            class="primary"
+            data-testid="kitchen-chop-btn"
+            disabled={Boolean(st.prepDone) && view.activePrep.verb !== 'plate-cold'}
+            onclick={doPrepAction}
+          >
+            {st.prepDone && view.activePrep.verb !== 'plate-cold' ? 'Done ✓' : view.activePrep.actionLabel}
+          </button>
           {#each SEASONINGS as s (s.id)}
             {@const on = st.seasoningIds.includes(s.id)}
             <button type="button" class="ko-item" class:picked={on} onclick={() => doSeason(s.id)}>{s.label}</button>
@@ -500,16 +597,25 @@
           </button>
         </div>
       {:else if st.stage === 'stove'}
-        <div class="ko-row" role="group" aria-label="Cooking method">
-          {#each view.cookMethods as cm (cm.id)}
-            <button type="button" class="ko-item" class:picked={view.activeCook.id === cm.id} onclick={() => pickCookMethod(cm.id)}>
-              {cm.shortLabel}
-            </button>
-          {/each}
-        </div>
         {#if view.activeCook.id !== 'cold-plate'}
+          <div class="ko-row" role="group" aria-label="Burner heat dial">
+            <span class="ko-muted">Dial:</span>
+            {#each ['off', 'low', 'med', 'high'] as const as lvl (lvl)}
+              {@const activeLvl = (st.burnerLevel ?? 'med') === lvl}
+              <button
+                type="button"
+                class="ko-dial"
+                class:picked={activeLvl}
+                class:hot={lvl === 'high' && activeLvl}
+                data-testid="kitchen-dial-{lvl}"
+                onclick={() => setBurner(lvl)}
+              >
+                {lvl === 'off' ? 'Off' : lvl === 'low' ? 'Low' : lvl === 'med' ? 'Med' : 'High'}
+              </button>
+            {/each}
+          </div>
           <div class="ko-meters">
-            <div class="ko-meter" class:hot={st.heatPct > 100 || Boolean(st.panScorched)}>
+            <div class="ko-meter" class:hot={st.heatPct > 98 || Boolean(st.panScorched)}>
               <span>Heat {Math.round(st.heatPct)}%{st.panScorched ? ' · SCORCHED' : ''}</span>
               <div><i style="width:{Math.min(100, st.heatPct)}%"></i></div>
             </div>
@@ -524,14 +630,16 @@
           </p>
         {/if}
         <div class="ko-row">
-          <button type="button" data-testid="kitchen-heat-btn" onclick={() => doStove('heat')}>{view.activeCook.actions[0]}</button>
           <button type="button" data-testid="kitchen-stir-btn" onclick={() => doStove('stir')}>{view.activeCook.actions[1]}</button>
           {#if view.activeCook.id === 'oven'}
             <button type="button" data-testid="kitchen-oven-door-btn" onclick={() => doStove('toggle-oven-door')}>
               {st.ovenDoorOpen === false ? 'Open Door' : 'Close Door'}
             </button>
-          {:else}
+          {:else if view.activeCook.id !== 'cold-plate'}
             <button type="button" data-testid="kitchen-flip-btn" onclick={() => doStove('flip')}>{view.activeCook.actions[2]}</button>
+          {/if}
+          {#if view.activeCook.id !== 'cold-plate' && st.donenessPct < 82}
+            <button type="button" data-testid="kitchen-quick-finish-btn" onclick={doQuickFinish}>Quick Finish</button>
           {/if}
           <select
             class="ko-portions"
@@ -547,6 +655,18 @@
           <button type="button" class="primary" data-testid="kitchen-plate-btn" onclick={doPlate}>
             {st.donenessPct < 50 && view.hasRawRisk ? 'Plate Raw!' : 'Plate Meal'}
           </button>
+        </div>
+        <div class="ko-row">
+          <button type="button" class="ko-toggle" onclick={() => (showAllStations = !showAllStations)}>
+            {showAllStations ? 'Hide vessels' : 'More methods…'}
+          </button>
+          {#if showAllStations}
+            {#each view.cookMethods as cm (cm.id)}
+              <button type="button" class="ko-item" class:picked={view.activeCook.id === cm.id} onclick={() => pickCookMethod(cm.id)}>
+                {cm.shortLabel}
+              </button>
+            {/each}
+          {/if}
         </div>
       {:else if st.stage === 'plate'}
         {@const meal = st.platedMeal}
@@ -787,5 +907,33 @@
     background: rgba(245, 158, 11, 0.16);
     border-color: rgba(245, 158, 11, 0.55);
     color: #fde68a;
+  }
+  .ko-suggest-wrap {
+    display: grid;
+    gap: 0.24rem;
+    padding: 0.34rem 0.45rem;
+    border-radius: 8px;
+    background: rgba(240, 196, 106, 0.08);
+    border: 1px solid rgba(240, 196, 106, 0.35);
+  }
+  .ko-dial {
+    padding: 0.18rem 0.48rem;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(255, 255, 255, 0.06);
+    color: inherit;
+    font-size: 0.68rem;
+    cursor: pointer;
+  }
+  .ko-dial.picked {
+    background: #fbbf24;
+    border-color: #fbbf24;
+    color: #0f172a;
+    font-weight: 700;
+  }
+  .ko-dial.hot.picked {
+    background: #ef4444;
+    border-color: #ef4444;
+    color: #fff;
   }
 </style>
