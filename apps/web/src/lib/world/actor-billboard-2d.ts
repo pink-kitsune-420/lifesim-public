@@ -74,6 +74,7 @@ export interface ActorBillboardEntry {
   tall: number;
   chibi: number;
   bodyLoop: BodyAnimationId;
+  seatLegs?: 'relaxed' | 'crossed' | 'tucked';
   illustration: Illustration;
   style: ArtStylePreset;
   styleId: string;
@@ -134,6 +135,7 @@ function buildCacheKey(e: ActorBillboardEntry, dpr: number): string {
     e.chibi > 0.5 ? 1 : 0,
     e.actor.ducking ? 'd' : '',
     e.bodyLoop,
+    e.seatLegs ?? 'relaxed',
     yawBucket,
     hBucket,
     dpr.toFixed(1),

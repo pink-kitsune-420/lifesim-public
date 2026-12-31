@@ -57,9 +57,13 @@ const TAIL_ENERGY_BY_ACTION: Partial<Record<BodyAnimationId, number>> = {
   idle: 0.4,
   seated: 0.35,
   'seated-lean': 0.32,
+  'cross-legged': 0.3,
   lounging: 0.32,
   kneeling: 0.35,
+  'kneel-back': 0.32,
   lying: 0.25,
+  'couch-side': 0.16,
+  'couch-sprawl': 0.16,
   sleeping: 0.15,
 };
 
@@ -81,8 +85,11 @@ const WING_ENERGY_BY_ACTION: Partial<Record<BodyAnimationId, number>> = {
   idle: 0.25,
   seated: 0.18,
   'seated-lean': 0.16,
+  'cross-legged': 0.16,
   lounging: 0.18,
   lying: 0.15,
+  'couch-side': 0.1,
+  'couch-sprawl': 0.1,
   sleeping: 0.08,
 };
 
@@ -90,7 +97,8 @@ export function resolveBodyMotion(plan: LowerBodyPlanId, action: BodyAnimationId
   const profile = profiles[plan] ?? profiles.biped;
   const travel = !externalSupport && (action === 'walk' || action === 'jog' || action === 'run') && profile.travel;
   const loop = travel || action;
-  const seated = action === 'seated' || action === 'seated-lean' || action === 'lounging' || (action === 'pose-static' && seatedPose);
+  const seated =
+    action === 'seated' || action === 'seated-lean' || action === 'cross-legged' || action === 'lounging' || (action === 'pose-static' && seatedPose);
   const expressiveNonBiped = !externalSupport && !profile.bipedalLegs && EXPRESSIVE_UPRIGHT.has(loop);
   const lower =
     profile.groundSeat && seated ? (externalSupport ? 'pose-static' : 'seated') : expressiveNonBiped ? (profile.extensionSafe ?? 'idle') : loop;
@@ -99,9 +107,12 @@ export function resolveBodyMotion(plan: LowerBodyPlanId, action: BodyAnimationId
     !!profile.fold &&
     (seated ||
       action === 'lying' ||
+      action === 'couch-side' ||
+      action === 'couch-sprawl' ||
       action === 'sleeping' ||
       action === 'lying-reclined' ||
       action === 'kneeling' ||
+      action === 'kneel-back' ||
       action === 'kneeling-spread' ||
       action === 'all-fours');
   const hipDropScale = profile.bipedalLegs ? 1 : 0;

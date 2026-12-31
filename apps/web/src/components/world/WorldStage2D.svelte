@@ -7,10 +7,13 @@
   import { isTree, type OutdoorObject } from '../../lib/world/open-world';
   import { pickIndividual2D, regularFigure, regularPalette, regularPose } from '../../lib/rig2d/regular-figure';
   import {
+    BUILTIN_POSES,
+    adjustHomeRestPosition,
     artStyleForCharacter,
     asWorn,
     cancelHomeLive,
     cancelKitchenLive,
+    cancelLiveInteraction,
     cancelWorkLive,
     clearActiveTabletopGame,
     closetGarmentsOf,
@@ -758,6 +761,7 @@
 
   let bubbles = $state<ReturnType<typeof SpeechBubbles> | null>(null);
   let heads = new Map<string, { x: number; y: number }>();
+  let lastSeatSlideMs = 0;
   const talkingWith = $derived.by(() => {
     session.version;
     return talkPartnerOf(session.game);
@@ -779,6 +783,31 @@
     const k = e.key.toLowerCase();
     const isMove = k === 'w' || k === 's' || k === 'a' || k === 'd' || e.key.startsWith('Arrow');
     const live = session.game ? liveInteractionOf(session.game.world, session.game.player.id) : null;
+    const homeNow2d = session.game ? homeLiveOf(session.game.world, session.game.player.id) : null;
+    if (e.key === 'Escape' && homeNow2d && (homeNow2d.domain === 'bed' || homeNow2d.domain === 'couch')) {
+      e.preventDefault();
+      session.mutate((g) => {
+        cancelHomeLive(g, g.player.id);
+        cancelLiveInteraction(g, g.player.id);
+      });
+      return;
+    }
+    if (isMove && homeNow2d?.domain === 'couch' && (k === 'a' || k === 'd' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      const sk = homeNow2d.seatKind ?? 'sofa';
+      if (sk === 'sofa' || sk === 'bench') {
+        e.preventDefault();
+        const now = performance.now();
+        if (!e.repeat && now - lastSeatSlideMs > 160) {
+          lastSeatSlideMs = now;
+          const delta = k === 'a' || e.key === 'ArrowLeft' ? -1 : 1;
+          const nextSlot = ((((homeNow2d.seatSlot ?? 0) + delta) % 3) + 3) % 3;
+          session.mutate((g) => {
+            adjustHomeRestPosition(g, g.player.id, { seatSlot: nextSlot });
+          });
+        }
+        return;
+      }
+    }
     if (isMove && live) {
       session.mutate((g) => {
         cancelHomeLive(g, g.player.id);
@@ -1755,13 +1784,17 @@
           const homeRest2dTop = actor.isPlayer && session.game ? homeLiveOf(session.game.world, session.game.player.id) : null;
           const isRestLive2dTop = Boolean(actor.isPlayer && act && (homeRest2dTop?.domain === 'bed' || homeRest2dTop?.domain === 'couch'));
           const isLyingAct = Boolean(actor.isPlayer && act && perch?.posture === 'lie' && !isRestLive2dTop);
-          const bodyLoop = isRestLive2dTop
+          const rawLoop2dTop = isRestLive2dTop
             ? ((homeRest2dTop!.restPose ?? (homeRest2dTop!.domain === 'bed' ? 'lying-reclined' : 'seated')) as typeof stance)
             : isLyingAct
               ? ('sleeping' as const)
               : on?.prop === 'bike'
                 ? ('seated' as const)
                 : stance;
+          const bodyLoop =
+            homeRest2dTop?.domain === 'couch' && rawLoop2dTop === 'lying-reclined'
+              ? (((homeRest2dTop.lieStyle ?? 'curled-side') === 'supine-sprawl' ? 'couch-sprawl' : 'couch-side') as typeof stance)
+              : rawLoop2dTop;
           const shaped = (joints: JointWorldMap) =>
             custom ? chibiPose(joints, custom, !!gait) : regular ? regularPose(joints, regular.body, !!gait) : reshapeJoints(joints, body2D);
           const posed = actor.held
@@ -1780,7 +1813,7 @@
           const makeFig = (gy = feet) =>
             evaluateRig2DFrame({
               actorId: actor.id,
-              pose: actor.pose,
+              pose: isRestLive2dTop ? (BUILTIN_POSES['studio-stand'] ?? actor.pose) : actor.pose,
               palette: actor.palette,
               stageWidth: cw,
               stageHeight: ch,
@@ -1803,20 +1836,34 @@
           if (regular && (!actor.palette.dressState || actor.palette.dressState === 'clothed')) frame.tailoredWaist = regular.body.waist;
           const wPos = unturnPoint(actor.x, actor.z, turn);
           const isMoving = !!gait && (gaits.get(actor.id)?.gait.move ?? 0) > 0.01;
+          const restFrontShift = isRestLive2dTop && perch?.on ? 0.3 : 0;
+          const restFacing = perch?.on ? (perch.on.turns * Math.PI) / 2 : 0;
+          const bbX = wPos.x + Math.sin(restFacing) * restFrontShift;
+          const bbZ = wPos.z + Math.cos(restFacing) * restFrontShift;
+          const bbY =
+            isRestLive2dTop && perch?.on
+              ? actor.y +
+                (bodyLoop === 'kneeling' || bodyLoop === 'kneel-back'
+                  ? perch.on.surface * 0.72
+                  : bodyLoop === 'couch-side' || bodyLoop === 'couch-sprawl'
+                    ? perch.on.surface * 0.85
+                    : 0)
+              : actor.y;
           bbEntries.push({
             actor,
             frame,
             ax,
             feet,
-            x: wPos.x,
-            y: actor.y,
-            z: wPos.z,
+            x: bbX,
+            y: bbY,
+            z: bbZ,
             floorY: actor.floorY,
             yawDeg,
             figureH: actorFigureH,
             tall,
             chibi: actorChibi,
             bodyLoop,
+            seatLegs: actor.isPlayer ? (homeRest2dTop?.seatLegs ?? 'relaxed') : 'relaxed',
             illustration: actorIllustration,
             style: actorStyle,
             styleId: regular ? `${actorRenderStyleId}:${regular.key}` : `${actorRenderStyleId}${forceRegular ? ':reg' : ''}`,
@@ -3212,7 +3259,7 @@
         );
         const isRestLive2d = Boolean(actor.isPlayer && act && (homeRest2d?.domain === 'bed' || homeRest2d?.domain === 'couch' || isStallRest2d));
         const isLyingAct = Boolean(actor.isPlayer && act && perch?.posture === 'lie' && !isRestLive2d);
-        const bodyLoop = isRestLive2d
+        const rawLoop2d = isRestLive2d
           ? ((homeRest2d!.restPose ??
               (homeRest2d!.domain === 'bed'
                 ? 'lying-reclined'
@@ -3226,6 +3273,10 @@
             : on?.prop === 'bike'
               ? ('seated' as const)
               : stance;
+        const bodyLoop =
+          homeRest2d?.domain === 'couch' && rawLoop2d === 'lying-reclined'
+            ? (((homeRest2d.lieStyle ?? 'curled-side') === 'supine-sprawl' ? 'couch-sprawl' : 'couch-side') as typeof stance)
+            : rawLoop2d;
         const shaped = (joints: JointWorldMap) =>
           custom ? chibiPose(joints, custom, !!gait) : regular ? regularPose(joints, regular.body, !!gait) : reshapeJoints(joints, body2D);
         const posed =
@@ -3247,7 +3298,7 @@
         const figure = (groundY = feet) =>
           evaluateRig2DFrame({
             actorId: actor.id,
-            pose: actor.pose,
+            pose: isRestLive2d ? (BUILTIN_POSES['studio-stand'] ?? actor.pose) : actor.pose,
             palette: actor.palette,
             stageWidth: cw,
             stageHeight: ch,
@@ -3262,7 +3313,7 @@
             body: custom ? undefined : (regular?.shape ?? (forceRegular ? undefined : bodyShape)),
             ...(posed ? { liveJoints3D: posed, stageMetres: true } : {}),
           });
-        const couchLie2d = Boolean(actor.isPlayer && homeRest2d?.domain === 'couch' && bodyLoop === 'lying-reclined');
+        const couchLie2d = Boolean(actor.isPlayer && homeRest2d?.domain === 'couch' && (bodyLoop === 'couch-side' || bodyLoop === 'couch-sprawl'));
         const standing = (() => {
           const baseFig = figure();
           const [lThigh, rThigh] = [baseFig.bones.lThigh, baseFig.bones.rThigh];

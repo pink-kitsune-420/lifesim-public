@@ -2,6 +2,7 @@
   import {
     BED_REST_POSES,
     COUCH_REST_POSES,
+    COUCH_ROLEPLAY_POSES,
     SHOWER_REST_POSES,
     adjustHomeRestPosition,
     cancelHomeLive,
@@ -18,6 +19,7 @@
     setCouchProp,
     setGroomingActivity,
     setHomeRestPose,
+    setLieStyle,
     setSeatLegStyle,
     stepGroomingLive,
     stepLaundryLive,
@@ -29,6 +31,7 @@
     type CouchPropKind,
     type GroomingActivity,
     type LaundryStage,
+    type LieStyle,
     type RestPoseId,
     type SeatLegStyle,
   } from '@lifesim/bundled';
@@ -224,6 +227,20 @@
     });
     notice = '';
   }
+
+  function cycleLieStyle() {
+    const cur: LieStyle = view?.home.lieStyle ?? 'curled-side';
+    const next: LieStyle = cur === 'curled-side' ? 'supine-sprawl' : 'curled-side';
+    session.mutate((g) => {
+      setLieStyle(g, g.player.id, next);
+    });
+    notice = '';
+  }
+
+  function slideSeat(delta: number) {
+    const cur = view?.home.seatSlot ?? 0;
+    nudge({ seatSlot: (((cur + delta) % 3) + 3) % 3 });
+  }
 </script>
 
 {#if view}
@@ -255,9 +272,18 @@
             : 'seated')}
     {@const slotLabels = view.home.domain === 'bed' ? ['Left Side', 'Right Side'] : ['Left', 'Center', 'Right']}
     {@const showSlots = seatKind === 'sofa' || seatKind === 'bench' || seatKind === 'bed'}
+    {@const roleplayActive = view.home.domain === 'couch' && COUCH_ROLEPLAY_POSES.some((p) => p.id === curPose)}
     <div class="rest-pill-wrap" role="region" aria-label={view.domainTitle} data-testid="rest-pill-bar">
       {#if adjustOpen}
         <div class="rest-adjust-pop" data-testid="rest-adjust-popover">
+          {#if view.home.domain === 'couch'}
+            {#each COUCH_ROLEPLAY_POSES as rp (rp.id)}
+              <button type="button" class:active={curPose === rp.id} data-testid="rest-pose-{rp.id}" onclick={() => pickRestPose(rp.id)}>
+                {rp.label}
+              </button>
+            {/each}
+            <span class="rp-sep" aria-hidden="true"></span>
+          {/if}
           {#if showSlots}
             {#each slotLabels as sLbl, idx (sLbl)}
               <button type="button" class:active={(view.home.seatSlot ?? 0) % slotLabels.length === idx} onclick={() => nudge({ seatSlot: idx })}>
@@ -301,6 +327,10 @@
             <button type="button" onclick={() => doPassRest('quick-wash')}>Quick Wash</button>
           {/if}
         {:else}
+          {#if showSlots}
+            <button type="button" title="Slide seat left (A)" data-testid="seat-slot-prev" onclick={() => slideSeat(-1)}>◀</button>
+            <button type="button" title="Slide seat right (D)" data-testid="seat-slot-next" onclick={() => slideSeat(1)}>▶</button>
+          {/if}
           {#if curPose === 'seated' || curPose === 'lounging' || curPose === 'seated-lean'}
             <button
               type="button"
@@ -314,6 +344,15 @@
                   ? 'Tucked'
                   : 'Relaxed'}
             </button>
+          {:else if curPose === 'lying-reclined'}
+            <button
+              type="button"
+              class:active={(view.home.lieStyle ?? 'curled-side') !== 'curled-side'}
+              data-testid="lie-style-cycle"
+              onclick={cycleLieStyle}
+            >
+              Style: {(view.home.lieStyle ?? 'curled-side') === 'supine-sprawl' ? 'Supine Sprawl' : 'Curled Side'}
+            </button>
           {/if}
           <button type="button" onclick={() => doPassRest('unwind-15m')}>Relax 15m</button>
           {#if (view.home.availableProps?.length ?? 0) > 0}
@@ -322,7 +361,9 @@
             </button>
           {/if}
         {/if}
-        <button type="button" class:active={adjustOpen} data-testid="rest-adjust-toggle" onclick={() => (adjustOpen = !adjustOpen)}> Adjust </button>
+        <button type="button" class:active={adjustOpen || roleplayActive} data-testid="rest-adjust-toggle" onclick={() => (adjustOpen = !adjustOpen)}>
+          {view.home.domain === 'couch' ? 'More / Adjust' : 'Adjust'}
+        </button>
         <button type="button" class="primary" data-testid="rest-stand-up-btn" onclick={standUp}>
           {isStall ? 'Step Out' : 'Stand Up'}
         </button>

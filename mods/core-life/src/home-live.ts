@@ -19,8 +19,23 @@ export type BedMode = 'nap' | 'sleep' | 'breathe';
 export type BedAttireMode = 'outfit' | 'pajamas' | 'underwear';
 export type SeatFurnitureKind = 'chair' | 'armchair' | 'sofa' | 'bench' | 'stool' | 'bed' | 'shower' | 'bath';
 export type SeatLegStyle = 'relaxed' | 'crossed' | 'tucked';
+export type LieStyle = 'curled-side' | 'supine-sprawl';
 export type RestPoseId =
-  'idle' | 'seated' | 'seated-lean' | 'lounging' | 'leaning' | 'lying' | 'lying-reclined' | 'sleeping' | 'kneeling' | 'stretching' | 'reaching';
+  | 'idle'
+  | 'seated'
+  | 'seated-lean'
+  | 'lounging'
+  | 'leaning'
+  | 'lying'
+  | 'lying-reclined'
+  | 'couch-side'
+  | 'couch-sprawl'
+  | 'sleeping'
+  | 'kneeling'
+  | 'kneel-back'
+  | 'cross-legged'
+  | 'stretching'
+  | 'reaching';
 export type GroomingActivity = 'mirror' | 'shower' | 'bath' | 'toilet';
 export type LaundryStage = 'hamper' | 'wash' | 'fold';
 export type CouchPropKind = 'none' | 'tv' | 'mug' | 'book' | 'phone';
@@ -36,9 +51,14 @@ export const BED_REST_POSES: readonly { id: RestPoseId; label: string }[] = [
 export const COUCH_REST_POSES: readonly { id: RestPoseId; label: string }[] = [
   { id: 'seated', label: 'Sit Upright' },
   { id: 'lounging', label: 'Lounge Back' },
-  { id: 'seated-lean', label: 'Lean' },
+  { id: 'seated-lean', label: 'Lean In' },
   { id: 'lying-reclined', label: 'Lie Across' },
-  { id: 'kneeling', label: 'Kneel' },
+];
+
+export const COUCH_ROLEPLAY_POSES: readonly { id: RestPoseId; label: string }[] = [
+  { id: 'kneeling', label: 'Kneel Forward' },
+  { id: 'kneel-back', label: 'Kneel Back' },
+  { id: 'cross-legged', label: 'Cross-Legged' },
 ];
 
 export const SHOWER_REST_POSES: readonly { id: RestPoseId; label: string }[] = [
@@ -94,6 +114,7 @@ export interface HomeLiveState {
   bedComfortMul?: number;
   restPose?: RestPoseId;
   seatLegs?: SeatLegStyle;
+  lieStyle?: LieStyle;
   seatKind?: SeatFurnitureKind;
   seatSlot?: number;
   nudgeX?: number;
@@ -1101,6 +1122,17 @@ export function setSeatLegStyle(game: Game, actorId: Id, style: SeatLegStyle): H
   const next: HomeLiveState = { ...cur };
   if (style === 'relaxed') delete next.seatLegs;
   else next.seatLegs = style;
+  writeState(game, next);
+  return next;
+}
+
+/** Set the sofa/bed Lie Across style sparsely (deleted when 'curled-side'); zero `game.rng` mutation. */
+export function setLieStyle(game: Game, actorId: Id, style: LieStyle): HomeLiveState | null {
+  const cur = homeLiveOf(game.world, actorId);
+  if (!cur || (cur.domain !== 'couch' && cur.domain !== 'bed')) return null;
+  const next: HomeLiveState = { ...cur };
+  if (style === 'curled-side') delete next.lieStyle;
+  else next.lieStyle = style;
   writeState(game, next);
   return next;
 }

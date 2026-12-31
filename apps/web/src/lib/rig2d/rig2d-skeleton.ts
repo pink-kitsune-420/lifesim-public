@@ -569,6 +569,56 @@ function evaluateBodyLoopOffsets(
       out.rKneeBend = 0.18;
       break;
     }
+    case 'cross-legged': {
+      out.hipsDy = -0.2;
+      out.torsoPitch = 0.06 + breathWave * 0.02;
+      out.lHipPitch = 1.36;
+      out.rHipPitch = 1.36;
+      out.lHipSpread = 0.46;
+      out.rHipSpread = 0.46;
+      out.lKneeBend = 2.05;
+      out.rKneeBend = 2.05;
+      out.lArmSpread = 0.08;
+      out.rArmSpread = 0.08;
+      out.lArmPitch = 0.16;
+      out.rArmPitch = 0.16;
+      out.lElbowBend = 0.6;
+      out.rElbowBend = 0.6;
+      break;
+    }
+    case 'couch-side': {
+      out.hipsDy = -0.3;
+      out.torsoPitch = -0.82;
+      out.torsoRoll = 0.32;
+      out.headPitch = 0.24;
+      out.lHipPitch = 0.68;
+      out.rHipPitch = 0.8;
+      out.lHipSpread = 0.06;
+      out.rHipSpread = 0.06;
+      out.lKneeBend = 0.96;
+      out.rKneeBend = 1.08;
+      out.lArmPitch = 0.85;
+      out.rArmPitch = 0.34;
+      out.lElbowBend = 1.15;
+      out.rElbowBend = 0.72;
+      break;
+    }
+    case 'couch-sprawl': {
+      out.hipsDy = -0.28;
+      out.torsoPitch = -0.78;
+      out.headPitch = 0.26;
+      out.lHipPitch = 0.16;
+      out.rHipPitch = 0.24;
+      out.lHipSpread = 0.05;
+      out.rHipSpread = -0.06;
+      out.lKneeBend = 0.24;
+      out.rKneeBend = 0.36;
+      out.lArmPitch = 1.12;
+      out.rArmPitch = 0.18;
+      out.lElbowBend = 1.18;
+      out.rElbowBend = 0.82;
+      break;
+    }
     case 'lying':
     case 'lying-reclined': {
       const reclined = bodyLoop === 'lying-reclined';
@@ -588,20 +638,24 @@ function evaluateBodyLoopOffsets(
       break;
     }
     case 'kneeling':
+    case 'kneel-back':
     case 'kneeling-spread': {
       const spread = bodyLoop === 'kneeling-spread';
-      out.hipsDy = -0.24;
-      out.torsoPitch = 0.08 + breathWave * 0.025;
-      out.lHipPitch = 0.16;
-      out.rHipPitch = 0.16;
-      out.lHipSpread = spread ? 0.46 : 0.14;
-      out.rHipSpread = spread ? 0.46 : 0.14;
-      out.lKneeBend = 2.05;
-      out.rKneeBend = 2.05;
-      out.lArmSpread = 0.22;
-      out.rArmSpread = 0.22;
-      out.lElbowBend = 0.35;
-      out.rElbowBend = 0.35;
+      const back = bodyLoop === 'kneel-back';
+      out.hipsDy = -0.34;
+      out.torsoPitch = (back ? 0.14 : 0.08) + breathWave * 0.025;
+      out.lHipPitch = 0.62;
+      out.rHipPitch = 0.62;
+      out.lHipSpread = spread ? 0.46 : 0.1;
+      out.rHipSpread = spread ? 0.46 : 0.1;
+      out.lKneeBend = 2.28;
+      out.rKneeBend = 2.28;
+      out.lArmSpread = 0.08;
+      out.rArmSpread = 0.08;
+      out.lArmPitch = back ? 0.62 : 0.16;
+      out.rArmPitch = back ? 0.62 : 0.16;
+      out.lElbowBend = back ? 0.88 : 0.56;
+      out.rElbowBend = back ? 0.88 : 0.56;
       break;
     }
     case 'standing-wide': {
@@ -722,19 +776,19 @@ function evaluateBodyLoopOffsets(
       break;
     }
     case 'lounging': {
-      out.torsoPitch = -0.18;
+      out.torsoPitch = -0.22;
       out.hipsDy = -0.22;
-      out.hipsDz = 0.05;
-      out.lHipPitch = 1.24;
-      out.rHipPitch = 1.18;
-      out.lKneeBend = 1.24;
-      out.rKneeBend = 1.34;
+      out.hipsDz = -0.08;
+      out.lHipPitch = 1.18;
+      out.rHipPitch = 1.12;
+      out.lKneeBend = 1.08;
+      out.rKneeBend = 1.16;
       out.lArmSpread = 0.08;
-      out.rArmSpread = 0.08;
-      out.lArmPitch = 0.18;
-      out.rArmPitch = 0.18;
-      out.lElbowBend = 0.62;
-      out.rElbowBend = 0.62;
+      out.rArmSpread = 0.16;
+      out.lArmPitch = 0.16;
+      out.rArmPitch = 0.12;
+      out.lElbowBend = 0.58;
+      out.rElbowBend = 0.52;
       break;
     }
     case 'sleeping': {

@@ -10,6 +10,7 @@
     type SkeletonPose,
     ELECTROLYSIS_COST_PER_ZONE,
     LASER_COST_PER_ZONE,
+    adjustHomeRestPosition,
     applyElectrolysisSession,
     applyLaserHairReduction,
     artStyleForCharacter,
@@ -212,6 +213,7 @@
   }
   let activePosture = $state<WorldPosture>('stand');
   let postureVariant = $state<BodyAnimationId | null>(null);
+  let lastSeatSlideMs = 0;
   const isMinimalHomeRest = $derived.by(() => {
     session.version;
     const h = session.game ? homeLiveOf(session.game.world, session.game.player.id) : null;
@@ -1654,6 +1656,14 @@
         worldMultiplayer.respondInteraction(mp.pendingPrompt.id, false);
         return;
       }
+      if (isMinimalHomeRest && session.game) {
+        e.preventDefault();
+        session.mutate((g) => {
+          cancelHomeLive(g, g.player.id);
+          cancelLiveInteraction(g, g.player.id);
+        });
+        return;
+      }
       return;
     }
     if (
@@ -1674,6 +1684,23 @@
     const k = e.key.toLowerCase();
     const isMove = k === 'w' || k === 's' || k === 'a' || k === 'd' || e.key.startsWith('Arrow');
     const live = session.game ? liveInteractionOf(session.game.world, session.game.player.id) : null;
+    const homeNow = session.game ? homeLiveOf(session.game.world, session.game.player.id) : null;
+    if (isMove && homeNow?.domain === 'couch' && (k === 'a' || k === 'd' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      const sk = homeNow.seatKind ?? 'sofa';
+      if (sk === 'sofa' || sk === 'bench') {
+        e.preventDefault();
+        const now = performance.now();
+        if (!e.repeat && now - lastSeatSlideMs > 160) {
+          lastSeatSlideMs = now;
+          const delta = k === 'a' || e.key === 'ArrowLeft' ? -1 : 1;
+          const nextSlot = ((((homeNow.seatSlot ?? 0) + delta) % 3) + 3) % 3;
+          session.mutate((g) => {
+            adjustHomeRestPosition(g, g.player.id, { seatSlot: nextSlot });
+          });
+        }
+        return;
+      }
+    }
     if (isMove && live) {
       session.mutate((g) => {
         cancelKitchenLive(g, g.player.id);
@@ -2052,7 +2079,8 @@
       const partner = act ? null : worldCtrl.getTalkPartner();
       const rival = worldCtrl.getRival();
       const facing = rival ?? partner;
-      if (!dragging)
+      if (isMinimalHomeRest) viewBefore = null;
+      if (!dragging && !isMinimalHomeRest)
         frameAct(
           act ? perch : null,
           rawDt,
@@ -2146,7 +2174,7 @@
           homeForRest?.domain === 'grooming' && (homeForRest.groomingActivity === 'shower' || homeForRest.groomingActivity === 'bath'),
         );
         const isRestLive = Boolean(act && (homeForRest?.domain === 'bed' || homeForRest?.domain === 'couch' || isStallRest));
-        const restLoop = isRestLive
+        const rawRestLoop = isRestLive
           ? ((homeForRest!.restPose ??
               (homeForRest!.domain === 'bed'
                 ? 'lying-reclined'
@@ -2156,11 +2184,23 @@
                     : 'idle'
                   : 'seated')) as BodyAnimationId)
           : null;
+        const restLoop =
+          homeForRest?.domain === 'couch' && rawRestLoop === 'lying-reclined'
+            ? (homeForRest.lieStyle ?? 'curled-side') === 'supine-sprawl'
+              ? 'couch-sprawl'
+              : 'couch-side'
+            : rawRestLoop;
         const isLyingAct = Boolean(
           (act && perch?.posture === 'lie' && !isRestLive) ||
-          (restLoop && (restLoop === 'lying' || restLoop === 'lying-reclined' || restLoop === 'sleeping')),
+          (restLoop &&
+            (restLoop === 'lying' ||
+              restLoop === 'lying-reclined' ||
+              restLoop === 'couch-side' ||
+              restLoop === 'couch-sprawl' ||
+              restLoop === 'sleeping')),
         );
-        const couchLieAcross = Boolean(homeForRest?.domain === 'couch' && restLoop === 'lying-reclined' && perch?.on);
+        const couchLieAcross = Boolean(homeForRest?.domain === 'couch' && (restLoop === 'couch-side' || restLoop === 'couch-sprawl') && perch?.on);
+        const couchKneel = Boolean(homeForRest?.domain === 'couch' && (restLoop === 'kneeling' || restLoop === 'kneel-back') && perch?.on);
         if (couchLieAcross && perch?.on) {
           const facing = (perch.on.turns * Math.PI) / 2;
           const nudgeX = homeForRest?.nudgeX ?? 0;
@@ -2168,11 +2208,24 @@
           const nwx = Math.cos(facing) * nudgeX + Math.sin(facing) * nudgeZ;
           const nwz = -Math.sin(facing) * nudgeX + Math.cos(facing) * nudgeZ;
           playerRig.root.position.set(
-            perch.on.foot.x + Math.sin(facing) * 0.04 + nwx,
+            perch.on.foot.x + Math.sin(facing) * 0.06 + nwx,
             player.y + (player.ducking ? -0.18 : 0),
-            perch.on.foot.z + Math.cos(facing) * 0.04 + nwz,
+            perch.on.foot.z + Math.cos(facing) * 0.06 + nwz,
           );
           playerRig.root.rotation.set(0, facing + Math.PI / 2 + ((homeForRest?.yawOffsetDeg ?? 0) * Math.PI) / 180, 0, 'YXZ');
+        } else if (couchKneel && perch?.on) {
+          const facing = (perch.on.turns * Math.PI) / 2;
+          const nudgeX = homeForRest?.nudgeX ?? 0;
+          const nudgeZ = homeForRest?.nudgeZ ?? 0;
+          const nwx = Math.cos(facing) * nudgeX + Math.sin(facing) * nudgeZ;
+          const nwz = -Math.sin(facing) * nudgeX + Math.cos(facing) * nudgeZ;
+          playerRig.root.position.set(
+            perch.on.foot.x + Math.sin(facing) * 0.12 + nwx,
+            player.y + (player.ducking ? -0.18 : 0),
+            perch.on.foot.z + Math.cos(facing) * 0.12 + nwz,
+          );
+          const turnBack = restLoop === 'kneel-back' ? Math.PI : 0;
+          playerRig.root.rotation.set(0, facing + turnBack + ((homeForRest?.yawOffsetDeg ?? 0) * Math.PI) / 180, 0, 'YXZ');
         }
         if (player.locomotion !== 'idle' && postureVariant !== null) postureVariant = null;
         if (act && !isLyingAct && !isRestLive) playerRig.applyPose(act.pose);
@@ -2234,9 +2287,9 @@
         else if (fighting && !playerRig.applyJoints) setDown(playerRig, fighting.pose, player);
         else if (fighting || flat) handled = true;
         else if (swim) floatAt(playerRig, player, animDt);
-        else if (couchLieAcross && perch?.on) sitAtHeight(playerRig, player.y + perch.on.surface + 0.05);
+        else if (couchLieAcross && perch?.on) sitAtHeight(playerRig, player.y + perch.on.surface + 0.03);
         else if (isLyingAct && perch?.on) sitAtHeight(playerRig, player.y + perch.on.surface + 0.11);
-        else if (homeForRest?.domain === 'couch' && restLoop === 'kneeling' && perch?.on) {
+        else if (couchKneel && perch?.on) {
           playerRig.root.position.y += perch.on.surface;
           playerRig.root.updateMatrixWorld(true);
         } else if (homeForRest?.domain === 'grooming' && homeForRest.groomingActivity === 'shower' && perch?.on) {

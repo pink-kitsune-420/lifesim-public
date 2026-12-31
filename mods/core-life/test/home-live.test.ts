@@ -18,6 +18,7 @@ import {
   setCouchProp,
   setGroomingActivity,
   setHomeRestPose,
+  setLieStyle,
   setLiveInteractionPov,
   setSeatLegStyle,
   startBedLive,
@@ -142,6 +143,11 @@ describe('Slice 10 — live home living, grooming, wardrobe, laundry & chores', 
     expect(homeLiveOf(g.world, playerId)?.seatLegs).toBe('crossed');
     expect(setSeatLegStyle(g, playerId, 'tucked')?.seatLegs).toBe('tucked');
     expect(setSeatLegStyle(g, playerId, 'relaxed')?.seatLegs).toBeUndefined();
+    expect(setLieStyle(g, playerId, 'supine-sprawl')?.lieStyle).toBe('supine-sprawl');
+    expect(homeLiveOf(g.world, playerId)?.lieStyle).toBe('supine-sprawl');
+    expect(setLieStyle(g, playerId, 'curled-side')?.lieStyle).toBeUndefined();
+    expect(setHomeRestPose(g, playerId, 'kneel-back')?.restPose).toBe('kneel-back');
+    expect(setHomeRestPose(g, playerId, 'cross-legged')?.restPose).toBe('cross-legged');
     expect(g.rng.state).toEqual(rngSeatStart);
     expect(stepCouchLive(g, playerId).done).toBe(true);
 
