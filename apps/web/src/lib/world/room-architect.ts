@@ -25,6 +25,7 @@ import { createRoomOccupancy, findOpenFloorSlots, findWallSlot } from './room-sl
 import { externalBuildingExtensionsOf } from '@lifesim/bundled';
 import { propColorsFor, wallHeightOf } from './scene-plan';
 import { around, flightStorey, openingOf, STOREY } from './stairs';
+import { disposeImportedGroup, makeOverrideSlotKey, validateAndNormalizeGlb } from '../export/asset-importer';
 export { resolveRoomTemplateKind, resolveRoomThemePalette, type RoomTemplateKind, type RoomThemePalette } from './room-themes';
 
 type WallId = 'back' | 'left' | 'right' | 'front';
@@ -182,6 +183,8 @@ export function buildArchitecturalRoom(opts: {
   };
   /** Shared by every room and street the stage shows; the stage disposes them. */
   mats: WorldMaterials;
+  /** Optional local custom `.glb` mesh override buffers keyed by `prop:<kind>`. */
+  customPropOverrides?: ReadonlyMap<string, ArrayBuffer>;
 }): BuiltArchitecturalRoom {
   const {
     place,
@@ -199,6 +202,7 @@ export function buildArchitecturalRoom(opts: {
     watchPartyGuestNames = [],
     roomPalette,
     mats,
+    customPropOverrides,
   } = opts;
   const templateKind = zone.plan?.templateKind ?? resolveRoomTemplateKind(place, zone.room);
   const rawBaseTheme = zone.plan?.theme ?? roomTheme(templateKind);
@@ -480,71 +484,100 @@ export function buildArchitecturalRoom(opts: {
     angle: number;
   }[] = [];
   const throwPillows: { spec: ThrowPillowSpec; root: THREE.Group }[] = [];
-  const soft: PlacedParts[] = props
-    .filter((p) => !p.wall)
-    .map((p) => {
-      if (p.kind === 'sofa' || p.kind === 'armchair') {
-        const colors = propColorsFor(templateKind, kit);
-        const baseParts = turnParts(buildProp(p.kind, p.w, p.d, colors, 1, { omitPillow: true }), p.turns);
-        const inner = p.w - 0.36;
-        const lpx = p.kind === 'sofa' ? -inner / 2 + 0.18 : -inner / 2 + 0.16;
-        const lpz = p.kind === 'sofa' ? -p.d / 2 + 0.36 : -p.d / 2 + 0.34;
-        const t = ((p.turns % 4) + 4) % 4;
-        const [rx, rz] = t === 1 ? [lpz, -lpx] : t === 2 ? [-lpx, -lpz] : t === 3 ? [-lpz, lpx] : [lpx, lpz];
-        const spec: ThrowPillowSpec = {
-          propX: p.x,
-          propY: p.y,
-          propZ: p.z,
-          restX: p.x + rx,
-          restY: p.y + 0.47,
-          restZ: p.z + rz,
-          w: 0.32,
-          h: 0.28,
-          d: 0.12,
-          color: colors.accent,
-          turns: t,
-          seatKind: p.kind,
-          propW: p.w,
-          propD: p.d,
-        };
-        const root = new THREE.Group();
-        root.name = `throw-pillow:${p.kind}`;
-        root.position.set(spec.restX, spec.restY, spec.restZ);
-        root.rotation.y = (t * Math.PI) / 2;
-        const pParts: PropPart[] = [{ s: 'box', x: 0, y: 0, z: 0, w: spec.w, h: spec.h, d: spec.d, c: spec.color }];
-        root.add(buildPartsMesh([{ x: 0, y: 0, z: 0, parts: pParts }], mats, { shadows: false }));
-        group.add(root);
-        throwPillows.push({ spec, root });
-        return { x: p.x, y: p.y, z: p.z, parts: baseParts };
-      }
-      if (!useHollowAppliances || (p.kind !== 'fridge' && p.kind !== 'stove')) return p;
-      const appKind: 'fridge' | 'oven' = p.kind === 'fridge' ? 'fridge' : 'oven';
-      const baseParts = turnParts(buildProp(p.kind, p.w, p.d, propColorsFor(templateKind, kit), 1, { omitDoor: true }), p.turns);
-      const lhx = appKind === 'fridge' ? -p.w / 2 + 0.015 : 0;
-      const lhz = p.d / 2 - 0.015;
-      const t = ((p.turns % 4) + 4) % 4;
-      const [rx, rz] = t === 1 ? [lhz, -lhx] : t === 2 ? [-lhx, -lhz] : t === 3 ? [-lhz, lhx] : [lhx, lhz];
-      const closedYaw = (t * Math.PI) / 2;
-      const root = new THREE.Group();
-      root.position.set(p.x + rx, p.y + (appKind === 'fridge' ? 0.66 : 0.16), p.z + rz);
-      root.rotation.y = closedYaw;
-      const pivot = new THREE.Group();
-      pivot.add(buildPartsMesh([{ x: 0, y: 0, z: 0, parts: buildApplianceDoorParts(appKind, p.w, p.d) }], mats, { shadows: false }));
-      root.add(pivot);
-      group.add(root);
-      applianceDoors.push({
-        kind: appKind,
-        x: p.x,
-        z: p.z,
-        root,
-        pivot,
-        closed: appKind === 'fridge' ? closedYaw : 0,
-        open: appKind === 'fridge' ? closedYaw - Math.PI * 0.58 : Math.PI * 0.44,
-        axis: appKind === 'fridge' ? 'y' : 'x',
-        angle: appKind === 'fridge' ? closedYaw : 0,
+  let roomDisposed = false;
+  const customGlbGroups: THREE.Object3D[] = [];
+  const soft: PlacedParts[] = [];
+  for (const p of props) {
+    if (p.wall) continue;
+    const overrideKey = makeOverrideSlotKey('prop', p.kind);
+    const overrideBuf = customPropOverrides?.get(overrideKey);
+    if (overrideBuf) {
+      const slot = new THREE.Group();
+      slot.name = `custom_prop_${p.kind}`;
+      slot.position.set(p.x, p.y, p.z);
+      slot.rotation.y = (p.turns * Math.PI) / 2;
+      group.add(slot);
+      void validateAndNormalizeGlb(overrideBuf, { filename: `${p.kind}.glb`, targetDims: { w: p.w, d: p.d } }).then((res) => {
+        if (roomDisposed) {
+          if (res.ok) disposeImportedGroup(res.group);
+          return;
+        }
+        if (res.ok) {
+          slot.add(res.group);
+          customGlbGroups.push(res.group);
+        } else {
+          const fallback = buildPartsMesh([{ x: 0, y: 0, z: 0, parts: p.parts }], mats, { bevel: 0.025 });
+          slot.add(fallback);
+        }
       });
-      return { x: p.x, y: p.y, z: p.z, parts: baseParts };
+      continue;
+    }
+    if (p.kind === 'sofa' || p.kind === 'armchair') {
+      const colors = propColorsFor(templateKind, kit);
+      const baseParts = turnParts(buildProp(p.kind, p.w, p.d, colors, 1, { omitPillow: true }), p.turns);
+      const inner = p.w - 0.36;
+      const lpx = p.kind === 'sofa' ? -inner / 2 + 0.18 : -inner / 2 + 0.16;
+      const lpz = p.kind === 'sofa' ? -p.d / 2 + 0.36 : -p.d / 2 + 0.34;
+      const t = ((p.turns % 4) + 4) % 4;
+      const [rx, rz] = t === 1 ? [lpz, -lpx] : t === 2 ? [-lpx, -lpz] : t === 3 ? [-lpz, lpx] : [lpx, lpz];
+      const spec: ThrowPillowSpec = {
+        propX: p.x,
+        propY: p.y,
+        propZ: p.z,
+        restX: p.x + rx,
+        restY: p.y + 0.47,
+        restZ: p.z + rz,
+        w: 0.32,
+        h: 0.28,
+        d: 0.12,
+        color: colors.accent,
+        turns: t,
+        seatKind: p.kind,
+        propW: p.w,
+        propD: p.d,
+      };
+      const root = new THREE.Group();
+      root.name = `throw-pillow:${p.kind}`;
+      root.position.set(spec.restX, spec.restY, spec.restZ);
+      root.rotation.y = (t * Math.PI) / 2;
+      const pParts: PropPart[] = [{ s: 'box', x: 0, y: 0, z: 0, w: spec.w, h: spec.h, d: spec.d, c: spec.color }];
+      root.add(buildPartsMesh([{ x: 0, y: 0, z: 0, parts: pParts }], mats, { shadows: false }));
+      group.add(root);
+      throwPillows.push({ spec, root });
+      soft.push({ x: p.x, y: p.y, z: p.z, parts: baseParts });
+      continue;
+    }
+    if (!useHollowAppliances || (p.kind !== 'fridge' && p.kind !== 'stove')) {
+      soft.push(p);
+      continue;
+    }
+    const appKind: 'fridge' | 'oven' = p.kind === 'fridge' ? 'fridge' : 'oven';
+    const baseParts = turnParts(buildProp(p.kind, p.w, p.d, propColorsFor(templateKind, kit), 1, { omitDoor: true }), p.turns);
+    const lhx = appKind === 'fridge' ? -p.w / 2 + 0.015 : 0;
+    const lhz = p.d / 2 - 0.015;
+    const t = ((p.turns % 4) + 4) % 4;
+    const [rx, rz] = t === 1 ? [lhz, -lhx] : t === 2 ? [-lhx, -lhz] : t === 3 ? [-lhz, lhx] : [lhx, lhz];
+    const closedYaw = (t * Math.PI) / 2;
+    const root = new THREE.Group();
+    root.position.set(p.x + rx, p.y + (appKind === 'fridge' ? 0.66 : 0.16), p.z + rz);
+    root.rotation.y = closedYaw;
+    const pivot = new THREE.Group();
+    pivot.add(buildPartsMesh([{ x: 0, y: 0, z: 0, parts: buildApplianceDoorParts(appKind, p.w, p.d) }], mats, { shadows: false }));
+    root.add(pivot);
+    group.add(root);
+    applianceDoors.push({
+      kind: appKind,
+      x: p.x,
+      z: p.z,
+      root,
+      pivot,
+      closed: appKind === 'fridge' ? closedYaw : 0,
+      open: appKind === 'fridge' ? closedYaw - Math.PI * 0.58 : Math.PI * 0.44,
+      axis: appKind === 'fridge' ? 'y' : 'x',
+      angle: appKind === 'fridge' ? closedYaw : 0,
     });
+    soft.push({ x: p.x, y: p.y, z: p.z, parts: baseParts });
+  }
   const rug = zone.plan?.rug;
   if (rug)
     soft.push({
@@ -842,6 +875,9 @@ export function buildArchitecturalRoom(opts: {
       }
     },
     dispose: () => {
+      roomDisposed = true;
+      for (const cg of customGlbGroups) disposeImportedGroup(cg);
+      customGlbGroups.length = 0;
       eraParticles?.dispose();
       for (const mp of mountedProps) mp.dispose();
       for (const g of tvScreenGeomList) g.dispose();

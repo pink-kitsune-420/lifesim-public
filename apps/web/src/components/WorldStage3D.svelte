@@ -1,6 +1,12 @@
 <script lang="ts">
   import { talkPartnerOf } from '../lib/world/world-talk';
   import WorldCameraMenu from './world/WorldCameraMenu.svelte';
+  import CreatorExportModal, { type CollectedExportScene } from './world/CreatorExportModal.svelte';
+  import { buildDistrictWorldPack, buildPlaceBlueprint, type BuildingBlueprintV1 } from '../lib/export/asset-catalog-exporter';
+  import { canRenderCustomMeshOverrides, customAssetOverrides } from '../lib/export/asset-importer';
+  import { exportSceneToGlb, triggerBlobDownload } from '../lib/export/scene-exporter';
+  import { passports } from '../lib/passports.svelte';
+  import { propEraForKit } from '../lib/world/era-props';
   import { AFLOAT, isSwimming } from '../lib/world/in-water';
   import { lieOf, MIDDLE } from '../lib/world/swim-body';
   import { waterTint } from '../lib/world/sea-floor';
@@ -38,6 +44,7 @@
     resolveWorldProfile,
     roomsOfPlace,
     shaveHairZones,
+    snapshotCharacterCard,
     trimHairZones,
     waxHairZones,
     type ArtStylePreset,
@@ -230,6 +237,7 @@
   let sharedRoom = $state('');
   let choreoActiveLabel = $state<string | null>(null);
   let unsubChoreo: (() => void) | null = null;
+  let unsubCustomAssets: (() => void) | null = null;
   let unregChoreoProbe: (() => void) | null = null;
   let hairStationModal = $state<'grooming' | 'clinic-hair' | null>(null);
   let statusNotice = $state<string | null>(null);
@@ -237,6 +245,182 @@
   let viewControlsOpen = $state(false);
   let directorOpen = $state(false);
   let tvStudioOpen = $state(false);
+  let creatorExportOpen = $state(false);
+
+  function collectExportScene(): CollectedExportScene | null {
+    if (!scene || !worldCtrl) return null;
+    const g = session.game;
+    const me = worldCtrl.getPlayer();
+    const isOutdoors = street.inOpenStreet;
+    const curRoomId = street.insideBuilding ? street.insideRoomId : activeRoomId;
+    const roomName = !isOutdoors ? (roomsInPlace.find((r) => r.id === curRoomId)?.name ?? null) : null;
+
+    const architecture: THREE.Object3D[] = [];
+    const furnitureAndProps: THREE.Object3D[] = [];
+    const vehicles: THREE.Object3D[] = [];
+    let indoorBounds: { minX: number; maxX: number; minZ: number; maxZ: number } | null = null;
+    let fallbackRadiusM: number | undefined;
+    if (isOutdoors) {
+      if (streetScene?.group.visible) architecture.push(streetScene.group);
+      if (movers3D.group.visible && movers3D.group.children.length > 0) vehicles.push(movers3D.group);
+    } else if (builtRoom?.group.visible) {
+      architecture.push(builtRoom.group);
+    } else if (streetScene) {
+      const bldg = streetScene.getBuildingExportAt(me.x, me.z);
+      if (bldg) {
+        architecture.push(...bldg.architecture);
+        furnitureAndProps.push(...bldg.furniture);
+        indoorBounds = bldg.bounds;
+      } else if (streetScene.group.visible) {
+        architecture.push(streetScene.group);
+        fallbackRadiusM = 16;
+      }
+    }
+    if (actProps3D.group.visible && actProps3D.group.children.length > 0) {
+      furnitureAndProps.push(actProps3D.group);
+    }
+
+    const safePassport = (actorId: string): Record<string, unknown> | null => {
+      if (!g || !Object.hasOwn(g.world.characters, actorId)) return null;
+      try {
+        return snapshotCharacterCard(g, actorId, { includeWriting: true, includePortrait: false }) as unknown as Record<string, unknown>;
+      } catch {
+        return null;
+      }
+    };
+
+    const characters: Array<{
+      id: string;
+      name: string;
+      root: THREE.Object3D;
+      isPlayer: boolean;
+      roleLabel: string;
+      passport: Record<string, unknown> | null;
+    }> = [];
+    if (playerRig?.root.visible) {
+      const pid = g?.player.id ?? 'player';
+      characters.push({
+        id: pid,
+        name: g?.player.name || 'player',
+        root: playerRig.root,
+        isPlayer: true,
+        roleLabel: 'You',
+        passport: safePassport(pid),
+      });
+    }
+    for (const [id, entry] of actorRigs.entries()) {
+      if (!entry.rig.root.visible) continue;
+      if (indoorBounds) {
+        if (entry.x < indoorBounds.minX || entry.x > indoorBounds.maxX || entry.z < indoorBounds.minZ || entry.z > indoorBounds.maxZ) continue;
+      } else if (fallbackRadiusM) {
+        if (Math.hypot(entry.x - me.x, entry.z - me.z) > fallbackRadiusM) continue;
+      }
+      const actor = g?.world.characters[id];
+      const actorName = actor?.name || id;
+      const roleFlag = actor?.flags?.role;
+      const roleLabel = typeof roleFlag === 'string' && roleFlag.trim() ? roleFlag.trim() : actor ? 'Resident' : 'Passerby';
+      characters.push({
+        id,
+        name: actorName,
+        root: entry.rig.root,
+        isPlayer: false,
+        roleLabel,
+        passport: safePassport(id),
+      });
+    }
+    const activeCam = cameraMode === 'isometric-25d' ? orthoCam : perspCam;
+    const lights: THREE.Light[] = [];
+    if (keyLight) lights.push(keyLight);
+    if (fillLight) lights.push(fillLight);
+    if (rimLight) lights.push(rimLight);
+    if (ceilingLamp) lights.push(ceilingLamp);
+
+    const skyColorHex = scene.background instanceof THREE.Color ? `#${scene.background.getHexString()}` : '#6e8ec4';
+    const sunColorHex = keyLight ? `#${keyLight.color.getHexString()}` : '#fff5e0';
+    const sunDirVec = keyLight ? keyLight.position.clone().sub(keyLight.target.position).normalize() : new THREE.Vector3(0.45, 0.78, 0.42);
+    const rawStyle = g ? artStyleForCharacter(g, g.player.id) : 'editorial-realism';
+    const artStyleId = typeof rawStyle === 'string' ? rawStyle : rawStyle.id;
+
+    const curPlaceId = (street.insideBuilding && street.insidePlaceId) || g?.player.location || '';
+    const curPlace = curPlaceId && g ? g.world.places[curPlaceId] : undefined;
+    const curDistrictId = curPlace?.district ?? '';
+    const curDistrict = curDistrictId && g ? g.world.districts[curDistrictId] : undefined;
+    const curEra = propEraForKit(g ? resolveWorldProfile(g, curDistrictId || undefined).eraFamily : undefined);
+    const placeFurnitureCount = curPlaceId && g ? furnitureInPlace(g, curPlaceId).length : 0;
+    const districtPlaces = curDistrictId && g ? Object.values(g.world.places).filter((p) => p.district === curDistrictId) : [];
+    const districtPlaceIds = new Set(districtPlaces.map((p) => p.id));
+    const districtResidentCount = g
+      ? Object.values(g.world.characters).filter((ch) => ch.id !== g.player.id && ch.age >= ADULT_AGE && districtPlaceIds.has(ch.location)).length
+      : 0;
+
+    return {
+      inputs: {
+        characters,
+        architecture,
+        furnitureAndProps,
+        vehicles,
+        camera: activeCam,
+        lights,
+      },
+      defaults: {
+        worldName: g?.world.scenario ?? 'LifeSim World',
+        placeName,
+        roomName,
+        artStyleId,
+        origin: { x: me.x, y: me.y, z: me.z },
+        ...(fallbackRadiusM ? { radiusM: fallbackRadiusM } : {}),
+        skyColorHex,
+        sunColorHex,
+        sunDirection: [sunDirVec.x, sunDirVec.y, sunDirVec.z],
+        sunIntensity: keyLight ? Math.max(0.5, keyLight.intensity * 1.4) : 3.0,
+      },
+      isOutdoors,
+      summary: {
+        placeName,
+        roomName,
+        characterCount: characters.length,
+        artStyleId,
+      },
+      buildingInfo: {
+        placeId: curPlaceId,
+        placeName: curPlace?.name || placeName,
+        roomCount: curPlace ? roomsOfPlace(curPlace).length : 0,
+        furnitureCount: placeFurnitureCount,
+        era: curEra,
+      },
+      worldInfo: {
+        districtId: curDistrictId,
+        districtName: curDistrict?.name || placeName,
+        placeCount: districtPlaces.length,
+        residentCount: districtResidentCount,
+      },
+      buildBlueprint: g && curPlaceId ? () => buildPlaceBlueprint(g, curPlaceId, { era: curEra }) : undefined,
+      buildWorldPack: g && curDistrictId ? () => buildDistrictWorldPack(g, { districtId: curDistrictId }) : undefined,
+    };
+  }
+
+  async function quickExportSceneGlb() {
+    const snap = collectExportScene();
+    if (!snap) {
+      statusNotice = 'Open a 3D scene first to export.';
+      return;
+    }
+    try {
+      const name = snap.summary.roomName ? `${snap.summary.placeName}-${snap.summary.roomName}` : snap.summary.placeName;
+      const res = await exportSceneToGlb(snap.inputs, {
+        ...snap.defaults,
+        name,
+        format: 'glb',
+        rigMode: 'rigged',
+        recenterToOrigin: true,
+        ...(snap.isOutdoors ? { radiusM: 40 } : {}),
+      });
+      triggerBlobDownload(res.blob, res.filename);
+      statusNotice = `Exported ${res.filename} (${res.manifest.stats.triangleCount.toLocaleString()} tris).`;
+    } catch (err) {
+      statusNotice = `Export failed: ${(err as Error).message || String(err)}`;
+    }
+  }
   let directorBodyLoop = $state<string>('auto');
   let directorModAnim = $state<string>('');
   let directorIntensity = $state(1.0);
@@ -720,6 +904,7 @@
         floorKind: wp.atmosphere.floorKind,
       },
       mats,
+      customPropOverrides: canRenderCustomMeshOverrides(worldMultiplayer.connected) ? customAssetOverrides.getPropBufferMap() : undefined,
     });
     made.group.traverse((o) => {
       o.userData.skipFlat2D = true;
@@ -1782,6 +1967,12 @@
     choreoActiveLabel = worldChoreographySession.active ? (worldChoreographySession.graph?.label ?? 'Activity') : null;
     unsubChoreo = worldChoreographySession.subscribe(() => {
       choreoActiveLabel = worldChoreographySession.active ? (worldChoreographySession.graph?.label ?? 'Activity') : null;
+      styleDirty = true;
+      lastRenderSig = '';
+    });
+    void customAssetOverrides.init();
+    unsubCustomAssets = customAssetOverrides.subscribe(() => {
+      if (scene && worldCtrl && builtRoom) rebuildRoomGeometry();
       styleDirty = true;
       lastRenderSig = '';
     });
@@ -2947,6 +3138,7 @@
     clearBuildPreview();
     unsubPerfPresets3D();
     unsubChoreo?.();
+    unsubCustomAssets?.();
     unregChoreoProbe?.();
     cancelAnimationFrame(rafId);
     street.record();
@@ -3222,6 +3414,8 @@
         mpConnected={mp.connected}
         onOpenTvStudio={() => (tvStudioOpen = true)}
         onToggleDirector={() => (directorOpen = !directorOpen)}
+        onQuickExportGlb={() => void quickExportSceneGlb()}
+        onOpenCreatorExport={() => (creatorExportOpen = true)}
       >
         <div class="wcm-section">
           <span class="wcm-label">Camera &amp; Perspective</span>
@@ -3362,6 +3556,31 @@
     {#if tvStudioOpen}
       <ScreenTheaterModal onClose={() => (tvStudioOpen = false)} />
     {/if}
+
+    <CreatorExportModal
+      open={creatorExportOpen}
+      onClose={() => (creatorExportOpen = false)}
+      collectScene={collectExportScene}
+      onImportBlueprint={(bp: BuildingBlueprintV1) => {
+        if (bp.houseDraft && session.game) {
+          session.mutate((g) => g.emit('building.drawing', { who: g.player.id, draft: structuredClone(bp.houseDraft) }));
+          return `Imported blueprint “${bp.name}” (${bp.rooms.length} room(s)) & loaded draft into HouseBoard.`;
+        }
+        return `Validated blueprint “${bp.name}” (${bp.rooms.length} room(s), ${bp.furniture.length} fixture(s)).`;
+      }}
+      onImportWorldPack={async (jsonText: string) => {
+        const ok = await session.importPack(new Blob([jsonText], { type: 'application/json' }));
+        return ok ? 'Installed world pack — active on your next new game!' : 'Could not install pack (check pack schema in Pack Studio).';
+      }}
+      onImportPassports={(cards) => {
+        let saved = 0;
+        for (const card of cards) {
+          passports.save(card);
+          saved += 1;
+        }
+        return `Saved ${saved} OC Passport${saved === 1 ? '' : 's'} to your library.`;
+      }}
+    />
 
     {#if directorOpen}
       <div class="director-drawer" data-testid="world-quick-director">

@@ -14,6 +14,8 @@
     mpConnected = false,
     onOpenTvStudio,
     onToggleDirector,
+    onQuickExportGlb,
+    onOpenCreatorExport,
     children,
   }: {
     open?: boolean;
@@ -26,6 +28,8 @@
     mpConnected?: boolean;
     onOpenTvStudio?: () => void;
     onToggleDirector?: () => void;
+    onQuickExportGlb?: () => void;
+    onOpenCreatorExport?: () => void;
     children: Snippet;
   } = $props();
 
@@ -191,6 +195,32 @@
                 }}
               >
                 {directorOpen ? 'Close Director' : 'Director'}
+              </button>
+            {/if}
+            {#if onQuickExportGlb}
+              <button
+                type="button"
+                class="wcm-chip"
+                data-testid="world-quick-export-glb-btn"
+                onclick={() => {
+                  close();
+                  onQuickExportGlb();
+                }}
+              >
+                Export Scene (.glb)
+              </button>
+            {/if}
+            {#if onOpenCreatorExport}
+              <button
+                type="button"
+                class="wcm-chip"
+                data-testid="world-creator-export-btn"
+                onclick={() => {
+                  close();
+                  onOpenCreatorExport();
+                }}
+              >
+                Creator Export Studio…
               </button>
             {/if}
             {#if mpAllowed}
