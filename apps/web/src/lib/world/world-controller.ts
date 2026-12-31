@@ -135,7 +135,7 @@ import { benchIn, benchOf, cellFor, cellsOf, heldLook, heldThings, stocksSpot, t
 import { houseEntrySpot, type HouseRoomZone } from './house-furnish';
 import { bookOf } from './house-scene';
 import { CHUNK_METRES, OpenWorld, type OutdoorDoor } from './open-world';
-import { actPerch, type Perch } from './perches';
+import { actPerch, type ActPerchOptions, type Perch } from './perches';
 import { roomForAct, type ActPlace } from './player-act';
 import { Residents } from './residents';
 import { resolveRoomTemplateKind, roomTheme } from './room-themes';
@@ -2727,16 +2727,23 @@ export class WorldController {
     if (!this.outside.active) this.noteInside();
   }
 
+  private actAdjustKey = '';
+
   /** Keep up with what the player is busy with; null when they're free. */
-  setAct(place: ActPlace | null): void {
-    if (place === this.actPlace) return;
+  setAct(place: ActPlace | null, opts?: ActPerchOptions): void {
+    const key = opts
+      ? `${opts.target?.x.toFixed(2) ?? ''},${opts.target?.z.toFixed(2) ?? ''}:${opts.slotIndex ?? ''}:${opts.nudge?.x.toFixed(2) ?? ''},${opts.nudge?.z.toFixed(2) ?? ''},${opts.nudge?.yawRad.toFixed(2) ?? ''}`
+      : '';
+    if (place === this.actPlace && key === this.actAdjustKey) return;
+    const samePlace = place === this.actPlace && this.acting !== null;
     this.actPlace = place;
-    if (place) this.startAct(place);
+    this.actAdjustKey = key;
+    if (place) this.startAct(place, opts, samePlace);
     else this.endAct();
   }
 
   /** Walk over to where something hands-on is done, going to the room that has what it needs. */
-  private startAct(place: ActPlace): void {
+  private startAct(place: ActPlace, opts?: ActPerchOptions, snapOnly = false): void {
     if (this.outside.active && this.outside.ride) this.dismount();
     const here = this.game.world.places[this.game.player.location];
     if (this.outside.active) {
@@ -2766,10 +2773,14 @@ export class WorldController {
               )
             : this.zone.clampPosition(x, z);
         const others = this.residents.list().filter((o) => o.locomotion === 'idle');
-        const perch = actPerch(place, this.player, props, others, clampRoom, false);
-        this.setWalkTarget(perch.x, perch.z);
-        this.acting = { perch, motion: place.motion, wait: 2.5 };
-        this.player.motion = undefined;
+        const perch = actPerch(place, this.player, props, others, clampRoom, false, opts);
+        if (snapOnly) {
+          this.acting = { perch, motion: place.motion, wait: 0 };
+        } else {
+          this.setWalkTarget(perch.x, perch.z);
+          this.acting = { perch, motion: place.motion, wait: 2.5 };
+        }
+        this.player.motion = snapOnly ? place.motion : undefined;
         return;
       }
     }
@@ -2779,10 +2790,22 @@ export class WorldController {
       if (room && room.id !== this.zone.room.id) this.enterRoomById(room.id);
     }
     const others = this.residents.list().filter((o) => o.locomotion === 'idle');
-    const perch = actPerch(place, this.player, this.zone.plan?.props ?? [], others, (x, z) => this.zone.clampPosition(x, z), this.outside.active);
-    this.setWalkTarget(perch.x, perch.z);
-    this.acting = { perch, motion: place.motion, wait: 2.5 };
-    this.player.motion = undefined;
+    const perch = actPerch(
+      place,
+      this.player,
+      this.zone.plan?.props ?? [],
+      others,
+      (x, z) => this.zone.clampPosition(x, z),
+      this.outside.active,
+      opts,
+    );
+    if (snapOnly) {
+      this.acting = { perch, motion: place.motion, wait: 0 };
+    } else {
+      this.setWalkTarget(perch.x, perch.z);
+      this.acting = { perch, motion: place.motion, wait: 2.5 };
+    }
+    this.player.motion = snapOnly ? place.motion : undefined;
   }
 
   /** Where the player is doing something hands-on, once they've got there. */

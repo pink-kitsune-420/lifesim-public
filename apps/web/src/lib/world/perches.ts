@@ -12,6 +12,8 @@ export interface Perch {
   posture: WorldPosture;
   /** The furniture they're using: how high its top is, and where to put things on it, square to it from where they stand. */
   on?: { surface: number; reach: { x: number; z: number }; foot: { x: number; z: number; w: number; d: number }; turns: number };
+  /** Number of selectable cushions / sides on a multi-seat sofa, bench, or double bed. */
+  seatSlots?: number;
 }
 
 export type Side = 'on' | 'front' | 'behind';
@@ -50,23 +52,40 @@ function beside(p: PlacedProp, side: Side): { x: number; z: number; yaw: number 
 
 type Point = { x: number; z: number };
 
-/** The free place at any of this furniture that is closest to `at`. */
-function nearest(kinds: readonly PropKind[], side: Side, at: Point, props: readonly PlacedProp[], taken: readonly Point[]) {
-  return props
+export interface ActPerchOptions {
+  target?: Point;
+  slotIndex?: number;
+  nudge?: { x: number; z: number; yawRad: number };
+}
+
+/** The free place at any of this furniture that is closest to `target` (or `at`). */
+function nearest(kinds: readonly PropKind[], side: Side, at: Point, props: readonly PlacedProp[], taken: readonly Point[], slotIndex?: number) {
+  const candidates = props
     .filter((p) => kinds.includes(p.kind) && !p.wall)
-    .flatMap((prop) => {
+    .map((prop) => {
       const base = beside(prop, side);
-      // Room for more than one along a counter, a sofa or a bed.
       const along = prop.turns % 2 ? prop.d : prop.w;
-      const n = side === 'on' && prop.kind !== 'sofa' && prop.kind !== 'bench' && prop.kind !== 'bed' ? 1 : Math.max(1, Math.floor(along / 0.75));
-      return Array.from({ length: n }, (_, i) => {
+      const n = side === 'on' && prop.kind !== 'sofa' && prop.kind !== 'bench' && prop.kind !== 'bed' ? 1 : Math.max(1, Math.floor(along / 0.72));
+      const slots = Array.from({ length: n }, (_, i) => {
         const k = ((i + 0.5) / n - 0.5) * along;
         const across = (prop.turns * Math.PI) / 2 + Math.PI / 2;
-        return { x: base.x + Math.sin(across) * k, z: base.z + Math.cos(across) * k, yaw: base.yaw, prop };
+        return { x: base.x + Math.sin(across) * k, z: base.z + Math.cos(across) * k, yaw: base.yaw, prop, seatSlots: n };
       });
+      return { prop, slots, dist: Math.hypot(prop.x - at.x, prop.z - at.z) };
     })
-    .filter((p) => !taken.some((q) => Math.hypot(p.x - q.x, p.z - q.z) < 0.45))
-    .sort((a, b) => Math.hypot(a.x - at.x, a.z - at.z) - Math.hypot(b.x - at.x, b.z - at.z))[0];
+    .sort((a, b) => a.dist - b.dist);
+
+  for (const entry of candidates) {
+    if (slotIndex !== undefined && entry.slots.length > 0) {
+      const chosen = entry.slots[((slotIndex % entry.slots.length) + entry.slots.length) % entry.slots.length]!;
+      return chosen;
+    }
+    const free = entry.slots
+      .filter((p) => !taken.some((q) => Math.hypot(p.x - q.x, p.z - q.z) < 0.45))
+      .sort((a, b) => Math.hypot(a.x - at.x, a.z - at.z) - Math.hypot(b.x - at.x, b.z - at.z))[0];
+    if (free) return free;
+  }
+  return undefined;
 }
 
 /** Where the player does something hands-on: at its furniture, or in the clearest bit of floor. */
@@ -77,13 +96,19 @@ export function actPerch(
   taken: readonly Point[],
   clamp: (x: number, z: number) => Point,
   outdoors = false,
+  opts?: ActPerchOptions,
 ): Perch {
   const { posture, side } = place;
+  const pickAt = opts?.target ?? at;
+  const nudge = opts?.nudge;
   for (const kind of place.kinds) {
-    const spot = nearest([kind], side, at, props, taken);
+    const spot = nearest([kind], side, pickAt, props, taken, opts?.slotIndex);
     if (!spot) continue;
     const { prop, yaw } = spot;
-    const pos = side === 'on' ? spot : clamp(spot.x, spot.z);
+    const nYaw = nudge?.yawRad ?? 0;
+    const nx = nudge ? Math.cos(yaw) * nudge.x + Math.sin(yaw) * nudge.z : 0;
+    const nz = nudge ? -Math.sin(yaw) * nudge.x + Math.cos(yaw) * nudge.z : 0;
+    const pos = side === 'on' ? { x: spot.x + nx, z: spot.z + nz } : clamp(spot.x + nx, spot.z + nz);
     const turns = ((Math.round(yaw / (Math.PI / 2)) % 4) + 4) % 4;
     const on = {
       surface: WORKTOP[prop.kind] ?? prop.y + prop.h,
@@ -91,14 +116,23 @@ export function actPerch(
       foot: { x: prop.x, z: prop.z, w: prop.w, d: prop.d },
       turns,
     };
-    if (side === 'on') return { x: pos.x, z: pos.z, yaw: place.sideways && kind === 'mat' ? Math.PI / 2 : yaw, posture, on };
+    if (side === 'on') {
+      return {
+        x: pos.x,
+        z: pos.z,
+        yaw: (place.sideways && kind === 'mat' ? Math.PI / 2 : yaw) + nYaw,
+        posture,
+        on,
+        seatSlots: spot.seatSlots,
+      };
+    }
     // Stand a little side-on, toward the viewer, so the work in front of them can be seen.
     const lean = [0.8, -0.8].sort((a, b) => Math.cos(yaw + b) + Math.sin(yaw + b) * 0.1 - Math.cos(yaw + a) - Math.sin(yaw + a) * 0.1)[0]!;
     on.reach = {
       x: Math.sign(lean) * Math.min(0.3, Math.max(0.08, (prop.turns % 2 ? prop.d : prop.w) / 2 - 0.19)),
       z: GAP + Math.min(0.26, prop.d / 2),
     };
-    return { x: pos.x, z: pos.z, yaw: yaw + lean, posture, on };
+    return { x: pos.x, z: pos.z, yaw: yaw + lean + nYaw, posture, on };
   }
   const yaw = place.sideways ? Math.PI / 2 : 0;
   if (outdoors) return { x: at.x, z: at.z, yaw, posture: 'stand' };

@@ -33,6 +33,7 @@ import {
   startBedLive,
   startCouchLive,
   startDeskLive,
+  startGroomingLive,
   startKitchenGatherAndCook,
   startKitchenPrep,
   startKitchenStove,
@@ -51,7 +52,7 @@ import { Game, loadMods } from '@lifesim/engine';
 import { actProps } from '../src/lib/world/act-props';
 import { ActProps3D } from '../src/lib/world/act-props-3d';
 import { LiveStation3DProps } from '../src/lib/world/live-station-raycast';
-import type { Perch } from '../src/lib/world/perches';
+import { actPerch, type Perch } from '../src/lib/world/perches';
 import { poseForLiveClip } from '../src/lib/world/acting';
 import { actPlaceFor } from '../src/lib/world/player-act';
 import { buildApplianceDoorParts, buildProp } from '../src/lib/world/prop-parts';
@@ -588,5 +589,37 @@ describe('Slice 12 — render audit fixes, 13-pack live sweep & MP parity', () =
     liveProps.dispose(scene);
     cancelHomeLive(game, pid);
     cancelLiveInteraction(game, pid);
+  });
+
+  it('Slice 12f: shower spawns ONLY water droplets & steam (no mirror/vanity/pedestal); actPerch honors target, slotIndex & nudge', () => {
+    const { game } = makeDefaultGame(460);
+    const pid = game.player.id;
+    const scene = new THREE.Scene();
+    const liveProps = new LiveStation3DProps();
+
+    startGroomingLive(game, pid, { activity: 'shower', seatKind: 'shower' });
+    const live = liveInteractionOf(game.world, pid);
+    liveProps.sync(scene, game, live, { x: 0, y: 0, z: 0, yawRad: 0 }, { perch: null });
+    // Water droplets + steam puffs only (zero high mirror frame or brown pedestal pickable)
+    expect(liveProps.group.children.length).toBeGreaterThanOrEqual(8);
+    expect(liveProps.active).toBe(false);
+    liveProps.dispose(scene);
+    cancelHomeLive(game, pid);
+    cancelLiveInteraction(game, pid);
+
+    // actPerch honors target, multi-seat slotIndex & nudge
+    const sofaProp = { id: 'test-sofa', kind: 'sofa' as const, x: 2, y: 0, z: -2, w: 2.4, d: 0.9, h: 0.45, turns: 0, solid: true, parts: [] };
+    const p0 = actPerch(actPlaceFor('couch-lounge'), { x: 0, z: 0 }, [sofaProp], [], (x, z) => ({ x, z }), false, {
+      target: { x: 2, z: -2 },
+      slotIndex: 0,
+    });
+    const p2 = actPerch(actPlaceFor('couch-lounge'), { x: 0, z: 0 }, [sofaProp], [], (x, z) => ({ x, z }), false, {
+      target: { x: 2, z: -2 },
+      slotIndex: 2,
+      nudge: { x: 0.1, z: 0, yawRad: Math.PI / 4 },
+    });
+    expect(p0.seatSlots).toBeGreaterThanOrEqual(2);
+    expect(p2.x).not.toBeCloseTo(p0.x, 1);
+    expect(p2.yaw).toBeCloseTo(p0.yaw + Math.PI / 4, 2);
   });
 });

@@ -1659,7 +1659,11 @@
       session.mutate((g) => {
         cancelKitchenLive(g, g.player.id);
         const h = homeLiveOf(g.world, g.player.id);
-        if (h?.domain === 'bed' || h?.domain === 'couch') {
+        if (
+          h?.domain === 'bed' ||
+          h?.domain === 'couch' ||
+          (h?.domain === 'grooming' && (h.groomingActivity === 'shower' || h.groomingActivity === 'bath'))
+        ) {
           cancelHomeLive(g, g.player.id);
           cancelLiveInteraction(g, g.player.id);
         }
@@ -1879,7 +1883,23 @@
       }
       const zone = worldCtrl.getZone();
       const outdoors = zone.kind === 'exterior';
-      worldCtrl.setAct(playerAct.now ? actPlaceFor(playerAct.now.prop) : null);
+      const homeNow = session.game ? homeLiveOf(session.game.world, session.game.player.id) : null;
+      const isRestAdjust = Boolean(
+        homeNow &&
+        (homeNow.domain === 'bed' ||
+          homeNow.domain === 'couch' ||
+          (homeNow.domain === 'grooming' && (homeNow.groomingActivity === 'shower' || homeNow.groomingActivity === 'bath'))),
+      );
+      worldCtrl.setAct(
+        playerAct.now ? actPlaceFor(playerAct.now.prop) : null,
+        isRestAdjust && homeNow
+          ? {
+              ...(homeNow.targetX !== undefined && homeNow.targetZ !== undefined ? { target: { x: homeNow.targetX, z: homeNow.targetZ } } : {}),
+              slotIndex: homeNow.seatSlot ?? 0,
+              nudge: { x: homeNow.nudgeX ?? 0, z: homeNow.nudgeZ ?? 0, yawRad: ((homeNow.yawOffsetDeg ?? 0) * Math.PI) / 180 },
+            }
+          : undefined,
+      );
       worldCtrl.setTalk(talkingWith);
       if (scene.fog instanceof THREE.Fog) {
         // Where there is no air there is no haze.
@@ -2097,9 +2117,19 @@
         const flat = !act && !air && !fighting && layDown(playerRig, player);
         const hands = act || air || fighting || !isHandling(player) ? null : actingOf(player, animElapsed);
         const homeForRest = session.game ? homeLiveOf(session.game.world, session.game.player.id) : null;
-        const isRestLive = Boolean(act && (homeForRest?.domain === 'bed' || homeForRest?.domain === 'couch'));
+        const isStallRest = Boolean(
+          homeForRest?.domain === 'grooming' && (homeForRest.groomingActivity === 'shower' || homeForRest.groomingActivity === 'bath'),
+        );
+        const isRestLive = Boolean(act && (homeForRest?.domain === 'bed' || homeForRest?.domain === 'couch' || isStallRest));
         const restLoop = isRestLive
-          ? ((homeForRest!.restPose ?? (homeForRest!.domain === 'bed' ? 'lying-reclined' : 'lounging')) as BodyAnimationId)
+          ? ((homeForRest!.restPose ??
+              (homeForRest!.domain === 'bed'
+                ? 'lying-reclined'
+                : isStallRest
+                  ? homeForRest!.groomingActivity === 'bath'
+                    ? 'lying-reclined'
+                    : 'idle'
+                  : 'lounging')) as BodyAnimationId)
           : null;
         const isLyingAct = Boolean(
           (act && perch?.posture === 'lie' && !isRestLive) ||
@@ -2165,7 +2195,8 @@
         else if (fighting || flat) handled = true;
         else if (swim) floatAt(playerRig, player, animDt);
         else if (!air) {
-          const localSeatH = worldCtrl.localSeatHeightAt(player.x, player.z, player.y, player.rides);
+          const furnSeatH = act && perch?.posture === 'sit' && perch.on ? perch.on.surface : undefined;
+          const localSeatH = furnSeatH ?? worldCtrl.localSeatHeightAt(player.x, player.z, player.y, player.rides);
           liftOntoSeat(playerRig, act && perch?.posture === 'sit' ? 'seated' : bodyLoop, player.y, playerChibi, localSeatH);
         }
         if (fighting) armed.push({ id: player.id, at: player, stance: player.stance!, body: fighting, joints: playerRig.getJointWorldPositions() });

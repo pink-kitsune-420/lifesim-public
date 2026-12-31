@@ -15,6 +15,7 @@
     clearActiveTabletopGame,
     closetGarmentsOf,
     figureKeyOf,
+    homeLiveOf,
     isAdultHooksAllowed,
     leaveTabletopSession,
     kitchenLiveOf,
@@ -1026,7 +1027,25 @@
       }
 
       stations = zone.stations;
-      worldCtrl.setAct(playerAct.now ? actPlaceFor(playerAct.now.prop) : null);
+      const homeNow2d = session.game ? homeLiveOf(session.game.world, session.game.player.id) : null;
+      const isRestAdjust2d = Boolean(
+        homeNow2d &&
+        (homeNow2d.domain === 'bed' ||
+          homeNow2d.domain === 'couch' ||
+          (homeNow2d.domain === 'grooming' && (homeNow2d.groomingActivity === 'shower' || homeNow2d.groomingActivity === 'bath'))),
+      );
+      worldCtrl.setAct(
+        playerAct.now ? actPlaceFor(playerAct.now.prop) : null,
+        isRestAdjust2d && homeNow2d
+          ? {
+              ...(homeNow2d.targetX !== undefined && homeNow2d.targetZ !== undefined
+                ? { target: { x: homeNow2d.targetX, z: homeNow2d.targetZ } }
+                : {}),
+              slotIndex: homeNow2d.seatSlot ?? 0,
+              nudge: { x: homeNow2d.nudgeX ?? 0, z: homeNow2d.nudgeZ ?? 0, yawRad: ((homeNow2d.yawOffsetDeg ?? 0) * Math.PI) / 180 },
+            }
+          : undefined,
+      );
       worldCtrl.setTalk(talkingWith);
 
       if (held && held.keys !== keysNow()) held = null;
@@ -3097,8 +3116,26 @@
         if ((gaits.get(actor.id)?.gait.move ?? 0) > 0.01) settling = true;
         // Hips on the saddle, however long this figure's legs are.
         const seated = !!on?.motion && !on.deck;
-        const isLyingAct = Boolean(actor.isPlayer && act && perch?.posture === 'lie');
-        const bodyLoop = isLyingAct ? ('sleeping' as const) : on?.prop === 'bike' ? ('seated' as const) : stance;
+        const homeRest2d = actor.isPlayer && session.game ? homeLiveOf(session.game.world, session.game.player.id) : null;
+        const isStallRest2d = Boolean(
+          homeRest2d?.domain === 'grooming' && (homeRest2d.groomingActivity === 'shower' || homeRest2d.groomingActivity === 'bath'),
+        );
+        const isRestLive2d = Boolean(actor.isPlayer && act && (homeRest2d?.domain === 'bed' || homeRest2d?.domain === 'couch' || isStallRest2d));
+        const isLyingAct = Boolean(actor.isPlayer && act && perch?.posture === 'lie' && !isRestLive2d);
+        const bodyLoop = isRestLive2d
+          ? ((homeRest2d!.restPose ??
+              (homeRest2d!.domain === 'bed'
+                ? 'lying-reclined'
+                : isStallRest2d
+                  ? homeRest2d!.groomingActivity === 'bath'
+                    ? 'lying-reclined'
+                    : 'idle'
+                  : 'lounging')) as typeof stance)
+          : isLyingAct
+            ? ('sleeping' as const)
+            : on?.prop === 'bike'
+              ? ('seated' as const)
+              : stance;
         const shaped = (joints: JointWorldMap) =>
           custom ? chibiPose(joints, custom, !!gait) : regular ? regularPose(joints, regular.body, !!gait) : reshapeJoints(joints, body2D);
         const posed =

@@ -3169,6 +3169,65 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
           seats: 1,
           yaw: slot.yaw,
         });
+      } else {
+        const shape = sp.shape;
+        const sx = worldX + (flip ? -slot.x : slot.x);
+        const sz = worldZ + (flip ? -slot.z : slot.z);
+        if (shape === 'chair' || shape === 'armchair' || shape === 'sofa' || shape === 'bench' || shape === 'stool') {
+          const nice =
+            shape === 'sofa' ? 'Sofa' : shape === 'armchair' ? 'Armchair' : shape === 'bench' ? 'Bench' : shape === 'stool' ? 'Stool' : 'Chair';
+          stations.push({
+            id: `bldg:${bp.id}:${rm.id}:${sp.id}:seat:${stations.length}`,
+            roomId: rm.id,
+            label: nice,
+            kind: 'couch',
+            furnitureType: 'couch',
+            x: sx,
+            y: groundY + yOff,
+            z: sz,
+            radiusM: shape === 'sofa' || shape === 'bench' ? 1.55 : 1.15,
+            posture: 'sit',
+            ...(arch ? { seatHeightM: arch.seatHeightM } : {}),
+            fits: furnitureFitsOf(sp.shape, sp.fits),
+            seats: shape === 'sofa' ? 3 : shape === 'bench' ? 2 : 1,
+            yaw: slot.yaw,
+          });
+        } else if (shape === 'bed') {
+          const bw = Math.abs(slot.aabb.maxX - slot.aabb.minX);
+          const bd = Math.abs(slot.aabb.maxZ - slot.aabb.minZ);
+          stations.push({
+            id: `bldg:${bp.id}:${rm.id}:${sp.id}:bed:${stations.length}`,
+            roomId: rm.id,
+            label: 'Bed',
+            kind: 'sleep',
+            furnitureType: 'bed',
+            x: sx,
+            y: groundY + yOff,
+            z: sz,
+            radiusM: 1.55,
+            posture: 'lie',
+            ...(arch ? { seatHeightM: arch.seatHeightM } : {}),
+            fits: furnitureFitsOf(sp.shape, sp.fits),
+            seats: bw >= 1.4 || bd >= 1.4 ? 2 : 1,
+            yaw: slot.yaw,
+          });
+        } else if (shape === 'shower' || shape === 'bath') {
+          stations.push({
+            id: `bldg:${bp.id}:${rm.id}:${sp.id}:${shape}:${stations.length}`,
+            roomId: rm.id,
+            label: shape === 'bath' ? 'Bathtub' : 'Shower',
+            kind: 'wash',
+            furnitureType: 'sink',
+            x: sx,
+            y: groundY + yOff,
+            z: sz,
+            radiusM: 1.35,
+            posture: 'stand',
+            fits: furnitureFitsOf(sp.shape, sp.fits),
+            seats: 1,
+            yaw: slot.yaw,
+          });
+        }
       }
     };
 
@@ -3207,32 +3266,6 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
     for (const { pieces } of laid) {
       const seated = pieces.some((p) => p.shape === 'chair');
       for (const p of pieces) put(p, p.w, p.d, { x: p.at.x, z: p.at.z, yaw: (p.quarter * Math.PI) / 2, aabb: p.box }, seated);
-    }
-
-    if ((rk === 'living' || rk === 'lounge') && !stations.some((st) => st.roomId === rm.id && st.kind === 'minigame')) {
-      const mg = BUILTIN_MINIGAMES.find((m) => m.mechanic === 'focus') ?? BUILTIN_MINIGAMES[0];
-      if (mg) {
-        const sofaBox = placedAABBs.find((a) => a.roomId === rm.id && (a.id === 'sofa' || a.id === 'couch'));
-        const anchorX = sofaBox ? worldX + (flip ? -(sofaBox.minX + sofaBox.maxX) / 2 : (sofaBox.minX + sofaBox.maxX) / 2) : wCx;
-        const anchorZ = sofaBox ? worldZ + (flip ? -(sofaBox.minZ + sofaBox.maxZ) / 2 : (sofaBox.minZ + sofaBox.maxZ) / 2) : wCz;
-        stations.push({
-          id: `bldg:${bp.id}:${rm.id}:lounge-game`,
-          roomId: rm.id,
-          label: 'Relax & Mind Game',
-          kind: 'minigame',
-          furnitureType: 'couch',
-          x: anchorX,
-          y: groundY + yOff,
-          z: anchorZ,
-          radiusM: 1.5,
-          posture: 'sit',
-          ...(arch ? { seatHeightM: arch.seatHeightM } : {}),
-          fits: furnitureFitsOf('sofa'),
-          mechanic: mg.mechanic,
-          minigameSpec: mg,
-          seats: 1,
-        });
-      }
     }
   }
 

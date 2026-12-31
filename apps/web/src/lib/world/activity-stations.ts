@@ -145,14 +145,12 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
     add({
       id: `${room.id}:rest`,
       label: kind === 'loft' ? 'Sit and look out' : 'Sit and listen',
-      kind: 'minigame',
+      kind: 'couch',
       furnitureType: 'couch',
       x: w * 0.24,
       z: d * 0.24,
       radiusM: 1.2,
       posture: 'sit',
-      mechanic: 'observe',
-      minigameSpec: minigameForMechanic('observe'),
       seats: 1,
     });
   } else if (kind === 'helm') {
@@ -266,19 +264,6 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
       seats: 1,
     });
     add({
-      id: `${room.id}:breath-bed`,
-      label: 'Rest & Mindful Breathing',
-      kind: 'minigame',
-      furnitureType: 'bed',
-      x: w * 0.18,
-      z: -d * 0.14,
-      radiusM: 1.5,
-      posture: 'lie',
-      mechanic: 'breath',
-      minigameSpec: minigameForMechanic('breath'),
-      seats: 1,
-    });
-    add({
       id: `${room.id}:desk-study`,
       label: 'Study Desk (Focus / Memory)',
       kind: 'minigame',
@@ -365,15 +350,13 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
     // Keep outdoor spaces free of indoor game tables.
     add({
       id: `${room.id}:bench-observe`,
-      label: 'Park Bench & Observation',
-      kind: 'minigame',
+      label: 'Park Bench',
+      kind: 'couch',
       furnitureType: 'couch',
       x: 0,
       z: -d * 0.12,
       radiusM: 1.45,
       posture: 'sit',
-      mechanic: 'observe',
-      minigameSpec: minigameForMechanic('observe'),
       seats: 2,
     });
   } else if (isCafe) {
@@ -402,14 +385,12 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
     add({
       id: `${room.id}:cafe-lounge`,
       label: 'Window Lounge Seat',
-      kind: 'minigame',
+      kind: 'couch',
       furnitureType: 'couch',
       x: -w * 0.24,
       z: d * 0.04,
       radiusM: 1.35,
       posture: 'sit',
-      mechanic: 'focus',
-      minigameSpec: minigameForMechanic('focus'),
       seats: 2,
     });
     add({
@@ -514,14 +495,12 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
     add({
       id: `${room.id}:rest`,
       label: 'Sit and listen',
-      kind: 'minigame',
+      kind: 'couch',
       furnitureType: 'couch',
       x: ((rest?.rx ?? 0.28) - 0.5) * w,
       z: ((rest?.ry ?? 0.36) - 0.5) * d,
       radiusM: 1.3,
       posture: 'sit',
-      mechanic: 'focus',
-      minigameSpec: minigameForMechanic('focus'),
       seats: 2,
     });
   } else if (isHome) {
@@ -535,7 +514,7 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
       z: -d * 0.24,
       radiusM: 1.45,
       posture: 'sit',
-      seats: 2,
+      seats: 3,
     });
     add({
       id: `${room.id}:home-tidy`,
@@ -548,18 +527,57 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
       posture: 'stand',
       seats: 1,
     });
-    add({
-      id: `${room.id}:living-focus`,
-      label: 'Couch Focus & Observation',
-      kind: 'minigame',
-      furnitureType: 'desk',
-      x: w * 0.28,
-      z: d * 0.18,
-      radiusM: 1.35,
-      posture: 'sit',
-      mechanic: 'focus',
-      minigameSpec: minigameForMechanic('focus'),
-      seats: 2,
+  }
+
+  // Augment directly usable stations from real placed furniture props in this room (deduped within 0.55m).
+  if (zone.plan?.props?.length) {
+    zone.plan.props.forEach((p, idx) => {
+      if (p.wall) return;
+      const nearby = stations.some((s) => Math.hypot(s.x - p.x, s.z - p.z) < 0.55);
+      if (nearby) return;
+      const yaw = (p.turns * Math.PI) / 2;
+      if (p.kind === 'chair' || p.kind === 'armchair' || p.kind === 'sofa' || p.kind === 'bench' || p.kind === 'stool') {
+        const nice =
+          p.kind === 'sofa' ? 'Sofa' : p.kind === 'armchair' ? 'Armchair' : p.kind === 'bench' ? 'Bench' : p.kind === 'stool' ? 'Stool' : 'Chair';
+        add({
+          id: `${room.id}:prop-seat:${idx}`,
+          label: nice,
+          kind: 'couch',
+          furnitureType: 'couch',
+          x: p.x,
+          z: p.z,
+          yaw,
+          radiusM: p.kind === 'sofa' || p.kind === 'bench' ? 1.55 : 1.15,
+          posture: 'sit',
+          seats: p.kind === 'sofa' ? 3 : p.kind === 'bench' ? 2 : 1,
+        });
+      } else if (p.kind === 'bed') {
+        add({
+          id: `${room.id}:prop-bed:${idx}`,
+          label: 'Bed',
+          kind: 'sleep',
+          furnitureType: 'bed',
+          x: p.x,
+          z: p.z,
+          yaw,
+          radiusM: 1.55,
+          posture: 'lie',
+          seats: p.w >= 1.4 || p.d >= 1.4 ? 2 : 1,
+        });
+      } else if (p.kind === 'shower' || p.kind === 'bath') {
+        add({
+          id: `${room.id}:prop-${p.kind}:${idx}`,
+          label: p.kind === 'bath' ? 'Bathtub' : 'Shower',
+          kind: 'wash',
+          furnitureType: 'sink',
+          x: p.x,
+          z: p.z,
+          yaw,
+          radiusM: 1.35,
+          posture: 'stand',
+          seats: 1,
+        });
+      }
     });
   }
 

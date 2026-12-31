@@ -2,6 +2,8 @@
   import {
     BED_REST_POSES,
     COUCH_REST_POSES,
+    SHOWER_REST_POSES,
+    adjustHomeRestPosition,
     cancelHomeLive,
     cancelLiveInteraction,
     closetGarmentsOf,
@@ -39,6 +41,7 @@
 
   let notice = $state('');
   let dockCollapsed = $state(false);
+  let adjustOpen = $state(false);
   let lastAutoCollapse3d = false;
 
   $effect(() => {
@@ -91,15 +94,29 @@
     notice = '';
   }
 
-  function doPassRest(kind: 'rest-15m' | 'nap-1h' | 'sleep-alarm' | 'unwind-15m') {
+  function doPassRest(kind: 'rest-15m' | 'nap-1h' | 'sleep-alarm' | 'unwind-15m' | 'quick-wash') {
     session.mutate((g) => {
       const res = passTimeResting(g, g.player.id, kind);
       notice = res.message;
     });
-    atmosphereAudio.playFoley(kind === 'sleep-alarm' ? 'alarm-chime' : 'complete');
+    atmosphereAudio.playFoley(kind === 'sleep-alarm' ? 'alarm-chime' : kind === 'quick-wash' ? 'splash' : 'complete');
+  }
+
+  function nudge(patch: { seatSlot?: number; nudgeDx?: number; nudgeDz?: number; yawDeltaDeg?: number; reset?: boolean }) {
+    session.mutate((g) => {
+      adjustHomeRestPosition(g, g.player.id, patch);
+    });
+  }
+
+  function cycleCouchProp() {
+    const order: readonly CouchPropKind[] = ['none', 'tv', 'mug', 'book', 'phone'];
+    const cur = view?.home.couchProp ?? 'none';
+    const next = order[(order.indexOf(cur) + 1) % order.length]!;
+    pickCouchProp(next);
   }
 
   function standUp() {
+    adjustOpen = false;
     session.mutate((g) => {
       cancelHomeLive(g, g.player.id);
       cancelLiveInteraction(g, g.player.id);
@@ -177,180 +194,306 @@
 </script>
 
 {#if view}
-  <aside class="home-dock" class:collapsed={dockCollapsed} aria-label={view.domainTitle} data-testid="live-home-overlay">
-    <div class="hd-head">
-      <button type="button" class="hd-toggle" onclick={() => (dockCollapsed = !dockCollapsed)} aria-expanded={!dockCollapsed}>
-        <strong>{view.domainTitle}</strong>
-        <span>{dockCollapsed ? 'Expand' : 'Hide'}</span>
-      </button>
-    </div>
-
-    {#if !dockCollapsed}
-      <div class="hd-body">
-        <div class="hd-fit" title="Ergonomic furniture fit for your character">
-          {view.fit.note}
-        </div>
-
-        {#if view.home.domain === 'bed'}
-          <div class="hd-meta">Position / Animation</div>
-          <div class="hd-pills" role="group" aria-label="Bed position and animation">
-            {#each BED_REST_POSES as p (p.id)}
-              <button
-                type="button"
-                class:active={(view.home.restPose ?? 'lying-reclined') === p.id}
-                data-testid="rest-pose-{p.id}"
-                onclick={() => pickRestPose(p.id)}
-              >
-                {p.label}
+  {@const isStall = view.home.domain === 'grooming' && (view.home.groomingActivity === 'shower' || view.home.groomingActivity === 'bath')}
+  {@const isMinimalRest = view.home.domain === 'bed' || view.home.domain === 'couch' || isStall}
+  {#if isMinimalRest}
+    {@const seatKind =
+      view.home.seatKind ?? (view.home.domain === 'bed' ? 'bed' : isStall ? (view.home.groomingActivity === 'bath' ? 'bath' : 'shower') : 'sofa')}
+    {@const poses =
+      view.home.domain === 'bed'
+        ? BED_REST_POSES
+        : isStall
+          ? SHOWER_REST_POSES.filter((p) => view.home.groomingActivity === 'bath' || p.id !== 'lying-reclined')
+          : COUCH_REST_POSES.filter((p) => (seatKind !== 'chair' && seatKind !== 'stool' && seatKind !== 'armchair') || p.id !== 'lying-reclined')}
+    {@const curPose =
+      view.home.restPose ??
+      (view.home.domain === 'bed' ? 'lying-reclined' : isStall ? (view.home.groomingActivity === 'bath' ? 'lying-reclined' : 'idle') : 'lounging')}
+    {@const slotLabels = view.home.domain === 'bed' ? ['Left Side', 'Right Side'] : ['Left', 'Center', 'Right']}
+    {@const showSlots = seatKind === 'sofa' || seatKind === 'bench' || seatKind === 'bed'}
+    <div class="rest-pill-wrap" role="region" aria-label={view.domainTitle} data-testid="rest-pill-bar">
+      {#if adjustOpen}
+        <div class="rest-adjust-pop" data-testid="rest-adjust-popover">
+          {#if showSlots}
+            {#each slotLabels as sLbl, idx (sLbl)}
+              <button type="button" class:active={(view.home.seatSlot ?? 0) % slotLabels.length === idx} onclick={() => nudge({ seatSlot: idx })}>
+                {sLbl}
               </button>
             {/each}
-          </div>
-          <label class="hd-row">
-            <span>{view.labels.alarm}</span>
-            <select value={view.home.alarmHour ?? 7} onchange={pickAlarm} aria-label="Alarm hour">
-              {#each ALARM_HOURS as hr}
-                <option value={hr}>{String(hr).padStart(2, '0')}:00</option>
-              {/each}
-            </select>
-          </label>
-          <div class="hd-actions">
-            <button type="button" onclick={() => doPassRest('rest-15m')}>Wind Down (15m)</button>
-            <button type="button" onclick={() => doPassRest('nap-1h')}>Nap (1h)</button>
-            <button type="button" class="primary" onclick={() => doPassRest('sleep-alarm')}>
-              Sleep Until {String(view.home.alarmHour ?? 7).padStart(2, '0')}:00
-            </button>
-            <button type="button" data-testid="rest-stand-up-btn" onclick={standUp}>Stand Up (Esc)</button>
-          </div>
-        {:else if view.home.domain === 'grooming'}
-          <div class="hd-pills" role="group" aria-label="Bathroom activity">
-            <button type="button" class:active={view.home.groomingActivity === 'mirror'} onclick={() => pickGroom('mirror')}>Mirror</button>
-            <button type="button" class:active={view.home.groomingActivity === 'shower'} onclick={() => pickGroom('shower')}>Shower</button>
-            <button type="button" class:active={view.home.groomingActivity === 'bath'} onclick={() => pickGroom('bath')}>Bath</button>
-            <button type="button" class:active={view.home.groomingActivity === 'toilet'} onclick={() => pickGroom('toilet')}>Toilet</button>
-          </div>
-          <div class="hd-meta">
-            {#if view.home.groomingActivity === 'shower' || view.home.groomingActivity === 'bath'}
-              Rising steam &amp; warm water
-            {:else if view.home.groomingActivity === 'toilet'}
-              Quick freshen up
-            {:else}
-              Face wash, brush &amp; mirror check
-            {/if}
-          </div>
-          <div class="hd-actions">
-            <button type="button" class="primary" onclick={() => advanceGroom(false)}>
-              {view.home.step >= 1 ? 'Finish' : 'Next Step'}
-            </button>
-            {#if view.hasHairHook}
-              <button type="button" onclick={openHairCare}>Hair &amp; Razor</button>
-            {/if}
-          </div>
-        {:else if view.home.domain === 'wardrobe'}
-          <div class="hd-actions">
-            <button type="button" class="primary" onclick={toggleDoors}>
-              {view.home.doorOpen !== false ? 'Close Doors' : 'Open Doors'}
-            </button>
-            <button type="button" onclick={() => ui.open('storage', null, { id: 'closet' })}>Closet Storage</button>
-          </div>
-          {#if view.home.doorOpen !== false}
-            <ul class="hd-closet" aria-label="Hanging garments">
-              {#each view.closet as item}
-                <li>
-                  <span class="hd-swatch" style="background:{item.colorHex};border-color:{item.accentHex}" aria-hidden="true"></span>
-                  <div class="hd-item-info">
-                    <strong>{item.label}</strong>
-                    <small>{item.slot}</small>
-                  </div>
-                  <button type="button" class:active={item.worn} onclick={() => equipGarment(item.id, item.slot)}>
-                    {item.worn ? 'Wearing' : 'Wear'}
-                  </button>
-                </li>
-              {/each}
-            </ul>
-          {:else}
-            <p class="hd-meta">Doors closed — open the wardrobe to browse outfits.</p>
+            <span class="rp-sep" aria-hidden="true"></span>
           {/if}
-        {:else if view.home.domain === 'laundry'}
-          <div class="hd-pills" role="status" aria-label="Laundry stage">
-            {#each LAUNDRY_STAGES as st}
-              <span class="hd-stage" class:active={view.home.laundryStage === st.id}>{st.label}</span>
-            {/each}
+          <button type="button" title="Nudge left" onclick={() => nudge({ nudgeDx: -0.1 })}>←</button>
+          <button type="button" title="Nudge right" onclick={() => nudge({ nudgeDx: 0.1 })}>→</button>
+          <button type="button" title="Nudge forward" onclick={() => nudge({ nudgeDz: 0.1 })}>↑</button>
+          <button type="button" title="Nudge back" onclick={() => nudge({ nudgeDz: -0.1 })}>↓</button>
+          <button type="button" title="Rotate 45°" onclick={() => nudge({ yawDeltaDeg: 45 })}>↻ 45°</button>
+          <button type="button" onclick={() => nudge({ reset: true })}>Reset</button>
+        </div>
+      {/if}
+      <div class="rest-pill-bar">
+        {#each poses as p (p.id)}
+          <button type="button" class:active={curPose === p.id} data-testid="rest-pose-{p.id}" onclick={() => pickRestPose(p.id)}>
+            {p.label}
+          </button>
+        {/each}
+        <span class="rp-sep" aria-hidden="true"></span>
+        {#if view.home.domain === 'bed'}
+          <button type="button" onclick={() => doPassRest('nap-1h')}>Nap 1h</button>
+          <button type="button" onclick={() => doPassRest('sleep-alarm')}>Sleep</button>
+        {:else if isStall}
+          <button type="button" onclick={() => doPassRest('quick-wash')}>Quick Wash</button>
+        {:else}
+          <button type="button" onclick={() => doPassRest('unwind-15m')}>Relax 15m</button>
+          <button type="button" onclick={cycleCouchProp}>
+            Prop: {(view.home.couchProp ?? 'none') === 'none' ? 'None' : view.home.couchProp!.toUpperCase()}
+          </button>
+        {/if}
+        <button type="button" class:active={adjustOpen} data-testid="rest-adjust-toggle" onclick={() => (adjustOpen = !adjustOpen)}> Adjust </button>
+        <button type="button" class="primary" data-testid="rest-stand-up-btn" onclick={standUp}>
+          {isStall ? 'Step Out' : 'Stand Up'}
+        </button>
+      </div>
+      {#if notice}<span class="rp-notice" aria-live="polite">{notice}</span>{/if}
+    </div>
+  {:else}
+    <aside class="home-dock" class:collapsed={dockCollapsed} aria-label={view.domainTitle} data-testid="live-home-overlay">
+      <div class="hd-head">
+        <button type="button" class="hd-toggle" onclick={() => (dockCollapsed = !dockCollapsed)} aria-expanded={!dockCollapsed}>
+          <strong>{view.domainTitle}</strong>
+          <span>{dockCollapsed ? 'Expand' : 'Hide'}</span>
+        </button>
+      </div>
+
+      {#if !dockCollapsed}
+        <div class="hd-body">
+          <div class="hd-fit" title="Ergonomic furniture fit for your character">
+            {view.fit.note}
           </div>
-          <div class="hd-actions">
-            <button type="button" class="primary" onclick={() => advanceLaundry(false)}>
-              {view.home.laundryStage === 'fold' ? 'Finish Laundry' : 'Next Laundry Step'}
-            </button>
-            <button type="button" onclick={() => advanceLaundry(true)}>Quick Finish</button>
-          </div>
-        {:else if view.home.domain === 'tidy'}
-          <div class="hd-row">
-            <span>Room clutter</span>
-            <strong>{view.clutter}%</strong>
-          </div>
-          <div class="hd-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={view.clutter}>
-            <i style="width:{view.clutter}%"></i>
-          </div>
-          <div class="hd-actions">
-            <button type="button" class="primary" onclick={() => sweepRoom(false)}>Sweep Floor</button>
-            <button type="button" onclick={() => sweepRoom(true)}>Tidy All</button>
-          </div>
-        {:else if view.home.domain === 'couch'}
-          <div class="hd-meta">Position / Animation</div>
-          <div class="hd-pills" role="group" aria-label="Sitting position and animation">
-            {#each COUCH_REST_POSES as p (p.id)}
+
+          {#if view.home.domain === 'bed'}
+            <div class="hd-meta">Position / Animation</div>
+            <div class="hd-pills" role="group" aria-label="Bed position and animation">
+              {#each BED_REST_POSES as p (p.id)}
+                <button
+                  type="button"
+                  class:active={(view.home.restPose ?? 'lying-reclined') === p.id}
+                  data-testid="rest-pose-{p.id}"
+                  onclick={() => pickRestPose(p.id)}
+                >
+                  {p.label}
+                </button>
+              {/each}
+            </div>
+            <label class="hd-row">
+              <span>{view.labels.alarm}</span>
+              <select value={view.home.alarmHour ?? 7} onchange={pickAlarm} aria-label="Alarm hour">
+                {#each ALARM_HOURS as hr}
+                  <option value={hr}>{String(hr).padStart(2, '0')}:00</option>
+                {/each}
+              </select>
+            </label>
+            <div class="hd-actions">
+              <button type="button" onclick={() => doPassRest('rest-15m')}>Wind Down (15m)</button>
+              <button type="button" onclick={() => doPassRest('nap-1h')}>Nap (1h)</button>
+              <button type="button" class="primary" onclick={() => doPassRest('sleep-alarm')}>
+                Sleep Until {String(view.home.alarmHour ?? 7).padStart(2, '0')}:00
+              </button>
+              <button type="button" data-testid="rest-stand-up-btn" onclick={standUp}>Stand Up (Esc)</button>
+            </div>
+          {:else if view.home.domain === 'grooming'}
+            <div class="hd-pills" role="group" aria-label="Bathroom activity">
+              <button type="button" class:active={view.home.groomingActivity === 'mirror'} onclick={() => pickGroom('mirror')}>Mirror</button>
+              <button type="button" class:active={view.home.groomingActivity === 'shower'} onclick={() => pickGroom('shower')}>Shower</button>
+              <button type="button" class:active={view.home.groomingActivity === 'bath'} onclick={() => pickGroom('bath')}>Bath</button>
+              <button type="button" class:active={view.home.groomingActivity === 'toilet'} onclick={() => pickGroom('toilet')}>Toilet</button>
+            </div>
+            <div class="hd-meta">
+              {#if view.home.groomingActivity === 'shower' || view.home.groomingActivity === 'bath'}
+                Rising steam &amp; warm water
+              {:else if view.home.groomingActivity === 'toilet'}
+                Quick freshen up
+              {:else}
+                Face wash, brush &amp; mirror check
+              {/if}
+            </div>
+            <div class="hd-actions">
+              <button type="button" class="primary" onclick={() => advanceGroom(false)}>
+                {view.home.step >= 1 ? 'Finish' : 'Next Step'}
+              </button>
+              {#if view.hasHairHook}
+                <button type="button" onclick={openHairCare}>Hair &amp; Razor</button>
+              {/if}
+            </div>
+          {:else if view.home.domain === 'wardrobe'}
+            <div class="hd-actions">
+              <button type="button" class="primary" onclick={toggleDoors}>
+                {view.home.doorOpen !== false ? 'Close Doors' : 'Open Doors'}
+              </button>
+              <button type="button" onclick={() => ui.open('storage', null, { id: 'closet' })}>Closet Storage</button>
+            </div>
+            {#if view.home.doorOpen !== false}
+              <ul class="hd-closet" aria-label="Hanging garments">
+                {#each view.closet as item}
+                  <li>
+                    <span class="hd-swatch" style="background:{item.colorHex};border-color:{item.accentHex}" aria-hidden="true"></span>
+                    <div class="hd-item-info">
+                      <strong>{item.label}</strong>
+                      <small>{item.slot}</small>
+                    </div>
+                    <button type="button" class:active={item.worn} onclick={() => equipGarment(item.id, item.slot)}>
+                      {item.worn ? 'Wearing' : 'Wear'}
+                    </button>
+                  </li>
+                {/each}
+              </ul>
+            {:else}
+              <p class="hd-meta">Doors closed — open the wardrobe to browse outfits.</p>
+            {/if}
+          {:else if view.home.domain === 'laundry'}
+            <div class="hd-pills" role="status" aria-label="Laundry stage">
+              {#each LAUNDRY_STAGES as st}
+                <span class="hd-stage" class:active={view.home.laundryStage === st.id}>{st.label}</span>
+              {/each}
+            </div>
+            <div class="hd-actions">
+              <button type="button" class="primary" onclick={() => advanceLaundry(false)}>
+                {view.home.laundryStage === 'fold' ? 'Finish Laundry' : 'Next Laundry Step'}
+              </button>
+              <button type="button" onclick={() => advanceLaundry(true)}>Quick Finish</button>
+            </div>
+          {:else if view.home.domain === 'tidy'}
+            <div class="hd-row">
+              <span>Room clutter</span>
+              <strong>{view.clutter}%</strong>
+            </div>
+            <div class="hd-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={view.clutter}>
+              <i style="width:{view.clutter}%"></i>
+            </div>
+            <div class="hd-actions">
+              <button type="button" class="primary" onclick={() => sweepRoom(false)}>Sweep Floor</button>
+              <button type="button" onclick={() => sweepRoom(true)}>Tidy All</button>
+            </div>
+          {:else if view.home.domain === 'couch'}
+            <div class="hd-meta">Position / Animation</div>
+            <div class="hd-pills" role="group" aria-label="Sitting position and animation">
+              {#each COUCH_REST_POSES as p (p.id)}
+                <button
+                  type="button"
+                  class:active={(view.home.restPose ?? 'lounging') === p.id}
+                  data-testid="rest-pose-{p.id}"
+                  onclick={() => pickRestPose(p.id)}
+                >
+                  {p.label}
+                </button>
+              {/each}
+            </div>
+            <div class="hd-meta">Optional Prop</div>
+            <div class="hd-pills" role="group" aria-label="Lounge prop">
               <button
                 type="button"
-                class:active={(view.home.restPose ?? 'lounging') === p.id}
-                data-testid="rest-pose-{p.id}"
-                onclick={() => pickRestPose(p.id)}
+                class:active={(view.home.couchProp ?? 'none') === 'none'}
+                data-testid="couch-prop-none"
+                onclick={() => pickCouchProp('none')}
               >
-                {p.label}
+                None
               </button>
-            {/each}
-          </div>
-          <div class="hd-meta">Optional Prop</div>
-          <div class="hd-pills" role="group" aria-label="Lounge prop">
-            <button
-              type="button"
-              class:active={(view.home.couchProp ?? 'none') === 'none'}
-              data-testid="couch-prop-none"
-              onclick={() => pickCouchProp('none')}
-            >
-              None
-            </button>
-            <button type="button" class:active={view.home.couchProp === 'tv'} data-testid="couch-prop-tv" onclick={() => pickCouchProp('tv')}>
-              {view.labels.tv}
-            </button>
-            <button type="button" class:active={view.home.couchProp === 'mug'} data-testid="couch-prop-mug" onclick={() => pickCouchProp('mug')}>
-              {view.labels.mug}
-            </button>
-            <button type="button" class:active={view.home.couchProp === 'book'} data-testid="couch-prop-book" onclick={() => pickCouchProp('book')}>
-              {view.labels.book}
-            </button>
-            <button
-              type="button"
-              class:active={view.home.couchProp === 'phone'}
-              data-testid="couch-prop-phone"
-              onclick={() => pickCouchProp('phone')}
-            >
-              {view.labels.phone}
-            </button>
-          </div>
-          <div class="hd-actions">
-            <button type="button" class="primary" onclick={() => doPassRest('unwind-15m')}>Relax (15m)</button>
-            <button type="button" data-testid="rest-stand-up-btn" onclick={standUp}>Stand Up (Esc)</button>
-          </div>
-        {/if}
+              <button type="button" class:active={view.home.couchProp === 'tv'} data-testid="couch-prop-tv" onclick={() => pickCouchProp('tv')}>
+                {view.labels.tv}
+              </button>
+              <button type="button" class:active={view.home.couchProp === 'mug'} data-testid="couch-prop-mug" onclick={() => pickCouchProp('mug')}>
+                {view.labels.mug}
+              </button>
+              <button type="button" class:active={view.home.couchProp === 'book'} data-testid="couch-prop-book" onclick={() => pickCouchProp('book')}>
+                {view.labels.book}
+              </button>
+              <button
+                type="button"
+                class:active={view.home.couchProp === 'phone'}
+                data-testid="couch-prop-phone"
+                onclick={() => pickCouchProp('phone')}
+              >
+                {view.labels.phone}
+              </button>
+            </div>
+            <div class="hd-actions">
+              <button type="button" class="primary" onclick={() => doPassRest('unwind-15m')}>Relax (15m)</button>
+              <button type="button" data-testid="rest-stand-up-btn" onclick={standUp}>Stand Up (Esc)</button>
+            </div>
+          {/if}
 
-        {#if notice}
-          <p class="hd-notice" aria-live="polite">{notice}</p>
-        {/if}
-      </div>
-    {/if}
-  </aside>
+          {#if notice}
+            <p class="hd-notice" aria-live="polite">{notice}</p>
+          {/if}
+        </div>
+      {/if}
+    </aside>
+  {/if}
 {/if}
 
 <style>
+  .rest-pill-wrap {
+    position: fixed;
+    left: 50%;
+    bottom: 0.9rem;
+    transform: translateX(-50%);
+    z-index: 36;
+    display: grid;
+    justify-items: center;
+    gap: 0.32rem;
+    max-width: min(96vw, 56rem);
+    pointer-events: none;
+  }
+  .rest-pill-bar,
+  .rest-adjust-pop {
+    pointer-events: auto;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 0.28rem;
+    padding: 0.36rem 0.56rem;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    background: color-mix(in srgb, var(--sunken, #0f172a) 88%, transparent);
+    backdrop-filter: blur(8px);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+  }
+  .rest-pill-bar button,
+  .rest-adjust-pop button {
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.08);
+    color: #f1f5f9;
+    font-size: 0.72rem;
+    padding: 0.22rem 0.58rem;
+    cursor: pointer;
+  }
+  .rest-pill-bar button.active,
+  .rest-adjust-pop button.active {
+    border-color: #38bdf8;
+    background: rgba(56, 189, 248, 0.25);
+    color: #e0f2fe;
+    font-weight: 700;
+  }
+  .rest-pill-bar button.primary {
+    border-color: transparent;
+    background: var(--sodium, #f0c46a);
+    color: #111827;
+    font-weight: 700;
+  }
+  .rp-sep {
+    width: 1px;
+    height: 16px;
+    background: rgba(255, 255, 255, 0.2);
+    margin: 0 0.15rem;
+  }
+  .rp-notice {
+    pointer-events: none;
+    padding: 0.16rem 0.58rem;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.85);
+    color: #e2e8f0;
+    font-size: 0.7rem;
+  }
   .home-dock {
     position: fixed;
     top: 9rem;

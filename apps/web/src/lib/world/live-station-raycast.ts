@@ -302,7 +302,7 @@ export class LiveStation3DProps {
       !perchOn &&
       (Boolean(board) ||
         Boolean(tt) ||
-        Boolean(hState && hState.domain === 'grooming') ||
+        Boolean(hState && hState.domain === 'grooming' && hState.groomingActivity !== 'shower' && hState.groomingActivity !== 'bath') ||
         Boolean(wState && (wState.domain === 'cafe-bar' || wState.domain === 'desk')));
     if (needsPedestal) {
       this.addGroundedPedestal(surfaceY, Boolean(tt || board) ? 0.82 : 0.74, Boolean(tt || board) ? 0.62 : 0.5);
@@ -1043,6 +1043,41 @@ export class LiveStation3DProps {
         label: 'Rest / Wake up',
       });
     } else if (hState.domain === 'grooming') {
+      if (hState.groomingActivity === 'shower' || hState.groomingActivity === 'bath') {
+        // Real shower stall / bathtub: render ONLY clean translucent water droplets & soft steam puffs (zero mirror/vanity/pedestal!)
+        const isBath = hState.groomingActivity === 'bath';
+        const dropGeo = new THREE.SphereGeometry(0.022, 8, 6);
+        const dropMat = new THREE.MeshStandardMaterial({
+          color: 0x7dd3fc,
+          emissive: 0x38bdf8,
+          emissiveIntensity: 0.42,
+          transparent: true,
+          opacity: 0.8,
+        });
+        const puffGeo = new THREE.SphereGeometry(0.11, 8, 6);
+        const puffMat = new THREE.MeshStandardMaterial({
+          color: 0xf0f9ff,
+          emissive: 0xe0f2fe,
+          emissiveIntensity: 0.2,
+          transparent: true,
+          opacity: 0.36,
+          roughness: 0.95,
+        });
+        for (let i = 0; i < (isBath ? 4 : 8); i++) {
+          const drop = new THREE.Mesh(dropGeo, dropMat);
+          const ang = i * 1.9;
+          const r = 0.08 + (i % 3) * 0.08;
+          drop.position.set(Math.cos(ang) * r, isBath ? 0.62 + (i % 2) * 0.14 : 0.85 + (i % 4) * 0.28, Math.sin(ang) * r);
+          this.group.add(drop);
+        }
+        for (let i = 0; i < 4; i++) {
+          const puff = new THREE.Mesh(puffGeo, puffMat);
+          puff.position.set(-0.18 + i * 0.12, isBath ? 0.72 + (i % 2) * 0.18 : 1.35 + (i % 2) * 0.22, -0.08 + (i % 2) * 0.16);
+          puff.scale.set(1.2, 0.75, 1.1);
+          this.group.add(puff);
+        }
+        return;
+      }
       const frame = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.76, 0.05), new THREE.MeshStandardMaterial({ color: 0x7c5333, roughness: 0.7 }));
       frame.position.set(0, surfaceY + 0.42, -0.14);
       const basin = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.09, 0.42), new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.45 }));
@@ -1050,22 +1085,13 @@ export class LiveStation3DProps {
       this.group.add(frame, basin);
       addHotspot(
         new THREE.BoxGeometry(0.58, 0.66, 0.03),
-        hState.groomingActivity === 'shower' || hState.groomingActivity === 'bath' ? 0xbae6fd : 0xe0f2fe,
+        0xe0f2fe,
         0,
         surfaceY + 0.43,
         -0.11,
-        { kind: 'home-groom-step', label: hState.groomingActivity === 'shower' ? 'Rinse & dry' : 'Freshen up' },
+        { kind: 'home-groom-step', label: 'Freshen up' },
         0.24,
       );
-      if (hState.groomingActivity === 'shower' || hState.groomingActivity === 'bath') {
-        const dropGeo = new THREE.SphereGeometry(0.026, 8, 6);
-        const dropMat = new THREE.MeshStandardMaterial({ color: 0x7dd3fc, emissive: 0x38bdf8, emissiveIntensity: 0.3, roughness: 0.3 });
-        for (let i = 0; i < 4; i++) {
-          const drop = new THREE.Mesh(dropGeo, dropMat);
-          drop.position.set(-0.18 + i * 0.12, surfaceY + 0.22 + (i % 2) * 0.16, 0.04);
-          this.group.add(drop);
-        }
-      }
     } else if (hState.domain === 'wardrobe') {
       const open = hState.doorOpen !== false;
       const wSpan = hasPerch ? Math.min(0.96, Math.max(0.72, frontW - 0.06)) : 0.92;

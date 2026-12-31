@@ -26,6 +26,7 @@ import {
   stepWorkstationLive,
   washKitchenDishes,
   type LiveStationKind,
+  type SeatFurnitureKind,
   type TabletopGameKind,
 } from '@lifesim/bundled';
 import { ADULT_AGE } from '@lifesim/engine';
@@ -249,15 +250,33 @@ export function dispatchWorldStation(worldCtrl: WorldController | null, station:
       ...(station.yaw !== undefined ? { yaw: station.yaw } : {}),
       ...(player.roomId ? { roomId: player.roomId } : {}),
     };
+    const lbl = station.label.toLowerCase();
+    const inferredSeatKind: SeatFurnitureKind = lbl.includes('armchair')
+      ? 'armchair'
+      : lbl.includes('stool')
+        ? 'stool'
+        : lbl.includes('bench')
+          ? 'bench'
+          : lbl.includes('chair')
+            ? 'chair'
+            : lbl.includes('bath') || lbl.includes('tub')
+              ? 'bath'
+              : lbl.includes('shower')
+                ? 'shower'
+                : station.kind === 'sleep'
+                  ? 'bed'
+                  : 'sofa';
     session.mutate((game) => {
-      if (station.kind === 'sleep') startBedLive(game, game.player.id, coords);
-      else if (station.kind === 'wash') startGroomingLive(game, game.player.id, { ...coords, activity: 'shower' });
-      else if (station.kind === 'toilet') startGroomingLive(game, game.player.id, { ...coords, activity: 'toilet' });
+      if (station.kind === 'sleep') startBedLive(game, game.player.id, { ...coords, seatKind: 'bed' });
+      else if (station.kind === 'wash') {
+        const isBath = lbl.includes('bath') || lbl.includes('tub');
+        startGroomingLive(game, game.player.id, { ...coords, activity: isBath ? 'bath' : 'shower', seatKind: isBath ? 'bath' : 'shower' });
+      } else if (station.kind === 'toilet') startGroomingLive(game, game.player.id, { ...coords, activity: 'toilet' });
       else if (station.kind === 'grooming') startGroomingLive(game, game.player.id, { ...coords, activity: 'mirror' });
       else if (station.kind === 'wardrobe') startWardrobeLive(game, game.player.id, coords);
       else if (station.kind === 'laundry') startLaundryLive(game, game.player.id, coords);
       else if (station.kind === 'tidy') startTidyLive(game, game.player.id, coords);
-      else if (station.kind === 'couch') startCouchLive(game, game.player.id, coords);
+      else if (station.kind === 'couch') startCouchLive(game, game.player.id, { ...coords, seatKind: inferredSeatKind });
     });
     const started = g.world.flags.liveInteractions as Record<string, { id: string }> | undefined;
     const liveId = started?.[g.player.id]?.id;

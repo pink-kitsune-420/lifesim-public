@@ -56,6 +56,7 @@
     takeCarriedPlateBite,
     takePlatedBite,
     tickAllKitchenCookSlots,
+    tickPassiveHomeRest,
     toggleFridgePick,
     walkAwayFromKitchen,
     workLiveOf,
@@ -122,6 +123,28 @@
     session.version;
     const g = session.game;
     return g ? homeLiveOf(g.world, g.player.id) : null;
+  });
+  const isMinimalHomeRest = $derived(
+    Boolean(
+      homeLive &&
+      (homeLive.domain === 'bed' ||
+        homeLive.domain === 'couch' ||
+        (homeLive.domain === 'grooming' && (homeLive.groomingActivity === 'shower' || homeLive.groomingActivity === 'bath'))),
+    ),
+  );
+
+  // Gentle real-time need regeneration while relaxing on furniture, resting in bed, or in a warm shower/tub
+  $effect(() => {
+    if (!isMinimalHomeRest) return;
+    const timer = setInterval(() => {
+      if (session.clockConfig.paused || document.hidden) return;
+      const g = session.game;
+      if (!g) return;
+      session.mutate((game) => {
+        tickPassiveHomeRest(game, game.player.id, 2.5);
+      });
+    }, 2500);
+    return () => clearInterval(timer);
   });
   const parkedSlots = $derived.by(() => {
     session.version;
@@ -795,7 +818,7 @@
     <LiveKitchenOverlay />
     <LiveTabletopOverlay />
   {/if}
-  {#if kitchenLive?.stage !== 'picker' && homeLive?.domain !== 'bed' && homeLive?.domain !== 'couch'}
+  {#if kitchenLive?.stage !== 'picker' && !isMinimalHomeRest}
     <div class="live-hud" role="region" aria-label="Active station interaction" data-testid="live-interaction-hud">
       <div class="live-top">
         <div class="live-title">
