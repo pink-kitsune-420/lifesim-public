@@ -16,6 +16,7 @@
     onToggleDirector,
     onQuickExportGlb,
     onOpenCreatorExport,
+    onStageIn2DStudio,
     onStageInSceneStudio,
     children,
   }: {
@@ -31,6 +32,7 @@
     onToggleDirector?: () => void;
     onQuickExportGlb?: () => void;
     onOpenCreatorExport?: () => void;
+    onStageIn2DStudio?: () => void;
     onStageInSceneStudio?: () => void;
     children: Snippet;
   } = $props();
@@ -168,7 +170,7 @@
         {@render children()}
       </div>
 
-      {#if showStudioTools}
+      {#if showStudioTools || onStageIn2DStudio || onStageInSceneStudio}
         <details class="wcm-studio" data-testid="world-studio-tools">
           <summary>Studio &amp; Director Tools</summary>
           <div class="wcm-studio-grid">
@@ -223,6 +225,19 @@
                 }}
               >
                 Creator Export Studio…
+              </button>
+            {/if}
+            {#if onStageIn2DStudio}
+              <button
+                type="button"
+                class="wcm-chip"
+                data-testid="world-stage-2d-studio-btn"
+                onclick={() => {
+                  close();
+                  onStageIn2DStudio();
+                }}
+              >
+                Stage Here (2D Studio)
               </button>
             {/if}
             {#if onStageInSceneStudio}

@@ -3475,12 +3475,14 @@
           if (!place) return;
           const zone = ctrl.getZone();
           const me = ctrl.getPlayer();
-          const isExt = zone.kind === 'exterior';
+          const isExt = ctrl.isOutside && !street.insideBuilding;
+          const placeRooms = roomsOfPlace(place);
+          const resolvedRoomId = isExt ? null : (placeRooms.find((r) => r.id === zone.room?.id)?.id ?? placeRooms[0]?.id ?? null);
           const npcs = (isExt ? ctrl.getNpcsPresent() : ctrl.getNpcsInRoom()).slice(0, 3);
           stageCurrentWorldLocation({
             game: g,
             place,
-            roomId: isExt ? null : zone.room.id,
+            roomId: resolvedRoomId,
             mode: isExt ? 'exterior' : 'interior',
             worldX: isExt ? me.x : 0,
             worldZ: isExt ? me.z : 0,
@@ -3492,9 +3494,9 @@
                 id: a.id,
                 name: a.name,
                 palette: pal,
-                x: isExt ? a.x - me.x : a.x,
+                x: isExt || ctrl.isOutside ? (a.id === me.id ? 0 : Math.max(-2.5, Math.min(2.5, a.x - me.x))) : a.x,
                 y: a.y,
-                z: isExt ? a.z - me.z : a.z,
+                z: isExt || ctrl.isOutside ? (a.id === me.id ? 0 : Math.max(-2, Math.min(2, a.z - me.z))) : a.z,
                 yawRad: a.yawRad,
                 clip: a.motion || 'idle',
                 expression: 'neutral',

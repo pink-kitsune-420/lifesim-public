@@ -113,6 +113,44 @@ export type Layer = {
   fit: boolean;
   holds: number[];
 };
+export type WorldView2DAngle = 'side-2d' | 'angled-2d' | 'top-down';
+export type WorldWeather2D = 'clear' | 'rain' | 'snow' | 'fog';
+export type WorldScene2D = {
+  packId: string;
+  placeId: string;
+  roomId: string | null;
+  mode: 'interior' | 'exterior';
+  worldX: number;
+  worldZ: number;
+  label: string;
+  view: WorldView2DAngle;
+  tilt: number;
+  zoom: number;
+  panX: number;
+  panY: number;
+  timeMinutes: number;
+  weather: WorldWeather2D;
+  depthSort: boolean;
+};
+export function defaultWorldScene2D(): WorldScene2D {
+  return {
+    packId: 'city',
+    placeId: 'home',
+    roomId: 'living',
+    mode: 'interior',
+    worldX: 0,
+    worldZ: 0,
+    label: 'Your Flat — Living Room',
+    view: 'side-2d',
+    tilt: 0,
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+    timeMinutes: 17 * 60 + 30,
+    weather: 'clear',
+    depthSort: true,
+  };
+}
 export type Project = {
   version: 1;
   name: string;
@@ -121,6 +159,7 @@ export type Project = {
   style: ArtStyleId;
   pack?: StylePack;
   backdrop: string;
+  worldScene?: WorldScene2D;
   layers: Layer[];
   camera: Key[];
   light: number;
@@ -171,12 +210,13 @@ export function initial(): Project {
   b.keys = [{ ...key(0, 65, 88), action: 'talking', face: 'happy' }, key(36, 65, 88), { ...key(102, 65, 88), action: 'talking', face: 'happy' }];
   return {
     version: 1,
-    name: 'Evening at the harbor',
+    name: 'Your Flat — Living Room',
     fps: 24,
     frames: 144,
     style: 'semi-realistic-anime',
     pack: styleLibrary().find((s) => s.label === 'Golden Hour'),
-    backdrop: 'harbor',
+    backdrop: 'world',
+    worldScene: defaultWorldScene2D(),
     layers: [a, b],
     camera: [key(0, 50, 50)],
     light: 0,
@@ -321,11 +361,48 @@ export function readProject(text: string): Project {
       artStylePresets().map((s) => s.id),
     ),
     ...(p.pack === undefined ? {} : { pack: readStylePack(p.pack) }),
+    ...(p.worldScene === undefined ? {} : { worldScene: readWorldScene(p.worldScene) }),
     layers,
     camera: track(p.camera),
-    backdrop: p.backdrop === 'harbor' || p.backdrop === 'none' ? p.backdrop : raster(p.backdrop),
+    backdrop: p.backdrop === 'harbor' || p.backdrop === 'none' || p.backdrop === 'world' ? p.backdrop : raster(p.backdrop),
     light: number(p.light, -50, 50),
     motes: p.motes === true,
+  };
+}
+
+function readWorldScene(raw: unknown): WorldScene2D {
+  if (!raw || typeof raw !== 'object') fail();
+  const w = raw as Record<string, unknown>;
+  const mode = choice(w.mode, ['interior', 'exterior'] as const);
+  const view = choice(w.view, ['side-2d', 'angled-2d', 'top-down'] as const);
+  const weather = choice(w.weather, ['clear', 'rain', 'snow', 'fog'] as const);
+  const packId = typeof w.packId === 'string' && w.packId.trim().length > 0 && w.packId.length <= 80 ? w.packId.trim() : fail();
+  const placeId = typeof w.placeId === 'string' && w.placeId.trim().length > 0 && w.placeId.length <= 80 ? w.placeId.trim() : fail();
+  const roomId = w.roomId === null || w.roomId === undefined ? null : typeof w.roomId === 'string' && w.roomId.length <= 80 ? w.roomId : fail();
+  const label = typeof w.label === 'string' && w.label.length <= 120 ? w.label : '';
+  return {
+    packId,
+    placeId,
+    roomId,
+    mode,
+    worldX: typeof w.worldX === 'number' && Number.isFinite(w.worldX) ? Math.max(-100000, Math.min(100000, w.worldX)) : 0,
+    worldZ: typeof w.worldZ === 'number' && Number.isFinite(w.worldZ) ? Math.max(-100000, Math.min(100000, w.worldZ)) : 0,
+    label,
+    view,
+    tilt:
+      typeof w.tilt === 'number' && Number.isFinite(w.tilt)
+        ? Math.max(0, Math.min(1, w.tilt))
+        : view === 'top-down'
+          ? 1
+          : view === 'angled-2d'
+            ? 0.5
+            : 0,
+    zoom: typeof w.zoom === 'number' && Number.isFinite(w.zoom) ? Math.max(0.5, Math.min(2.5, w.zoom)) : 1,
+    panX: typeof w.panX === 'number' && Number.isFinite(w.panX) ? Math.max(-12, Math.min(12, w.panX)) : 0,
+    panY: typeof w.panY === 'number' && Number.isFinite(w.panY) ? Math.max(-8, Math.min(8, w.panY)) : 0,
+    timeMinutes: typeof w.timeMinutes === 'number' && Number.isFinite(w.timeMinutes) ? Math.max(0, Math.min(1439, Math.round(w.timeMinutes))) : 1050,
+    weather,
+    depthSort: w.depthSort !== false,
   };
 }
 

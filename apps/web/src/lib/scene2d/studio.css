@@ -293,7 +293,7 @@ main.scene {
   & .viewport {
     grid-area: stage;
     display: grid;
-    grid-template-rows: 41px minmax(0, 1fr) 56px;
+    grid-template-rows: 41px auto minmax(0, 1fr) 56px;
     min-height: 0;
     padding: 0 18px;
     position: relative;
@@ -605,7 +605,7 @@ main.scene {
     }
     & .viewport {
       padding: 0 9px;
-      grid-template-rows: 30px auto 50px;
+      grid-template-rows: 30px auto auto 50px;
       height: auto;
     }
     & .canvaswrap {

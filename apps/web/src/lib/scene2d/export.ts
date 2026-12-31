@@ -1,6 +1,7 @@
 import { createZipBlob, type ZipInputFile } from '../rig3d/zip-store';
 import { canvas, height, width, SceneRenderer } from './renderer';
 import type { Project } from './project';
+import type { Game } from '@lifesim/engine';
 
 export function download(file: Blob, name: string) {
   const url = URL.createObjectURL(file);
@@ -14,7 +15,7 @@ export function png(el: HTMLCanvasElement) {
   return new Promise<Blob>((resolve, reject) => el.toBlob((b) => (b ? resolve(b) : reject(Error('PNG encoding failed.'))), 'image/png'));
 }
 
-export async function bake(p: Project, only: number, signal: AbortSignal, progress: (frame: number) => void) {
+export async function bake(p: Project, only: number, signal: AbortSignal, progress: (frame: number) => void, activeGame?: Game | null) {
   const files: ZipInputFile[] = [],
     frames = [];
   const renderer = new SceneRenderer();
@@ -34,7 +35,7 @@ export async function bake(p: Project, only: number, signal: AbortSignal, progre
         x = (cell % cols) * w,
         y = Math.floor(cell / cols) * h;
       const file = 'sheet-' + String(1 + Math.floor(i / capacity)).padStart(3, '0') + '.png';
-      renderer.draw(stage, p, i, only);
+      renderer.draw(stage, p, i, only, false, activeGame);
       ctx.drawImage(frame, x, y, w, h);
       frames.push({ file, x, y, width: w, height: h, durationMs: 1000 / p.fps });
       if (cell === capacity - 1 || i === p.frames - 1) {

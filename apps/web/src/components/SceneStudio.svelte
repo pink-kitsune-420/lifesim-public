@@ -1,7 +1,18 @@
 <script lang="ts">
   import SceneStudio3D from './SceneStudio3D.svelte';
-  import { consumeScene3DHandoff, sync2DLayersTo3DActors } from '../lib/scene3d/scene3d-bridge';
-  import { createDefaultScene3DProject, type Scene3DProject } from '../lib/scene3d/scene3d-types';
+  import {
+    consumeScene2DHandoff,
+    consumeScene3DHandoff,
+    listLocationsForWorld,
+    listStudioWorldPacks,
+    resolveStudioWorldGame,
+    sync2DLayersTo3DActors,
+    syncWorldLocation2DTo3D,
+    syncWorldLocation3DTo2D,
+  } from '../lib/scene3d/scene3d-bridge';
+  import { SCENE3D_TIME_PRESETS, SCENE3D_WEATHER_OPTIONS, createDefaultScene3DProject, type Scene3DProject } from '../lib/scene3d/scene3d-types';
+  import { listWorld2DHotspots, renderWorld2DPlateDataUrl } from '../lib/scene2d/world-stage-2d';
+  import { session } from '../lib/session.svelte';
   import PuppetAnimator from './PuppetAnimator.svelte';
   import { defaultPuppetKeys, newKey, expressions, type PuppetKey } from '../lib/scene2d/puppet-timeline';
   let puppetCanvas = $state<HTMLCanvasElement>();
@@ -51,13 +62,28 @@
   import { scenePalette } from '../lib/scene2d/renderer';
   let puppetDialog: HTMLDialogElement;
   let puppetOpen = $state(false);
+  let puppetSceneBackdrop = $state<string | null>(null);
   let studioMode = $state<'2d' | '3d'>('2d');
   let project3D = $state<Scene3DProject>(createDefaultScene3DProject(scenePalette(initial().layers[0]!)));
+  function ensureWorldScene2D() {
+    if (!p.worldScene) p.worldScene = defaultWorldScene2D();
+    return p.worldScene;
+  }
+  function formatClock2D(mins: number): string {
+    const m = ((Math.round(mins) % 1440) + 1440) % 1440;
+    const h = Math.floor(m / 60);
+    const mm = String(m % 60).padStart(2, '0');
+    return `${h % 12 || 12}:${mm} ${h >= 12 ? 'PM' : 'AM'}`;
+  }
   function switchStudioMode(next: '2d' | '3d') {
     if (next === studioMode) return;
     play = false;
     if (next === '3d') {
       project3D.actors = sync2DLayersTo3DActors(p.layers, project3D.actors);
+      if (p.backdrop === 'world' && p.worldScene) syncWorldLocation2DTo3D(p.worldScene, project3D);
+    } else {
+      p.worldScene = syncWorldLocation3DTo2D(project3D, p.worldScene);
+      if (p.backdrop === 'world') revision += 1;
     }
     studioMode = next;
   }
@@ -69,9 +95,24 @@
     status = `Captured 3D backdrop from ${label}`;
   }
   onMount(() => {
+    const handoff2D = consumeScene2DHandoff();
+    if (handoff2D) {
+      p.worldScene = handoff2D.worldScene;
+      p.backdrop = 'world';
+      p.name = handoff2D.name.slice(0, 64);
+      if (handoff2D.layers.length) {
+        p.layers = handoff2D.layers;
+        selected = handoff2D.layers[0]!.id;
+      }
+      syncWorldLocation2DTo3D(handoff2D.worldScene, project3D);
+      studioMode = '2d';
+      status = `Loaded ${handoff2D.worldScene.label} in 2D Stage`;
+      return;
+    }
     const handoff = consumeScene3DHandoff();
     if (handoff.project) {
       project3D = handoff.project;
+      p.worldScene = syncWorldLocation3DTo2D(handoff.project, p.worldScene);
       if (handoff.openIn3D) studioMode = '3d';
     }
   });
@@ -90,6 +131,7 @@
   import {
     at,
     initial,
+    defaultWorldScene2D,
     actorStyle,
     shaders,
     vectorMode,
@@ -112,6 +154,8 @@
     type Key,
     type Project,
     type Pin,
+    type WorldView2DAngle,
+    type WorldWeather2D,
   } from '../lib/scene2d/project';
   import type { Artwork } from '../lib/scene2d/art';
   import { download, png, bake } from '../lib/scene2d/export';
@@ -186,6 +230,90 @@
   const active = $derived(
     styles.find((s) => (p.pack ? JSON.stringify(s) === JSON.stringify({ ...p.pack, shape: undefined }) : s.base === p.style))?.label ?? '',
   );
+  const packs2D = $derived(listStudioWorldPacks(session.game));
+  const world2DPack = $derived(p.worldScene?.packId ?? 'city');
+  const world2DGame = $derived(resolveStudioWorldGame(world2DPack, session.game));
+  const locations2D = $derived(listLocationsForWorld(world2DGame, world2DPack));
+  const activeLoc2DKey = $derived(
+    p.worldScene
+      ? p.worldScene.mode === 'interior' && p.worldScene.roomId
+        ? `in:${p.worldScene.placeId}:${p.worldScene.roomId}`
+        : `ex:${p.worldScene.placeId}`
+      : '',
+  );
+  const hotspots2D = $derived(p.backdrop === 'world' && p.worldScene ? listWorld2DHotspots(p.worldScene, width, height, session.game) : []);
+  $effect(() => {
+    if (p.backdrop !== 'world' || !p.worldScene || !locations2D.length) return;
+    if (!locations2D.some((l) => l.key === activeLoc2DKey)) {
+      const first = locations2D[0]!;
+      p.worldScene.placeId = first.placeId;
+      p.worldScene.roomId = first.roomId;
+      p.worldScene.mode = first.mode;
+      p.worldScene.worldX = first.worldX;
+      p.worldScene.worldZ = first.worldZ;
+      p.worldScene.label = first.label;
+      if (p.name === 'Your Flat — Living Room') p.name = first.label.slice(0, 64);
+    }
+  });
+  function resetSnapped2DActors() {
+    for (const actor of p.layers) {
+      if (actor.type !== 'rig') continue;
+      for (const k of actor.keys) {
+        if (k.action === 'seated' || k.action === 'sleeping') {
+          k.action = 'idle';
+          if (k.y < 84) k.y = 86;
+        }
+      }
+    }
+  }
+  function onWorld2DPackChange(val: string) {
+    if (val === 'preset:harbor' || val === 'preset:none') {
+      p.backdrop = val === 'preset:harbor' ? 'harbor' : 'none';
+      void reload().catch(notice);
+      return;
+    }
+    const ws = ensureWorldScene2D();
+    const nextGame = resolveStudioWorldGame(val, session.game);
+    const nextLocs = listLocationsForWorld(nextGame, val);
+    const first = nextLocs[0];
+    ws.packId = val;
+    if (first) {
+      ws.placeId = first.placeId;
+      ws.roomId = first.roomId;
+      ws.mode = first.mode;
+      ws.worldX = first.worldX;
+      ws.worldZ = first.worldZ;
+      ws.label = first.label;
+      p.name = first.label.slice(0, 64);
+    }
+    resetSnapped2DActors();
+    p.backdrop = 'world';
+    status = `Loaded ${ws.label}`;
+    revision += 1;
+  }
+  function onWorld2DLocationChange(locKey: string) {
+    const found = locations2D.find((l) => l.key === locKey);
+    if (!found) return;
+    const ws = ensureWorldScene2D();
+    ws.placeId = found.placeId;
+    ws.roomId = found.roomId;
+    ws.mode = found.mode;
+    ws.worldX = found.worldX;
+    ws.worldZ = found.worldZ;
+    ws.label = found.label;
+    resetSnapped2DActors();
+    p.backdrop = 'world';
+    p.name = found.label.slice(0, 64);
+    status = `Loaded ${found.label}`;
+    revision += 1;
+  }
+  function setWorld2DView(next: WorldView2DAngle) {
+    const ws = ensureWorldScene2D();
+    ws.view = next;
+    ws.tilt = next === 'top-down' ? 1 : next === 'angled-2d' ? 0.5 : 0;
+    p.backdrop = 'world';
+    revision += 1;
+  }
   function choose(label: string) {
     const entry = styles.find((s) => s.label === label);
     if (entry) {
@@ -213,7 +341,7 @@
     oldBase = p.style;
     before = stage?.toDataURL() ?? '';
     if (canZoom && ready && detail) {
-      renderer.draw(detail.getContext('2d')!, p, frame, selected, true);
+      renderer.draw(detail.getContext('2d')!, p, frame, selected, true, session.game);
       beforeHead = detail.toDataURL();
     }
     if (local) {
@@ -444,7 +572,7 @@
     progress = 0;
     const active = (job = new AbortController());
     try {
-      const blob = await bake($state.snapshot(p), scope === 'layer' ? selected : 0, active.signal, (n) => (progress = n));
+      const blob = await bake($state.snapshot(p), scope === 'layer' ? selected : 0, active.signal, (n) => (progress = n), session.game);
       if (!active.signal.aborted) download(blob, 'lifesim-animation.zip');
     } catch (e) {
       notice(e);
@@ -520,8 +648,8 @@
     if (!ready || !stage) return;
     void revision;
     try {
-      renderer.draw(stage.getContext('2d')!, p, frame);
-      if (closeup && detail) renderer.draw(detail.getContext('2d')!, p, frame, selected, true);
+      renderer.draw(stage.getContext('2d')!, p, frame, 0, false, session.game);
+      if (closeup && detail) renderer.draw(detail.getContext('2d')!, p, frame, selected, true, session.game);
       if (renderer.fallback) status = 'WebGL unavailable. Displaying the illustrated rigs.';
     } catch (e) {
       play = false;
@@ -679,6 +807,12 @@
               play = false;
               menu.open = false;
               if (puppetLayer) puppetKeys = seedPuppetKeysFromLayer(puppetLayer);
+              puppetSceneBackdrop =
+                p.backdrop === 'world' && p.worldScene
+                  ? renderWorld2DPlateDataUrl(p.worldScene, p.style, p.pack, session.game)
+                  : p.backdrop !== 'none'
+                    ? p.backdrop
+                    : null;
               puppetOpen = true;
               puppetDialog.showModal();
             }}
@@ -804,6 +938,66 @@
           {#if canZoom}<button class="zoom" aria-pressed={zoom} onclick={() => (zoom = !zoom)}>{zoom ? 'Full scene' : 'Portrait'}</button>{:else}1280
             × 720{/if}
         </small>
+      </div>
+      <div class="w2d-bar" role="region" aria-label="In-game 2D world controls">
+        <label>
+          World
+          <select
+            aria-label="2D World pack"
+            data-testid="scene2d-world-select"
+            value={p.backdrop === 'world'
+              ? world2DPack
+              : p.backdrop === 'harbor'
+                ? 'preset:harbor'
+                : p.backdrop === 'none'
+                  ? 'preset:none'
+                  : world2DPack}
+            onchange={(e) => onWorld2DPackChange(e.currentTarget.value)}
+          >
+            {#each packs2D as pk (pk.id)}<option value={pk.id}>{pk.label}</option>{/each}
+            <option value="preset:harbor">Backdrop · Evening Harbor</option>
+            <option value="preset:none">Backdrop · Transparent</option>
+          </select>
+        </label>
+        {#if p.backdrop === 'world'}
+          <label class="w2d-grow">
+            Location
+            <select
+              aria-label="2D Location"
+              data-testid="scene2d-location-select"
+              value={activeLoc2DKey}
+              onchange={(e) => onWorld2DLocationChange(e.currentTarget.value)}
+            >
+              {#each locations2D as loc (loc.key)}<option value={loc.key}>{loc.label}</option>{/each}
+            </select>
+          </label>
+          <div class="w2d-views" role="group" aria-label="2D view angle">
+            <button
+              type="button"
+              data-testid="scene2d-view-side"
+              class:active={p.worldScene?.view === 'side-2d'}
+              onclick={() => setWorld2DView('side-2d')}
+            >
+              Side / VN
+            </button>
+            <button
+              type="button"
+              data-testid="scene2d-view-angled"
+              class:active={p.worldScene?.view === 'angled-2d'}
+              onclick={() => setWorld2DView('angled-2d')}
+            >
+              Angled
+            </button>
+            <button
+              type="button"
+              data-testid="scene2d-view-topdown"
+              class:active={p.worldScene?.view === 'top-down'}
+              onclick={() => setWorld2DView('top-down')}
+            >
+              Top-Down
+            </button>
+          </div>
+        {/if}
       </div>
       <div class="canvaswrap">
         <canvas
@@ -965,6 +1159,26 @@
               {#if l.species === 'centaur'}<label>Coat<input type="color" bind:value={l.coat} /></label>{/if}
             </div>
             <label class="check"><input type="checkbox" bind:checked={l.bones} />Show joints</label>
+            {#if p.backdrop === 'world' && hotspots2D.length > 0}
+              <label>
+                Snap furniture
+                <select
+                  aria-label="Snap 2D actor to furniture"
+                  data-testid="scene2d-snap-furniture"
+                  value=""
+                  onchange={(e) => {
+                    const spot = hotspots2D.find((h) => h.id === e.currentTarget.value);
+                    if (!spot) return;
+                    change({ x: spot.xPct, y: spot.yPct, action: spot.suggestedAction });
+                    status = `Snapped ${l.name} to ${spot.label}`;
+                    e.currentTarget.value = '';
+                  }}
+                >
+                  <option value="">Choose spot…</option>
+                  {#each hotspots2D as h (h.id)}<option value={h.id}>{h.label}</option>{/each}
+                </select>
+              </label>
+            {/if}
           {:else}
             <label>
               Attach to<select aria-label="Attach to" value={l.parent} onchange={(e) => bindPin(l, +e.currentTarget.value)}>
@@ -1026,13 +1240,102 @@
         {:else}
           <label>
             Backdrop<select
-              value={p.backdrop === 'harbor' ? 'harbor' : p.backdrop === 'none' ? 'none' : 'custom'}
-              onchange={(e) => (p.backdrop = e.currentTarget.value)}
+              value={p.backdrop === 'world' ? 'world' : p.backdrop === 'harbor' ? 'harbor' : p.backdrop === 'none' ? 'none' : 'custom'}
+              onchange={(e) => {
+                const val = e.currentTarget.value;
+                if (val === 'custom') return;
+                if (val === 'world') ensureWorldScene2D();
+                p.backdrop = val;
+                void reload().catch(notice);
+              }}
             >
-              <option value="harbor">Evening harbor</option><option value="none">Transparent</option>
-              {#if p.backdrop !== 'harbor' && p.backdrop !== 'none'}<option value="custom">My artwork</option>{/if}
+              <option value="world">In-game 2D world</option>
+              <option value="harbor">Evening harbor</option>
+              <option value="none">Transparent</option>
+              {#if p.backdrop !== 'world' && p.backdrop !== 'harbor' && p.backdrop !== 'none'}<option value="custom">
+                  My artwork / 3D snap
+                </option>{/if}
             </select>
           </label>
+          {#if p.backdrop === 'world' && p.worldScene}
+            <h3>In-game 2D set</h3>
+            {@render slider(
+              'Tilt',
+              p.worldScene.tilt * 100,
+              0,
+              100,
+              (v) => {
+                if (!p.worldScene) return;
+                p.worldScene.tilt = v / 100;
+                p.worldScene.view = v < 25 ? 'side-2d' : v < 75 ? 'angled-2d' : 'top-down';
+                revision += 1;
+              },
+              '%',
+            )}
+            {@render slider(
+              'View zoom',
+              p.worldScene.zoom * 100,
+              60,
+              200,
+              (v) => {
+                if (!p.worldScene) return;
+                p.worldScene.zoom = v / 100;
+                revision += 1;
+              },
+              '%',
+            )}
+            <div class="pair">
+              <label>
+                Pan X<input type="number" step="0.5" min="-12" max="12" bind:value={p.worldScene.panX} oninput={() => (revision += 1)} />
+              </label>
+              <label>
+                Pan Y<input type="number" step="0.5" min="-8" max="8" bind:value={p.worldScene.panY} oninput={() => (revision += 1)} />
+              </label>
+            </div>
+            <div class="w2d-time-row" role="group" aria-label="2D time presets">
+              {#each SCENE3D_TIME_PRESETS as tp}
+                <button
+                  type="button"
+                  class:active={Math.abs((p.worldScene?.timeMinutes ?? 0) - tp.minutes) < 35}
+                  onclick={() => {
+                    if (!p.worldScene) return;
+                    p.worldScene.timeMinutes = tp.minutes;
+                    revision += 1;
+                  }}
+                >
+                  {tp.label}
+                </button>
+              {/each}
+            </div>
+            <label>
+              Time · {formatClock2D(p.worldScene.timeMinutes)}<input
+                type="range"
+                min="0"
+                max="1439"
+                step="5"
+                aria-label="2D time of day"
+                bind:value={p.worldScene.timeMinutes}
+                oninput={() => (revision += 1)}
+              />
+            </label>
+            <label>
+              Weather<select
+                aria-label="2D weather"
+                value={p.worldScene.weather}
+                onchange={(e) => {
+                  if (!p.worldScene) return;
+                  p.worldScene.weather = e.currentTarget.value as WorldWeather2D;
+                  revision += 1;
+                }}
+              >
+                {#each SCENE3D_WEATHER_OPTIONS as wx}<option value={wx.id}>{wx.label}</option>{/each}
+              </select>
+            </label>
+            <label class="check">
+              <input type="checkbox" bind:checked={p.worldScene.depthSort} onchange={() => (revision += 1)} />
+              Depth-sort furniture
+            </label>
+          {/if}
           {@render slider('Warmth', p.light, -50, 50, (v) => (p.light = v))}
           <label class="check"><input type="checkbox" bind:checked={p.motes} />Floating lights</label>
           <label>
@@ -1107,7 +1410,7 @@
         initialLook={puppetLayer.mode === 'model' ? 'auto' : puppetLayer.mode}
         shape={puppetPack?.shape ?? p.pack?.shape}
         parts={puppetLayer.parts}
-        sceneBackdropSrc={p.backdrop !== 'none' ? p.backdrop : null}
+        sceneBackdropSrc={puppetSceneBackdrop}
       />
     </div>
   {/if}
@@ -1184,6 +1487,80 @@
   @media (max-width: 760px) {
     .puppet-view {
       grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .w2d-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 8px;
+    padding: 8px 10px;
+    margin-bottom: 6px;
+    background: #141821;
+    border: 1px solid #2b3446;
+    border-radius: 10px;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+  .w2d-bar label {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 11px;
+    color: #9aa8bf;
+    min-width: 0;
+  }
+  .w2d-bar label.w2d-grow {
+    flex: 1 1 180px;
+  }
+  .w2d-bar select {
+    background: #1d2330;
+    color: #f4f1ea;
+    border: 1px solid #334057;
+    border-radius: 6px;
+    padding: 5px 8px;
+    font-size: 12px;
+    max-width: 100%;
+  }
+  .w2d-views,
+  .w2d-time-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .w2d-views button,
+  .w2d-time-row button {
+    background: #1d2330;
+    color: #cbd5e1;
+    border: 1px solid #334057;
+    border-radius: 6px;
+    padding: 5px 9px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .w2d-views button.active,
+  .w2d-time-row button.active {
+    background: #ffb64d;
+    color: #221704;
+    border-color: #ffb64d;
+  }
+  @media (max-width: 680px) {
+    .w2d-bar {
+      padding: 6px 8px;
+      gap: 6px;
+    }
+    .w2d-bar label,
+    .w2d-bar label.w2d-grow {
+      flex: 1 1 100%;
+    }
+    .w2d-views {
+      width: 100%;
+    }
+    .w2d-views button {
+      flex: 1 1 auto;
+      padding: 5px 6px;
+      font-size: 11px;
     }
   }
 </style>

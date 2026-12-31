@@ -8,7 +8,17 @@ import {
   type RigPalette,
 } from '@lifesim/bundled';
 import { ADULT_AGE, Game, loadMods, type Character, type ModDefinition, type Place } from '@lifesim/engine';
-import type { Layer, Key as LayerKey } from '../scene2d/project';
+import {
+  actions,
+  key as makeLayerKey,
+  layer as makeLayer,
+  tones,
+  type Layer,
+  type Key as LayerKey,
+  type WorldScene2D,
+  type WorldView2DAngle,
+  type WorldWeather2D,
+} from '../scene2d/project';
 import { scenePalette } from '../scene2d/renderer';
 import {
   SCENE3D_FORMAT,
@@ -274,6 +284,158 @@ export function consumeScene3DHandoff(): { project: Scene3DProject | null; openI
   pendingHandoff = null;
   openIn3DFlag = false;
   return { project, openIn3D };
+}
+
+function normalizeWeather(raw: string): WorldWeather2D {
+  const wx = raw.toLowerCase();
+  if (wx.includes('rain')) return 'rain';
+  if (wx.includes('snow')) return 'snow';
+  if (wx.includes('fog') || wx.includes('mist')) return 'fog';
+  return 'clear';
+}
+
+function toValid2DAction(clip: string): LayerKey['action'] {
+  if ((actions as readonly string[]).includes(clip)) return clip as LayerKey['action'];
+  if (clip === 'sit' || clip === 'sitting') return 'seated';
+  if (clip === 'lie' || clip === 'sleep') return 'sleeping';
+  if (clip === 'run' || clip === 'sprint') return 'walk';
+  return 'idle';
+}
+
+function nearestTone(hex: string): (typeof tones)[number] {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return 'olive';
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+  if (lum > 205) return 'peach';
+  if (lum > 155) return 'olive';
+  if (lum > 110) return 'chestnut';
+  return 'espresso';
+}
+
+export interface Scene2DHandoffPayload {
+  name: string;
+  worldScene: WorldScene2D;
+  layers: Layer[];
+}
+
+let pendingHandoff2D: Scene2DHandoffPayload | null = null;
+
+export function stageCurrentWorldLocation2D(opts: {
+  game: Game;
+  place: Place;
+  roomId: string | null;
+  mode: 'interior' | 'exterior';
+  worldX: number;
+  worldZ: number;
+  view: WorldView2DAngle;
+  tilt: number;
+  zoom: number;
+  timeMinutes: number;
+  weather: string;
+  actors: {
+    id: string;
+    name: string;
+    palette: RigPalette;
+    x: number;
+    y: number;
+    z: number;
+    yawRad: number;
+    clip: string;
+  }[];
+}): void {
+  const roomName = opts.roomId
+    ? (roomsOfPlace(opts.game.world.places[opts.place.id] ?? opts.place).find((r) => r.id === opts.roomId)?.name ?? opts.roomId)
+    : 'Exterior Street';
+  const label = `${opts.place.name} — ${roomName}`;
+  const worldScene: WorldScene2D = {
+    packId: 'active-save',
+    placeId: opts.place.id,
+    roomId: opts.roomId,
+    mode: opts.mode,
+    worldX: opts.worldX,
+    worldZ: opts.worldZ,
+    label,
+    view: opts.view,
+    tilt: Math.max(0, Math.min(1, opts.tilt)),
+    zoom: Math.max(0.5, Math.min(2.5, opts.zoom)),
+    panX: 0,
+    panY: 0,
+    timeMinutes: Math.max(0, Math.min(1439, Math.round(opts.timeMinutes))),
+    weather: normalizeWeather(opts.weather),
+    depthSort: true,
+  };
+  const staged = opts.actors.slice(0, 4);
+  const layers: Layer[] = staged.map((a, idx) => {
+    const l = makeLayer(idx + 1, 'rig');
+    const spread = staged.length > 1 ? 36 + (idx / Math.max(1, staged.length - 1)) * 28 : 50;
+    const xPct = Math.round(Math.max(14, Math.min(86, spread + (idx > 0 ? a.x * 2.5 : 0))));
+    const yPct = Math.round(Math.max(66, Math.min(90, 86 + (opts.mode === 'interior' ? a.z * 2.2 : 0))));
+    const yawDeg = Math.round(((a.yawRad * 180) / Math.PI) % 360);
+    const wrappedYaw = yawDeg > 180 ? yawDeg - 360 : yawDeg < -180 ? yawDeg + 360 : yawDeg;
+    Object.assign(l, {
+      name: a.name || `Actor ${idx + 1}`,
+      species: a.palette.speciesModel || 'human',
+      mode: 'cel',
+      yaw: Math.max(-180, Math.min(180, wrappedYaw || (idx % 2 === 0 ? 40 : -40))),
+      tone: nearestTone(a.palette.skin),
+      tint: a.palette.top || '#386776',
+      hairColor: a.palette.hair || '#472a3a',
+      keys: [{ ...makeLayerKey(0, xPct, yPct), action: toValid2DAction(a.clip) }],
+    });
+    return l;
+  });
+  pendingHandoff2D = {
+    name: `${opts.place.name} (2D)`,
+    worldScene,
+    layers,
+  };
+  if (typeof window !== 'undefined') {
+    window.location.hash = '#scene-studio';
+  }
+}
+
+export function consumeScene2DHandoff(): Scene2DHandoffPayload | null {
+  const payload = pendingHandoff2D;
+  pendingHandoff2D = null;
+  return payload;
+}
+
+export function syncWorldLocation2DTo3D(ws: WorldScene2D, proj3D: Scene3DProject): Scene3DProject {
+  proj3D.location = {
+    packId: ws.packId,
+    placeId: ws.placeId,
+    roomId: ws.roomId,
+    mode: ws.mode,
+    worldX: ws.worldX,
+    worldZ: ws.worldZ,
+    label: ws.label,
+  };
+  proj3D.atmosphere.timeMinutes = Math.max(0, Math.min(1439, Math.round(ws.timeMinutes)));
+  proj3D.atmosphere.weather = ws.weather;
+  return proj3D;
+}
+
+export function syncWorldLocation3DTo2D(proj3D: Scene3DProject, prev?: WorldScene2D): WorldScene2D {
+  return {
+    packId: proj3D.location.packId,
+    placeId: proj3D.location.placeId,
+    roomId: proj3D.location.roomId,
+    mode: proj3D.location.mode,
+    worldX: proj3D.location.worldX,
+    worldZ: proj3D.location.worldZ,
+    label: proj3D.location.label,
+    view: prev?.view ?? 'side-2d',
+    tilt: prev?.tilt ?? 0,
+    zoom: prev?.zoom ?? 1,
+    panX: prev?.panX ?? 0,
+    panY: prev?.panY ?? 0,
+    timeMinutes: Math.max(0, Math.min(1439, Math.round(proj3D.atmosphere.timeMinutes))),
+    weather: proj3D.atmosphere.weather,
+    depthSort: prev?.depthSort ?? true,
+  };
 }
 
 export function sync2DLayersTo3DActors(layers: readonly Layer[], existing: readonly Scene3DActor[]): Scene3DActor[] {
