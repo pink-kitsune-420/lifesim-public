@@ -358,9 +358,10 @@ export class ActorBillboards2D {
         const cosEl = Math.cos(el);
         const sinEl = Math.sin(el);
         const camFront = e.restSeatFacingRad !== undefined ? Math.cos(e.restSeatFacingRad + headingRad) : 1;
+        const frontGate = Math.max(0, Math.min(1, (camFront + 0.35) / 0.5));
         const bias = e.couchLying
           ? Math.min(0.5, Math.max(0, camFront + 0.35) * 0.34 + sinEl * 0.32)
-          : Math.min(0.84, Math.max(Math.max(0, camFront) * 0.44, sinEl * 0.88));
+          : Math.min(0.84, Math.max(Math.max(0, camFront) * 0.44, sinEl * 0.88)) * frontGate;
         px += -Math.sin(headingRad) * cosEl * bias;
         py += sinEl * bias;
         pz += Math.cos(headingRad) * cosEl * bias;
