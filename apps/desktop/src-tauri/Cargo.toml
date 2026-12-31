@@ -1,6 +1,6 @@
 [package]
 name = "lifesim-desktop"
-version = "0.12.3-alpha"
+version = "0.12.4-alpha"
 description = "lifesim desktop app"
 license = "Apache-2.0"
 edition = "2021"

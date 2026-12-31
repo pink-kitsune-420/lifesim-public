@@ -6,6 +6,20 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+## [0.12.4-alpha] - 2026-12-31
+
+### Added
+
+- Added the **Creator Export & Assets** studio modal (`WorldCameraMenu` → `Studio & Director Tools`, plus quick `Export Scene (.glb)` shortcut) with portable PBR material baking, collection-organized scenes (`01_Characters`..`05_Cameras_Lights`), Blender 3.6 LTS / 4.0+ setup script (`setup_in_blender.py`), `manifest.json`, and `Apache-2.0` `LICENSE-EXPORT.txt` notice across **Blender Bundle (`.zip`)**, **Universal 3D (`.glb`)**, and **3D Print Mesh (`.stl`)**.
+- Added **Characters & Cast** export (Export Slice 2): **Rigged Armature** vs. **Baked Static Mesh**, **Current Pose** vs. **Neutral Bind Pose (T/A)** rest reset without mutating live rigs, multi-character X-axis cast lineup spacing, paired **OC Passport JSON** bundling inside Blender character ZIPs, standalone passport download, and Look Studio `Export 3D (.glb)` / `Blender Bundle (.zip)` buttons.
+- Added **Buildings & Rooms**, **Props & Vehicles**, and **World / Pack** export (Export Slice 3): portable `.lifesim-building.json` blueprints (with a `HouseBoard` `Export Blueprint (.json)` button), searchable era-aware Props & `RIDES`-backed Vehicles catalog centered and floor-grounded at `(0, 0, 0)`, and playable district `lifesim-pack` JSON/ZIP bundles with optional simplified 3D town block `.glb` meshes.
+- Added **Import & Overrides** (Export Slice 4): client-side round-trip importer auto-detecting `.lifesim-building.json`, `.lifesim-pack.json`, adult OC Passport JSONs, and bundle `.zip` archives, plus **custom `.glb` mesh override slots** (25 MB cap, glTF 2.0 header validation, triangle budget warnings, auto meter/ground normalization, IndexedDB persistence, live room prop replacement, and automatic procedural fallback in multiplayer).
+
+### Fixed
+
+- Fixed seamless indoor scene exports to extract only the active promoted building shell/doors/props (`StreetScene.getBuildingExportAt()`) and residents inside building bounds (reducing `Your flat` living room bundles from 36.67 MB / 10 actors to ~4.1 MB / 1 actor with `03_Architecture` included).
+- Fixed primary button hover contrast in `CreatorExportModal` so the amber primary CTA keeps crisp dark text on hover/tap across desktop and mobile.
+
 ## [0.12.3-alpha] - 2026-12-31
 
 ### Added
