@@ -135,7 +135,7 @@ import { benchIn, benchOf, cellFor, cellsOf, heldLook, heldThings, stocksSpot, t
 import { houseEntrySpot, type HouseRoomZone } from './house-furnish';
 import { bookOf } from './house-scene';
 import { CHUNK_METRES, OpenWorld, type OutdoorDoor } from './open-world';
-import { actPerch, type ActPerchOptions, type Perch } from './perches';
+import { actPerch, SEAT_SURFACE, type ActPerchOptions, type Perch } from './perches';
 import { roomForAct, type ActPlace } from './player-act';
 import { Residents } from './residents';
 import { resolveRoomTemplateKind, roomTheme } from './room-themes';
@@ -3402,7 +3402,24 @@ export class WorldController {
   /** Physical seat height in metres at a world position (or `undefined` for legacy standard seats). */
   localSeatHeightAt(x: number, z: number, y: number, ride?: WorldActorState['rides']): number | undefined {
     if (ride?.spec.deck?.seatHeightM !== undefined) return ride.spec.deck.seatHeightM;
-    if (!this.outside.active) return this.zone.plan?.architecture?.seatHeightM;
+    if (!this.outside.active) {
+      const props = this.zone.plan?.props;
+      if (props?.length) {
+        let bestDist = Infinity;
+        let bestH: number | undefined;
+        for (const p of props) {
+          const sh = SEAT_SURFACE[p.kind];
+          if (sh === undefined || p.wall) continue;
+          const d = Math.hypot(x - p.x, z - p.z);
+          if (d <= Math.max(p.w, p.d) * 0.65 + 0.25 && d < bestDist) {
+            bestDist = d;
+            bestH = sh;
+          }
+        }
+        if (bestH !== undefined) return bestH;
+      }
+      return this.zone.plan?.architecture?.seatHeightM;
+    }
     return this.outside.open.architectureAt(x, z, y)?.seatHeightM;
   }
 

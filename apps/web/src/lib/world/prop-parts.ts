@@ -907,13 +907,24 @@ export function buildProp(
         cyl(-w * 0.32, 0, -d / 2 + 0.04, 0.03, 0.38, '#3b82b8'),
         cyl(0, 0.08, -d / 2 + 0.02, 0.09, 0.16, '#5f676e'),
       ];
-    case 'bath':
+    case 'bath': {
+      const wt = 0.08;
+      const innerW = Math.max(0.4, w - wt * 2);
+      const innerD = Math.max(0.3, d - wt * 2);
       return [
-        box(0, 0, 0, w, 0.56, d, '#ffffff'),
-        box(0, 0.555, 0, w - 0.16, 0.012, d - 0.16, '#a9d6e2'),
-        cyl(-w / 2 + 0.14, 0.56, 0, 0.04, 0.2, METAL),
-        box(-w / 2 + 0.2, 0.74, 0, 0.16, 0.035, 0.035, METAL),
+        // Tub floor & 4 hollow perimeter walls (y = 0..0.56)
+        box(0, 0, 0, w, 0.08, d, '#f4f7f9'),
+        box(0, 0.08, -d / 2 + wt / 2, w, 0.48, wt, '#ffffff'),
+        box(0, 0.08, d / 2 - wt / 2, w, 0.48, wt, '#ffffff'),
+        box(-w / 2 + wt / 2, 0.08, 0, wt, 0.48, innerD, '#ffffff'),
+        box(w / 2 - wt / 2, 0.08, 0, wt, 0.48, innerD, '#ffffff'),
+        // Recessed pale water surface inside the hollow cavity (y = 0.40)
+        { ...box(0, 0.39, 0, innerW, 0.02, innerD, '#9fd5e6'), glass: true as const },
+        // Faucet & spout at the -w/2 end
+        cyl(-w / 2 + 0.12, 0.56, 0, 0.04, 0.2, METAL),
+        box(-w / 2 + 0.19, 0.74, 0, 0.16, 0.035, 0.035, METAL),
       ];
+    }
     case 'shower':
       return [
         box(0, 0, 0, w, 0.1, d, '#ffffff'),

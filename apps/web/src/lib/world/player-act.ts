@@ -38,6 +38,7 @@ export type RigPropKind =
   | 'plate-utensil'
   | 'bed-blanket'
   | 'mirror-vanity'
+  | 'toilet-seat'
   | 'wardrobe-doors'
   | 'lounge-mug'
   | 'lounge-phone'
@@ -84,7 +85,7 @@ const ANYWHERE: ActPlace = { tags: [], kinds: [], side: 'on', posture: 'stand', 
 
 const SEAT: ActPlace = {
   tags: ['sofa', 'sit'],
-  kinds: ['sofa', 'armchair', 'bench', 'chair', 'stool'],
+  kinds: ['sofa', 'armchair', 'bench', 'backless-bench', 'chair', 'stool'],
   side: 'on',
   posture: 'sit',
   motion: 'lounging',
@@ -117,7 +118,8 @@ const PLACES: Partial<Record<RigPropKind, ActPlace>> = {
   'tabletop-board': { ...DESK, tags: ['sit', 'table'], motion: 'working' },
   'plate-utensil': { ...DESK, tags: ['sit', 'cook'], motion: 'eating-drinking' },
   'bed-blanket': { tags: ['bed', 'sleep'], kinds: ['bed'], side: 'on', posture: 'lie', motion: 'sleeping' },
-  'mirror-vanity': { tags: ['vanity', 'groom', 'hygiene', 'shower'], kinds: ['sink'], side: 'front', posture: 'stand', motion: 'reaching' },
+  'mirror-vanity': { tags: ['vanity', 'groom', 'hygiene', 'shower'], kinds: ['vanity', 'sink'], side: 'front', posture: 'stand', motion: 'reaching' },
+  'toilet-seat': { tags: ['toilet', 'bathroom', 'hygiene'], kinds: ['toilet'], side: 'on', posture: 'sit', motion: 'seated' },
   'wardrobe-doors': { tags: ['clothes', 'wardrobe'], kinds: ['wardrobe'], side: 'front', posture: 'stand', motion: 'reaching' },
   'lounge-mug': { ...SEAT, motion: 'eating-drinking' },
   'lounge-phone': SEAT,

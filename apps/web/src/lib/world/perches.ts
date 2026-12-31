@@ -31,22 +31,27 @@ const STANDING: readonly [tags: string[], kinds: PropKind[], side: Side][] = [
   [['shop', 'clothes', 'groceries'], ['clothes-rack', 'goods-shelf', 'crates', 'wardrobe', 'washer'], 'front'],
   [['workout', 'fitness'], ['treadmill', 'weights', 'mat'], 'on'],
 ];
-const SEATS: readonly PropKind[] = ['chair', 'stool', 'armchair', 'sofa', 'bench'];
+const SEATS: readonly PropKind[] = ['chair', 'stool', 'armchair', 'sofa', 'bench', 'backless-bench'];
 const BEDS: readonly PropKind[] = ['bed', 'sofa'];
 
 /** Heights of worktops that have something standing over them. */
 const WORKTOP: Partial<Record<PropKind, number>> = { stove: 0.94, sink: 0.91, 'kitchen-unit': 0.91, 'cafe-counter': 1, 'bar-counter': 1.05 };
 
 /** Seat cushion, mattress, shower tray, and tub water heights (metres above floor) so sitting/lying never uses backrest height `prop.h`. */
-const SEAT_SURFACE: Partial<Record<PropKind, number>> = {
-  chair: 0.45,
-  stool: 0.52,
-  bench: 0.45,
+export const SEAT_SURFACE: Partial<Record<PropKind, number>> = {
+  chair: 0.48,
+  stool: 0.69,
+  bench: 0.46,
+  'backless-bench': 0.44,
   armchair: 0.47,
   sofa: 0.47,
-  bed: 0.54,
+  bed: 0.5,
+  'exam-bed': 0.72,
+  toilet: 0.41,
   shower: 0.1,
-  bath: 0.24,
+  bath: 0.14,
+  treadmill: 0.175,
+  mat: 0.034,
 };
 
 /** How far from the furniture people stand. */
@@ -56,7 +61,7 @@ function beside(p: PlacedProp, side: Side): { x: number; z: number; yaw: number 
   const facing = (p.turns * Math.PI) / 2;
   // The screen of a treadmill is at its far end.
   if (side === 'on') {
-    const forwardOffset = p.kind === 'bed' ? 0.18 : p.kind === 'sofa' || p.kind === 'armchair' ? 0.14 : p.kind === 'chair' ? 0.05 : 0;
+    const forwardOffset = p.kind === 'sofa' || p.kind === 'armchair' ? 0.14 : p.kind === 'toilet' ? 0.06 : p.kind === 'chair' ? 0.05 : 0;
     return {
       x: p.x + Math.sin(facing) * forwardOffset,
       z: p.z + Math.cos(facing) * forwardOffset,
@@ -130,7 +135,7 @@ export function actPerch(
     // Smart inward facing: chairs and stools beside a dining table or desk face the table/desk cleanly.
     if (side === 'on' && (prop.kind === 'chair' || prop.kind === 'stool')) {
       const nearTable = props
-        .filter((p) => (p.kind === 'table' || p.kind === 'desk') && !p.wall)
+        .filter((p) => (p.kind === 'table' || p.kind === 'long-table' || p.kind === 'desk' || p.kind === 'island') && !p.wall)
         .map((p) => ({ p, d: Math.hypot(p.x - spot.x, p.z - spot.z) }))
         .filter((e) => e.d > 0.15 && e.d <= 1.25)
         .sort((a, b) => a.d - b.d)[0];
@@ -157,8 +162,8 @@ export function actPerch(
         seatSlots: spot.seatSlots,
       };
     }
-    // Stand a little side-on, toward the viewer, so the work in front of them can be seen.
-    const lean = [0.8, -0.8].sort((a, b) => Math.cos(yaw + b) + Math.sin(yaw + b) * 0.1 - Math.cos(yaw + a) - Math.sin(yaw + a) * 0.1)[0]!;
+    // Stand gently side-on toward the viewer while still clearly facing the appliance/station.
+    const lean = [0.18, -0.18].sort((a, b) => Math.cos(yaw + b) + Math.sin(yaw + b) * 0.1 - Math.cos(yaw + a) - Math.sin(yaw + a) * 0.1)[0]!;
     on.reach = {
       x: Math.sign(lean) * Math.min(0.3, Math.max(0.08, (prop.turns % 2 ? prop.d : prop.w) / 2 - 0.19)),
       z: GAP + Math.min(0.26, prop.d / 2),
@@ -202,12 +207,32 @@ export function perchFor(
   const free = (p: { x: number; z: number }) => !taken.some((q) => Math.hypot(p.x - q.x, p.z - q.z) < 0.45);
   if (posture === 'sit') {
     const seat = nearest(SEATS, 'on', at, props, taken);
-    if (seat) return { x: seat.x, z: seat.z, yaw: seat.yaw, posture };
+    if (seat) {
+      const p = seat.prop;
+      const turns = ((Math.round(seat.yaw / (Math.PI / 2)) % 4) + 4) % 4;
+      return {
+        x: seat.x,
+        z: seat.z,
+        yaw: seat.yaw,
+        posture,
+        on: { surface: SEAT_SURFACE[p.kind] ?? p.y + p.h, reach: { x: 0, z: 0 }, foot: { x: p.x, z: p.z, w: p.w, d: p.d }, turns },
+      };
+    }
     return { ...clamp(at.x, at.z), yaw: 0, posture: spot?.tags?.includes('workout') ? 'sit' : 'stand' };
   }
   if (posture === 'lie') {
     const bed = nearest(BEDS, 'on', at, props, taken);
-    if (bed) return { x: bed.x, z: bed.z, yaw: bed.yaw, posture };
+    if (bed) {
+      const p = bed.prop;
+      const turns = ((Math.round(bed.yaw / (Math.PI / 2)) % 4) + 4) % 4;
+      return {
+        x: bed.x,
+        z: bed.z,
+        yaw: bed.yaw,
+        posture,
+        on: { surface: SEAT_SURFACE[p.kind] ?? p.y + p.h, reach: { x: 0, z: 0 }, foot: { x: p.x, z: p.z, w: p.w, d: p.d }, turns },
+      };
+    }
   }
   for (const [tags, kinds, side] of STANDING) {
     if (!tags.some((t) => spot?.tags?.includes(t))) continue;

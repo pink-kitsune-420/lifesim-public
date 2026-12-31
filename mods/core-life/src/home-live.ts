@@ -17,7 +17,7 @@ export const ROOM_CLUTTER_FLAG = 'roomClutter';
 export type HomeDomain = 'bed' | 'grooming' | 'wardrobe' | 'laundry' | 'tidy' | 'couch';
 export type BedMode = 'nap' | 'sleep' | 'breathe';
 export type BedAttireMode = 'outfit' | 'pajamas' | 'underwear';
-export type SeatFurnitureKind = 'chair' | 'armchair' | 'sofa' | 'bench' | 'stool' | 'bed' | 'shower' | 'bath';
+export type SeatFurnitureKind = 'chair' | 'armchair' | 'sofa' | 'bench' | 'stool' | 'bed' | 'shower' | 'bath' | 'toilet';
 export type SeatLegStyle = 'relaxed' | 'crossed' | 'tucked';
 export type LieStyle = 'curled-side' | 'supine-sprawl';
 export type RestPoseId =
@@ -627,7 +627,7 @@ function groomingStepsFor(activity: GroomingActivity, labels: HomeEraLabels): Li
   }
   if (activity === 'toilet') {
     return [
-      { id: 'use', label: 'Use restroom', clip: 'sit-lean', propKind: 'mirror-vanity', foley: 'splash', vfx: 'none', minutes: 3 },
+      { id: 'use', label: 'Use restroom', clip: 'sit-lean', propKind: 'toilet-seat', foley: 'splash', vfx: 'none', minutes: 3 },
       { id: 'hands', label: 'Wash hands', clip: 'wash-scrub', propKind: 'sink', foley: 'splash', vfx: 'suds', minutes: 2 },
     ];
   }
@@ -647,7 +647,7 @@ export function startGroomingLive(
   const labels = homeEraLabelsOf(game.world);
   const activity: GroomingActivity = opts.activity ?? 'mirror';
   const roomId = currentRoomIdOf(game, actorId, opts.roomId);
-  const inStall = activity === 'shower' || activity === 'bath';
+  const inStall = activity === 'shower' || activity === 'bath' || activity === 'toilet';
   const state: HomeLiveState = {
     actorId,
     placeId,
@@ -658,7 +658,7 @@ export function startGroomingLive(
     groomingActivity: activity,
     ...(inStall
       ? {
-          restPose: activity === 'bath' ? 'lying-reclined' : 'idle',
+          restPose: activity === 'bath' ? 'lying-reclined' : activity === 'toilet' ? 'seated' : 'idle',
           seatKind: opts.seatKind ?? activity,
           seatSlot: 0,
           nudgeX: 0,
