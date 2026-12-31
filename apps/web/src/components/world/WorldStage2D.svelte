@@ -4,6 +4,7 @@
   import { skylineAt } from '../../lib/world/skyline';
   import { talkPartnerOf } from '../../lib/world/world-talk';
   import WorldCameraMenu from './WorldCameraMenu.svelte';
+  import { stageCurrentWorldLocation2D } from '../../lib/scene3d/scene3d-bridge';
   let cameraMenuOpen = $state(false);
   import { onDestroy, onMount, untrack } from 'svelte';
   import { isTree, type OutdoorObject } from '../../lib/world/open-world';
@@ -42,10 +43,11 @@
     takePlatedBite,
     treeId,
     wearClosetItem,
+    weatherOver,
     type ArtStylePreset,
     type CouchPropKind,
   } from '@lifesim/bundled';
-  import { ADULT_AGE } from '@lifesim/engine';
+  import { ADULT_AGE, minuteOfDay } from '@lifesim/engine';
   import { currentArtStyle } from '../../lib/art-style.svelte';
   import {
     createMotionCadenceStepper,
@@ -4045,6 +4047,42 @@
       panelTestId="world-2d-controls-panel"
       {choreoActiveLabel}
       onStopChoreo={() => worldChoreographySession.stop()}
+      onStageIn2DStudio={() => {
+        const g = session.game;
+        const ctrl = worldCtrl;
+        if (!g || !ctrl) return;
+        const place = g.world.places[g.player.location];
+        if (!place) return;
+        const zone = ctrl.getZone();
+        const me = ctrl.getPlayer();
+        const isExt = ctrl.isOutside && !street.insideBuilding;
+        const placeRooms = roomsOfPlace(place);
+        const resolvedRoomId = isExt ? null : (placeRooms.find((r) => r.id === zone.room?.id)?.id ?? placeRooms[0]?.id ?? null);
+        const npcs = (isExt ? ctrl.getNpcsPresent() : ctrl.getNpcsInRoom()).slice(0, 3);
+        stageCurrentWorldLocation2D({
+          game: g,
+          place,
+          roomId: resolvedRoomId,
+          mode: isExt ? 'exterior' : 'interior',
+          worldX: isExt ? me.x : 0,
+          worldZ: isExt ? me.z : 0,
+          view,
+          tilt,
+          zoom,
+          timeMinutes: minuteOfDay(g.world.time),
+          weather: weatherOver(g.world)?.id ?? 'clear',
+          actors: [me, ...npcs].map((a) => ({
+            id: a.id,
+            name: a.name,
+            palette: palettes.of(g, session.version, a, undefined, adultAllowed),
+            x: a.id === me.id ? 0 : Math.max(-2.5, Math.min(2.5, a.x - me.x)),
+            y: a.y,
+            z: a.id === me.id ? 0 : Math.max(-2, Math.min(2, a.z - me.z)),
+            yawRad: a.yawRad,
+            clip: a.motion || 'idle',
+          })),
+        });
+      }}
     >
       <div class="wcm-section">
         <span class="wcm-label">Zoom</span>

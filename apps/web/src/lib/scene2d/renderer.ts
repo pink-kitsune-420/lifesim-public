@@ -19,6 +19,8 @@ import type { Rig3DInstance } from '../rig3d/rig3d-types';
 import { evaluateRig2DFrame, paintRigActor, type Rig2DActorFrame } from '../rig2d';
 import { actorStyle, at, pins, pixelFinish, spriteIndex, type Layer, type Project } from './project';
 import { lowerInk } from './paint';
+import { prepareWorld2DFrame, worldZFromScreenY, type World2DDrawable } from './world-stage-2d';
+import type { Game } from '@lifesim/engine';
 
 export const width = 1280,
   height = 720;
@@ -95,7 +97,7 @@ export class SceneRenderer {
     this.scene.add(this.keyLight, this.rimLight, this.hemiLight);
   }
   async prepare(p: Project) {
-    const srcs = new Set([p.backdrop, ...p.layers.map((l) => l.src)].filter((s) => s && s !== 'none'));
+    const srcs = new Set([p.backdrop, ...p.layers.map((l) => l.src)].filter((s) => s && s !== 'none' && s !== 'world'));
     const entries = await Promise.all([...srcs].map(async (s) => [s, this.images.get(s) ?? (await decode(s))] as const));
     this.images = new Map(entries);
     this.mattes.clear();
@@ -108,7 +110,7 @@ export class SceneRenderer {
     this.gl?.dispose();
     this.gl?.forceContextLoss();
   }
-  private pose(l: Layer, p: Project, index: number, ctx: CanvasRenderingContext2D): Pose {
+  private pose(l: Layer, p: Project, index: number, ctx: CanvasRenderingContext2D, autoScale = 1): Pose {
     const render = actorStyle(l)?.render ?? p.pack?.render ?? resolveArtStyle(p.style).render;
     const styleProfile = resolveStyleProfile(render);
     const shapeKey = bodyShapeCacheKey(styleProfile);
@@ -176,7 +178,7 @@ export class SceneRenderer {
       .rotate(key.angle)
       // Keep taller base rigs in the default framing. Attached art inherits
       // this matrix, and an animation never rescales itself during a pose.
-      .scale(key.scale / (100 * Math.max(1, palette.heightScale ?? 1)));
+      .scale((key.scale * autoScale) / (100 * Math.max(1, palette.heightScale ?? 1)));
     return { matrix, frame, actor: a };
   }
   private actor(ctx: CanvasRenderingContext2D, l: Layer, p: Project, pose: Pose, portrait: boolean) {
@@ -321,16 +323,25 @@ export class SceneRenderer {
       }
     }
   }
-  draw(ctx: CanvasRenderingContext2D, p: Project, index: number, only = 0, portrait = false) {
-    const background = this.images.get(p.backdrop);
-    const behind = !!p.pack && !p.pack.finish.includeBackdrop;
+  draw(ctx: CanvasRenderingContext2D, p: Project, index: number, only = 0, portrait = false, activeGame?: Game | null) {
+    const useWorld = p.backdrop === 'world' && !!p.worldScene && !only;
+    const worldFrame = useWorld
+      ? prepareWorld2DFrame(p.worldScene!, width, height, p.style, p.pack, index / Math.max(1, p.fps), activeGame ?? null)
+      : null;
+    const background = useWorld ? undefined : this.images.get(p.backdrop);
+    const behind = !useWorld && !!p.pack && !p.pack.finish.includeBackdrop;
     const paintBackground = () => {
+      if (worldFrame) {
+        worldFrame.drawBackground(ctx);
+        return;
+      }
       if (!background || only) return;
       const scale = Math.max(width / background.width, height / background.height);
       const w = background.width * scale,
         h = background.height * scale;
       ctx.drawImage(background, (width - w) / 2, (height - h) / 2, w, h);
     };
+    const autoScale = worldFrame && !portrait ? worldFrame.autoFitScale : 1;
     ctx.save();
     try {
       ctx.clearRect(0, 0, width, height);
@@ -347,7 +358,7 @@ export class SceneRenderer {
           a.rig.dispose();
           this.actors.delete(id);
         }
-      for (const l of p.layers) if (l.type === 'rig') poses.set(l.id, this.pose(l, p, index, ctx));
+      for (const l of p.layers) if (l.type === 'rig') poses.set(l.id, this.pose(l, p, index, ctx, autoScale));
       if (portrait && only) {
         const pose = poses.get(only);
         if (pose) {
@@ -361,8 +372,9 @@ export class SceneRenderer {
         }
       }
       this.points.clear();
-      for (const l of p.layers) {
-        if (l.hidden || (only && l.id !== only && l.parent !== only)) continue;
+
+      const drawLayer = (l: Layer) => {
+        if (l.hidden || (only && l.id !== only && l.parent !== only)) return;
         const key = at(l.keys, index);
         ctx.save();
         try {
@@ -386,7 +398,7 @@ export class SceneRenderer {
             } else this.actor(ctx, l, p, pose, portrait);
           } else {
             const img = this.images.get(l.src);
-            if (!img) continue;
+            if (!img) return;
             const parent = poses.get(l.parent);
             let size = 220;
             if (parent) {
@@ -422,7 +434,24 @@ export class SceneRenderer {
         } finally {
           ctx.restore();
         }
+      };
+
+      if (worldFrame && p.worldScene?.depthSort) {
+        const layerById = new Map(p.layers.map((l) => [l.id, l]));
+        const items: World2DDrawable[] = [...worldFrame.drawables];
+        p.layers.forEach((l, orderIdx) => {
+          if (l.hidden) return;
+          const refLayer = l.parent ? (layerById.get(l.parent) ?? l) : l;
+          const refKey = at(refLayer.keys, index);
+          const z = worldZFromScreenY(worldFrame.proj, (refKey.y * height) / 100) + (l.parent ? 0.01 : 0) + orderIdx * 1e-4;
+          items.push({ z, draw: () => drawLayer(l) });
+        });
+        for (const item of items.sort((a, b) => a.z - b.z)) item.draw(ctx);
+      } else {
+        if (worldFrame) for (const d of [...worldFrame.drawables].sort((a, b) => a.z - b.z)) d.draw(ctx);
+        for (const l of p.layers) drawLayer(l);
       }
+      if (worldFrame) worldFrame.drawOverlay(ctx);
       if (p.pack) this.finish.apply(ctx, p.pack);
       if (behind) {
         ctx.save();

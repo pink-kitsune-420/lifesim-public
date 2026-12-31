@@ -3,8 +3,19 @@
   import { paintRain, paintSnow, rainAround, snowAround } from '../../lib/world/rain';
   import { skylineAt } from '../../lib/world/skyline';
   import { onDestroy, onMount } from 'svelte';
-  import { boutOf, figureKeyOf, isAdultHooksAllowed, isLost, roomsOfPlace, standoffOf } from '@lifesim/bundled';
-  import { ADULT_AGE, SLOTS, fmtClock } from '@lifesim/engine';
+  import {
+    boutOf,
+    figureKeyOf,
+    isAdultHooksAllowed,
+    isLost,
+    rigPaletteFromVisualSpec,
+    roomsOfPlace,
+    standoffOf,
+    visualSpecFromCharacter,
+    weatherOver,
+  } from '@lifesim/bundled';
+  import { ADULT_AGE, SLOTS, fmtClock, minuteOfDay } from '@lifesim/engine';
+  import { stageCurrentWorldLocation2D } from '../../lib/scene3d/scene3d-bridge';
   import { currentArtStyle } from '../../lib/art-style.svelte';
   import {
     createMotionCadenceStepper,
@@ -94,6 +105,51 @@
     const g = session.game;
     return street.area || (g && g.world.places[g.player.location]?.name) || 'World';
   });
+  function stageHereIn2DStudio() {
+    const g = session.game;
+    const ctrl = worldCtrl;
+    if (!g || !ctrl) return;
+    const place = g.world.places[g.player.location];
+    if (!place) return;
+    const zone = ctrl.getZone();
+    const me = ctrl.getPlayer();
+    const isExt = ctrl.isOutside && !street.insideBuilding;
+    const placeRooms = roomsOfPlace(place);
+    const resolvedRoomId = isExt ? null : (placeRooms.find((r) => r.id === zone.room?.id)?.id ?? placeRooms[0]?.id ?? null);
+    const npcs = (isExt ? ctrl.getNpcsPresent() : ctrl.getNpcsInRoom()).slice(0, 3);
+    stageCurrentWorldLocation2D({
+      game: g,
+      place,
+      roomId: resolvedRoomId,
+      mode: isExt ? 'exterior' : 'interior',
+      worldX: isExt ? me.x : 0,
+      worldZ: isExt ? me.z : 0,
+      view: 'side-2d',
+      tilt: 0,
+      zoom: 1,
+      timeMinutes: minuteOfDay(g.world.time),
+      weather: weatherOver(g.world)?.id ?? 'clear',
+      actors: [me, ...npcs].map((a) => {
+        const ch = a.id === g.player.id ? g.player : g.world.characters[a.id];
+        const pal = rigPaletteFromVisualSpec(ch ? visualSpecFromCharacter(ch) : {}, {
+          actorId: a.id,
+          age: ch?.age ?? ADULT_AGE,
+          dressState: 'clothed',
+        });
+        return {
+          id: a.id,
+          name: a.name,
+          palette: pal,
+          x: a.id === me.id ? 0 : Math.max(-2.5, Math.min(2.5, a.x - me.x)),
+          y: a.y,
+          z: a.id === me.id ? 0 : Math.max(-2, Math.min(2, a.z - me.z)),
+          yawRad: a.yawRad,
+          clip: a.motion || 'idle',
+        };
+      }),
+    });
+  }
+
   let focusedNpcId = $state<string | null>(null);
   let roomNpcs = $state<WorldStageActor[]>([]);
   let showHistory = $state(false);
@@ -538,6 +594,7 @@
           {#if onPlayCutscene}
             <button type="button" class="vn-cutscene-btn" onclick={onPlayCutscene}>▶ Cutscene</button>
           {/if}
+          <button type="button" class="vn-cutscene-btn" data-testid="vn-stage-2d-studio-btn" onclick={stageHereIn2DStudio}> Stage Here (2D) </button>
           <button type="button" class:active={showHistory} aria-pressed={showHistory} onclick={() => (showHistory = !showHistory)}>
             {showHistory ? 'Compact' : 'History'}
           </button>

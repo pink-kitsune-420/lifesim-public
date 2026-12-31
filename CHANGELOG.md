@@ -6,6 +6,13 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+## [0.12.8-alpha] - 2026-12-31
+
+- Added a unified **`2D Stage | 3D Stage`** toggle inside Scene Studio (`#scene-studio`) with shared cast sync, bidirectional World/Location/Time/Weather sync, and one-click **`Snap → 2D Backdrop`** capturing clean actor-hidden 3D plates.
+- Added live in-game **3D interiors & exterior streets** across all 13 built-in world packs plus Active Save, multi-actor 3D director (1–4 actors, floor-plane drag, Alt+wheel rotate, furniture hotspot snapping, placeable catalog props and custom `.glb`/`.vrm`), keyframed 3D camera (`Smooth` / `Linear` / `Cut`, 5 framing presets, rule-of-thirds/safe-frame guides), Time-of-Day/Weather/Shader/3-point lighting, and `.lifesim-scene3d.json`, PNG, PNG sequence `.zip`, WebM video, Blender Bundle `.zip`, and `.glb` exports.
+- Upgraded **2D Stage** to open directly on live in-game **Your Flat — Living Room** (with Evening Harbor and Transparent kept as presets), adding `Side / VN`, `Angled`, and `Top-Down` perspectives (`Tilt`, `View zoom`, `Pan X/Y`), depth-sorted 2D furniture & street props, clickable furniture snap spots, animated rain/snow/fog and night lighting, backward-compatible `worldScene` persistence in `.lifesim-scene.json`, PNG/ZIP export parity, and live 2D room/street plates inside **2D Puppet Animator**.
+- Added one-click live gameplay handoffs from **`WorldStage3D`** (`Stage Here (3D Studio)`), **`WorldStage2D`** (`Stage Here (2D Studio)`), and **`WorldStageVN`** (`Stage Here (2D)`) pre-loading the active room/street (including walk-in buildings), perspective, time, weather, and nearby cast.
+
 ## [0.12.7-alpha] - 2026-12-31
 
 - Upgraded 2D Puppet Animator and cutout/Live2D exporters to use the real illustrated (`ink`, `cel`, `paint`, `paper`, `pixel`) and chibi (`Chibi A · Rounded`, `Chibi B · Compact`, saved chibi) puppets with saved `CharacterDesigner` look parity; `basewear` and `uncensored` pair the illustrated head and hair with the sculpted model-sheet body and age-gated attachment hooks.
