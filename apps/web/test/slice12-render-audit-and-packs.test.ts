@@ -21,15 +21,18 @@ import {
   liveInteractionOf,
   mpTabletopPolicyOf,
   openFridgeLive,
+  openKitchenPickerLive,
   pickUpPlatedMealToWalk,
   plateKitchenMeal,
   setCardCensorStyle,
   setCardPrivacy,
+  setKitchenCookingStyle,
   setKitchenCookMethod,
   setKitchenPrepMethod,
   setMpTabletopPolicy,
   startBedLive,
   startDeskLive,
+  startKitchenGatherAndCook,
   startKitchenPrep,
   startKitchenStove,
   startTabletopSession,
@@ -507,5 +510,32 @@ describe('Slice 12 — render audit fixes, 13-pack live sweep & MP parity', () =
     liveProps.dispose(scene);
     expect(liveProps.carriedPlateGroup.parent).toBeNull();
     expect(liveProps.carriedPlateGroup.children.length).toBe(0);
+  });
+
+  it('Slice 12d-1b: picker spawns zero 3D props/tables; no brown pedestal table spawns for kitchen even without perch', () => {
+    const { game } = makeDefaultGame(457);
+    const pid = game.player.id;
+    const scene = new THREE.Scene();
+    const liveProps = new LiveStation3DProps();
+
+    openKitchenPickerLive(game, pid);
+    const live = liveInteractionOf(game.world, pid);
+    liveProps.sync(scene, game, live, { x: 1.5, y: 0, z: 2.0, yawRad: 0 }, { perch: null });
+    expect(liveProps.group.parent).toBeNull();
+    expect(liveProps.group.children.length).toBe(0);
+
+    // Even with no perch (bare room), stove renders ground hearth stone rather than a 4-legged brown pedestal table
+    setKitchenCookingStyle(game, pid, 'sloppy');
+    startKitchenGatherAndCook(game, pid, { cookMethod: 'skillet' });
+    const liveStove = liveInteractionOf(game.world, pid);
+    liveProps.sync(scene, game, liveStove, { x: 1.5, y: 0, z: 2.0, yawRad: 0 }, { perch: null });
+    expect(liveProps.group.parent).toBe(scene);
+    // Pedestal table has top + 4 legs at height ~0.78; hearth stone sits low at y=0.025
+    const hasHighPedestal = liveProps.group.children.some((c) => c instanceof THREE.Mesh && c.position.y > 0.7 && c.position.y < 0.8);
+    expect(hasHighPedestal).toBe(false);
+
+    liveProps.dispose(scene);
+    cancelKitchenLive(game, pid);
+    cancelLiveInteraction(game, pid);
   });
 });

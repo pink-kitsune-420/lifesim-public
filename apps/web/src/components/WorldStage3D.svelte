@@ -2118,8 +2118,19 @@
             grounded: !air,
           },
         });
+        const carriedForIk = !act && !fighting && !flat && !air && session.game ? carriedPlateOf(session.game.world, session.game.player.id) : null;
         if (fighting) handled = true;
-        else handsOn(playerRig, hands ? player : null, animElapsed);
+        else if (carriedForIk && !carriedForIk.setDownAt) {
+          const [sin, cos] = [Math.sin(player.yawRad), Math.cos(player.yawRad)];
+          const ahead = playerChibi ? 0.28 : 0.36;
+          const side = playerChibi ? 0.11 : 0.145;
+          const py = player.y + (playerChibi ? 0.62 : 0.94);
+          leftHand.set(player.x + sin * ahead + cos * side, py, player.z + cos * ahead - sin * side);
+          rightHand.set(player.x + sin * ahead - cos * side, py, player.z + cos * ahead + sin * side);
+          playerRig.setHandIkTarget?.('left', leftHand);
+          playerRig.setHandIkTarget?.('right', rightHand);
+          handled = true;
+        } else handsOn(playerRig, hands ? player : null, animElapsed);
         playerRig.update?.(animDt, animElapsed);
         playerRig.root.updateMatrixWorld(true);
         if (act && act.prop !== 'pullup-bar' && perch?.posture !== 'sit' && !isLyingAct) setDown(playerRig, act.pose, player);
@@ -2151,6 +2162,7 @@
         playerRig.root.position.y += kitchenReach.liftM;
         playerRig.root.updateMatrixWorld(true);
       }
+      const carriedNow = session.game ? carriedPlateOf(session.game.world, session.game.player.id) : null;
       if (scene) {
         liveStation3D.sync(scene, session.game, liveCur, player, {
           censorStyle: cardCensorStyleOf(session.game),
@@ -2158,20 +2170,29 @@
           perch,
           approaching,
           stepStoolAt: kitchenReach?.usingStepStool ? { x: player.x, y: player.y, z: player.z, liftM: kitchenReach.liftM } : null,
-          carriedPlate: session.game ? carriedPlateOf(session.game.world, session.game.player.id) : null,
+          carriedPlate: carriedNow,
+          isChibi: playerChibi,
         });
       }
+      const gatherStep = kitchenCur?.stage === 'gather' ? kitchenCur.gatherSteps?.[kitchenCur.gatherIndex ?? 0] : undefined;
+      const fridgeProp = kitchenCur?.fridgeLeftAjar ? worldCtrl.getZone().plan?.props.find((p) => p.kind === 'fridge') : undefined;
+      const wantsFridgeOpen =
+        kitchenCur?.stage === 'fridge' ||
+        Boolean(gatherStep?.isCold) ||
+        Boolean(kitchenCur?.midCookDash?.active && kitchenCur.midCookDash.fromStorage === 'fridge');
       const openAppliance =
-        liveCur && perch?.on && !approaching && kitchenCur?.stage === 'fridge'
+        liveCur && perch?.on && !approaching && wantsFridgeOpen
           ? { x: perch.on.foot.x, z: perch.on.foot.z, kind: 'fridge' as const }
-          : liveCur &&
-              perch?.on &&
-              !approaching &&
-              kitchenCur?.stage === 'stove' &&
-              kitchenCur.cookMethod === 'oven' &&
-              kitchenCur.ovenDoorOpen !== false
-            ? { x: perch.on.foot.x, z: perch.on.foot.z, kind: 'oven' as const }
-            : null;
+          : fridgeProp
+            ? { x: fridgeProp.x, z: fridgeProp.z, kind: 'fridge' as const }
+            : liveCur &&
+                perch?.on &&
+                !approaching &&
+                kitchenCur?.stage === 'stove' &&
+                kitchenCur.cookMethod === 'oven' &&
+                kitchenCur.ovenDoorOpen !== false
+              ? { x: perch.on.foot.x, z: perch.on.foot.z, kind: 'oven' as const }
+              : null;
       if (worldMats)
         actProps3D.update(act, perch, player, playerRig?.getJointWorldPositions() ?? null, worldMats, animElapsed, {
           skipWorktop: liveStation3D.active,

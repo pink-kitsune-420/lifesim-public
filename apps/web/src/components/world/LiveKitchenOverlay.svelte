@@ -1,8 +1,10 @@
 <script lang="ts">
   import {
     acquireStepStool,
+    advanceKitchenGatherStep,
     availableCookMethodsForWorld,
     carryPlateToTable,
+    closeAjarFridge,
     cookSensoryStageOf,
     dirtyDishesAt,
     dishwareStateOf,
@@ -25,18 +27,22 @@
     quickFinishKitchenCook,
     recipesOf,
     recommendedPrepMethodsFor,
+    resolveMidCookDash,
     selectKitchenRecipeGuide,
     setAutoGrabPlate,
     setKitchenBurnerLevel,
+    setKitchenCookingStyle,
     setKitchenCookMethod,
     setKitchenPortions,
     setKitchenPrepMethod,
     sharePlatedMeal,
+    startKitchenGatherAndCook,
     startKitchenPrep,
     startKitchenStove,
     startLiveInteraction,
     stepKitchenPrep,
     stepKitchenStove,
+    suggestCookingStyleFor,
     suggestKitchenActionsFor,
     takePlatedBite,
     tickKitchenLiveHeat,
@@ -45,6 +51,7 @@
     walkAwayFromKitchen,
     washKitchenDishes,
     type BurnerLevel,
+    type CookingStyle,
     type CookMethod,
     type KitchenSuggestion,
     type MealPortions,
@@ -143,6 +150,7 @@
     const cookMethods = availableCookMethodsForWorld(g.world);
     const recommendedPrepIds = new Set(recommendedPrepMethodsFor(g, state.pickedItems));
     const suggestions = suggestKitchenActionsFor(g, state.pickedItems);
+    const styleSuggestion = suggestCookingStyleFor(g, g.player.id);
     const sensory = cookSensoryStageOf(state);
     const storageGroups = foodSourcesGroupedOf(g, g.player.id, state.placeId);
     const dishware = dishwareStateOf(g.world, state.placeId);
@@ -190,6 +198,7 @@
       prepMethods,
       recommendedPrepIds,
       suggestions,
+      styleSuggestion,
       sensory,
       storageGroups,
       dishware,
@@ -374,7 +383,7 @@
 
   function doSelectSource(unitId: string) {
     activeSourceTab = unitId;
-    if (unitId === 'all') return;
+    if (unitId === 'all' || view?.state.stage === 'picker') return;
     session.mutate((g) => {
       focusFoodStorageLive(g, g.player.id, unitId);
     });
@@ -394,6 +403,41 @@
       const r = grabCleanPlate(g, g.player.id, view?.state.placeId);
       if (r.ok) needsPlatePrompt = false;
       say(r.notice, r.ok ? 'ok' : 'warn');
+    });
+    atmosphereAudio.playFoley('clink');
+  }
+
+  function pickCookingStyle(style: CookingStyle) {
+    session.mutate((g) => {
+      setKitchenCookingStyle(g, g.player.id, style);
+    });
+    atmosphereAudio.playFoley('clink');
+  }
+
+  function doGatherAndCook(skipGather = false) {
+    session.mutate((g) => {
+      startKitchenGatherAndCook(g, g.player.id, { skipGather });
+    });
+    atmosphereAudio.playFoley('clink');
+  }
+
+  function doSkipGather() {
+    session.mutate((g) => {
+      advanceKitchenGatherStep(g, g.player.id, { skipAll: true });
+    });
+    atmosphereAudio.playFoley('clink');
+  }
+
+  function doResolveDash() {
+    session.mutate((g) => {
+      resolveMidCookDash(g, g.player.id);
+    });
+    atmosphereAudio.playFoley('sizzle');
+  }
+
+  function doCloseAjarFridge() {
+    session.mutate((g) => {
+      closeAjarFridge(g, g.player.id);
     });
     atmosphereAudio.playFoley('clink');
   }
@@ -465,21 +509,32 @@
 
 {#if view}
   {@const st = view.state}
-  <section class="ko-card" class:collapsed={dockCollapsed} aria-label="Live Kitchen" data-testid="live-kitchen-overlay">
+  {@const isPlanner = st.stage === 'picker'}
+  <section
+    class="ko-card"
+    class:ko-planner={isPlanner}
+    class:collapsed={!isPlanner && dockCollapsed}
+    aria-label={isPlanner ? 'What would you like to cook?' : 'Live Kitchen'}
+    data-testid={isPlanner ? 'kitchen-planner-modal' : 'live-kitchen-overlay'}
+  >
     <div class="ko-head">
       <strong>
         {st.stage === 'picker'
-          ? 'Where & What to Cook'
-          : st.stage === 'prep'
-            ? view.activePrep.label
-            : st.stage === 'stove'
-              ? view.activeCook.label
-              : view.labels[st.stage === 'fridge' ? 'coldStorage' : st.stage === 'eat' ? 'table' : st.stage]}
+          ? 'What would you like to cook?'
+          : st.stage === 'gather'
+            ? 'Gathering Ingredients'
+            : st.stage === 'prep'
+              ? view.activePrep.label
+              : st.stage === 'stove'
+                ? view.activeCook.label
+                : view.labels[st.stage === 'fridge' ? 'coldStorage' : st.stage === 'eat' ? 'table' : st.stage]}
       </strong>
       <div class="ko-head-right">
-        {#if !dockCollapsed}
-          {#if st.stage === 'fridge' || st.stage === 'picker'}
+        {#if !dockCollapsed || isPlanner}
+          {#if st.stage === 'fridge' || isPlanner}
             <span class="ko-pill">{st.pickedItems.length}/5 picked · {view.dishware.cleanPlates} plate(s)</span>
+          {:else if st.stage === 'gather'}
+            <span class="ko-pill">{(st.gatherIndex ?? 0) + 1}/{st.gatherSteps?.length ?? 1} trips</span>
           {:else if st.stage === 'prep'}
             <span class="ko-pill" class:gold={Boolean(st.prepDone)}>
               {st.prepDone ? 'Ready ✓' : `${st.prepProgressPct ?? 0}%`} · {st.seasoningIds.length} spice(s)
@@ -498,13 +553,17 @@
             <span class="ko-pill">{st.platedMeal.bitesLeft}/3 bites · {st.platedMeal.tierLabel}</span>
           {/if}
         {/if}
-        <button type="button" class="ko-toggle" onclick={() => (dockCollapsed = !dockCollapsed)}>
-          {dockCollapsed ? 'Expand' : 'Hide'}
-        </button>
+        {#if isPlanner}
+          <button type="button" class="ko-toggle" data-testid="kitchen-planner-close-btn" onclick={doWalkAway}>Close (Esc)</button>
+        {:else}
+          <button type="button" class="ko-toggle" onclick={() => (dockCollapsed = !dockCollapsed)}>
+            {dockCollapsed ? 'Expand' : 'Hide'}
+          </button>
+        {/if}
       </div>
     </div>
-    {#if !dockCollapsed}
-      {#if view.reach.needsStepStool || view.reach.actorHeightM >= 2.05}
+    {#if isPlanner || !dockCollapsed}
+      {#if !isPlanner && (view.reach.needsStepStool || view.reach.actorHeightM >= 2.05)}
         <div class="ko-reach" class:warn={view.reach.blockedHighReach}>
           <span>{view.reach.note}</span>
           {#if view.reach.blockedHighReach}
@@ -512,7 +571,41 @@
           {/if}
         </div>
       {/if}
-      {#if st.stage === 'fridge' || st.stage === 'picker'}
+      {#if st.stage === 'gather'}
+        <div class="ko-gather-list" data-testid="kitchen-gather-tracker">
+          {#each st.gatherSteps ?? [] as step, i (step.unitId)}
+            <div class="ko-gather-row" class:active={i === (st.gatherIndex ?? 0)} class:done={step.done}>
+              <span>{step.done ? '✓' : i === (st.gatherIndex ?? 0) ? '→' : '·'} {step.label}</span>
+              <small>{step.itemIds.length} item(s)</small>
+            </div>
+          {/each}
+        </div>
+        <div class="ko-row">
+          <button type="button" class="primary" data-testid="kitchen-skip-gather-btn" onclick={doSkipGather}>Skip Gather</button>
+          <button type="button" onclick={doWalkAway}>Cancel</button>
+        </div>
+      {:else if st.stage === 'fridge' || isPlanner}
+        {#if isPlanner}
+          <div class="ko-style-box" data-testid="kitchen-style-selector">
+            <div class="ko-row" role="group" aria-label="Cooking style">
+              {#each [['mise-en-place', 'Mise en Place'], ['everyday', 'Everyday'], ['sloppy', 'Sloppy & Unfocused']] as const as [id, label] (id)}
+                {@const activeStyle = (st.cookingStyle ?? view.styleSuggestion.style) === id}
+                <button
+                  type="button"
+                  class="ko-item"
+                  class:picked={activeStyle}
+                  data-testid="kitchen-style-{id}"
+                  onclick={() => pickCookingStyle(id)}
+                >
+                  {label}
+                </button>
+              {/each}
+            </div>
+            <small class="ko-muted">
+              {st.styleOverridden ? 'Roleplay override' : `Suggested: ${view.styleSuggestion.label}`} · {view.styleSuggestion.reason}
+            </small>
+          </div>
+        {/if}
         <div class="ko-row" role="tablist" aria-label="Food storage sources">
           <button
             type="button"
@@ -609,6 +702,14 @@
             </div>
           </div>
         {/if}
+        {#if isPlanner}
+          <div class="ko-row ko-planner-cta">
+            <button type="button" class="primary" data-testid="kitchen-gather-cook-btn" onclick={() => doGatherAndCook(false)}>
+              {(st.cookingStyle ?? view.styleSuggestion.style) === 'sloppy' ? 'Jump to Pan & Wing It' : 'Gather & Cook'}
+            </button>
+            <button type="button" data-testid="kitchen-skip-gather-btn" onclick={() => doGatherAndCook(true)}>Skip Gather</button>
+          </div>
+        {/if}
         <div class="ko-row">
           <button type="button" class="ko-toggle" data-testid="kitchen-more-stations-btn" onclick={() => (showAllStations = !showAllStations)}>
             {showAllStations ? 'Hide other stations' : 'More stations…'}
@@ -647,6 +748,12 @@
           </div>
         {/if}
       {:else if st.stage === 'prep'}
+        {#if st.cookingStyle}
+          <div class="ko-style-badge">
+            <span>{st.cookingStyle === 'mise-en-place' ? 'Mise en Place' : st.cookingStyle === 'sloppy' ? 'Sloppy & Unfocused' : 'Everyday'}</span>
+            {#if st.roleplayCaption}<small>{st.roleplayCaption}</small>{/if}
+          </div>
+        {/if}
         <div class="ko-meter" class:done={Boolean(st.prepDone)}>
           <span>{st.prepDone ? 'Prep Ready ✓' : `${view.activePrep.label} · ${st.prepProgressPct ?? 0}%`}</span>
           <div><i class="done" style="width:{Math.min(100, st.prepProgressPct ?? 0)}%"></i></div>
@@ -682,6 +789,24 @@
           </button>
         </div>
       {:else if st.stage === 'stove'}
+        {#if st.midCookDash?.active}
+          <div class="ko-reach warn" data-testid="kitchen-dash-banner">
+            <span>{st.midCookDash.caption} (pan is still heating!)</span>
+            <button type="button" class="ko-eat" data-testid="kitchen-dash-return-btn" onclick={doResolveDash}>Back to Pan</button>
+          </div>
+        {/if}
+        {#if st.fridgeLeftAjar}
+          <div class="ko-reach warn">
+            <span>Fridge door left ajar!</span>
+            <button type="button" class="ko-eat" data-testid="kitchen-close-fridge-btn" onclick={doCloseAjarFridge}>Close Fridge Door</button>
+          </div>
+        {/if}
+        {#if st.cookingStyle}
+          <div class="ko-style-badge">
+            <span>{st.cookingStyle === 'mise-en-place' ? 'Mise en Place' : st.cookingStyle === 'sloppy' ? 'Sloppy & Unfocused' : 'Everyday'}</span>
+            {#if st.roleplayCaption}<small>{st.roleplayCaption}</small>{/if}
+          </div>
+        {/if}
         {#if view.activeCook.id !== 'cold-plate'}
           <div class="ko-row" role="group" aria-label="Burner heat dial">
             <span class="ko-muted">Dial:</span>
@@ -772,10 +897,10 @@
           </p>
         {/if}
         <div class="ko-row">
-          <button type="button" class="primary" data-testid="kitchen-walk-plate-btn" onclick={doPickUpPlate}>Walk With Plate</button>
-          <button type="button" data-testid="kitchen-carry-table-btn" onclick={toTable}>
-            Carry to {view.labels.table} &amp; Eat
+          <button type="button" class="primary" data-testid="kitchen-carry-table-btn" onclick={toTable}>
+            Carry to {view.labels.table} &amp; Sit
           </button>
+          <button type="button" data-testid="kitchen-walk-plate-btn" onclick={doPickUpPlate}>Walk With Plate</button>
           {#if meal && meal.servingsLeft > 1}
             <button type="button" data-testid="kitchen-share-btn" onclick={doShare}>Share Meal (×{meal.servingsLeft})</button>
           {/if}
@@ -837,8 +962,61 @@
     font-size: 0.76rem;
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
   }
+  .ko-card.ko-planner {
+    left: 50%;
+    right: auto;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(94vw, 32.5rem);
+    max-height: min(82dvh, 42rem);
+    border-color: rgba(240, 196, 106, 0.55);
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+  }
+  .ko-style-box {
+    display: grid;
+    gap: 0.2rem;
+    padding: 0.38rem 0.5rem;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+  }
+  .ko-style-badge {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.25rem 0.6rem;
+    font-size: 0.7rem;
+    color: #fde68a;
+  }
+  .ko-style-badge small {
+    color: var(--muted, #9aa4b2);
+  }
+  .ko-gather-list {
+    display: grid;
+    gap: 0.22rem;
+  }
+  .ko-gather-row {
+    display: flex;
+    justify-content: space-between;
+    padding: 0.24rem 0.48rem;
+    border-radius: 7px;
+    background: rgba(255, 255, 255, 0.04);
+    font-size: 0.72rem;
+  }
+  .ko-gather-row.active {
+    border: 1px solid rgba(240, 196, 106, 0.65);
+    color: #fde68a;
+  }
+  .ko-gather-row.done {
+    color: #86efac;
+  }
+  .ko-planner-cta {
+    padding-top: 0.25rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+  }
   @media (max-width: 640px) {
-    .ko-card {
+    .ko-card:not(.ko-planner) {
       left: 0.5rem;
       right: 0.5rem;
       top: auto;

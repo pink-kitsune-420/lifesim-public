@@ -340,8 +340,8 @@ export function dispatchWorldStation(worldCtrl: WorldController | null, station:
     }
     const curStage = kitchenLiveOf(g.world, g.player.id)?.stage;
     const noticeLabel =
-      curStage === 'stove' ? station.label : curStage === 'fridge' ? kitchenEraLabelsOf(g.world).coldStorage : 'Where & What to Cook';
-    opts.onNotice?.(`${noticeLabel} — choose ingredients from any storage (Esc to walk away).`);
+      curStage === 'stove' ? station.label : curStage === 'fridge' ? kitchenEraLabelsOf(g.world).coldStorage : 'What would you like to cook?';
+    opts.onNotice?.(`${noticeLabel} — choose ingredients or cooking style (Esc to close).`);
     return;
   }
 

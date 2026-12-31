@@ -7,6 +7,7 @@
   import { onDestroy } from 'svelte';
   import {
     activeCookSlotsAt,
+    advanceKitchenGatherStep,
     advanceLiveInteraction,
     autoFpvOf,
     cancelHomeLive,
@@ -15,6 +16,7 @@
     cancelWorkLive,
     carriedPlateOf,
     carryPlateToTable,
+    carryWalkedPlateToTable,
     clearActiveTabletopGame,
     closetGarmentsOf,
     cookMethodsForWorld,
@@ -30,11 +32,13 @@
     liveInteractionOf,
     plateKitchenMeal,
     prepMethodsForWorld,
+    resolveMidCookDash,
     resumeKitchenCookSlot,
     setAutoFpv,
     setDownCarriedPlate,
     setInteractionMode,
     setLiveInteractionPov,
+    startKitchenGatherAndCook,
     startKitchenPrep,
     startKitchenStove,
     stepBedLive,
@@ -164,6 +168,45 @@
     atmosphereAudio.playFoley('clink');
   }
 
+  // Auto-advance animated walk-and-gather storage trips (`stage === 'gather'`)
+  $effect(() => {
+    if (kitchenLive?.stage !== 'gather') return;
+    const timer = setInterval(() => {
+      if (session.clockConfig.paused || document.hidden) return;
+      const g = session.game;
+      if (!g) return;
+      const k = kitchenLiveOf(g.world, g.player.id);
+      if (!k || k.stage !== 'gather') return;
+      session.mutate((game) => {
+        advanceKitchenGatherStep(game, game.player.id);
+      });
+    }, 1400);
+    return () => clearInterval(timer);
+  });
+
+  // Auto-return from sloppy mid-cook dash after 1.8s while the pan keeps heating!
+  $effect(() => {
+    if (!kitchenLive?.midCookDash?.active) return;
+    const timer = setTimeout(() => {
+      if (session.clockConfig.paused || document.hidden) return;
+      const g = session.game;
+      if (!g) return;
+      const k = kitchenLiveOf(g.world, g.player.id);
+      if (!k?.midCookDash?.active) return;
+      session.mutate((game) => {
+        resolveMidCookDash(game, game.player.id);
+      });
+    }, 1800);
+    return () => clearTimeout(timer);
+  });
+
+  function carriedSitAtTable() {
+    session.mutate((g) => {
+      carryWalkedPlateToTable(g, g.player.id);
+    });
+    atmosphereAudio.playFoley('clink');
+  }
+
   function carriedFinish() {
     session.mutate((g) => {
       const r = finishCarriedPlate(g, g.player.id);
@@ -173,7 +216,8 @@
   }
   const primaryBtnLabel = $derived.by(() => {
     if (kitchenLive) {
-      if (kitchenLive.stage === 'picker') return kitchenLive.pickedItems.length > 0 ? 'Start Cooking' : 'Pick & Cook';
+      if (kitchenLive.stage === 'picker') return kitchenLive.pickedItems.length > 0 ? 'Gather & Cook' : 'Pick & Cook';
+      if (kitchenLive.stage === 'gather') return 'Skip Gather';
       if (kitchenLive.stage === 'fridge') return kitchenLive.cookMethod === 'cold-plate' ? 'Assemble Cold' : 'Start Cooking';
       if (kitchenLive.stage === 'prep') {
         const pm = kitchenLive.prepMethod ?? 'cutting-board';
@@ -215,6 +259,11 @@
   const hudSub = $derived.by(() => {
     if (kitchenLive) {
       if (kitchenLive.stage === 'picker') return `${kitchenLive.pickedItems.length} item(s) picked · choose any storage`;
+      if (kitchenLive.stage === 'gather') {
+        const steps = kitchenLive.gatherSteps ?? [];
+        const step = steps[kitchenLive.gatherIndex ?? 0];
+        return step ? `Trip ${(kitchenLive.gatherIndex ?? 0) + 1}/${steps.length} · ${step.label}` : 'Gathering ingredients…';
+      }
       if (kitchenLive.stage === 'fridge') return `${kitchenLive.pickedItems.length} item(s) picked`;
       if (kitchenLive.stage === 'prep') {
         const pm = kitchenLive.prepMethod ?? 'cutting-board';
@@ -243,6 +292,10 @@
   const progressPct = $derived.by(() => {
     if (kitchenLive) {
       if (kitchenLive.stage === 'picker') return 0;
+      if (kitchenLive.stage === 'gather') {
+        const steps = kitchenLive.gatherSteps ?? [];
+        return steps.length ? Math.round(((kitchenLive.gatherIndex ?? 0) / steps.length) * 100) : 50;
+      }
       if (kitchenLive.stage === 'prep') return kitchenLive.prepProgressPct ?? 0;
       if (kitchenLive.stage === 'stove') return Math.round(kitchenLive.donenessPct);
       if (kitchenLive.stage === 'plate') return 100;
@@ -253,6 +306,7 @@
   const caption = $derived.by(() => {
     if (kitchenLive) {
       if (kitchenLive.stage === 'picker') return 'Choose where & what to cook';
+      if (kitchenLive.stage === 'gather') return kitchenLive.roleplayCaption ?? 'Pulling ingredients from storage…';
       if (kitchenLive.stage === 'fridge') return 'Pick ingredients from the shelves';
       if (kitchenLive.stage === 'prep') {
         const pm = kitchenLive.prepMethod ?? 'cutting-board';
@@ -284,7 +338,8 @@
   $effect(() => {
     const cur = active;
     const step = currentStep;
-    if (!cur || !step) {
+    const kEarly = session.game ? kitchenLiveOf(session.game.world, session.game.player.id) : null;
+    if (!cur || !step || kEarly?.stage === 'picker') {
       playerAct.end();
       lastFoleyKey = '';
       if (rafId) {
@@ -324,8 +379,12 @@
       let effectiveProp: RigPropKind = kState?.stage === 'eat' ? ('plate-utensil' as RigPropKind) : propKind;
       if (kState) {
         if (kState.stage === 'picker') {
-          clip = 'reach-shelf';
-          effectiveProp = 'none';
+          playerAct.end();
+          return;
+        } else if (kState.stage === 'gather') {
+          const step = kState.gatherSteps?.[kState.gatherIndex ?? 0];
+          clip = step?.isCold ? 'open-door' : 'reach-shelf';
+          effectiveProp = step?.isCold ? 'fridge-door' : 'board';
         } else if (kState.stage === 'prep') {
           const pm = kState.prepMethod ?? 'cutting-board';
           if (pm === 'mixing-bowl') {
@@ -342,19 +401,24 @@
             effectiveProp = 'board';
           }
         } else if (kState.stage === 'stove') {
-          const cm = kState.cookMethod ?? 'skillet';
-          if (cm === 'oven') {
+          if (kState.midCookDash?.active) {
             clip = 'reach-shelf';
-            effectiveProp = 'oven-mitts';
-          } else if (cm === 'skillet' || cm === 'grill-hearth') {
-            clip = 'stir';
-            effectiveProp = 'spatula-pan';
-          } else if (cm === 'saucepan') {
-            clip = 'stir';
-            effectiveProp = 'simmer';
+            effectiveProp = kState.midCookDash.fromStorage === 'fridge' ? 'fridge-door' : 'board';
           } else {
-            clip = 'reach-shelf';
-            effectiveProp = 'rinse-hands';
+            const cm = kState.cookMethod ?? 'skillet';
+            if (cm === 'oven') {
+              clip = 'reach-shelf';
+              effectiveProp = 'oven-mitts';
+            } else if (cm === 'skillet' || cm === 'grill-hearth') {
+              clip = 'stir';
+              effectiveProp = 'spatula-pan';
+            } else if (cm === 'saucepan') {
+              clip = 'stir';
+              effectiveProp = 'simmer';
+            } else {
+              clip = 'reach-shelf';
+              effectiveProp = 'rinse-hands';
+            }
           }
         }
       }
@@ -457,11 +521,9 @@
       if (k) {
         const pid = g.player.id;
         if (k.stage === 'picker') {
-          if (k.pickedItems.length === 0) {
-            const first = fridgeShelvesOf(g, pid)[0];
-            if (first) toggleFridgePick(g, pid, first.itemId, k.recipeId);
-          }
-          startKitchenStove(g, pid, k.cookMethod ?? 'skillet');
+          startKitchenGatherAndCook(g, pid);
+        } else if (k.stage === 'gather') {
+          advanceKitchenGatherStep(g, pid, { skipAll: true });
         } else if (k.stage === 'fridge') {
           if (k.pickedItems.length === 0) {
             const first = fridgeShelvesOf(g, pid)[0];
@@ -687,57 +749,59 @@
     <LiveKitchenOverlay />
     <LiveTabletopOverlay />
   {/if}
-  <div class="live-hud" role="region" aria-label="Active station interaction" data-testid="live-interaction-hud">
-    <div class="live-top">
-      <div class="live-title">
-        <strong>{hudTitle}</strong>
-        <span>{hudSub}</span>
+  {#if kitchenLive?.stage !== 'picker'}
+    <div class="live-hud" role="region" aria-label="Active station interaction" data-testid="live-interaction-hud">
+      <div class="live-top">
+        <div class="live-title">
+          <strong>{hudTitle}</strong>
+          <span>{hudSub}</span>
+        </div>
+        <span class="live-caption" data-testid="live-foley-caption" aria-live="polite">{caption}</span>
       </div>
-      <span class="live-caption" data-testid="live-foley-caption" aria-live="polite">{caption}</span>
-    </div>
 
-    <div class="live-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={progressPct}>
-      <i style="width:{progressPct}%"></i>
-    </div>
+      <div class="live-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={progressPct}>
+        <i style="width:{progressPct}%"></i>
+      </div>
 
-    <div class="live-controls">
-      <button type="button" class="primary" data-testid="live-next-step-btn" onclick={nextStep}>
-        {primaryBtnLabel}
-      </button>
-      <button type="button" data-testid="live-finish-btn" onclick={finishAll}>Finish</button>
-      <button type="button" data-testid="live-open-panel-btn" onclick={openPanel}>Open Panel</button>
-      <button
-        type="button"
-        class:active-fpv={isFpv}
-        data-testid="live-fpv-btn"
-        aria-pressed={isFpv}
-        title="Toggle First-Person POV (V) — hides only head so arms & hands remain visible"
-        onclick={toggleFpv}
-      >
-        {isFpv ? 'Exit 1st Person' : '1st Person (V)'}
-      </button>
-      <button
-        type="button"
-        class:active-fpv={zoomOverlayOpen}
-        data-testid="live-zoom-overlay-btn"
-        aria-pressed={zoomOverlayOpen}
-        title="Optional zoomed 2D board / kitchen panel overlay"
-        onclick={() => (zoomOverlayOpen = !zoomOverlayOpen)}
-      >
-        {zoomOverlayOpen ? 'Close Zoom' : 'Zoom Overlay'}
-      </button>
-      <label class="live-auto-fpv" title="Automatically enter First-Person POV at live stations">
-        <input type="checkbox" checked={autoFpv} onchange={toggleAutoFpv} />
-        <span>Auto-FPV</span>
-      </label>
-      <select value={playMode} onchange={changeMode} aria-label="Interaction mode" data-testid="live-mode-select">
-        <option value="live">Live</option>
-        <option value="classic">Panel</option>
-        <option value="quick">Quick</option>
-      </select>
-      <button type="button" data-testid="live-cancel-btn" onclick={cancel}>Esc</button>
+      <div class="live-controls">
+        <button type="button" class="primary" data-testid="live-next-step-btn" onclick={nextStep}>
+          {primaryBtnLabel}
+        </button>
+        <button type="button" data-testid="live-finish-btn" onclick={finishAll}>Finish</button>
+        <button type="button" data-testid="live-open-panel-btn" onclick={openPanel}>Open Panel</button>
+        <button
+          type="button"
+          class:active-fpv={isFpv}
+          data-testid="live-fpv-btn"
+          aria-pressed={isFpv}
+          title="Toggle First-Person POV (V) — hides only head so arms & hands remain visible"
+          onclick={toggleFpv}
+        >
+          {isFpv ? 'Exit 1st Person' : '1st Person (V)'}
+        </button>
+        <button
+          type="button"
+          class:active-fpv={zoomOverlayOpen}
+          data-testid="live-zoom-overlay-btn"
+          aria-pressed={zoomOverlayOpen}
+          title="Optional zoomed 2D board / kitchen panel overlay"
+          onclick={() => (zoomOverlayOpen = !zoomOverlayOpen)}
+        >
+          {zoomOverlayOpen ? 'Close Zoom' : 'Zoom Overlay'}
+        </button>
+        <label class="live-auto-fpv" title="Automatically enter First-Person POV at live stations">
+          <input type="checkbox" checked={autoFpv} onchange={toggleAutoFpv} />
+          <span>Auto-FPV</span>
+        </label>
+        <select value={playMode} onchange={changeMode} aria-label="Interaction mode" data-testid="live-mode-select">
+          <option value="live">Live</option>
+          <option value="classic">Panel</option>
+          <option value="quick">Quick</option>
+        </select>
+        <button type="button" data-testid="live-cancel-btn" onclick={cancel}>Esc</button>
+      </div>
     </div>
-  </div>
+  {/if}
 {/if}
 
 {#if parkedSlots.length > 0 || carriedPlate}
@@ -764,6 +828,7 @@
         </strong>
         <small>{carriedPlate.meal.bitesLeft}/3 bite(s)</small>
         <button type="button" class="primary" data-testid="carried-bite-btn" onclick={carriedBite}>Take Bite</button>
+        <button type="button" data-testid="carried-sit-table-btn" onclick={carriedSitAtTable}>Sit at Table</button>
         <button type="button" data-testid="carried-setdown-btn" onclick={carriedSetDown}>
           {carriedPlate.setDownAt ? 'Pick Up' : 'Set Down'}
         </button>
