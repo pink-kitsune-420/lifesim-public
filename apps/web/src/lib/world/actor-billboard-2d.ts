@@ -75,8 +75,8 @@ export interface ActorBillboardEntry {
   chibi: number;
   bodyLoop: BodyAnimationId;
   seatLegs?: 'relaxed' | 'crossed' | 'tucked';
-  lieMode?: 'flat' | 'broadside' | 'recline';
-  lieSeatYawRad?: number;
+  pitchDeg?: number;
+  couchLying?: boolean;
   illustration: Illustration;
   style: ArtStylePreset;
   styleId: string;
@@ -124,7 +124,8 @@ function buildCacheKey(e: ActorBillboardEntry, dpr: number): string {
   const pal: RigPalette = e.actor.palette;
   const pose: SkeletonPose = e.actor.pose;
   const isIdle = !e.isMoving && e.actor.locomotion === 'idle' && !e.projected && !e.actor.fight && !hasTool(e.actor.motion);
-  const yawBucket = isIdle ? Math.round(e.yawDeg / 5) * 5 : Math.round(e.yawDeg);
+  const yawBucket = e.couchLying ? Math.round(e.yawDeg / 3) * 3 : isIdle ? Math.round(e.yawDeg / 5) * 5 : Math.round(e.yawDeg);
+  const pitchBucket = e.couchLying ? Math.round((e.pitchDeg ?? 0) / 3) * 3 : 0;
   const hBucket = Math.round(e.figureH / 4) * 4;
   const animKey = isIdle ? Math.floor(e.animElapsed * 0.5) : drawingNow(e.actor.id, e.animElapsed, e.figureH);
   const poseKey = `${e.actor.posture}:${Math.round((pose.rWrist?.x ?? 0) * 50)},${Math.round((pose.rWrist?.y ?? 0) * 50)},${Math.round((pose.lAnkle?.x ?? 0) * 50)}`;
@@ -139,6 +140,7 @@ function buildCacheKey(e: ActorBillboardEntry, dpr: number): string {
     e.bodyLoop,
     e.seatLegs ?? 'relaxed',
     yawBucket,
+    pitchBucket,
     hBucket,
     dpr.toFixed(1),
     pal.skin ?? '',
@@ -248,10 +250,11 @@ export class ActorBillboards2D {
       const key = buildCacheKey(e, safeDpr);
       if (key !== slot.cacheKey) {
         slot.cacheKey = key;
-        const bwPx = Math.max(56, Math.ceil(e.figureH * 1.65));
-        const bhPx = Math.max(72, Math.ceil(e.figureH * 1.55));
+        const wideLie = Boolean(e.couchLying || e.actor.fallen);
+        const bwPx = Math.max(56, Math.ceil(e.figureH * (wideLie ? 2.0 : 1.65)));
+        const bhPx = Math.max(72, Math.ceil(e.figureH * (wideLie ? 1.75 : 1.55)));
         const oxPx = bwPx * 0.5;
-        const oyPx = bhPx * 0.88;
+        const oyPx = bhPx * (wideLie ? 0.56 : 0.88);
         const targetW = Math.ceil(bwPx * safeDpr);
         const targetH = Math.ceil(bhPx * safeDpr);
         if (slot.canvas.width !== targetW || slot.canvas.height !== targetH) {
@@ -343,29 +346,25 @@ export class ActorBillboards2D {
         s,
         ky,
       });
-      const lieMode = e.lieMode;
-      const isFlatLie = lieMode === 'flat';
-      const isBroadsideLie = lieMode === 'broadside';
       slot.card.rotation.order = 'YXZ';
-      if (isFlatLie) {
-        const lieYaw = (e.lieSeatYawRad ?? -headingRad) + Math.PI / 2;
-        const safeS = Math.max(1e-3, s);
-        slot.card.position.set(e.x, e.y, e.z);
-        slot.card.scale.set(slot.bwPx / safeS, (slot.bhPx / safeS) * 0.92, 1);
-        slot.card.rotation.set(-Math.PI / 2, lieYaw, 0);
-      } else if (isBroadsideLie) {
-        const safeS = Math.max(1e-3, s);
-        slot.card.position.set(e.x, e.y, e.z);
-        slot.card.scale.set(slot.bwPx / safeS, (slot.bhPx / safeS) * 0.92, 1);
-        slot.card.rotation.set(0, tf.rotY, -Math.PI / 2);
-      } else {
-        slot.card.position.set(tf.x, tf.y, tf.z);
-        slot.card.scale.set(tf.widthM, tf.heightM, 1);
-        slot.card.rotation.set(0, tf.rotY, 0);
+      slot.card.rotation.set(0, tf.rotY, 0);
+      slot.card.scale.set(tf.widthM, tf.heightM, 1);
+      let px = tf.x;
+      let py = tf.y;
+      let pz = tf.z;
+      if (e.couchLying) {
+        const el = Math.atan2(Math.max(0.01, e.kz), Math.max(0.01, ky));
+        const cosEl = Math.cos(el);
+        const sinEl = Math.sin(el);
+        const bias = 0.28 + 0.22 * sinEl;
+        px += -Math.sin(headingRad) * cosEl * bias;
+        py += sinEl * bias;
+        pz += Math.cos(headingRad) * cosEl * bias;
       }
+      slot.card.position.set(px, py, pz);
       light?.tint(e.x, e.z, slot.card.material.color);
       const sunWay = light?.sunWay ?? null;
-      slot.caster.visible = sunWay !== null && !isFlatLie && !isBroadsideLie;
+      slot.caster.visible = sunWay !== null && !e.couchLying;
       if (sunWay !== null) {
         slot.caster.position.set(e.x, tf.y, e.z);
         slot.caster.scale.copy(slot.card.scale);
@@ -376,6 +375,7 @@ export class ActorBillboards2D {
       const shrink = 1 / (1 + above * 0.12);
       const sx = (e.actor.fallen ? 2.4 : 0.85) * shrink;
       const sz = (e.actor.fallen ? 0.9 : 0.65) * shrink;
+      slot.shadow.visible = !e.couchLying;
       slot.shadow.position.set(e.x, e.floorY + 0.02, e.z);
       slot.shadow.scale.set(sx, 1, sz);
 

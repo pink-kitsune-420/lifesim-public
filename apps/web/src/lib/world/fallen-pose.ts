@@ -51,6 +51,55 @@ const PRONE = {
 } as Joints;
 
 export const fallenJoints = (prone: boolean): Joints => (prone ? PRONE : SUPINE);
+
+/** Relaxed supine sprawl along sofa cushions (metres above cushion surface, feet toward +Z, head toward -Z). */
+const COUCH_SPRAWL = {
+  neck: at(0, 0.27, -0.49),
+  head: at(0, 0.36, -0.64),
+  nose: at(0, 0.44, -0.62),
+  lEye: at(0.036, 0.42, -0.65),
+  rEye: at(-0.036, 0.42, -0.65),
+  lEar: at(0.075, 0.35, -0.65),
+  rEar: at(-0.075, 0.35, -0.65),
+  lShoulder: at(0.16, 0.26, -0.45),
+  rShoulder: at(-0.16, 0.26, -0.45),
+  lElbow: at(0.22, 0.18, -0.24),
+  lWrist: at(0.07, 0.35, -0.15),
+  rElbow: at(-0.22, 0.18, -0.24),
+  rWrist: at(-0.07, 0.35, -0.15),
+  lHip: at(0.1, 0.16, -0.04),
+  rHip: at(-0.1, 0.16, -0.04),
+  lKnee: at(0.13, 0.41, 0.3),
+  lAnkle: at(0.14, 0.14, 0.63),
+  rKnee: at(-0.13, 0.43, 0.28),
+  rAnkle: at(-0.13, 0.16, 0.6),
+} as Joints;
+
+/** Cozy curled side-lying pose along sofa cushions (metres above cushion surface, stacked bent knees, tucked arms). */
+const COUCH_SIDE = {
+  neck: at(-0.04, 0.26, -0.49),
+  head: at(-0.09, 0.3, -0.64),
+  nose: at(-0.16, 0.34, -0.63),
+  lEye: at(-0.13, 0.37, -0.65),
+  rEye: at(-0.16, 0.31, -0.65),
+  lEar: at(-0.04, 0.37, -0.65),
+  rEar: at(-0.14, 0.24, -0.65),
+  lShoulder: at(0.08, 0.34, -0.45),
+  rShoulder: at(-0.16, 0.14, -0.44),
+  lElbow: at(0.12, 0.34, -0.22),
+  lWrist: at(-0.12, 0.37, -0.29),
+  rElbow: at(-0.22, 0.14, -0.2),
+  rWrist: at(-0.24, 0.36, -0.24),
+  lHip: at(0.09, 0.25, -0.03),
+  rHip: at(-0.07, 0.13, -0.03),
+  lKnee: at(-0.18, 0.38, 0.3),
+  lAnkle: at(0.02, 0.28, 0.64),
+  rKnee: at(-0.2, 0.33, 0.32),
+  rAnkle: at(-0.1, 0.13, 0.65),
+} as Joints;
+
+export const couchLieJoints = (style: 'supine-sprawl' | 'curled-side'): Joints => (style === 'curled-side' ? COUCH_SIDE : COUCH_SPRAWL);
+
 /** The same person always lies the same way, whoever draws them and after any reload. */
 export const fallsForward = (id: string): boolean => [...id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 997, 7) % 3 === 0;
 

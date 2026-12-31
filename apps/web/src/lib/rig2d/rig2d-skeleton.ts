@@ -1640,7 +1640,7 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     const absSinYaw = Math.abs(sinYaw);
     const sideT = clamp((absSinYaw - 0.28) / (0.86 - 0.28), 0, 1);
     const weld = sideT * sideT * (3 - 2 * sideT) * clamp(Math.abs(sinCamPitch), 0, 1);
-    if (weld > 0) {
+    if (weld > 0 && bodyLoop !== 'couch-side' && bodyLoop !== 'couch-sprawl') {
       const shY = (joints.lShoulder.y + joints.rShoulder.y) * 0.5;
       const shift = (s: 'lShoulder' | 'rShoulder', e: 'lElbow' | 'rElbow', w: 'lWrist' | 'rWrist') => {
         const dy = (shY - joints[s].y) * weld;

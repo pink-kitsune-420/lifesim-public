@@ -103,7 +103,7 @@
   import { hasTool, toolRods } from '../../lib/world/hand-tools';
   import type { JointWorldMap } from '../../lib/rig3d/rig3d-types';
   import { adriftBody } from '../../lib/world/fight-body';
-  import { fallenJoints, fallsForward, lyingYawDeg } from '../../lib/world/fallen-pose';
+  import { couchLieJoints, fallenJoints, fallsForward, lyingYawDeg } from '../../lib/world/fallen-pose';
   import WorldStreetHud from './WorldStreetHud.svelte';
   import { paintAnimal } from './paint-animal-2d';
   import { splitAtNeck, type AnimalShape } from '../../lib/world/animal-body';
@@ -1797,29 +1797,25 @@
               : rawLoop2dTop;
           const couchLie2dTop = Boolean(homeRest2dTop?.domain === 'couch' && (bodyLoop === 'couch-side' || bodyLoop === 'couch-sprawl') && perch?.on);
           const restFacing = perch?.on ? (perch.on.turns * Math.PI) / 2 : 0;
-          const sofaAlongScreen = couchLie2dTop && perch?.on ? Math.abs(Math.cos(restFacing + heading())) : 0;
-          const lieMode2d: 'flat' | 'broadside' | 'recline' | undefined = !couchLie2dTop
-            ? undefined
-            : tilted > 0.35
-              ? 'flat'
-              : sofaAlongScreen > 0.55
-                ? 'broadside'
-                : 'recline';
-          const renderLoop2dTop = lieMode2d === 'recline' ? ('lying-reclined' as typeof stance) : bodyLoop;
-          const effectiveYawDegTop = lieMode2d === 'flat' || lieMode2d === 'broadside' ? (bodyLoop === 'couch-side' ? 68 : 0) : yawDeg;
+          const couchLieYawDeg = ((((((actor.yawRad + (spin?.a ?? 0) + Math.PI / 2) * 180) / Math.PI) % 360) + 540) % 360) - 180;
+          const camPitchDeg = (Math.atan2(kz, Math.max(0.01, ky)) * 180) / Math.PI;
+          const effectiveYawDegTop = couchLie2dTop ? couchLieYawDeg : yawDeg;
           const shaped = (joints: JointWorldMap) =>
             custom ? chibiPose(joints, custom, !!gait) : regular ? regularPose(joints, regular.body, !!gait) : reshapeJoints(joints, body2D);
-          const posed = actor.held
-            ? shaped(actor.fight?.body.joints ?? jointsFromPose(actor.pose))
-            : actor.adrift && !actor.fight
-              ? shaped(adriftBody(actor.id, animElapsed).joints)
-              : gait
-                ? shaped(gait)
-                : actor.fallen
-                  ? shaped(fallenJoints(fallsForward(actor.id)) as unknown as JointWorldMap)
-                  : custom && !isRestLive2dTop
-                    ? shaped(jointsFromPose(actor.pose))
-                    : null;
+          const posed =
+            actor.held && !isRestLive2dTop
+              ? shaped(actor.fight?.body.joints ?? jointsFromPose(actor.pose))
+              : actor.adrift && !actor.fight
+                ? shaped(adriftBody(actor.id, animElapsed).joints)
+                : gait
+                  ? shaped(gait)
+                  : actor.fallen
+                    ? shaped(fallenJoints(fallsForward(actor.id)) as unknown as JointWorldMap)
+                    : couchLie2dTop
+                      ? shaped(couchLieJoints(homeRest2dTop?.lieStyle ?? 'supine-sprawl') as unknown as JointWorldMap)
+                      : custom && !isRestLive2dTop
+                        ? shaped(jointsFromPose(actor.pose))
+                        : null;
           const actorRepMode = !rig && !forceRegular && actorChibi > 0.5 ? 'chibi' : 'anime';
           const actorFigureH = hasPhysScale ? (figureH * physScale) / (actorRepMode === 'chibi' && !posed && !bodyShape ? 0.78 : 1) : figureH;
           const makeFig = (gy = feet) =>
@@ -1833,10 +1829,11 @@
               groundY: gy,
               figureHeightPx: actorFigureH,
               yawDeg: effectiveYawDegTop,
+              pitchDeg: couchLie2dTop ? camPitchDeg : undefined,
               representationMode: actorRepMode,
               showVitalsFx: true,
               elapsedSeconds: animElapsed,
-              animationState: { bodyLoop: renderLoop2dTop, seatLegs: actor.isPlayer ? (homeRest2dTop?.seatLegs ?? 'relaxed') : 'relaxed' },
+              animationState: { bodyLoop, seatLegs: actor.isPlayer ? (homeRest2dTop?.seatLegs ?? 'relaxed') : 'relaxed' },
               body: custom ? undefined : (regular?.shape ?? (forceRegular ? undefined : bodyShape)),
               ...(posed ? { liveJoints3D: posed, stageMetres: true } : {}),
             });
@@ -1848,30 +1845,12 @@
           if (regular && (!actor.palette.dressState || actor.palette.dressState === 'clothed')) frame.tailoredWaist = regular.body.waist;
           const wPos = unturnPoint(actor.x, actor.z, turn);
           const isMoving = !!gait && (gaits.get(actor.id)?.gait.move ?? 0) > 0.01;
-          const restFrontShift =
-            isRestLive2dTop && perch?.on
-              ? lieMode2d === 'flat' || lieMode2d === 'broadside'
-                ? -0.06
-                : lieMode2d === 'recline'
-                  ? -0.08
-                  : bodyLoop === 'lounging'
-                    ? -0.04
-                    : 0.02
-              : 0;
+          const restFrontShift = isRestLive2dTop && perch?.on ? (couchLie2dTop ? -0.06 : bodyLoop === 'lounging' ? -0.04 : 0.02) : 0;
           const bbX = wPos.x + Math.sin(restFacing) * restFrontShift;
           const bbZ = wPos.z + Math.cos(restFacing) * restFrontShift;
           const bbY =
             isRestLive2dTop && perch?.on
-              ? actor.y +
-                (bodyLoop === 'kneeling' || bodyLoop === 'kneel-back'
-                  ? perch.on.surface * 0.55
-                  : lieMode2d === 'flat'
-                    ? perch.on.surface + 0.14
-                    : lieMode2d === 'broadside'
-                      ? perch.on.surface + 0.26
-                      : lieMode2d === 'recline'
-                        ? perch.on.surface * 0.34
-                        : 0)
+              ? actor.floorY + (bodyLoop === 'kneeling' || bodyLoop === 'kneel-back' || couchLie2dTop ? perch.on.surface : 0)
               : actor.y;
           bbEntries.push({
             actor,
@@ -1886,10 +1865,10 @@
             figureH: actorFigureH,
             tall,
             chibi: actorChibi,
-            bodyLoop: renderLoop2dTop,
+            bodyLoop,
             seatLegs: actor.isPlayer ? (homeRest2dTop?.seatLegs ?? 'relaxed') : 'relaxed',
-            lieMode: lieMode2d,
-            lieSeatYawRad: couchLie2dTop && perch?.on ? restFacing : undefined,
+            pitchDeg: couchLie2dTop ? camPitchDeg : undefined,
+            couchLying: couchLie2dTop,
             illustration: actorIllustration,
             style: actorStyle,
             styleId: regular ? `${actorRenderStyleId}:${regular.key}` : `${actorRenderStyleId}${forceRegular ? ':reg' : ''}`,
@@ -1901,8 +1880,10 @@
           });
           // Behind the walls of a house nobody reads who they are.
           if (!actor.isPlayer && worldCtrl.behindWalls(wPos.x, wPos.z, actor.y)) continue;
-          const headY = frame.joints.head?.y ?? feet - tall * 0.8;
-          actorLabels.push({ actor, px: ax, y: Math.max(46, headY - (frame.headRadiusPx || 14) - 13), selected });
+          const liftPx = (bbY - actor.y) * s * ky;
+          const headX = couchLie2dTop && frame.joints.head ? frame.joints.head.x : ax;
+          const headY = (frame.joints.head?.y ?? feet - tall * 0.8) - liftPx;
+          actorLabels.push({ actor, px: headX, y: Math.max(46, headY - (frame.headRadiusPx || 14) - 13), selected });
           nextHits.push({
             id: actor.id,
             kind: actor.kind,
@@ -3303,12 +3284,15 @@
           homeRest2d?.domain === 'couch' && rawLoop2d === 'lying-reclined'
             ? (((homeRest2d.lieStyle ?? 'supine-sprawl') === 'curled-side' ? 'couch-side' : 'couch-sprawl') as typeof stance)
             : rawLoop2d;
+        const couchLie2d = Boolean(actor.isPlayer && homeRest2d?.domain === 'couch' && (bodyLoop === 'couch-side' || bodyLoop === 'couch-sprawl'));
+        const couchLieYawDegFallback = ((((((actor.yawRad + (spin?.a ?? 0) + Math.PI / 2) * 180) / Math.PI) % 360) + 540) % 360) - 180;
+        const camPitchDegFallback = (Math.atan2(kz, Math.max(0.01, ky)) * 180) / Math.PI;
         const shaped = (joints: JointWorldMap) =>
           custom ? chibiPose(joints, custom, !!gait) : regular ? regularPose(joints, regular.body, !!gait) : reshapeJoints(joints, body2D);
         const posed =
           under || loose
             ? swimBody(shaped(jointsFromPose(actor.pose)), actor, above2D)
-            : actor.held
+            : actor.held && !isRestLive2d
               ? shaped(actor.fight?.body.joints ?? jointsFromPose(actor.pose))
               : actor.adrift && !actor.fight
                 ? shaped(adriftBody(actor.id, animElapsed).joints)
@@ -3316,9 +3300,11 @@
                   ? shaped(gait)
                   : actor.fallen
                     ? shaped(fallenJoints(fallsForward(actor.id)) as unknown as JointWorldMap)
-                    : custom && !isRestLive2d
-                      ? shaped(jointsFromPose(actor.pose))
-                      : null;
+                    : couchLie2d
+                      ? shaped(couchLieJoints(homeRest2d?.lieStyle ?? 'supine-sprawl') as unknown as JointWorldMap)
+                      : custom && !isRestLive2d
+                        ? shaped(jointsFromPose(actor.pose))
+                        : null;
         const actorRepMode = !rig && !forceRegular && actorChibi > 0.5 ? 'chibi' : 'anime';
         const actorFigureH = hasPhysScale ? (figureH * physScale) / (actorRepMode === 'chibi' && !posed && !bodyShape ? 0.78 : 1) : figureH;
         const figure = (groundY = feet) =>
@@ -3331,7 +3317,8 @@
             centerX: ax,
             groundY,
             figureHeightPx: actorFigureH,
-            yawDeg,
+            yawDeg: couchLie2d ? couchLieYawDegFallback : yawDeg,
+            pitchDeg: couchLie2d ? camPitchDegFallback : undefined,
             representationMode: actorRepMode,
             showVitalsFx: true,
             elapsedSeconds: animElapsed,
@@ -3339,12 +3326,12 @@
             body: custom ? undefined : (regular?.shape ?? (forceRegular ? undefined : bodyShape)),
             ...(posed ? { liveJoints3D: posed, stageMetres: true } : {}),
           });
-        const couchLie2d = Boolean(actor.isPlayer && homeRest2d?.domain === 'couch' && (bodyLoop === 'couch-side' || bodyLoop === 'couch-sprawl'));
         const standing = (() => {
+          if (couchLie2d) return figure(projY(proj, actor.floorY + (perch?.on?.surface ?? 0.47), at.z));
           const baseFig = figure();
           const [lThigh, rThigh] = [baseFig.bones.lThigh, baseFig.bones.rThigh];
-          if ((seated || couchLie2d) && lThigh && rThigh) {
-            return figure(feet + projY(proj, actor.y + (couchLie2d ? 0.56 : HIP_HEIGHT), at.z) - (lThigh.start.y + rThigh.start.y) / 2);
+          if (seated && lThigh && rThigh) {
+            return figure(feet + projY(proj, actor.y + HIP_HEIGHT, at.z) - (lThigh.start.y + rThigh.start.y) / 2);
           }
           return baseFig;
         })();
