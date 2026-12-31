@@ -6,7 +6,7 @@
 
 import { ADULT_AGE, type Game, type Id, type ItemDef, type Json, type ModApi, type RecipeDef, type World } from '@lifesim/engine';
 import { containerContents, homeContainerId, syncEncumbrance } from './carry';
-import { buildSingleItemRecipe, executeCookRecipe, isReadyToEatItem, matchRecipeForIngredients, recipesOf } from './cooking';
+import { buildSingleItemRecipe, dirtyDishesAt, executeCookRecipe, isReadyToEatItem, matchRecipeForIngredients, recipesOf } from './cooking';
 import { freshnessOf, triggerSpoiledFoodReaction } from './food-health';
 import { MONEY, pay } from './ledger';
 import { diceFor } from './lines';
@@ -91,11 +91,37 @@ export interface ActiveKitchenCookSlot {
   startedAt: number;
 }
 
+export type DishGrimeKind = 'dirty' | 'greasy' | 'burnt';
+export type DishwashStepId = 'stack' | 'water-soap' | 'soak' | 'scrub' | 'rinse' | 'dry' | 'done';
+export type SinkWashAction = 'stack' | 'water-soap' | 'soak' | 'scrub' | 'rinse' | 'put-away-dry' | 'dishwasher' | 'quick-wash';
+
+export interface DirtyDishItem {
+  id: string;
+  label: string;
+  grime: DishGrimeKind;
+  soaked?: boolean;
+  scrubbed?: boolean;
+  rinsed?: boolean;
+}
+
+export interface SinkWashLiveState {
+  step: DishwashStepId;
+  waterFilled: boolean;
+  soapAdded: boolean;
+  activeDishIndex: number;
+  washedCount: number;
+  dishwasherAvailable: boolean;
+  eraBasin: boolean;
+}
+
 export interface KitchenDishwareState {
   cleanPlates: number;
   dryingPlates: number;
   dirtyPlates: number;
   autoGrabPlate: boolean;
+  dirtyQueue?: DirtyDishItem[];
+  sparklingUntil?: number;
+  dryingReadyAt?: number;
 }
 
 export interface CarriedPlateState {
@@ -191,6 +217,7 @@ export interface KitchenLiveState {
   extraDirtyDishes?: number;
   midCookDash?: MidCookDashState;
   roleplayCaption?: string;
+  sinkState?: SinkWashLiveState;
   portions: MealPortions;
   prepMethod?: PrepMethod;
   cookMethod?: CookMethod;
@@ -1464,7 +1491,15 @@ export function plateKitchenMeal(
     effectiveCur = { ...cur, qualityScore: Math.min(100, cur.qualityScore + 6), miseEnPlaceReady: true };
   }
 
-  const evalQ = evaluateMealQuality(game, effectiveCur, effectiveIds);
+  const sparkling = isSparklingKitchen(game.world, cur.placeId);
+  const evalQRaw = evaluateMealQuality(game, effectiveCur, effectiveIds);
+  const evalQ = sparkling
+    ? {
+        ...evalQRaw,
+        score: Math.min(100, evalQRaw.score + Math.round(evalQRaw.score * 0.1)),
+        funGain: evalQRaw.funGain + Math.max(1, Math.round(Math.abs(evalQRaw.funGain) * 0.1)),
+      }
+    : evalQRaw;
   const baseFood = recipe.food || 42;
   const foodGain = Math.round(baseFood * evalQ.foodMult);
   const funGain = ateFromPan ? evalQ.funGain - 2 : evalQ.funGain;
@@ -1516,8 +1551,10 @@ export function plateKitchenMeal(
   }
 
   const extraDishes = cur.cookingStyle === 'sloppy' ? Math.max(1, Math.min(2, cur.extraDirtyDishes ?? 1)) : 0;
+  const totalAdded = (portions === 4 ? 2 : 1) + extraDishes;
   game.addStats(actorId, { 'skill.cooking': portions === 4 ? 3.5 : portions === 2 ? 2.8 : 2.2 });
-  game.emit('kitchen.dishes', { place: cur.placeId, delta: (portions === 4 ? 2 : 1) + extraDishes });
+  game.emit('kitchen.dishes', { place: cur.placeId, delta: totalAdded });
+  appendCookwareDirtyDishes(game, cur, totalAdded);
   syncEncumbrance(game, actorId);
 
   const summary: PlatedMealSummary = {
@@ -2469,8 +2506,279 @@ export function pickUpPlatedMealToWalk(game: Game, actorId: Id = game.player.id,
 
 function recordFinishedDirtyPlate(game: Game, placeId: Id): void {
   const dw = dishwareStateOf(game.world, placeId);
-  game.emit('world.kitchen.dishware', { placeId, state: { ...dw, dirtyPlates: dw.dirtyPlates + 1 } });
+  const queue = [...(dw.dirtyQueue ?? [])];
+  queue.push({ id: `dish-${game.world.time}-${queue.length + 1}`, label: 'Dinner Plate', grime: 'dirty' });
+  game.emit('world.kitchen.dishware', {
+    placeId,
+    state: { ...dw, dirtyPlates: dw.dirtyPlates + 1, dirtyQueue: queue },
+  });
   game.emit('kitchen.dishes', { place: placeId, delta: 1 });
+}
+
+function appendCookwareDirtyDishes(game: Game, cur: KitchenLiveState, count: number): void {
+  if (count <= 0) return;
+  const dw = dishwareStateOf(game.world, cur.placeId);
+  const queue = [...(dw.dirtyQueue ?? [])];
+  const cm = cur.cookMethod ?? 'skillet';
+  for (let i = 0; i < count; i++) {
+    let grime: DishGrimeKind = 'dirty';
+    let label = 'Prep Bowl';
+    if (i === 0 && cur.panScorched) {
+      grime = 'burnt';
+      label = 'Scorched Pan';
+    } else if (i === 0 && (cm === 'skillet' || cm === 'grill-hearth')) {
+      grime = 'greasy';
+      label = cm === 'grill-hearth' ? 'Greasy Grate' : 'Greasy Skillet';
+    } else if (cur.cookingStyle === 'sloppy') {
+      grime = 'greasy';
+      label = 'Messy Mixing Bowl';
+    }
+    queue.push({ id: `cook-${game.world.time}-${queue.length + 1}`, label, grime });
+  }
+  game.emit('world.kitchen.dishware', {
+    placeId: cur.placeId,
+    state: { ...dw, dirtyPlates: dw.dirtyPlates + count, dirtyQueue: queue },
+  });
+}
+
+/** True when the kitchen was recently washed spotless and grants +10% cooking quality & joy! */
+export function isSparklingKitchen(world: World, placeId: Id): boolean {
+  const dw = dishwareStateOf(world, placeId);
+  return dw.sparklingUntil !== undefined && world.time <= dw.sparklingUntil && dw.dirtyPlates <= 0 && (dw.dirtyQueue?.length ?? 0) === 0;
+}
+
+/** True when the current world era supports a modern/sci-fi dishwasher shortcut. */
+export function hasDishwasherInEra(game: Game, _actorId: Id, _placeId: Id): boolean {
+  const kit = String(game.world.flags.worldKit ?? '');
+  if (kit === 'primitive') return false;
+  const era = resolveWorldProfile(game.world).eraFamily;
+  return era === 'modern' || era === 'scifi';
+}
+
+/** Move air-dried dishes from the drying rack back into the clean cupboard once `dryingReadyAt` passes. */
+export function tickDishwareDrying(game: Game, placeId: Id): KitchenDishwareState {
+  const dw = dishwareStateOf(game.world, placeId);
+  if (dw.dryingPlates > 0 && dw.dryingReadyAt !== undefined && game.world.time >= dw.dryingReadyAt) {
+    const next: KitchenDishwareState = {
+      ...dw,
+      cleanPlates: dw.cleanPlates + dw.dryingPlates,
+      dryingPlates: 0,
+    };
+    delete next.dryingReadyAt;
+    game.emit('world.kitchen.dishware', { placeId, state: next });
+    return next;
+  }
+  return dw;
+}
+
+/**
+ * Start the multi-step in-world dishwashing loop at the real kitchen sink / washbasin.
+ * Reconciles legacy `kitchen.dishes` counts with structured `dirtyQueue` grime items.
+ */
+export function startSinkDishwashLive(game: Game, actorId: Id = game.player.id, placeId?: Id): KitchenLiveState {
+  const actor = game.world.characters[actorId];
+  const loc = placeId ?? actor?.location ?? game.player.location;
+  let dw = tickDishwareDrying(game, loc);
+  const legacyCount = Math.max(0, dirtyDishesAt(game, loc));
+  const queue = [...(dw.dirtyQueue ?? [])];
+  if (legacyCount > queue.length) {
+    for (let i = queue.length; i < legacyCount; i++) {
+      queue.push({ id: `legacy-${game.world.time}-${i + 1}`, label: 'Dirty Dish', grime: 'dirty' });
+    }
+    dw = { ...dw, dirtyPlates: Math.max(dw.dirtyPlates, queue.length), dirtyQueue: queue };
+    game.emit('world.kitchen.dishware', { placeId: loc, state: dw });
+  } else if (queue.length > 0 && dw.dirtyPlates !== queue.length) {
+    dw = { ...dw, dirtyPlates: queue.length, dirtyQueue: queue };
+    game.emit('world.kitchen.dishware', { placeId: loc, state: dw });
+  }
+
+  const dishwasherAvailable = hasDishwasherInEra(game, actorId, loc);
+  const kit = String(game.world.flags.worldKit ?? '');
+  const era = resolveWorldProfile(game.world).eraFamily;
+  const eraBasin = kit === 'primitive' || era === 'medieval' || era === 'arcane';
+  const step: DishwashStepId = queue.length > 0 ? 'stack' : dw.dryingPlates > 0 ? 'dry' : 'done';
+  const labels = kitchenEraLabelsOf(game.world);
+  const state: KitchenLiveState = {
+    actorId,
+    placeId: loc,
+    stage: 'sink',
+    pickedItems: [],
+    portions: 1,
+    heatPct: 0,
+    donenessPct: 0,
+    chopsDone: 0,
+    seasoningIds: [],
+    qualityScore: 100,
+    sinkState: {
+      step,
+      waterFilled: false,
+      soapAdded: false,
+      activeDishIndex: 0,
+      washedCount: 0,
+      dishwasherAvailable,
+      eraBasin,
+    },
+    roleplayCaption:
+      step === 'done'
+        ? 'Sink is spotless!'
+        : step === 'dry'
+          ? 'Plates gleaming in the drying rack.'
+          : `${queue.length} dish(es) ready to stack & wash.`,
+    startedAt: game.world.time,
+  };
+  writeState(game, state);
+  if (actorId === game.player.id) {
+    startLiveInteraction(game, {
+      actorId,
+      stationKind: 'kitchen-sink',
+      stationId: `${loc}:sink`,
+      label: labels.sink,
+      placeId: loc,
+      focusCamera: true,
+    });
+  }
+  return state;
+}
+
+/** Advance one step in the multi-step in-world dishwashing loop (`stack -> water-soap -> soak -> scrub -> rinse -> dry -> done`). */
+export function stepSinkDishwashLive(
+  game: Game,
+  actorId: Id = game.player.id,
+  action: SinkWashAction,
+): { ok: boolean; done: boolean; notice: string } {
+  const cur = kitchenLiveOf(game.world, actorId);
+  if (!cur || cur.stage !== 'sink' || !cur.sinkState) {
+    return { ok: false, done: false, notice: 'Open the kitchen sink first.' };
+  }
+  const loc = cur.placeId;
+  const dw = dishwareStateOf(game.world, loc);
+  const queue = (dw.dirtyQueue ?? []).map((item) => ({ ...item }));
+  const ss: SinkWashLiveState = { ...cur.sinkState };
+
+  const markSpotless = (cleanDelta: number, dryingDelta: number, notice: string, minutes = 0) => {
+    if (minutes > 0) game.advance(minutes);
+    const nextDw: KitchenDishwareState = {
+      ...dw,
+      dirtyPlates: 0,
+      dirtyQueue: [],
+      dryingPlates: Math.max(0, dryingDelta),
+      cleanPlates: dw.cleanPlates + Math.max(0, cleanDelta),
+      sparklingUntil: game.world.time + 180,
+    };
+    if (dryingDelta > 0) nextDw.dryingReadyAt = game.world.time + 15;
+    else delete nextDw.dryingReadyAt;
+    game.emit('world.kitchen.dishware', { placeId: loc, state: nextDw });
+    game.emit('kitchen.dishes', { place: loc, set: 0 });
+    if (game.hasCondition(actorId, 'cluttered-sink')) game.removeCondition(actorId, 'cluttered-sink');
+    game.addStats(actorId, { 'need.hygiene': 3, 'need.fun': 4 });
+    writeState(game, {
+      ...cur,
+      sinkState: { ...ss, step: dryingDelta > 0 ? 'dry' : 'done', washedCount: ss.washedCount + queue.length },
+      roleplayCaption: notice,
+    });
+    return { ok: true, done: dryingDelta === 0, notice };
+  };
+
+  if (action === 'dishwasher') {
+    if (!ss.dishwasherAvailable) return { ok: false, done: false, notice: 'No dishwasher available in this era — wash in the basin!' };
+    const count = queue.length + dw.dryingPlates;
+    if (count === 0) return { ok: true, done: true, notice: 'Everything is already spotless.' };
+    return markSpotless(count, 0, `Dishwasher cleaned & dried ${count} dish(es) in 2 min! ✨ Sparkling Kitchen (+10% cooking).`, 2);
+  }
+  if (action === 'quick-wash') {
+    const count = queue.length + dw.dryingPlates;
+    if (count === 0) return { ok: true, done: true, notice: 'Everything is already spotless.' };
+    return markSpotless(count, 0, `Washed & dried ${count} dish(es) — ✨ Sparkling Kitchen (+10% cooking)!`, 5);
+  }
+  if (action === 'put-away-dry') {
+    const moved = dw.dryingPlates;
+    const nextDw: KitchenDishwareState = {
+      ...dw,
+      cleanPlates: dw.cleanPlates + moved,
+      dryingPlates: 0,
+      ...(queue.length === 0 ? { sparklingUntil: game.world.time + 180 } : {}),
+    };
+    delete nextDw.dryingReadyAt;
+    game.emit('world.kitchen.dishware', { placeId: loc, state: nextDw });
+    const notice = moved > 0 ? `Towel-dried & shelved ${moved} plate(s)! ✨ Sparkling Kitchen!` : 'Drying rack is empty.';
+    writeState(game, { ...cur, sinkState: { ...ss, step: queue.length > 0 ? 'scrub' : 'done' }, roleplayCaption: notice });
+    return { ok: true, done: queue.length === 0, notice };
+  }
+  if (action === 'stack') {
+    const notice = `Stacked ${queue.length} dish(es) beside the ${ss.eraBasin ? 'washbasin' : 'sink'}.`;
+    writeState(game, { ...cur, sinkState: { ...ss, step: 'water-soap' }, roleplayCaption: notice });
+    return { ok: true, done: false, notice };
+  }
+  if (action === 'water-soap') {
+    const hasBurnt = queue.some((d) => d.grime === 'burnt' && !d.soaked);
+    const notice = ss.eraBasin ? 'Poured warm water from the bucket with lye soap.' : 'Filled the sink with warm soapy suds.';
+    writeState(game, {
+      ...cur,
+      sinkState: { ...ss, waterFilled: true, soapAdded: true, step: hasBurnt ? 'soak' : queue.length > 0 ? 'scrub' : 'done' },
+      roleplayCaption: notice,
+    });
+    return { ok: true, done: false, notice };
+  }
+  if (action === 'soak') {
+    const soakedQueue = queue.map((d) => (d.grime === 'burnt' ? { ...d, soaked: true } : d));
+    game.emit('world.kitchen.dishware', { placeId: loc, state: { ...dw, dirtyQueue: soakedQueue } });
+    const notice = 'Soaked burnt cookware in hot suds — grime loosened!';
+    writeState(game, { ...cur, sinkState: { ...ss, step: 'scrub' }, roleplayCaption: notice });
+    return { ok: true, done: false, notice };
+  }
+  if (action === 'scrub') {
+    const active = queue[0];
+    if (!active) {
+      const nextStep: DishwashStepId = dw.dryingPlates > 0 ? 'dry' : 'done';
+      writeState(game, { ...cur, sinkState: { ...ss, step: nextStep }, roleplayCaption: 'All dishes scrubbed!' });
+      return { ok: true, done: nextStep === 'done', notice: 'All dishes scrubbed!' };
+    }
+    if (active.grime === 'burnt' && !active.soaked) {
+      active.soaked = true;
+      game.emit('world.kitchen.dishware', { placeId: loc, state: { ...dw, dirtyQueue: queue } });
+      const notice = `Softened burnt grime on ${active.label} — scrub once more!`;
+      writeState(game, { ...cur, sinkState: { ...ss, step: 'scrub' }, roleplayCaption: notice });
+      return { ok: true, done: false, notice };
+    }
+    active.scrubbed = true;
+    game.emit('world.kitchen.dishware', { placeId: loc, state: { ...dw, dirtyQueue: queue } });
+    const notice = `Scrubbed ${active.label} clean — ready to rinse!`;
+    writeState(game, { ...cur, sinkState: { ...ss, step: 'rinse' }, roleplayCaption: notice });
+    return { ok: true, done: false, notice };
+  }
+  // action === 'rinse'
+  if (queue.length === 0) {
+    return { ok: true, done: dw.dryingPlates === 0, notice: 'Nothing left to rinse.' };
+  }
+  const finished = queue.shift()!;
+  const newDirty = Math.max(0, queue.length);
+  const newDrying = dw.dryingPlates + 1;
+  const spotless = newDirty === 0;
+  const nextDw: KitchenDishwareState = {
+    ...dw,
+    dirtyPlates: newDirty,
+    dirtyQueue: queue,
+    dryingPlates: newDrying,
+    dryingReadyAt: game.world.time + 15,
+    ...(spotless ? { sparklingUntil: game.world.time + 180 } : {}),
+  };
+  game.emit('world.kitchen.dishware', { placeId: loc, state: nextDw });
+  game.emit('kitchen.dishes', { place: loc, set: newDirty });
+  if (spotless) {
+    if (game.hasCondition(actorId, 'cluttered-sink')) game.removeCondition(actorId, 'cluttered-sink');
+    game.addStats(actorId, { 'need.hygiene': 3, 'need.fun': 4 });
+  }
+  const nextDish = queue[0];
+  const nextStep: DishwashStepId = spotless ? 'dry' : nextDish?.grime === 'burnt' && !nextDish.soaked ? 'soak' : 'scrub';
+  const notice = spotless
+    ? `Rinsed ${finished.label} onto drying rack — ✨ Sparkling Kitchen (+10% cooking)!`
+    : `Rinsed ${finished.label} onto drying rack (${newDirty} left).`;
+  writeState(game, {
+    ...cur,
+    sinkState: { ...ss, washedCount: ss.washedCount + 1, step: nextStep },
+    roleplayCaption: notice,
+  });
+  return { ok: true, done: false, notice };
 }
 
 export function takeCarriedPlateBite(
@@ -2591,7 +2899,13 @@ export function registerKitchenLive(api: ModApi): void {
   api.event<{ placeId: Id; state: KitchenDishwareState }>({
     id: 'world.kitchen.dishware',
     reduce(world, d) {
-      const next = { ...dishwareMapOf(world), [d.placeId]: { ...d.state } };
+      const next = {
+        ...dishwareMapOf(world),
+        [d.placeId]: {
+          ...d.state,
+          ...(d.state.dirtyQueue ? { dirtyQueue: d.state.dirtyQueue.map((item) => ({ ...item })) } : {}),
+        },
+      };
       world.flags[KITCHEN_DISHWARE_FLAG] = next as unknown as Json;
     },
   });
@@ -2768,6 +3082,7 @@ export function registerKitchenLive(api: ModApi): void {
           seasoningIds: [...d.state.seasoningIds],
           ...(d.state.gatherSteps ? { gatherSteps: d.state.gatherSteps.map((s) => ({ ...s, itemIds: [...s.itemIds] })) } : {}),
           ...(d.state.midCookDash ? { midCookDash: { ...d.state.midCookDash } } : {}),
+          ...(d.state.sinkState ? { sinkState: { ...d.state.sinkState } } : {}),
           ...(d.state.platedMeal
             ? {
                 platedMeal: {

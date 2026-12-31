@@ -24,7 +24,9 @@ import {
   foodStorageUnitsOf,
   fridgeShelvesOf,
   grabCleanPlate,
+  hasDishwasherInEra,
   isRawIllnessRiskItem,
+  isSparklingKitchen,
   KITCHEN_LIVE_FLAG,
   kitchenEraLabelsOf,
   kitchenLiveOf,
@@ -54,13 +56,16 @@ import {
   startKitchenGatherAndCook,
   startKitchenPrep,
   startKitchenStove,
+  startSinkDishwashLive,
   stepKitchenPrep,
   stepKitchenStove,
+  stepSinkDishwashLive,
   suggestCookingStyleFor,
   suggestKitchenActionsFor,
   takeCarriedPlateBite,
   takePlatedBite,
   tickAllKitchenCookSlots,
+  tickDishwareDrying,
   tickKitchenLiveHeat,
   toggleFridgePick,
   walkAwayFromKitchen,
@@ -551,5 +556,67 @@ describe('Hero live Kitchen & Food loop', () => {
     expect(kitchenLiveOf(replayed.world, pid)?.stage).toBe('eat');
     expect(dirtyDishesAt(Game.load(city.content, g.save()).game, loc)).toBe(dirtyDishesAt(g, loc));
     void advanceKitchenGatherStep;
+  });
+
+  it('Slice 12d-2: multi-step dishwashing grime states, soak/scrub/rinse, drying rack, era dishwasher & sparkling bonus', () => {
+    const city = bootSetting('city', 512);
+    const g = city.game;
+    const pid = g.player.id;
+    const loc = g.player.location;
+    expect(hasDishwasherInEra(g, pid, loc)).toBe(true);
+
+    // Medieval era uses Washbasin & Bucket with no dishwasher
+    const alder = bootSetting('aldermere', 513).game;
+    expect(hasDishwasherInEra(alder, alder.player.id, alder.player.location)).toBe(false);
+
+    // Scorched sloppy meal produces burnt/greasy dishes in dirtyQueue
+    g.give(pid, 'groceries', 3);
+    openKitchenPickerLive(g, pid, loc);
+    setKitchenCookingStyle(g, pid, 'sloppy');
+    startKitchenGatherAndCook(g, pid, { cookMethod: 'skillet' });
+    g.setOption(ECONOMY_REALISM_OPTION, 'hardcore');
+    for (let i = 0; i < 8; i++) tickKitchenLiveHeat(g, pid, 2.0);
+    expect(plateKitchenMeal(g, pid).ok).toBe(true);
+    const dwAfter = dishwareStateOf(g.world, loc);
+    expect(dwAfter.dirtyQueue?.length ?? 0).toBeGreaterThanOrEqual(2);
+    const hasBurntOrGreasy = dwAfter.dirtyQueue!.some((d) => d.grime === 'burnt' || d.grime === 'greasy');
+    expect(hasBurntOrGreasy).toBe(true);
+
+    // Walk through full multi-step sink wash cycle (zero game.rng drift)
+    const rngBefore = JSON.stringify(g.rng);
+    const sink = startSinkDishwashLive(g, pid, loc);
+    expect(sink.stage).toBe('sink');
+    expect(sink.sinkState?.step).toBe('stack');
+    stepSinkDishwashLive(g, pid, 'stack');
+    expect(kitchenLiveOf(g.world, pid)?.sinkState?.step).toBe('water-soap');
+    stepSinkDishwashLive(g, pid, 'water-soap');
+    if (kitchenLiveOf(g.world, pid)?.sinkState?.step === 'soak') {
+      stepSinkDishwashLive(g, pid, 'soak');
+    }
+    // Scrub & rinse every dish onto the drying rack
+    let guard = 0;
+    while ((dishwareStateOf(g.world, loc).dirtyQueue?.length ?? 0) > 0 && guard < 20) {
+      const s = kitchenLiveOf(g.world, pid)?.sinkState?.step;
+      if (s === 'soak') stepSinkDishwashLive(g, pid, 'soak');
+      else if (s === 'scrub') stepSinkDishwashLive(g, pid, 'scrub');
+      else if (s === 'rinse') stepSinkDishwashLive(g, pid, 'rinse');
+      else break;
+      guard++;
+    }
+    expect(dishwareStateOf(g.world, loc).dirtyQueue?.length ?? 0).toBe(0);
+    expect(dishwareStateOf(g.world, loc).dryingPlates).toBeGreaterThanOrEqual(2);
+    expect(isSparklingKitchen(g.world, loc)).toBe(true);
+
+    // Air-drying advances clean plates back into cupboard cleanly
+    g.advance(20);
+    const dried = tickDishwareDrying(g, loc);
+    expect(dried.dryingPlates).toBe(0);
+    expect(dried.cleanPlates).toBeGreaterThanOrEqual(6);
+
+    // Zero RNG drift & exact replay parity
+    expect(JSON.stringify(g.rng)).toBe(rngBefore);
+    const replayed = Game.replay(city.content, g.log);
+    expect(isSparklingKitchen(replayed.world, loc)).toBe(true);
+    expect(dishwareStateOf(replayed.world, loc).cleanPlates).toBe(dried.cleanPlates);
   });
 });
