@@ -2,12 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { ADULT_AGE, Game, loadMods, type SaveFile } from '@lifesim/engine';
 import {
   activeCookSlotsAt,
+  advanceKitchenGatherStep,
   availableCookMethodsForWorld,
   buildImprovisedRecipe,
   BUNDLED_MODS,
   cancelKitchenLive,
   carriedPlateOf,
   carryPlateToTable,
+  carryWalkedPlateToTable,
+  closeAjarFridge,
   cookMethodsForWorld,
   cookSensoryStageOf,
   DEFAULT_MODS,
@@ -36,20 +39,24 @@ import {
   quickFinishKitchenCook,
   recommendedPrepMethodsFor,
   registerFoodStorageUnit,
+  resolveMidCookDash,
   resumeKitchenCookSlot,
   selectKitchenRecipeGuide,
   setAutoGrabPlate,
   setDownCarriedPlate,
   setKitchenBurnerLevel,
+  setKitchenCookingStyle,
   setKitchenCookMethod,
   setKitchenPortions,
   setKitchenPrepMethod,
   settingScenarios,
   sharePlatedMeal,
+  startKitchenGatherAndCook,
   startKitchenPrep,
   startKitchenStove,
   stepKitchenPrep,
   stepKitchenStove,
+  suggestCookingStyleFor,
   suggestKitchenActionsFor,
   takeCarriedPlateBite,
   takePlatedBite,
@@ -483,5 +490,66 @@ describe('Hero live Kitchen & Food loop', () => {
     expect(dishwareStateOf(replayed.world, loc).dirtyPlates).toBe(dirtyBefore + 1);
     expect(activeCookSlotsAt(replayed.world, loc)).toHaveLength(1);
     void finishCarriedPlate;
+  });
+
+  it('Slice 12d-1b: menu-first roleplay styles (Mise en Place gather vs Sloppy dashes/mess/extra dishes), zero RNG drift & carry-to-table', () => {
+    const city = bootSetting('city', 412);
+    const g = city.game;
+    const pid = g.player.id;
+    const loc = g.player.location;
+    g.give(pid, 'groceries', 2);
+    const rngBefore = JSON.stringify(g.rng);
+
+    // 1. Style suggestion + override on picker (no fridge walk)
+    const picker = openKitchenPickerLive(g, pid, loc);
+    expect(picker.stage).toBe('picker');
+    const sug = suggestCookingStyleFor(g, pid);
+    expect(['mise-en-place', 'everyday', 'sloppy']).toContain(sug.style);
+    expect(setKitchenCookingStyle(g, pid, 'mise-en-place')?.cookingStyle).toBe('mise-en-place');
+
+    // 2. Mise en Place gather -> skip -> bonus ready state
+    const afterGather = startKitchenGatherAndCook(g, pid, { skipGather: true, cookMethod: 'skillet' });
+    expect(afterGather).not.toBeNull();
+    expect(kitchenLiveOf(g.world, pid)?.miseEnPlaceReady).toBe(true);
+    cancelKitchenLive(g, pid);
+
+    // 3. Sloppy & Unfocused -> skips tidy prep, triggers mid-cook dashes, fridgeLeftAjar, mess & extra dirty dishes
+    openKitchenPickerLive(g, pid, loc);
+    setKitchenCookingStyle(g, pid, 'sloppy');
+    const sloppyStart = startKitchenGatherAndCook(g, pid, { cookMethod: 'skillet' });
+    expect(sloppyStart?.stage).toBe('stove');
+    expect(sloppyStart?.counterMessLevel).toBeGreaterThanOrEqual(1);
+    expect(sloppyStart?.extraDirtyDishes).toBeGreaterThanOrEqual(1);
+
+    // Advance heat until first mid-cook dash fires (~25% doneness)
+    let dashed = false;
+    for (let i = 0; i < 6; i++) {
+      const st = tickKitchenLiveHeat(g, pid, 2.0);
+      if (st?.midCookDash?.active) {
+        dashed = true;
+        break;
+      }
+    }
+    expect(dashed).toBe(true);
+    expect(kitchenLiveOf(g.world, pid)?.fridgeLeftAjar).toBe(true);
+    expect(resolveMidCookDash(g, pid)?.midCookDash?.active).toBe(false);
+    expect(closeAjarFridge(g, pid)?.fridgeLeftAjar).toBe(false);
+
+    // Plate sloppy meal -> extra dirty dishes recorded; carry -> Sit at Table restores eat stage cleanly
+    const dirtyBefore = dirtyDishesAt(g, loc);
+    expect(plateKitchenMeal(g, pid).ok).toBe(true);
+    expect(dirtyDishesAt(g, loc)).toBeGreaterThanOrEqual(dirtyBefore + 2);
+    expect(pickUpPlatedMealToWalk(g, pid)).not.toBeNull();
+    expect(carriedPlateOf(g.world, pid)).not.toBeNull();
+    const seated = carryWalkedPlateToTable(g, pid);
+    expect(seated?.stage).toBe('eat');
+    expect(carriedPlateOf(g.world, pid)).toBeNull();
+
+    // Zero RNG drift & exact replay parity
+    expect(JSON.stringify(g.rng)).toBe(rngBefore);
+    const replayed = Game.replay(city.content, g.log);
+    expect(kitchenLiveOf(replayed.world, pid)?.stage).toBe('eat');
+    expect(dirtyDishesAt(Game.load(city.content, g.save()).game, loc)).toBe(dirtyDishesAt(g, loc));
+    void advanceKitchenGatherStep;
   });
 });

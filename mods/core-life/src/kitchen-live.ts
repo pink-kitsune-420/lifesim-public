@@ -17,8 +17,32 @@ import { resolveWorldProfile } from './world-profile';
 
 export const KITCHEN_LIVE_FLAG = 'kitchenLive';
 
-export type KitchenStage = 'picker' | 'fridge' | 'prep' | 'stove' | 'plate' | 'eat' | 'sink';
+export type KitchenStage = 'picker' | 'gather' | 'fridge' | 'prep' | 'stove' | 'plate' | 'eat' | 'sink';
+export type CookingStyle = 'mise-en-place' | 'everyday' | 'sloppy';
 export type MealQualityKind = 'raw' | 'burnt' | 'bland' | 'tasty' | 'spiced-feast';
+
+export interface CookingStyleSuggestion {
+  style: CookingStyle;
+  label: string;
+  reason: string;
+}
+
+export interface GatherTripStep {
+  unitId: string;
+  unitKind: FoodStorageKind;
+  label: string;
+  itemIds: Id[];
+  isCold: boolean;
+  done: boolean;
+}
+
+export interface MidCookDashState {
+  active: boolean;
+  itemLabel: string;
+  fromStorage: 'fridge' | 'pantry';
+  caption: string;
+  dashesDone: number;
+}
 export type MealPortions = 1 | 2 | 4;
 export type PrepMethod = 'cutting-board' | 'mixing-bowl' | 'sink-rinse' | 'cold-plate';
 export type CookMethod = 'cold-plate' | 'skillet' | 'saucepan' | 'oven' | 'kettle' | 'microwave' | 'grill-hearth';
@@ -155,6 +179,18 @@ export interface KitchenLiveState {
   recipeTitle?: string;
   selectedStorageId?: string;
   holdingCleanPlate?: boolean;
+  cookingStyle?: CookingStyle;
+  styleOverridden?: boolean;
+  gatherSteps?: GatherTripStep[];
+  gatherIndex?: number;
+  gatherTargetPrepMethod?: PrepMethod;
+  gatherTargetCookMethod?: CookMethod;
+  miseEnPlaceReady?: boolean;
+  fridgeLeftAjar?: boolean;
+  counterMessLevel?: number;
+  extraDirtyDishes?: number;
+  midCookDash?: MidCookDashState;
+  roleplayCaption?: string;
   portions: MealPortions;
   prepMethod?: PrepMethod;
   cookMethod?: CookMethod;
@@ -1125,6 +1161,39 @@ export function stepKitchenStove(game: Game, actorId: Id, action: 'heat' | 'stir
 
   if (!cozy && heatPct > 105 && method !== 'kettle') panScorched = true;
 
+  let midCookDash = cur.midCookDash;
+  let fridgeLeftAjar = Boolean(cur.fridgeLeftAjar);
+  let counterMessLevel = cur.counterMessLevel ?? 0;
+  let extraDirtyDishes = cur.extraDirtyDishes ?? 0;
+  let roleplayCaption = cur.roleplayCaption;
+  if (cur.cookingStyle === 'sloppy' && method !== 'cold-plate') {
+    const dashesDone = midCookDash?.dashesDone ?? 0;
+    if (!midCookDash?.active && dashesDone === 0 && donenessPct >= 25) {
+      midCookDash = {
+        active: true,
+        itemLabel: 'Butter',
+        fromStorage: 'fridge',
+        caption: "Wait — where's the butter?!",
+        dashesDone: 0,
+      };
+      fridgeLeftAjar = true;
+      counterMessLevel = Math.min(3, counterMessLevel + 1);
+      extraDirtyDishes = Math.min(2, extraDirtyDishes + 1);
+      roleplayCaption = "Wait — where's the butter?!";
+    } else if (!midCookDash?.active && dashesDone === 1 && donenessPct >= 58) {
+      midCookDash = {
+        active: true,
+        itemLabel: 'Spice jar',
+        fromStorage: 'pantry',
+        caption: 'Oops, forgot the spice jar!',
+        dashesDone: 1,
+      };
+      counterMessLevel = Math.min(3, counterMessLevel + 1);
+      extraDirtyDishes = Math.min(2, extraDirtyDishes + 1);
+      roleplayCaption = 'Oops, forgot the spice jar!';
+    }
+  }
+
   const next: KitchenLiveState = {
     ...cur,
     heatPct,
@@ -1132,6 +1201,11 @@ export function stepKitchenStove(game: Game, actorId: Id, action: 'heat' | 'stir
     qualityScore,
     ...(ovenDoorOpen !== undefined ? { ovenDoorOpen } : {}),
     ...(panScorched !== undefined ? { panScorched } : {}),
+    ...(midCookDash ? { midCookDash } : {}),
+    ...(fridgeLeftAjar ? { fridgeLeftAjar: true } : {}),
+    ...(counterMessLevel > 0 ? { counterMessLevel } : {}),
+    ...(extraDirtyDishes > 0 ? { extraDirtyDishes } : {}),
+    ...(roleplayCaption ? { roleplayCaption } : {}),
   };
   writeState(game, next);
   return next;
@@ -1158,33 +1232,70 @@ export function tickKitchenLiveHeat(game: Game, actorId: Id = game.player.id, dt
   let qualityScore = cur.qualityScore;
   let panScorched = Boolean(cur.panScorched);
 
+  const style = cur.cookingStyle ?? 'everyday';
+  const styleMult = style === 'mise-en-place' ? 0.8 : style === 'sloppy' ? 1.25 : 1.0;
+
+  let midCookDash = cur.midCookDash;
+  let fridgeLeftAjar = Boolean(cur.fridgeLeftAjar);
+  let counterMessLevel = cur.counterMessLevel ?? 0;
+  let extraDirtyDishes = cur.extraDirtyDishes ?? 0;
+  let roleplayCaption = cur.roleplayCaption;
+
+  if (style === 'sloppy') {
+    const dashesDone = midCookDash?.dashesDone ?? 0;
+    if (!midCookDash?.active && dashesDone === 0 && donenessPct >= 25) {
+      midCookDash = {
+        active: true,
+        itemLabel: 'Butter',
+        fromStorage: 'fridge',
+        caption: "Wait — where's the butter?!",
+        dashesDone: 0,
+      };
+      fridgeLeftAjar = true;
+      counterMessLevel = Math.min(3, counterMessLevel + 1);
+      extraDirtyDishes = Math.min(2, extraDirtyDishes + 1);
+      roleplayCaption = "Wait — where's the butter?!";
+    } else if (!midCookDash?.active && dashesDone === 1 && donenessPct >= 58) {
+      midCookDash = {
+        active: true,
+        itemLabel: 'Spice jar',
+        fromStorage: 'pantry',
+        caption: 'Oops, forgot the spice jar!',
+        dashesDone: 1,
+      };
+      counterMessLevel = Math.min(3, counterMessLevel + 1);
+      extraDirtyDishes = Math.min(2, extraDirtyDishes + 1);
+      roleplayCaption = 'Oops, forgot the spice jar!';
+    }
+  }
+
   if (burner === 'off') {
     heatPct = Math.max(35, heatPct - dt * 5);
   } else if (burner === 'low') {
     donenessPct = Math.min(100, donenessPct + dt * 4.5);
-    heatPct = Math.min(74, Math.max(heatPct, 52) + dt * 1.2);
+    heatPct = Math.min(74, Math.max(heatPct, 52) + dt * 1.2 * styleMult);
   } else if (realism === 'cozy') {
     const rate = burner === 'high' ? 11 : 7.5;
     donenessPct = Math.min(100, donenessPct + dt * rate);
-    heatPct = Math.min(92, heatPct + dt * (burner === 'high' ? 3 : 1.5));
+    heatPct = Math.min(92, heatPct + dt * (burner === 'high' ? 3 : 1.5) * styleMult);
     panScorched = false;
   } else if (method === 'kettle') {
     donenessPct = Math.min(100, donenessPct + dt * 8.5);
-    heatPct = Math.min(100, heatPct + dt * 3);
+    heatPct = Math.min(100, heatPct + dt * 3 * styleMult);
   } else {
     const isHardcore = realism === 'hardcore';
     const isHigh = burner === 'high';
     donenessPct = Math.min(100, donenessPct + dt * (isHigh ? 12 : 7.5));
     const overThreshold = isHigh ? 88 : isHardcore ? 90 : 95;
     if (donenessPct >= overThreshold) {
-      heatPct = Math.min(130, heatPct + dt * (isHigh ? (isHardcore ? 10 : 6.5) : isHardcore ? 7 : 4));
+      heatPct = Math.min(130, heatPct + dt * (isHigh ? (isHardcore ? 10 : 6.5) : isHardcore ? 7 : 4) * styleMult);
       const scorchAt = isHardcore ? 104 : 108;
       if (heatPct >= scorchAt && !panScorched) {
         panScorched = true;
         qualityScore = Math.max(15, qualityScore - (isHardcore ? 10 : 6));
       }
     } else if (isHigh && heatPct < 96) {
-      heatPct = Math.min(96, heatPct + dt * 3.5);
+      heatPct = Math.min(96, heatPct + dt * 3.5 * styleMult);
       qualityScore = Math.min(100, qualityScore + 1);
     }
   }
@@ -1192,7 +1303,10 @@ export function tickKitchenLiveHeat(game: Game, actorId: Id = game.player.id, dt
   const nextHeat = Math.round(heatPct);
   const nextDone = Math.round(donenessPct);
   const nextScore = Math.round(qualityScore);
+  const dashChanged =
+    Boolean(midCookDash?.active) !== Boolean(cur.midCookDash?.active) || (midCookDash?.dashesDone ?? 0) !== (cur.midCookDash?.dashesDone ?? 0);
   if (
+    !dashChanged &&
     nextHeat === Math.round(cur.heatPct) &&
     nextDone === Math.round(cur.donenessPct) &&
     nextScore === Math.round(cur.qualityScore) &&
@@ -1207,6 +1321,11 @@ export function tickKitchenLiveHeat(game: Game, actorId: Id = game.player.id, dt
     donenessPct: nextDone,
     qualityScore: nextScore,
     ...(panScorched ? { panScorched: true } : {}),
+    ...(midCookDash ? { midCookDash } : {}),
+    ...(fridgeLeftAjar ? { fridgeLeftAjar: true } : {}),
+    ...(counterMessLevel > 0 ? { counterMessLevel } : {}),
+    ...(extraDirtyDishes > 0 ? { extraDirtyDishes } : {}),
+    ...(roleplayCaption ? { roleplayCaption } : {}),
   };
   writeState(game, next);
   return next;
@@ -1334,7 +1453,18 @@ export function plateKitchenMeal(
     return { ok: false, notice: 'Grab at least one ingredient before plating.' };
   }
 
-  const evalQ = evaluateMealQuality(game, cur, effectiveIds);
+  let sloppyCaption: string | undefined;
+  let effectiveCur = cur;
+  if (cur.cookingStyle === 'sloppy') {
+    const delta = Math.round(diceFor(game, `sloppy-cook:${cur.startedAt}:${actorId}:${cur.pickedItems.join(',')}`).next() * 22) - 12;
+    effectiveCur = { ...cur, qualityScore: Math.max(10, Math.min(100, cur.qualityScore + delta)) };
+    if (delta >= 7) sloppyCaption = 'Messy process, surprisingly delicious comfort meal!';
+    else if (delta <= -8) sloppyCaption = 'A bit chaotic — came out uneven.';
+  } else if (cur.cookingStyle === 'mise-en-place' && !cur.miseEnPlaceReady) {
+    effectiveCur = { ...cur, qualityScore: Math.min(100, cur.qualityScore + 6), miseEnPlaceReady: true };
+  }
+
+  const evalQ = evaluateMealQuality(game, effectiveCur, effectiveIds);
   const baseFood = recipe.food || 42;
   const foodGain = Math.round(baseFood * evalQ.foodMult);
   const funGain = ateFromPan ? evalQ.funGain - 2 : evalQ.funGain;
@@ -1385,8 +1515,9 @@ export function plateKitchenMeal(
     }
   }
 
+  const extraDishes = cur.cookingStyle === 'sloppy' ? Math.max(1, Math.min(2, cur.extraDirtyDishes ?? 1)) : 0;
   game.addStats(actorId, { 'skill.cooking': portions === 4 ? 3.5 : portions === 2 ? 2.8 : 2.2 });
-  game.emit('kitchen.dishes', { place: cur.placeId, delta: portions === 4 ? 2 : 1 });
+  game.emit('kitchen.dishes', { place: cur.placeId, delta: (portions === 4 ? 2 : 1) + extraDishes });
   syncEncumbrance(game, actorId);
 
   const summary: PlatedMealSummary = {
@@ -1403,7 +1534,13 @@ export function plateKitchenMeal(
     bitesLeft: 3,
   };
 
-  writeState(game, { ...cur, stage: 'plate', holdingCleanPlate: false, platedMeal: summary });
+  writeState(game, {
+    ...effectiveCur,
+    stage: 'plate',
+    holdingCleanPlate: false,
+    platedMeal: summary,
+    ...(sloppyCaption ? { roleplayCaption: sloppyCaption } : {}),
+  });
   const riskTag = summary.rawRisk ? ' · raw illness risk!' : '';
   const panTag = ateFromPan ? ' · straight from the pan' : '';
   return { ok: true, ateFromPan, summary, notice: `Plated ${summary.title} (${summary.tierLabel}, +${summary.foodGain} food${riskTag}${panTag}).` };
@@ -1847,11 +1984,56 @@ export function foodSourcesGroupedOf(game: Game, actorId: Id = game.player.id, p
   });
 }
 
-/** Open the compact "Where & What to Cook" picker WITHOUT presumptuously walking to the Fridge. */
+const COOKING_STYLE_LABELS: Readonly<Record<CookingStyle, string>> = {
+  'mise-en-place': 'Mise en Place',
+  everyday: 'Everyday',
+  sloppy: 'Sloppy & Unfocused',
+};
+
+/**
+ * Roleplay cooking style suggestion from character traits, cooking skill, and energy.
+ * Zero `game.rng` mutation — purely deterministic from current character state.
+ */
+export function suggestCookingStyleFor(game: Game, actorId: Id = game.player.id): CookingStyleSuggestion {
+  const actor = game.world.characters[actorId];
+  const traits = new Set((actor?.traits ?? []).map((t) => String(t).toLowerCase()));
+  const cooking = game.stat(actorId, 'skill.cooking') ?? 0;
+  const energy = game.stat(actorId, 'need.energy') ?? 65;
+
+  const neatHit = ['neat', 'organized', 'perfectionist', 'focused', 'calm', 'methodical'].find((t) => traits.has(t));
+  const messyHit = ['messy', 'sloppy', 'chaotic', 'impulsive', 'distracted', 'absent-minded'].find((t) => traits.has(t));
+
+  if (neatHit) {
+    return { style: 'mise-en-place', label: COOKING_STYLE_LABELS['mise-en-place'], reason: `Trait (${neatHit}) prefers everything prepped first` };
+  }
+  if (messyHit) {
+    return { style: 'sloppy', label: COOKING_STYLE_LABELS.sloppy, reason: `Trait (${messyHit}) wings it mid-cook` };
+  }
+  if (energy < 35) {
+    return { style: 'sloppy', label: COOKING_STYLE_LABELS.sloppy, reason: 'Low energy / unfocused right now' };
+  }
+  if (cooking >= 35 && energy >= 45) {
+    return { style: 'mise-en-place', label: COOKING_STYLE_LABELS['mise-en-place'], reason: 'Skilled & focused cook' };
+  }
+  if (cooking < 12 && energy < 60) {
+    return { style: 'sloppy', label: COOKING_STYLE_LABELS.sloppy, reason: 'Novice cook, still finding the rhythm' };
+  }
+  return { style: 'everyday', label: COOKING_STYLE_LABELS.everyday, reason: 'Balanced everyday pace' };
+}
+
+/** Override cooking style for roleplay inside the Cook menu (`world.kitchen.style`, `noise: true`). */
+export function setKitchenCookingStyle(game: Game, actorId: Id = game.player.id, style: CookingStyle): KitchenLiveState | null {
+  const cur = kitchenLiveOf(game.world, actorId) ?? openKitchenPickerLive(game, actorId);
+  game.emit('world.kitchen.style', { actorId, style });
+  return { ...cur, cookingStyle: style, styleOverridden: true };
+}
+
+/** Open the compact "What would you like to cook?" planner WITHOUT moving the character or spawning props. */
 export function openKitchenPickerLive(game: Game, actorId: Id = game.player.id, placeId?: Id): KitchenLiveState {
   const actor = game.world.characters[actorId];
   const loc = placeId ?? actor?.location ?? game.player.location;
   const prev = kitchenLiveOf(game.world, actorId);
+  const suggested = suggestCookingStyleFor(game, actorId).style;
   const state: KitchenLiveState = {
     actorId,
     placeId: loc,
@@ -1861,6 +2043,8 @@ export function openKitchenPickerLive(game: Game, actorId: Id = game.player.id, 
     ...(prev?.recipeTitle ? { recipeTitle: prev.recipeTitle } : {}),
     ...(prev?.selectedStorageId ? { selectedStorageId: prev.selectedStorageId } : {}),
     ...(prev?.holdingCleanPlate ? { holdingCleanPlate: prev.holdingCleanPlate } : {}),
+    cookingStyle: prev?.styleOverridden && prev.cookingStyle ? prev.cookingStyle : suggested,
+    ...(prev?.styleOverridden ? { styleOverridden: true } : {}),
     portions: prev?.portions ?? 1,
     ...(prev?.prepMethod ? { prepMethod: prev.prepMethod } : {}),
     ...(prev?.cookMethod ? { cookMethod: prev.cookMethod } : {}),
@@ -1877,12 +2061,184 @@ export function openKitchenPickerLive(game: Game, actorId: Id = game.player.id, 
       actorId,
       stationKind: 'kitchen-prep',
       stationId: `${loc}:picker`,
-      label: 'Where & What to Cook',
+      label: 'What would you like to cook?',
       placeId: loc,
-      focusCamera: true,
+      focusCamera: false,
     });
   }
   return state;
+}
+
+function buildGatherStepsFor(game: Game, actorId: Id, placeId: Id, pickedItems: readonly Id[]): GatherTripStep[] {
+  const groups = foodSourcesGroupedOf(game, actorId, placeId);
+  const wanted = new Set(pickedItems);
+  const steps: GatherTripStep[] = [];
+  for (const g of groups) {
+    if (g.unit.kind === 'pockets') continue;
+    const found = g.items.filter((i) => wanted.has(i.itemId)).map((i) => i.itemId);
+    if (found.length === 0) continue;
+    steps.push({
+      unitId: g.unit.id,
+      unitKind: g.unit.kind,
+      label: g.unit.label,
+      itemIds: found,
+      isCold: g.unit.isCold,
+      done: false,
+    });
+  }
+  // Cold storage (Fridge/Freezer) first, then Pantry/Cupboard/dry units
+  steps.sort((a, b) => Number(b.isCold) - Number(a.isCold));
+  return steps;
+}
+
+function syncLiveStationForGatherStep(game: Game, actorId: Id, placeId: Id, step: GatherTripStep): void {
+  if (actorId !== game.player.id) return;
+  const keepFpv = Boolean(liveInteractionOf(game.world, actorId)?.firstPerson);
+  startLiveInteraction(game, {
+    actorId,
+    stationKind: step.isCold ? 'kitchen-fridge' : 'kitchen-prep',
+    stationId: `${placeId}:gather:${step.unitId}`,
+    label: `Gathering from ${step.label}`,
+    placeId,
+    focusCamera: true,
+    ...(keepFpv ? { firstPerson: true } : {}),
+  });
+}
+
+function finishGatherIntoActiveStage(game: Game, actorId: Id, cur: KitchenLiveState): KitchenLiveState {
+  const style: CookingStyle = cur.cookingStyle ?? 'everyday';
+  const prepMethod = cur.gatherTargetPrepMethod ?? cur.prepMethod;
+  const cookMethod = cur.gatherTargetCookMethod ?? cur.cookMethod ?? 'skillet';
+  const miseEnPlaceReady = style === 'mise-en-place';
+  const bonus = miseEnPlaceReady && !cur.miseEnPlaceReady ? 6 : 0;
+  const updated: KitchenLiveState = {
+    ...cur,
+    gatherSteps: (cur.gatherSteps ?? []).map((s) => ({ ...s, done: true })),
+    ...(miseEnPlaceReady ? { miseEnPlaceReady: true } : {}),
+    qualityScore: Math.min(100, cur.qualityScore + bonus),
+    roleplayCaption: miseEnPlaceReady ? 'Ingredients arranged neatly — ready!' : 'Everything gathered on the counter.',
+  };
+  writeState(game, updated);
+  const recPrep = recommendedPrepMethodsFor(game, cur.pickedItems);
+  const shouldPrep = cookMethod === 'cold-plate' || Boolean(prepMethod) || (miseEnPlaceReady && recPrep.length > 0);
+  if (shouldPrep) {
+    return startKitchenPrep(game, actorId, prepMethod ?? (cookMethod === 'cold-plate' ? 'cold-plate' : recPrep[0])) ?? updated;
+  }
+  return startKitchenStove(game, actorId, cookMethod) ?? updated;
+}
+
+/**
+ * Start the roleplay cooking flow from the planner menu:
+ * - `sloppy`: jumps straight to the stove/pan with mess & mid-cook dashes queued.
+ * - `mise-en-place` / `everyday`: walks per-storage (cold first, then dry) to gather items onto the counter.
+ */
+export function startKitchenGatherAndCook(
+  game: Game,
+  actorId: Id = game.player.id,
+  opts?: { skipGather?: boolean; prepMethod?: PrepMethod; cookMethod?: CookMethod },
+): KitchenLiveState | null {
+  const cur = kitchenLiveOf(game.world, actorId) ?? openKitchenPickerLive(game, actorId);
+  const style: CookingStyle = cur.cookingStyle ?? suggestCookingStyleFor(game, actorId).style;
+  let picked = [...cur.pickedItems];
+  if (picked.length === 0) {
+    const first = fridgeShelvesOf(game, actorId)[0];
+    if (first) picked = [first.itemId];
+  }
+  const cookMethod: CookMethod = opts?.cookMethod ?? cur.cookMethod ?? 'skillet';
+  const prepMethod = opts?.prepMethod ?? cur.prepMethod;
+  const steps = buildGatherStepsFor(game, actorId, cur.placeId, picked);
+
+  game.emit('world.kitchen.gather', {
+    actorId,
+    style,
+    pickedItems: picked,
+    steps,
+    skipGather: Boolean(opts?.skipGather),
+    ...(prepMethod ? { prepMethod } : {}),
+    cookMethod,
+  });
+
+  const next = kitchenLiveOf(game.world, actorId);
+  if (!next) return null;
+
+  if (style === 'sloppy') {
+    if (cookMethod === 'cold-plate') return startKitchenPrep(game, actorId, 'cold-plate');
+    return startKitchenStove(game, actorId, cookMethod);
+  }
+  if (opts?.skipGather || steps.length === 0) {
+    return finishGatherIntoActiveStage(game, actorId, next);
+  }
+  syncLiveStationForGatherStep(game, actorId, next.placeId, steps[0]!);
+  return next;
+}
+
+/** Advance to the next storage gather trip, or skip straight to the counter/stove. */
+export function advanceKitchenGatherStep(game: Game, actorId: Id = game.player.id, opts?: { skipAll?: boolean }): KitchenLiveState | null {
+  const cur = kitchenLiveOf(game.world, actorId);
+  if (!cur || cur.stage !== 'gather') return cur;
+  const steps = cur.gatherSteps ?? [];
+  const nextIdx = (cur.gatherIndex ?? 0) + 1;
+  game.emit('world.kitchen.gather.step', { actorId, skipAll: Boolean(opts?.skipAll) });
+  const updated = kitchenLiveOf(game.world, actorId);
+  if (!updated) return null;
+  if (opts?.skipAll || nextIdx >= steps.length) {
+    return finishGatherIntoActiveStage(game, actorId, updated);
+  }
+  syncLiveStationForGatherStep(game, actorId, updated.placeId, steps[nextIdx]!);
+  return updated;
+}
+
+/** Finish a sloppy mid-cook dash and return to the live burner. */
+export function resolveMidCookDash(game: Game, actorId: Id = game.player.id): KitchenLiveState | null {
+  const cur = kitchenLiveOf(game.world, actorId);
+  if (!cur || !cur.midCookDash?.active) return cur;
+  game.emit('world.kitchen.dash.resolve', { actorId });
+  if (actorId === game.player.id && cur.stage === 'stove') {
+    const keepFpv = Boolean(liveInteractionOf(game.world, actorId)?.firstPerson);
+    const activeSpec = cookMethodsForWorld(game.world).find((m) => m.id === (cur.cookMethod ?? 'skillet'));
+    startLiveInteraction(game, {
+      actorId,
+      stationKind: 'kitchen-stove',
+      stationId: `${cur.placeId}:stove`,
+      label: activeSpec?.label ?? kitchenEraLabelsOf(game.world).stove,
+      placeId: cur.placeId,
+      focusCamera: true,
+      ...(keepFpv ? { firstPerson: true } : {}),
+    });
+  }
+  return kitchenLiveOf(game.world, actorId);
+}
+
+/** Shut an ajar fridge door left open during a sloppy dash. */
+export function closeAjarFridge(game: Game, actorId: Id = game.player.id): KitchenLiveState | null {
+  const cur = kitchenLiveOf(game.world, actorId);
+  if (!cur || !cur.fridgeLeftAjar) return cur;
+  game.emit('world.kitchen.fridge.close', { actorId });
+  return kitchenLiveOf(game.world, actorId);
+}
+
+/** Walk a carried plate straight to the dining table, sit down, and eat in-world. */
+export function carryWalkedPlateToTable(game: Game, actorId: Id = game.player.id): KitchenLiveState | null {
+  const cp = carriedPlateOf(game.world, actorId);
+  if (!cp) return null;
+  game.emit('world.kitchen.carry.table', { actorId });
+  const loc = game.world.characters[actorId]?.location ?? cp.originPlaceId;
+  const labels = kitchenEraLabelsOf(game.world);
+  if (actorId === game.player.id) {
+    startLiveInteraction(game, {
+      actorId,
+      stationKind: 'couch',
+      stationId: `${loc}:table`,
+      label: labels.table,
+      placeId: loc,
+      focusCamera: true,
+      steps: [
+        { id: 'sit', label: `Carry to ${labels.table}`, clip: 'carry-tray', propKind: 'plate-utensil', foley: 'clink', vfx: 'steam', minutes: 1 },
+        { id: 'eat', label: `Eat ${cp.meal.title}`, clip: 'eat-utensil', propKind: 'plate-utensil', foley: 'clink', vfx: 'none', minutes: 8 },
+      ],
+    });
+  }
+  return kitchenLiveOf(game.world, actorId);
 }
 
 /** Focus a storage unit inside the picker; ONLY Fridge/Freezer walks to & opens the hollow Fridge. */
@@ -2264,6 +2620,143 @@ export function registerKitchenLive(api: ModApi): void {
       else world.flags[CARRIED_PLATES_FLAG] = next as unknown as Json;
     },
   });
+  api.event<{ actorId: Id; style: CookingStyle }>({
+    id: 'world.kitchen.style',
+    noise: true,
+    reduce(world, d) {
+      const prev = kitchenMapOf(world)[d.actorId];
+      if (!prev) return;
+      world.flags[KITCHEN_LIVE_FLAG] = {
+        ...kitchenMapOf(world),
+        [d.actorId]: { ...prev, cookingStyle: d.style, styleOverridden: true },
+      } as unknown as Json;
+    },
+  });
+  api.event<{
+    actorId: Id;
+    style: CookingStyle;
+    pickedItems: Id[];
+    steps: GatherTripStep[];
+    skipGather: boolean;
+    prepMethod?: PrepMethod;
+    cookMethod: CookMethod;
+  }>({
+    id: 'world.kitchen.gather',
+    noise: true,
+    reduce(world, d) {
+      const prev = kitchenMapOf(world)[d.actorId];
+      if (!prev) return;
+      const isSloppy = d.style === 'sloppy';
+      const next: KitchenLiveState = {
+        ...prev,
+        cookingStyle: d.style,
+        pickedItems: [...d.pickedItems],
+        cookMethod: d.cookMethod,
+        ...(d.prepMethod ? { prepMethod: d.prepMethod, gatherTargetPrepMethod: d.prepMethod } : {}),
+        gatherTargetCookMethod: d.cookMethod,
+        gatherSteps: d.steps.map((s) => ({ ...s, itemIds: [...s.itemIds] })),
+        gatherIndex: 0,
+        stage: isSloppy || d.skipGather || d.steps.length === 0 ? prev.stage : 'gather',
+        ...(isSloppy
+          ? {
+              counterMessLevel: 1,
+              extraDirtyDishes: 1,
+              roleplayCaption: 'Jumped straight to the pan — winging it!',
+              midCookDash: { active: false, itemLabel: '', fromStorage: 'fridge', caption: '', dashesDone: 0 },
+            }
+          : d.steps.length > 0 && !d.skipGather
+            ? { roleplayCaption: `Gathering from ${d.steps[0]!.label}…` }
+            : {}),
+      };
+      world.flags[KITCHEN_LIVE_FLAG] = { ...kitchenMapOf(world), [d.actorId]: next } as unknown as Json;
+    },
+  });
+  api.event<{ actorId: Id; skipAll: boolean }>({
+    id: 'world.kitchen.gather.step',
+    noise: true,
+    reduce(world, d) {
+      const prev = kitchenMapOf(world)[d.actorId];
+      if (!prev || prev.stage !== 'gather') return;
+      const steps = (prev.gatherSteps ?? []).map((s) => ({ ...s, itemIds: [...s.itemIds] }));
+      const idx = prev.gatherIndex ?? 0;
+      if (d.skipAll) {
+        for (const s of steps) s.done = true;
+      } else if (steps[idx]) {
+        steps[idx]!.done = true;
+      }
+      const nextIdx = d.skipAll ? steps.length : idx + 1;
+      const caption = nextIdx < steps.length ? `Gathering from ${steps[nextIdx]!.label}…` : 'All gathered — heading to counter!';
+      world.flags[KITCHEN_LIVE_FLAG] = {
+        ...kitchenMapOf(world),
+        [d.actorId]: { ...prev, gatherSteps: steps, gatherIndex: nextIdx, roleplayCaption: caption },
+      } as unknown as Json;
+    },
+  });
+  api.event<{ actorId: Id }>({
+    id: 'world.kitchen.dash.resolve',
+    noise: true,
+    reduce(world, d) {
+      const prev = kitchenMapOf(world)[d.actorId];
+      if (!prev?.midCookDash) return;
+      world.flags[KITCHEN_LIVE_FLAG] = {
+        ...kitchenMapOf(world),
+        [d.actorId]: {
+          ...prev,
+          midCookDash: {
+            ...prev.midCookDash,
+            active: false,
+            dashesDone: prev.midCookDash.dashesDone + 1,
+          },
+          roleplayCaption: 'Back at the burner!',
+        },
+      } as unknown as Json;
+    },
+  });
+  api.event<{ actorId: Id }>({
+    id: 'world.kitchen.fridge.close',
+    noise: true,
+    reduce(world, d) {
+      const prev = kitchenMapOf(world)[d.actorId];
+      if (!prev) return;
+      world.flags[KITCHEN_LIVE_FLAG] = {
+        ...kitchenMapOf(world),
+        [d.actorId]: { ...prev, fridgeLeftAjar: false, roleplayCaption: 'Closed the fridge door.' },
+      } as unknown as Json;
+    },
+  });
+  api.event<{ actorId: Id }>({
+    id: 'world.kitchen.carry.table',
+    noise: true,
+    reduce(world, d) {
+      const carriedPrev = carriedPlatesMapOf(world);
+      const cp = carriedPrev[d.actorId];
+      if (!cp) return;
+      const nextCarried = { ...carriedPrev };
+      delete nextCarried[d.actorId];
+      if (Object.keys(nextCarried).length === 0) delete world.flags[CARRIED_PLATES_FLAG];
+      else world.flags[CARRIED_PLATES_FLAG] = nextCarried as unknown as Json;
+      const loc = world.characters[d.actorId]?.location ?? cp.originPlaceId;
+      const restored: KitchenLiveState = {
+        actorId: d.actorId,
+        placeId: loc,
+        stage: 'eat',
+        pickedItems: [],
+        portions: cp.meal.portions,
+        heatPct: 0,
+        donenessPct: 100,
+        chopsDone: 0,
+        seasoningIds: [],
+        qualityScore: cp.meal.score,
+        platedMeal: {
+          ...cp.meal,
+          bitesLeft: Math.max(1, cp.meal.bitesLeft || 3),
+          ...(cp.meal.sharedWith ? { sharedWith: [...cp.meal.sharedWith] } : {}),
+        },
+        startedAt: world.time,
+      };
+      world.flags[KITCHEN_LIVE_FLAG] = { ...kitchenMapOf(world), [d.actorId]: restored } as unknown as Json;
+    },
+  });
   api.event<{ state: KitchenLiveState }>({
     id: 'world.kitchen.state',
     reduce(world, d) {
@@ -2273,6 +2766,8 @@ export function registerKitchenLive(api: ModApi): void {
           ...d.state,
           pickedItems: [...d.state.pickedItems],
           seasoningIds: [...d.state.seasoningIds],
+          ...(d.state.gatherSteps ? { gatherSteps: d.state.gatherSteps.map((s) => ({ ...s, itemIds: [...s.itemIds] })) } : {}),
+          ...(d.state.midCookDash ? { midCookDash: { ...d.state.midCookDash } } : {}),
           ...(d.state.platedMeal
             ? {
                 platedMeal: {
