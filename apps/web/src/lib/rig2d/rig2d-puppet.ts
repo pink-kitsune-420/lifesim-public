@@ -45,6 +45,7 @@ import { drawAnimeArmSleeve, drawAnimeClothing, drawAnimeLegGarment } from './an
 import { drawSkeletonArm2D, drawSkeletonLeg2D, drawSkeletonSkull2D, drawSkeletonTorso2D } from './skeleton-body-2d';
 
 export interface Rig2DPuppetActorInput {
+  keyframed?: boolean;
   actorId?: string;
   label?: string;
   pose: SkeletonPose;
@@ -91,6 +92,7 @@ export interface Rig2DStageRenderOptions {
   pairActionId?: string | null;
   pairPermitted?: boolean;
   pairPhase?: number;
+  transparent?: boolean;
   backdropColor?: string | null;
 }
 
@@ -134,6 +136,7 @@ function invokeAttachmentHooks(hooks: readonly Rig2DAttachmentHook[], slot: Rig2
   let ran = 0;
   for (const hook of hooks) {
     try {
+      if (hook.adultOnly && (ctxObj.dressState !== 'uncensored' || !(Number(ctxObj.actorAge) >= 18))) continue;
       hook.draw(slot, ctxObj);
       ran += 1;
     } catch {
@@ -857,7 +860,7 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
 
   ctx.save();
   ctx.clearRect(0, 0, width, height);
-  paintRig2DStudioBackdrop(ctx, width, height, style, backdropColor);
+  if (!opts.transparent) paintRig2DStudioBackdrop(ctx, width, height, style, backdropColor);
 
   const hasCompanion = !!companion;
   // Leave clean visual headroom at top & above the bottom 2D HUD toolbar so head & shoes sit cleanly in view!
@@ -868,6 +871,7 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
     evaluateRig2DFrame({
       actorId: primary.actorId ?? 'player',
       pose: primary.pose,
+      keyframed: primary.keyframed,
       palette: primary.palette,
       stageWidth: width,
       stageHeight: height,
@@ -926,6 +930,7 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
     ? evaluateRig2DFrame({
         actorId: companion.actorId ?? 'companion',
         pose: companion.pose,
+        keyframed: companion.keyframed,
         palette: companion.palette,
         stageWidth: width,
         stageHeight: height,
@@ -1013,7 +1018,7 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
     const pairHooks = primaryHooks.filter(
       (h) =>
         !h.adultOnly ||
-        (betweenCtx.pairPermitted && Number.isFinite(betweenCtx.actorAge) && Number.isFinite(betweenCtx.partnerAge) && compHooks.includes(h)),
+        (betweenCtx.pairPermitted && betweenCtx.partnerDressState === 'uncensored' && Number(betweenCtx.partnerAge) >= 18 && compHooks.includes(h)),
     );
     hooksExecuted += invokeAttachmentHooks(pairHooks, 'pair-between', betweenCtx);
 

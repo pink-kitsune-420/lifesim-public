@@ -1,4 +1,9 @@
 <script lang="ts">
+  import PuppetAnimator from './PuppetAnimator.svelte';
+  import { newKey, type PuppetKey } from '../lib/scene2d/puppet-timeline';
+  let puppetCanvas = $state<HTMLCanvasElement>();
+  let puppetKeys = $state<PuppetKey[]>([newKey(), { ...newKey(), pose: 'squat-stand', yaw: 24, face: 'happy', mouth: 'E' }]);
+
   import * as THREE from 'three';
   import { readSequence, writeSequence, readSceneTrack, validDuration, maxSteps } from '../lib/rig3d/scene-file';
   import { alignRigToFurniture } from '../lib/rig3d';
@@ -2355,241 +2360,249 @@
       </div>
       {#if saveBridgeNotice}<p class="save-bridge-note" role="status">{saveBridgeNotice}</p>{/if}
     </div>
-    <div class="header-actions transport" role="group" aria-label="Animation playback">
-      <button
-        type="button"
-        class="pill-btn transport-play"
-        aria-pressed={!transport.paused}
-        onclick={() => {
-          if (pair) pair.paused = !pair.paused;
-          else playback = { ...playback, paused: !transport.paused };
-        }}
-      >
-        {transport.paused ? 'Play' : 'Pause'}
-      </button>
-      <label class="speed-control">
-        <span>Speed</span>
-        <select
-          aria-label="Playback speed"
-          value={String(transport.speed ?? 1)}
-          onchange={(e) => {
-            const speed = Number(e.currentTarget.value);
-            if (pair) pair.speed = speed;
-            else playback = { ...playback, speed };
+    {#if activeTab !== 'puppet'}<div class="header-actions transport" role="group" aria-label="Animation playback">
+        <button
+          type="button"
+          class="pill-btn transport-play"
+          aria-pressed={!transport.paused}
+          onclick={() => {
+            if (pair) pair.paused = !pair.paused;
+            else playback = { ...playback, paused: !transport.paused };
           }}
         >
-          <option value="0.25">0.25×</option>
-          <option value="0.5">0.5×</option>
-          <option value="1">1×</option>
-          <option value="1.5">1.5×</option>
-          <option value="2">2×</option>
-        </select>
-      </label>
-      {#if pair}
-        <button type="button" class="pill-btn" onclick={() => pair?.release(true)} disabled={!pair.canRelease} title="Release both actors">
-          Release
+          {transport.paused ? 'Play' : 'Pause'}
         </button>
-      {:else}
-        <details class="reset-menu" bind:open={resetMenuOpen}>
-          <summary class="pill-btn" title="Reset the pose, clean fluids, or both">Reset</summary>
-          <div class="reset-items" role="group" aria-label="Reset">
-            <button
-              type="button"
-              class="pill-btn"
-              onclick={() => {
-                resetAll();
-                resetMenuOpen = false;
-              }}
-            >
-              Reset pose
-            </button>
-            <button
-              type="button"
-              class="pill-btn"
-              onclick={() => {
-                cleanAllFluids();
-                resetMenuOpen = false;
-              }}
-            >
-              Clean fluids
-            </button>
-            <button
-              type="button"
-              class="pill-btn"
-              onclick={() => {
-                resetAll();
-                cleanAllFluids();
-                resetMenuOpen = false;
-              }}
-            >
-              Reset all
-            </button>
-          </div>
-        </details>
-      {/if}
-      <button
-        type="button"
-        class="pill-btn"
-        aria-pressed={showAdvanced}
-        title="Expand or collapse advanced control drawers"
-        onclick={() => (drawers = drawerDefaults(!showAdvanced))}
-      >
-        Advanced
-      </button>
-      <button
-        type="button"
-        class="pill-btn"
-        aria-pressed={showDevTools}
-        title="Show mesh diagnostics and debug telemetry"
-        onclick={() => {
-          showDevTools = !showDevTools;
-          if (!showDevTools && activeTab === 'debug') {
-            selectTab('poses');
-          }
-        }}
-      >
-        Dev tools
-      </button>
-    </div>
+        <label class="speed-control">
+          <span>Speed</span>
+          <select
+            aria-label="Playback speed"
+            value={String(transport.speed ?? 1)}
+            onchange={(e) => {
+              const speed = Number(e.currentTarget.value);
+              if (pair) pair.speed = speed;
+              else playback = { ...playback, speed };
+            }}
+          >
+            <option value="0.25">0.25×</option>
+            <option value="0.5">0.5×</option>
+            <option value="1">1×</option>
+            <option value="1.5">1.5×</option>
+            <option value="2">2×</option>
+          </select>
+        </label>
+        {#if pair}
+          <button type="button" class="pill-btn" onclick={() => pair?.release(true)} disabled={!pair.canRelease} title="Release both actors">
+            Release
+          </button>
+        {:else}
+          <details class="reset-menu" bind:open={resetMenuOpen}>
+            <summary class="pill-btn" title="Reset the pose, clean fluids, or both">Reset</summary>
+            <div class="reset-items" role="group" aria-label="Reset">
+              <button
+                type="button"
+                class="pill-btn"
+                onclick={() => {
+                  resetAll();
+                  resetMenuOpen = false;
+                }}
+              >
+                Reset pose
+              </button>
+              <button
+                type="button"
+                class="pill-btn"
+                onclick={() => {
+                  cleanAllFluids();
+                  resetMenuOpen = false;
+                }}
+              >
+                Clean fluids
+              </button>
+              <button
+                type="button"
+                class="pill-btn"
+                onclick={() => {
+                  resetAll();
+                  cleanAllFluids();
+                  resetMenuOpen = false;
+                }}
+              >
+                Reset all
+              </button>
+            </div>
+          </details>
+        {/if}
+        <button
+          type="button"
+          class="pill-btn"
+          aria-pressed={showAdvanced}
+          title="Expand or collapse advanced control drawers"
+          onclick={() => (drawers = drawerDefaults(!showAdvanced))}
+        >
+          Advanced
+        </button>
+        <button
+          type="button"
+          class="pill-btn"
+          aria-pressed={showDevTools}
+          title="Show mesh diagnostics and debug telemetry"
+          onclick={() => {
+            showDevTools = !showDevTools;
+            if (!showDevTools && activeTab === 'debug') {
+              selectTab('poses');
+            }
+          }}
+        >
+          Dev tools
+        </button>
+      </div>{/if}
   </header>
 
   <StudioWorkspace page={activeTab} editing={activeTab === 'character'} openEditor={() => selectTab('character')}>
     {#snippet viewport()}
-      <section
-        class="preview"
-        class:pairing={!!pair}
-        class:stage-tall={stageSize === 'tall'}
-        class:stage-compact={stageSize === 'compact'}
-        aria-label="Animation preview"
-      >
-        <div class="preview-heading">
-          {#if pair}<div><span class="eyebrow">Pair preview</span><strong>{pair.gap}</strong></div>{:else}
-            <div>
-              <span class="eyebrow">Live viewport</span>
-              <strong>{activeBodyLabel} · {activeActionLabel}</strong>
-            </div>
-            {#if showDevTools}
-              <div class="review-actions">
-                <span class="detail-summary" class:warning={!!liveReview?.issues.length}>
-                  {#if liveReview}{liveReview.level}{liveReview.far ? ' · far' : ''} · {liveReview.folded}
-                    {liveReview.folded === 1 ? 'fold' : 'folds'}{:else}{hasMesh ? 'Waiting for mesh' : 'No skin view'}{/if}
-                </span>
-                <button type="button" class="pill-btn" onclick={checkMesh}>Check mesh</button>
+      {#if activeTab === 'puppet'}<canvas
+          class="puppet-stage"
+          data-testid="puppet-stage"
+          width="640"
+          height="800"
+          aria-label="Puppet preview"
+          bind:this={puppetCanvas}
+        ></canvas>{:else}
+        <section
+          class="preview"
+          class:pairing={!!pair}
+          class:stage-tall={stageSize === 'tall'}
+          class:stage-compact={stageSize === 'compact'}
+          aria-label="Animation preview"
+        >
+          <div class="preview-heading">
+            {#if pair}<div><span class="eyebrow">Pair preview</span><strong>{pair.gap}</strong></div>{:else}
+              <div>
+                <span class="eyebrow">Live viewport</span>
+                <strong>{activeBodyLabel} · {activeActionLabel}</strong>
               </div>
+              {#if showDevTools}
+                <div class="review-actions">
+                  <span class="detail-summary" class:warning={!!liveReview?.issues.length}>
+                    {#if liveReview}{liveReview.level}{liveReview.far ? ' · far' : ''} · {liveReview.folded}
+                      {liveReview.folded === 1 ? 'fold' : 'folds'}{:else}{hasMesh ? 'Waiting for mesh' : 'No skin view'}{/if}
+                  </span>
+                  <button type="button" class="pill-btn" onclick={checkMesh}>Check mesh</button>
+                </div>
+              {/if}
             {/if}
-          {/if}
-          <div class="preview-heading-actions">
-            <button type="button" class="pill-btn stage-size-btn" onclick={cycleStageSize} title="Toggle 3D preview height on mobile">
-              {stageSize === 'tall' ? 'Compact 3D' : stageSize === 'compact' ? 'Normal 3D' : 'Expand 3D'}
-            </button>
-            <span class="live-state" class:paused={transport.paused}>{transport.paused ? 'Paused' : 'Live'}</span>
+            <div class="preview-heading-actions">
+              <button type="button" class="pill-btn stage-size-btn" onclick={cycleStageSize} title="Toggle 3D preview height on mobile">
+                {stageSize === 'tall' ? 'Compact 3D' : stageSize === 'compact' ? 'Normal 3D' : 'Expand 3D'}
+              </button>
+              <span class="live-state" class:paused={transport.paused}>{transport.paused ? 'Paused' : 'Live'}</span>
+            </div>
           </div>
-        </div>
-        <div style="position:relative;flex:1;min-height:0;display:flex;flex-direction:column;">
-          <StudioStage3D
-            bind:this={stage}
-            reviewMode="lab"
-            onSkinPoint={marking && activeTab === 'character' && markTool ? (p) => markTool?.place(p) : undefined}
-            onMatchCamera={focusCamera}
-            framings={pair ? undefined : labFramings}
-            {palette}
-            {pose}
-            {cameraMode}
-            inspectionPortId={selectedOrificeId}
-            inspection={inspectionSettings}
-            interiorCamera={interiorCameraState}
-            {oralState}
-            animationState={stageAnimation}
-            {makeupConfig}
-            {playback}
-            {debugOverlay}
-            {furnitureId}
-            {expressionOverride}
-            {touchToolMode}
-            {fluidTool}
-            {fluidBrushRadiusMm}
-            {fluidTypeId}
-            onToggleTouchMode={(active) => (touchToolMode = active)}
-            onFluidToolChange={(tool) => (fluidTool = tool)}
-            onFluidSurfaceInteract={handleFluidSurfaceInteract}
-            onToggleInspection={(key) => (inspectionSettings = { ...inspectionSettings, [key]: !inspectionSettings[key] })}
-            onTelemetry={(t) => {
-              if (activeTab === 'interactions' || activeTab === 'poses' || activeTab === 'debug' || showDevTools) telemetry = t;
-            }}
-            onAnatomyStats={(stats, detail, quality) => {
-              if (activeTab === 'interactions' || activeTab === 'debug' || showDevTools) {
-                anatomyStats = stats;
-                detailState = detail;
-                meshQuality = quality;
-              }
-            }}
-            onFrameStep={handleFrameStep}
-            {initialYawDeg}
-            initialZoom={cameraMode === 'mouth' ? 1.05 : 1}
-          />
-          <ModHudOverlay surface="studio" actorId={palette.actorId} {age} />
-        </div>
-        {#if !pair && showDevTools}<details class="inspection-tools">
-            <summary>Overlays &amp; inspection</summary>
-            <div class="btn-strip" role="group" aria-label="Anatomy debug overlays">
-              <button
-                type="button"
-                class="pill-btn"
-                aria-pressed={!!debugOverlay.showBones}
-                onclick={() => (debugOverlay = { ...debugOverlay, showBones: !debugOverlay.showBones })}
-              >
-                Bones (41)
-              </button>
-              <button
-                type="button"
-                class="pill-btn"
-                aria-pressed={!!debugOverlay.showMuscles}
-                onclick={() => (debugOverlay = { ...debugOverlay, showMuscles: !debugOverlay.showMuscles })}
-              >
-                Muscles
-              </button>
-              <button
-                type="button"
-                class="pill-btn"
-                aria-pressed={!!debugOverlay.wireframe}
-                onclick={() => (debugOverlay = { ...debugOverlay, wireframe: !debugOverlay.wireframe })}
-              >
-                Wireframe
-              </button>
-              <button type="button" class="pill-btn" onclick={() => selectTab('debug')}>Open live telemetry</button>
-            </div>
-            {#if anatomyStats}
-              <div class="detail-readout" aria-label="Anatomy Detail performance" data-testid="anatomy-detail-readout">
-                <span>Level <strong data-stat="level">{detailState?.level ?? '—'}</strong></span>
-                <span>Far LOD <strong data-stat="far">{detailState?.far ? 'on' : 'off'}</strong></span>
-                <span>Focus <strong data-stat="focus">{detailState?.focusedRegion ?? 'none'}</strong></span>
-                <span>Skin rebuilds <strong data-stat="rebuilds">{detailState?.rebuilds ?? 0}</strong></span>
-                <span>Extra triangles <strong data-stat="triangles">{anatomyStats.anatomyTriangles.toLocaleString()}</strong></span>
-                <span>Draw calls <strong data-stat="draw-calls">{anatomyStats.drawCalls}</strong></span>
-                <span>Morph targets <strong data-stat="morph-targets">{anatomyStats.morphTargets}</strong></span>
-                <span>Morph memory <strong data-stat="morph-mb">{(anatomyStats.morphBytes / 1048576).toFixed(2)} MB</strong></span>
+          <div style="position:relative;flex:1;min-height:0;display:flex;flex-direction:column;">
+            <StudioStage3D
+              bind:this={stage}
+              reviewMode="lab"
+              onSkinPoint={marking && activeTab === 'character' && markTool ? (p) => markTool?.place(p) : undefined}
+              onMatchCamera={focusCamera}
+              framings={pair ? undefined : labFramings}
+              {palette}
+              {pose}
+              {cameraMode}
+              inspectionPortId={selectedOrificeId}
+              inspection={inspectionSettings}
+              interiorCamera={interiorCameraState}
+              {oralState}
+              animationState={stageAnimation}
+              {makeupConfig}
+              {playback}
+              {debugOverlay}
+              {furnitureId}
+              {expressionOverride}
+              {touchToolMode}
+              {fluidTool}
+              {fluidBrushRadiusMm}
+              {fluidTypeId}
+              onToggleTouchMode={(active) => (touchToolMode = active)}
+              onFluidToolChange={(tool) => (fluidTool = tool)}
+              onFluidSurfaceInteract={handleFluidSurfaceInteract}
+              onToggleInspection={(key) => (inspectionSettings = { ...inspectionSettings, [key]: !inspectionSettings[key] })}
+              onTelemetry={(t) => {
+                if (activeTab === 'interactions' || activeTab === 'poses' || activeTab === 'debug' || showDevTools) telemetry = t;
+              }}
+              onAnatomyStats={(stats, detail, quality) => {
+                if (activeTab === 'interactions' || activeTab === 'debug' || showDevTools) {
+                  anatomyStats = stats;
+                  detailState = detail;
+                  meshQuality = quality;
+                }
+              }}
+              onFrameStep={handleFrameStep}
+              {initialYawDeg}
+              initialZoom={cameraMode === 'mouth' ? 1.05 : 1}
+            />
+            <ModHudOverlay surface="studio" actorId={palette.actorId} {age} />
+          </div>
+          {#if !pair && showDevTools}<details class="inspection-tools">
+              <summary>Overlays &amp; inspection</summary>
+              <div class="btn-strip" role="group" aria-label="Anatomy debug overlays">
+                <button
+                  type="button"
+                  class="pill-btn"
+                  aria-pressed={!!debugOverlay.showBones}
+                  onclick={() => (debugOverlay = { ...debugOverlay, showBones: !debugOverlay.showBones })}
+                >
+                  Bones (41)
+                </button>
+                <button
+                  type="button"
+                  class="pill-btn"
+                  aria-pressed={!!debugOverlay.showMuscles}
+                  onclick={() => (debugOverlay = { ...debugOverlay, showMuscles: !debugOverlay.showMuscles })}
+                >
+                  Muscles
+                </button>
+                <button
+                  type="button"
+                  class="pill-btn"
+                  aria-pressed={!!debugOverlay.wireframe}
+                  onclick={() => (debugOverlay = { ...debugOverlay, wireframe: !debugOverlay.wireframe })}
+                >
+                  Wireframe
+                </button>
+                <button type="button" class="pill-btn" onclick={() => selectTab('debug')}>Open live telemetry</button>
               </div>
-            {/if}
-            {#if meshQuality}
-              <button type="button" class="pill-btn" onclick={scanPose}>Scan posed skin for crossings</button>
-              <p aria-live="polite">{crossingReadout} The scan includes layered internal faces and skips coplanar contact.</p>
-              <div
-                class="detail-readout"
-                aria-label="Skin mesh quality"
-                data-testid="mesh-quality-readout"
-                data-regions={JSON.stringify(meshQuality.regions ?? {})}
-              >
-                <span>Folded triangles <strong data-stat="folded">{meshQuality.folded}</strong></span>
-                <span>Slivers <strong data-stat="slivers">{meshQuality.slivers}</strong></span>
-                <span>Short edges <strong data-stat="short-edges">{meshQuality.shortEdges}</strong></span>
-                <span>Creases over 40° <strong data-stat="creases">{meshQuality.creases}</strong></span>
-                <span>Sharpest edge <strong data-stat="max-dihedral">{meshQuality.maxDihedralDeg}°</strong></span>
-                <span>Most folded region <strong data-stat="worst-region">{worstQualityRegion(meshQuality)}</strong></span>
-                <span>Lowest audited centre <strong data-stat="lowest-bulge">{lowestBulgeRegion(meshQuality)}</strong></span>
-              </div>
-            {/if}
-          </details>{/if}
-      </section>
+              {#if anatomyStats}
+                <div class="detail-readout" aria-label="Anatomy Detail performance" data-testid="anatomy-detail-readout">
+                  <span>Level <strong data-stat="level">{detailState?.level ?? '—'}</strong></span>
+                  <span>Far LOD <strong data-stat="far">{detailState?.far ? 'on' : 'off'}</strong></span>
+                  <span>Focus <strong data-stat="focus">{detailState?.focusedRegion ?? 'none'}</strong></span>
+                  <span>Skin rebuilds <strong data-stat="rebuilds">{detailState?.rebuilds ?? 0}</strong></span>
+                  <span>Extra triangles <strong data-stat="triangles">{anatomyStats.anatomyTriangles.toLocaleString()}</strong></span>
+                  <span>Draw calls <strong data-stat="draw-calls">{anatomyStats.drawCalls}</strong></span>
+                  <span>Morph targets <strong data-stat="morph-targets">{anatomyStats.morphTargets}</strong></span>
+                  <span>Morph memory <strong data-stat="morph-mb">{(anatomyStats.morphBytes / 1048576).toFixed(2)} MB</strong></span>
+                </div>
+              {/if}
+              {#if meshQuality}
+                <button type="button" class="pill-btn" onclick={scanPose}>Scan posed skin for crossings</button>
+                <p aria-live="polite">{crossingReadout} The scan includes layered internal faces and skips coplanar contact.</p>
+                <div
+                  class="detail-readout"
+                  aria-label="Skin mesh quality"
+                  data-testid="mesh-quality-readout"
+                  data-regions={JSON.stringify(meshQuality.regions ?? {})}
+                >
+                  <span>Folded triangles <strong data-stat="folded">{meshQuality.folded}</strong></span>
+                  <span>Slivers <strong data-stat="slivers">{meshQuality.slivers}</strong></span>
+                  <span>Short edges <strong data-stat="short-edges">{meshQuality.shortEdges}</strong></span>
+                  <span>Creases over 40° <strong data-stat="creases">{meshQuality.creases}</strong></span>
+                  <span>Sharpest edge <strong data-stat="max-dihedral">{meshQuality.maxDihedralDeg}°</strong></span>
+                  <span>Most folded region <strong data-stat="worst-region">{worstQualityRegion(meshQuality)}</strong></span>
+                  <span>Lowest audited centre <strong data-stat="lowest-bulge">{lowestBulgeRegion(meshQuality)}</strong></span>
+                </div>
+              {/if}
+            </details>{/if}
+        </section>{/if}
     {/snippet}
     <section class="controls" aria-label="Animation controls">
       <div class="tabs-bar" role="tablist" aria-label="Animation control sections">
@@ -2611,7 +2624,9 @@
         {/each}
       </div>
       <div class="tab-panel" data-studio-scroll role="tabpanel" id="lab-panel" aria-labelledby={'lab-group-' + activeTab} bind:this={tabPanel}>
-        {#if activeTab === 'poses'}
+        {#if activeTab === 'puppet'}
+          <PuppetAnimator canvas={puppetCanvas} bind:keys={puppetKeys} {palette} style={art} />
+        {:else if activeTab === 'poses'}
           <LabPosesTab
             bind:drawers
             {poseStrip}
@@ -2840,6 +2855,21 @@
 </main>
 
 <style>
+  .puppet-stage {
+    display: block;
+    margin: auto;
+    width: 100%;
+    height: min(68dvh, 740px);
+    object-fit: contain;
+    min-width: 0;
+    background: radial-gradient(ellipse at center, #414e65, #181e2a);
+    border-radius: 1rem;
+  }
+  @media (max-width: 960px) {
+    .puppet-stage {
+      height: 34dvh;
+    }
+  }
   .save-bridge-note {
     margin: 0.2rem 0 0;
     font-size: 0.72rem;
@@ -3402,9 +3432,7 @@
     }
     .tabs-bar {
       display: flex;
-      flex-wrap: nowrap;
-      overflow-x: auto;
-      scrollbar-width: none;
+      flex-wrap: wrap;
       gap: 0.28rem;
       padding-bottom: 0.2rem;
     }
@@ -3412,9 +3440,9 @@
       display: none;
     }
     .tabs-bar button {
-      flex: 0 0 auto;
+      flex: 1 1 auto;
       white-space: nowrap;
-      padding-inline: 0.65rem;
+      padding-inline: 0.4rem;
       font-size: 0.78rem;
       min-height: 36px;
     }

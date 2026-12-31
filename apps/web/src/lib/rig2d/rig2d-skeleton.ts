@@ -226,6 +226,8 @@ export interface Rig2DPelvisMidline {
 }
 
 export interface Rig2DDriverInput {
+  /** Project authored limb directions instead of adding a small pose bias to a motion loop. */
+  keyframed?: boolean;
   actorId?: string;
   pose: SkeletonPose;
   palette: RigPalette;
@@ -1600,6 +1602,31 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     const lLeg = solveLeg3(lHip3, 1, offsets.lHipPitch, offsets.lHipSpread, offsets.lKneeBend);
     const rLeg = solveLeg3(rHip3, -1, offsets.rHipPitch, offsets.rHipSpread, offsets.rKneeBend);
 
+    if (input.keyframed && pose && !activeModHook) {
+      // Keep the rig's segment lengths. Compressed 2D segments bend toward the camera
+      // while the keyframes cross, avoiding a sudden flip at coincident joints.
+      function orient(start: typeof hips3, end: typeof hips3, a: SkeletonPose['neck'], b: SkeletonPose['neck'], length: number) {
+        const x = (b.x - a.x) * 2,
+          y = (a.y - b.y) * 2;
+        const projected = Math.hypot(x, y);
+        const depth = Math.max(0, length * 0.8 - projected);
+        const k = length / Math.hypot(x, y, depth);
+        end.x = start.x + x * k;
+        end.y = start.y + y * k;
+        end.z = start.z + depth * k;
+      }
+      for (const side of ['l', 'r'] as const) {
+        const arm = side === 'l' ? lArm : rArm,
+          leg = side === 'l' ? lLeg : rLeg;
+        const shoulder = side === 'l' ? lShoulder3 : rShoulder3,
+          hip = side === 'l' ? lHip3 : rHip3;
+        orient(shoulder, arm.elbow, pose[`${side}Shoulder`], pose[`${side}Elbow`], upperArmLen);
+        orient(arm.elbow, arm.wrist, pose[`${side}Elbow`], pose[`${side}Wrist`], foreArmLen);
+        orient(hip, leg.knee, pose[`${side}Hip`], pose[`${side}Knee`], thighLen);
+        orient(leg.knee, leg.ankle, pose[`${side}Knee`], pose[`${side}Ankle`], shinLen);
+      }
+    }
+
     // Ground the lowest foot/knee cleanly to groundY so kneeling/standing/walk never float off the floor.
     const min3Y = Math.min(lLeg.ankle.y, rLeg.ankle.y, lLeg.knee.y, rLeg.knee.y, hips3.y - 0.14);
     const floorShiftY = Math.max(0, 0.05 - min3Y) - Math.max(0, min3Y - 0.05) * (bodyLoop === 'lying' || bodyLoop === 'lying-reclined' ? 0.5 : 0.85);
@@ -1800,6 +1827,13 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
         : ['back-hair', 'back-arm', 'back-leg', 'front-leg', 'torso', 'pelvis', 'head', 'front-arm']
       : ['back-hair', 'back-arm', 'back-leg', 'torso', 'front-leg', 'pelvis', 'head', 'front-arm'];
 
+  // A key can bring both wrists across the chest without a procedural arm-pitch offset.
+  if (input.keyframed && !activeModHook && cosYaw > 0.78) {
+    for (const part of ['back-arm', 'front-arm'] as const) {
+      drawOrder.splice(drawOrder.indexOf(part), 1);
+      drawOrder.splice(drawOrder.indexOf('head'), 0, part);
+    }
+  }
   const pxPerMetre = projectWorld?.pxPerM ?? figureHeightPx / 1.68;
   const pelvisFlip = flipX ? -1 : 1;
   const pelvisOx = (joints.lHip.x + joints.rHip.x) * 0.5,
