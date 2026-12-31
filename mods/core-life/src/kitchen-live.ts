@@ -2254,8 +2254,8 @@ export function closeAjarFridge(game: Game, actorId: Id = game.player.id): Kitch
   return kitchenLiveOf(game.world, actorId);
 }
 
-/** Walk a carried plate straight to the dining table, sit down, and eat in-world. */
-export function carryWalkedPlateToTable(game: Game, actorId: Id = game.player.id): KitchenLiveState | null {
+/** Walk a carried plate straight to the dining table (or a clicked chair), sit down, and eat in-world. */
+export function carryWalkedPlateToTable(game: Game, actorId: Id = game.player.id, target?: { x?: number; z?: number }): KitchenLiveState | null {
   const cp = carriedPlateOf(game.world, actorId);
   if (!cp) return null;
   game.emit('world.kitchen.carry.table', { actorId });
@@ -2269,6 +2269,8 @@ export function carryWalkedPlateToTable(game: Game, actorId: Id = game.player.id
       label: labels.table,
       placeId: loc,
       focusCamera: true,
+      ...(target?.x !== undefined ? { x: target.x } : {}),
+      ...(target?.z !== undefined ? { z: target.z } : {}),
       steps: [
         { id: 'sit', label: `Carry to ${labels.table}`, clip: 'carry-tray', propKind: 'plate-utensil', foley: 'clink', vfx: 'steam', minutes: 1 },
         { id: 'eat', label: `Eat ${cp.meal.title}`, clip: 'eat-utensil', propKind: 'plate-utensil', foley: 'clink', vfx: 'none', minutes: 8 },

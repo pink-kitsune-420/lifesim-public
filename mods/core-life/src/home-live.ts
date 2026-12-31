@@ -95,6 +95,7 @@ export interface HomeLiveState {
   yawOffsetDeg?: number;
   targetX?: number;
   targetZ?: number;
+  availableProps?: CouchPropKind[];
   alarmHour?: number;
   groomingActivity?: GroomingActivity;
   doorOpen?: boolean;
@@ -950,7 +951,7 @@ function couchStepsFor(prop: CouchPropKind, labels: HomeEraLabels): LiveInteract
 export function startCouchLive(
   game: Game,
   actorId: Id = game.player.id,
-  opts: HomeStartCoords & { prop?: CouchPropKind; companionIds?: readonly Id[]; seatKind?: SeatFurnitureKind } = {},
+  opts: HomeStartCoords & { prop?: CouchPropKind; companionIds?: readonly Id[]; seatKind?: SeatFurnitureKind; availableProps?: CouchPropKind[] } = {},
 ): HomeLiveState {
   const actor = game.world.characters[actorId];
   const placeId = actor?.location ?? game.player.location;
@@ -972,6 +973,7 @@ export function startCouchLive(
     yawOffsetDeg: 0,
     ...(opts.x !== undefined ? { targetX: opts.x } : {}),
     ...(opts.z !== undefined ? { targetZ: opts.z } : {}),
+    ...(opts.availableProps ? { availableProps: [...opts.availableProps] } : {}),
     couchProp: prop,
   };
   writeState(game, state);
