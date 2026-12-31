@@ -36,7 +36,70 @@ export type RestPoseId =
   | 'cross-legged'
   | 'stretching'
   | 'reaching';
-export type GroomingActivity = 'mirror' | 'shower' | 'bath' | 'toilet';
+export type GroomingActivity = 'sink' | 'mirror' | 'shower' | 'bath' | 'toilet';
+export type SinkCareAction =
+  'wash-hands' | 'wash-face' | 'brush-teeth' | 'floss' | 'mouthwash' | 'full-oral' | 'cleanser' | 'acne-spot' | 'moisturizer' | 'rag-wash';
+export type SinkAttireMode = 'clothed' | 'basewear' | 'uncensored';
+export interface SelfCareState {
+  lastHandsAt?: number;
+  lastFaceAt?: number;
+  lastBrushAt?: number;
+  lastFlossAt?: number;
+  lastMouthwashAt?: number;
+  lastSkincareAt?: number;
+  oralDay?: number;
+  oralDone?: ('brush' | 'floss' | 'mouthwash')[];
+  skinDay?: number;
+  skinDone?: ('cleanser' | 'acne-spot' | 'moisturizer')[];
+  acneCareStreak?: number;
+}
+export interface ToiletryItemDef {
+  id: string;
+  label: string;
+  price: number;
+  weightKg: number;
+  description: string;
+}
+export const TOILETRY_ITEMS: readonly ToiletryItemDef[] = [
+  { id: 'care.hand-soap', label: 'Hand Soap', price: 3, weightKg: 0.25, description: 'Everyday soap for clean hands and a quick sink wash.' },
+  {
+    id: 'care.toothbrush',
+    label: 'Toothbrush & Paste',
+    price: 4,
+    weightKg: 0.15,
+    description: 'Soft-bristle brush and mint toothpaste for daily oral care.',
+  },
+  { id: 'care.dental-floss', label: 'Dental Floss', price: 4, weightKg: 0.05, description: 'Helps prevent cavities and toothaches between meals.' },
+  { id: 'care.mouthwash', label: 'Mint Mouthwash', price: 6, weightKg: 0.5, description: 'Freshens breath and boosts daily oral hygiene.' },
+  {
+    id: 'care.face-cleanser',
+    label: 'Gentle Face Cleanser',
+    price: 9,
+    weightKg: 0.25,
+    description: 'Foaming cleanser that clears oil and softens acne blemishes.',
+  },
+  {
+    id: 'care.acne-gel',
+    label: 'Acne Spot Gel',
+    price: 12,
+    weightKg: 0.08,
+    description: 'Targeted blemish gel that visibly fades active acne marks.',
+  },
+  {
+    id: 'care.moisturizer',
+    label: 'Daily Moisturizer',
+    price: 11,
+    weightKg: 0.2,
+    description: 'Calming daily cream that leaves skin hydrated and glowing.',
+  },
+  {
+    id: 'care.washcloth',
+    label: 'Soft Washcloth',
+    price: 5,
+    weightKg: 0.12,
+    description: 'Plush cotton rag for a thorough warm wash right at the sink.',
+  },
+];
 export type LaundryStage = 'hamper' | 'wash' | 'fold';
 export type CouchPropKind = 'none' | 'tv' | 'mug' | 'book' | 'phone';
 
@@ -72,6 +135,7 @@ export const SHOWER_REST_POSES: readonly { id: RestPoseId; label: string }[] = [
 export interface HomeEraLabels {
   bed: string;
   alarm: string;
+  sink: string;
   shower: string;
   bath: string;
   mirror: string;
@@ -125,6 +189,7 @@ export interface HomeLiveState {
   availableProps?: CouchPropKind[];
   alarmHour?: number;
   groomingActivity?: GroomingActivity;
+  sinkAttire?: SinkAttireMode;
   doorOpen?: boolean;
   heldGarmentId?: Id;
   laundryStage?: LaundryStage;
@@ -218,6 +283,7 @@ export function homeEraLabelsOf(world: World): HomeEraLabels {
     return {
       bed: 'Straw Mattress & Bed',
       alarm: 'Cockcrow Bell',
+      sink: era === 'arcane' ? 'Purification Basin' : kit === 'primitive' ? 'Pitcher & Bowl' : 'Wash Basin',
       shower: 'Washbasin & Pitcher',
       bath: 'Wooden Washtub',
       mirror: 'Polished Glass',
@@ -235,6 +301,7 @@ export function homeEraLabelsOf(world: World): HomeEraLabels {
     return {
       bed: 'Iron-Frame Bed',
       alarm: 'Brass Alarm Clock',
+      sink: 'Washstand Basin',
       shower: 'Brass Shower Stall',
       bath: 'Clawfoot Tub',
       mirror: 'Vanity Glass',
@@ -252,6 +319,7 @@ export function homeEraLabelsOf(world: World): HomeEraLabels {
     return {
       bed: 'Sleep Pod & Bunk',
       alarm: 'Wake Chime',
+      sink: 'Sanitation Basin',
       shower: 'Sonic Shower',
       bath: 'Thermal Hydro-Tub',
       mirror: 'Smart Mirror',
@@ -268,6 +336,7 @@ export function homeEraLabelsOf(world: World): HomeEraLabels {
   return {
     bed: 'Bed & Alarm',
     alarm: 'Alarm Clock',
+    sink: 'Bathroom Sink',
     shower: 'Hot Shower',
     bath: 'Warm Bath',
     mirror: 'Bathroom Mirror',
@@ -597,6 +666,12 @@ export function stepBedLive(game: Game, actorId: Id = game.player.id, opts?: { f
 // ---- Grooming (Mirror / Shower / Bath / Toilet) -----------------------------------------------
 
 function groomingStepsFor(activity: GroomingActivity, labels: HomeEraLabels): LiveInteractionStep[] {
+  if (activity === 'sink') {
+    return [
+      { id: 'wash', label: labels.sink, clip: 'wash-scrub', propKind: 'mirror-vanity', foley: 'splash', vfx: 'suds', minutes: 3 },
+      { id: 'rinse', label: 'Rinse & pat dry', clip: 'shower-wash', propKind: 'mirror-vanity', foley: 'complete', vfx: 'shimmer', minutes: 2 },
+    ];
+  }
   if (activity === 'mirror') {
     return [
       { id: 'face', label: 'Splash face & rinse', clip: 'shower-wash', propKind: 'mirror-vanity', foley: 'splash', vfx: 'droplets', minutes: 4 },
@@ -637,6 +712,216 @@ function groomingStepsFor(activity: GroomingActivity, labels: HomeEraLabels): Li
   ];
 }
 
+export function ensureStarterToiletries(game: Game, actorId: Id = game.player.id): void {
+  const actor = game.world.characters[actorId];
+  if (!actor || actor.flags.starterToiletriesSeeded) return;
+  if (!game.has(actorId, 'care.hand-soap')) game.give(actorId, 'care.hand-soap', 1);
+  if (!game.has(actorId, 'care.toothbrush')) game.give(actorId, 'care.toothbrush', 1);
+  game.setFlag(actorId, 'starterToiletriesSeeded', true);
+}
+
+export function selfCareOf(world: World, actorId: Id): SelfCareState {
+  const raw = world.characters[actorId]?.flags.selfCare as Partial<SelfCareState> | undefined;
+  const today = dayOf(world);
+  if (!raw || typeof raw !== 'object') return { oralDay: today, oralDone: [], skinDay: today, skinDone: [], acneCareStreak: 0 };
+  return {
+    ...raw,
+    oralDay: today,
+    oralDone: raw.oralDay === today && Array.isArray(raw.oralDone) ? [...raw.oralDone] : [],
+    skinDay: today,
+    skinDone: raw.skinDay === today && Array.isArray(raw.skinDone) ? [...raw.skinDone] : [],
+    acneCareStreak: typeof raw.acneCareStreak === 'number' ? raw.acneCareStreak : 0,
+  };
+}
+
+function reduceAcneMarks(game: Game, actorId: Id, delta: number): number {
+  const ch = game.world.characters[actorId];
+  const vl = ch?.flags.visualLook as Record<string, unknown> | undefined;
+  if (!ch || !vl || typeof vl !== 'object') return 0;
+  const nextLook: Record<string, unknown> = { ...vl };
+  let changed = 0;
+  const dayBump = Math.max(1, Math.round(delta * 6));
+  for (let i = 1; i <= 8; i++) {
+    const slot = `skinMark${i}`;
+    const raw = nextLook[slot];
+    if (typeof raw !== 'string' || !raw.startsWith('7.')) continue;
+    const parts = raw.split('.');
+    const daysIdx = parts.length - 1;
+    const curDays = parseInt(parts[daysIdx] ?? '0', 36);
+    const nextDays = Number.isFinite(curDays) ? curDays + dayBump : dayBump;
+    if (nextDays >= 7) {
+      delete nextLook[slot];
+    } else {
+      parts[daysIdx] = Math.min(730, nextDays).toString(36);
+      nextLook[slot] = parts.join('.');
+    }
+    changed++;
+  }
+  if (changed > 0) game.setFlag(actorId, 'visualLook', nextLook as Json);
+  return changed;
+}
+
+function easeToothache(game: Game, actorId: Id, hoursReduced: number): boolean {
+  const ch = game.world.characters[actorId];
+  const med = ch?.flags.medicalState as { ailments?: Record<string, { defId: string; hoursLeft: number }> } | undefined;
+  if (!ch || !med?.ailments) return false;
+  let changed = false;
+  const nextAilments = { ...med.ailments };
+  for (const [k, a] of Object.entries(nextAilments)) {
+    if (a?.defId !== 'ail.dental-toothache') continue;
+    const left = (a.hoursLeft ?? 0) - hoursReduced;
+    if (left <= 0) delete nextAilments[k];
+    else nextAilments[k] = { ...a, hoursLeft: left };
+    changed = true;
+  }
+  if (changed) game.setFlag(actorId, 'medicalState', { ...med, ailments: nextAilments } as unknown as Json);
+  return changed;
+}
+
+export function setSinkAttire(game: Game, actorId: Id, attire: SinkAttireMode): HomeLiveState | null {
+  const cur = homeLiveOf(game.world, actorId);
+  if (!cur || cur.domain !== 'grooming') return null;
+  const age = game.world.characters[actorId]?.age ?? 0;
+  const safeAttire: SinkAttireMode = attire === 'uncensored' && age < 18 ? 'basewear' : attire;
+  const next: HomeLiveState = { ...cur, sinkAttire: safeAttire };
+  writeState(game, next);
+  return next;
+}
+
+export function performSinkCare(
+  game: Game,
+  actorId: Id,
+  action: SinkCareAction,
+): { ok: boolean; message: string; acneCleared?: number; usedProduct?: string } {
+  const ch = game.world.characters[actorId];
+  if (!ch) return { ok: false, message: 'Character not found.' };
+  ensureStarterToiletries(game, actorId);
+  const placeId = ch.location ?? game.player.location;
+  const has = (id: string) => game.has(actorId, id);
+  const cur = selfCareOf(game.world, actorId);
+  const oralDone = new Set(cur.oralDone ?? []);
+  const skinDone = new Set(cur.skinDone ?? []);
+  const now = game.world.time;
+  let message = 'Fresh and clean.';
+  let acneCleared = 0;
+  let usedProduct: string | undefined;
+
+  if (action === 'wash-hands') {
+    const soap = has('care.hand-soap');
+    usedProduct = soap ? 'Hand Soap' : undefined;
+    game.addStats(actorId, { 'need.hygiene': soap ? 16 : 12 });
+    useWater(game, placeId, 1);
+    game.advance(2);
+    cur.lastHandsAt = now;
+    message = soap ? 'Washed hands thoroughly with soap and warm water.' : 'Rinsed hands clean under warm water.';
+  } else if (action === 'wash-face') {
+    const cleanser = has('care.face-cleanser');
+    usedProduct = cleanser ? 'Gentle Face Cleanser' : undefined;
+    acneCleared = reduceAcneMarks(game, actorId, cleanser ? 0.2 : 0.12);
+    game.addStats(actorId, { 'need.hygiene': cleanser ? 18 : 14, 'need.fun': 3 });
+    useWater(game, placeId, 2);
+    game.advance(3);
+    cur.lastFaceAt = now;
+    message =
+      acneCleared > 0
+        ? `Washed face cleanly — ${acneCleared} blemish${acneCleared === 1 ? '' : 'es'} calmed.`
+        : 'Splashed cool water over your face — feeling awake.';
+  } else if (action === 'brush-teeth') {
+    const brush = has('care.toothbrush');
+    usedProduct = brush ? 'Toothbrush & Paste' : undefined;
+    oralDone.add('brush');
+    easeToothache(game, actorId, brush ? 12 : 6);
+    game.addStats(actorId, { 'need.hygiene': brush ? 8 : 5, 'need.fun': 4 });
+    useWater(game, placeId, 1);
+    game.advance(3);
+    cur.lastBrushAt = now;
+    message = brush ? 'Brushed teeth thoroughly — minty clean.' : 'Quick rinse and brush.';
+  } else if (action === 'floss') {
+    const floss = has('care.dental-floss');
+    usedProduct = floss ? 'Dental Floss' : undefined;
+    oralDone.add('floss');
+    easeToothache(game, actorId, floss ? 10 : 4);
+    game.addStats(actorId, { 'need.hygiene': floss ? 6 : 3 });
+    game.advance(2);
+    cur.lastFlossAt = now;
+    message = floss ? 'Flossed carefully — gums feel fresh.' : 'Cleared between teeth with a careful rinse.';
+  } else if (action === 'mouthwash') {
+    const wash = has('care.mouthwash');
+    usedProduct = wash ? 'Mint Mouthwash' : undefined;
+    oralDone.add('mouthwash');
+    easeToothache(game, actorId, wash ? 8 : 3);
+    game.addStats(actorId, { 'need.hygiene': wash ? 5 : 2, 'need.fun': wash ? 4 : 1 });
+    game.advance(1);
+    cur.lastMouthwashAt = now;
+    message = wash ? 'Swished mint mouthwash — fresh breath!' : 'Swished cool water — feeling fresher.';
+  } else if (action === 'full-oral') {
+    oralDone.add('brush');
+    oralDone.add('floss');
+    oralDone.add('mouthwash');
+    easeToothache(game, actorId, 24);
+    addConditionIfRegistered(game, actorId, 'groomed', 8);
+    game.addStats(actorId, { 'need.hygiene': 16, 'need.fun': 7 });
+    useWater(game, placeId, 2);
+    game.advance(5);
+    cur.lastBrushAt = now;
+    cur.lastFlossAt = now;
+    cur.lastMouthwashAt = now;
+    message = 'Full oral care complete — brushed, flossed & rinsed!';
+  } else if (action === 'cleanser') {
+    const prod = has('care.face-cleanser');
+    usedProduct = prod ? 'Gentle Face Cleanser' : undefined;
+    skinDone.add('cleanser');
+    acneCleared = reduceAcneMarks(game, actorId, prod ? 0.25 : 0.1);
+    game.addStats(actorId, { 'need.hygiene': prod ? 12 : 8, 'need.fun': 3 });
+    useWater(game, placeId, 2);
+    game.advance(3);
+    cur.lastSkincareAt = now;
+    message = prod ? 'Cleansed pores gently with face cleanser.' : 'Washed face thoroughly with warm water.';
+  } else if (action === 'acne-spot') {
+    const prod = has('care.acne-gel');
+    usedProduct = prod ? 'Acne Spot Gel' : undefined;
+    skinDone.add('acne-spot');
+    acneCleared = reduceAcneMarks(game, actorId, prod ? 0.35 : 0.15);
+    cur.acneCareStreak = (cur.acneCareStreak ?? 0) + 1;
+    game.addStats(actorId, { 'need.fun': 4 });
+    game.advance(2);
+    cur.lastSkincareAt = now;
+    message =
+      acneCleared > 0
+        ? `Applied ${prod ? 'Acne Spot Gel' : 'cool compress'} — ${acneCleared} blemish${acneCleared === 1 ? '' : 'es'} improved.`
+        : `Completed targeted skin care (${prod ? 'Acne Spot Gel' : 'warm/cool compress'}).`;
+  } else if (action === 'moisturizer') {
+    const prod = has('care.moisturizer');
+    usedProduct = prod ? 'Daily Moisturizer' : undefined;
+    skinDone.add('moisturizer');
+    addConditionIfRegistered(game, actorId, 'groomed', prod ? 12 : 6);
+    game.addStats(actorId, { 'need.hygiene': 5, 'need.fun': prod ? 6 : 3 });
+    game.advance(2);
+    cur.lastSkincareAt = now;
+    message = prod ? 'Applied Daily Moisturizer — soft, calm skin!' : 'Patted face dry gently.';
+  } else if (action === 'rag-wash') {
+    const cloth = has('care.washcloth');
+    usedProduct = cloth ? 'Soft Washcloth' : undefined;
+    game.addStats(actorId, { 'need.hygiene': cloth ? 54 : 42, 'need.fun': 6 });
+    useWater(game, placeId, 4);
+    game.advance(8);
+    cur.lastHandsAt = now;
+    cur.lastFaceAt = now;
+    message = cloth ? 'Warm washcloth sink bath — completely freshened up.' : 'Freshened up thoroughly at the sink with a damp rag.';
+  }
+
+  const nextState: SelfCareState = {
+    ...cur,
+    oralDay: dayOf(game.world),
+    oralDone: [...oralDone],
+    skinDay: dayOf(game.world),
+    skinDone: [...skinDone],
+  };
+  game.setFlag(actorId, 'selfCare', nextState as unknown as Json);
+  game.narrate(message, 'info');
+  return { ok: true, message, ...(acneCleared > 0 ? { acneCleared } : {}), ...(usedProduct ? { usedProduct } : {}) };
+}
+
 export function startGroomingLive(
   game: Game,
   actorId: Id = game.player.id,
@@ -648,6 +933,7 @@ export function startGroomingLive(
   const activity: GroomingActivity = opts.activity ?? 'mirror';
   const roomId = currentRoomIdOf(game, actorId, opts.roomId);
   const inStall = activity === 'shower' || activity === 'bath' || activity === 'toilet';
+  if (activity === 'sink') ensureStarterToiletries(game, actorId);
   const state: HomeLiveState = {
     actorId,
     placeId,
@@ -656,6 +942,9 @@ export function startGroomingLive(
     startedAt: game.world.time,
     step: 0,
     groomingActivity: activity,
+    ...(activity === 'sink' ? { sinkAttire: 'clothed' as SinkAttireMode } : {}),
+    ...(opts.x !== undefined ? { targetX: opts.x } : {}),
+    ...(opts.z !== undefined ? { targetZ: opts.z } : {}),
     ...(inStall
       ? {
           restPose: activity === 'bath' ? 'lying-reclined' : activity === 'toilet' ? 'seated' : 'idle',
@@ -664,13 +953,20 @@ export function startGroomingLive(
           nudgeX: 0,
           nudgeZ: 0,
           yawOffsetDeg: 0,
-          ...(opts.x !== undefined ? { targetX: opts.x } : {}),
-          ...(opts.z !== undefined ? { targetZ: opts.z } : {}),
         }
       : {}),
   };
   writeState(game, state);
-  const label = activity === 'mirror' ? labels.mirror : activity === 'bath' ? labels.bath : activity === 'toilet' ? 'Restroom' : labels.shower;
+  const label =
+    activity === 'sink'
+      ? labels.sink
+      : activity === 'mirror'
+        ? labels.mirror
+        : activity === 'bath'
+          ? labels.bath
+          : activity === 'toilet'
+            ? 'Restroom'
+            : labels.shower;
   if (actorId === game.player.id) {
     startLiveInteraction(game, {
       actorId,
@@ -694,12 +990,27 @@ export function startGroomingLive(
 export function setGroomingActivity(game: Game, actorId: Id, activity: GroomingActivity): HomeLiveState | null {
   const cur = homeLiveOf(game.world, actorId);
   if (!cur || cur.domain !== 'grooming') return null;
-  const next: HomeLiveState = { ...cur, groomingActivity: activity, step: 0 };
+  if (activity === 'sink') ensureStarterToiletries(game, actorId);
+  const next: HomeLiveState = {
+    ...cur,
+    groomingActivity: activity,
+    step: 0,
+    ...(activity === 'sink' && !cur.sinkAttire ? { sinkAttire: 'clothed' as SinkAttireMode } : {}),
+  };
   writeState(game, next);
   if (actorId === game.player.id) {
     const labels = homeEraLabelsOf(game.world);
     const live = liveInteractionOf(game.world, actorId);
-    const label = activity === 'mirror' ? labels.mirror : activity === 'bath' ? labels.bath : activity === 'toilet' ? 'Restroom' : labels.shower;
+    const label =
+      activity === 'sink'
+        ? labels.sink
+        : activity === 'mirror'
+          ? labels.mirror
+          : activity === 'bath'
+            ? labels.bath
+            : activity === 'toilet'
+              ? 'Restroom'
+              : labels.shower;
     startLiveInteraction(game, {
       actorId,
       stationKind: 'grooming',
@@ -1247,6 +1558,18 @@ export function cancelHomeLive(game: Game, actorId: Id = game.player.id): void {
 }
 
 export function registerHomeLive(api: ModApi): void {
+  for (const item of TOILETRY_ITEMS) {
+    api.item({
+      id: item.id,
+      label: item.label,
+      price: item.price,
+      size: 'small',
+      weightKg: item.weightKg,
+      tags: ['personal-care', 'sold:market'],
+      description: item.description,
+    });
+  }
+
   api.event<{ state: HomeLiveState }>({
     id: 'home.live.update',
     reduce(world, d) {

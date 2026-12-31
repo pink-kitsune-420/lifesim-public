@@ -21,6 +21,7 @@
     kitchenLiveOf,
     kitchenReachOf,
     liveInteractionOf,
+    performSinkCare,
     pickUpPlatedMealToWalk,
     plateKitchenMeal,
     prepMethodsForWorld,
@@ -1048,6 +1049,20 @@
           {#if q.length > 0 || view.dishware.dryingPlates > 0}
             <button type="button" data-testid="sink-quick-wash-btn" onclick={() => doSinkStep('quick-wash')}>Quick Wash All</button>
           {/if}
+          <button
+            type="button"
+            data-testid="kitchen-sink-wash-hands"
+            onclick={() => {
+              session.mutate((g) => {
+                const res = performSinkCare(g, g.player.id, 'wash-hands');
+                notice = res.message;
+                noticeTone = 'ok';
+              });
+              atmosphereAudio.playFoley('splash');
+            }}
+          >
+            Wash Hands (2m)
+          </button>
         </div>
       {/if}
       {#if notice}<p class="ko-note" class:warn={noticeTone === 'warn'} role="status">{notice}</p>{/if}

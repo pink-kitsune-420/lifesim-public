@@ -4,9 +4,14 @@ import {
   DEFAULT_MODS,
   cancelWorkLive,
   passTimeResting,
+  performSinkCare,
+  selfCareOf,
+  setSinkAttire,
   startBedLive,
   startCafeBarLive,
+  startGroomingLive,
   stepCafeBarLive,
+  storeCatalogForPlace,
   workLiveOf,
 } from '@lifesim/bundled';
 import { Game, dayOf, loadMods } from '@lifesim/engine';
@@ -138,5 +143,55 @@ describe('Slice 3 — outdoor nearby places & resident quick-talk loop', () => {
     expect(dayOf(g.world.time)).toBe(1);
     expect(g.world.time % 1440).toBe(7 * 60);
     expect(g.stat(pid, 'need.energy')).toBeGreaterThanOrEqual(70);
+  });
+
+  it('routes bathroom sink to grooming sink (never shower), supports oral/skincare/acne/rag-wash & stocks toiletries at Corner Market', () => {
+    const g = makeGame();
+    const pid = g.player.id;
+    const ctrl = new WorldController(g);
+    expect(ctrl.stepOutside()).toBe(true);
+    recordWorldPosition(g);
+    const open = ctrl.getOpenWorld();
+    const homeBldg = open.buildingOf(g.player.homeId!);
+    const homeInt = homeBldg?.lod?.interiorBuilder?.();
+    const bathSinkStations = homeInt?.stations.filter((s) => /bathroom sink|vanity sink/i.test(s.label)) ?? [];
+    expect(bathSinkStations.length).toBeGreaterThanOrEqual(1);
+    expect(bathSinkStations[0]!.kind).toBe('grooming');
+
+    // Start at sink coordinates: anchors targetX/targetZ and seeds starter soap + toothbrush
+    const state = startGroomingLive(g, pid, { activity: 'sink', x: 3.5, z: -2.2 });
+    expect(state.groomingActivity).toBe('sink');
+    expect(state.targetX).toBeCloseTo(3.5, 2);
+    expect(state.targetZ).toBeCloseTo(-2.2, 2);
+    expect(g.has(pid, 'care.hand-soap')).toBeGreaterThanOrEqual(1);
+    expect(g.has(pid, 'care.toothbrush')).toBeGreaterThanOrEqual(1);
+
+    // Seed an acne skin mark (kind index 7 = acne) and verify spot care reduces/clears it
+    g.setFlag(pid, 'visualLook', { skinMark1: '7.cc5566.1.0.0.0.0.1.5.0.0' });
+    g.addStats(pid, { 'need.hygiene': -60 });
+    expect(performSinkCare(g, pid, 'wash-hands').ok).toBe(true);
+    expect(performSinkCare(g, pid, 'wash-face').ok).toBe(true);
+    expect(performSinkCare(g, pid, 'full-oral').ok).toBe(true);
+    expect(selfCareOf(g.world, pid).oralDone?.length).toBe(3);
+    const acneRes = performSinkCare(g, pid, 'acne-spot');
+    expect(acneRes.ok).toBe(true);
+    expect(acneRes.acneCleared).toBeGreaterThanOrEqual(1);
+    expect(performSinkCare(g, pid, 'cleanser').ok).toBe(true);
+    expect(performSinkCare(g, pid, 'moisturizer').ok).toBe(true);
+    expect(selfCareOf(g.world, pid).skinDone?.length).toBe(3);
+
+    const hBeforeRag = g.stat(pid, 'need.hygiene');
+    expect(performSinkCare(g, pid, 'rag-wash').ok).toBe(true);
+    expect(g.stat(pid, 'need.hygiene')).toBeGreaterThan(hBeforeRag);
+
+    // Minor age guard on sink uncensored attire
+    g.world.characters[pid]!.age = 16;
+    expect(setSinkAttire(g, pid, 'uncensored')?.sinkAttire).toBe('basewear');
+
+    // Corner Market stocks upgrade toiletries
+    const marketIds = new Set(storeCatalogForPlace(g, 'riverside.market').map((c) => c.item.id));
+    for (const id of ['care.dental-floss', 'care.mouthwash', 'care.face-cleanser', 'care.acne-gel', 'care.moisturizer', 'care.washcloth']) {
+      expect(marketIds.has(id)).toBe(true);
+    }
   });
 });

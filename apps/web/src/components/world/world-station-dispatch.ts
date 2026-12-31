@@ -301,11 +301,17 @@ export function dispatchWorldStation(worldCtrl: WorldController | null, station:
     session.mutate((game) => {
       if (station.kind === 'sleep') startBedLive(game, game.player.id, { ...coords, seatKind: 'bed' });
       else if (station.kind === 'wash') {
-        const isBath = lbl.includes('bath') || lbl.includes('tub');
-        startGroomingLive(game, game.player.id, { ...coords, activity: isBath ? 'bath' : 'shower', seatKind: isBath ? 'bath' : 'shower' });
+        const isSink = lbl.includes('sink') || lbl.includes('basin') || lbl.includes('vanity') || lbl === 'wash up';
+        if (isSink) {
+          startGroomingLive(game, game.player.id, { ...coords, activity: 'sink' });
+        } else {
+          const isBath = lbl.includes('bath') || lbl.includes('tub');
+          startGroomingLive(game, game.player.id, { ...coords, activity: isBath ? 'bath' : 'shower', seatKind: isBath ? 'bath' : 'shower' });
+        }
       } else if (station.kind === 'toilet') startGroomingLive(game, game.player.id, { ...coords, activity: 'toilet', seatKind: 'toilet' });
-      else if (station.kind === 'grooming') startGroomingLive(game, game.player.id, { ...coords, activity: 'mirror' });
-      else if (station.kind === 'wardrobe') startWardrobeLive(game, game.player.id, coords);
+      else if (station.kind === 'grooming') {
+        startGroomingLive(game, game.player.id, { ...coords, activity: lbl.includes('mirror') ? 'mirror' : 'sink' });
+      } else if (station.kind === 'wardrobe') startWardrobeLive(game, game.player.id, coords);
       else if (station.kind === 'laundry') startLaundryLive(game, game.player.id, coords);
       else if (station.kind === 'tidy') startTidyLive(game, game.player.id, coords);
       else if (station.kind === 'couch') startCouchLive(game, game.player.id, { ...coords, seatKind: inferredSeatKind, availableProps });

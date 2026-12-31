@@ -14,7 +14,9 @@
     isAdultHooksAllowed,
     liveInteractionOf,
     passTimeResting,
+    performSinkCare,
     roomClutterOf,
+    selfCareOf,
     setBedAlarm,
     setBedAttire,
     setCouchProp,
@@ -22,6 +24,7 @@
     setHomeRestPose,
     setLieStyle,
     setSeatLegStyle,
+    setSinkAttire,
     stepGroomingLive,
     stepLaundryLive,
     stepTidyLive,
@@ -35,6 +38,8 @@
     type LieStyle,
     type RestPoseId,
     type SeatLegStyle,
+    type SinkAttireMode,
+    type SinkCareAction,
   } from '@lifesim/bundled';
   import { session } from '../../lib/session.svelte';
   import { ui } from '../../lib/ui.svelte';
@@ -80,13 +85,15 @@
       home.domain === 'bed'
         ? labels.bed
         : home.domain === 'grooming'
-          ? home.groomingActivity === 'bath'
-            ? labels.bath
-            : home.groomingActivity === 'shower'
-              ? labels.shower
-              : home.groomingActivity === 'toilet'
-                ? 'Restroom'
-                : labels.mirror
+          ? home.groomingActivity === 'sink'
+            ? labels.sink
+            : home.groomingActivity === 'bath'
+              ? labels.bath
+              : home.groomingActivity === 'shower'
+                ? labels.shower
+                : home.groomingActivity === 'toilet'
+                  ? 'Restroom'
+                  : labels.mirror
           : home.domain === 'wardrobe'
             ? labels.wardrobe
             : home.domain === 'laundry'
@@ -96,8 +103,49 @@
                 : labels.couch;
     const adultAllowed = isAdultHooksAllowed(g.player.age ?? 0);
     const activeDress = safeWorldDressState(readSavedDressState(g), g.player.age, adultAllowed);
-    return { home, live, labels, fit, closet, clutter, hasHairHook, domainTitle, adultAllowed, activeDress };
+    const sc = selfCareOf(g.world, g.player.id);
+    const vl = g.player.flags.visualLook as Record<string, unknown> | undefined;
+    let acneCount = 0;
+    if (vl) {
+      for (let i = 1; i <= 8; i++) {
+        const raw = vl[`skinMark${i}`];
+        if (typeof raw === 'string' && raw.startsWith('7.')) acneCount++;
+      }
+    }
+    const selfCare = {
+      oralDone: new Set(sc.oralDone ?? []),
+      skinDone: new Set(sc.skinDone ?? []),
+      oralCount: (sc.oralDone ?? []).length,
+      skinCount: (sc.skinDone ?? []).length,
+      acneCount,
+      has: {
+        soap: g.has(g.player.id, 'care.hand-soap'),
+        toothbrush: g.has(g.player.id, 'care.toothbrush'),
+        floss: g.has(g.player.id, 'care.dental-floss'),
+        mouthwash: g.has(g.player.id, 'care.mouthwash'),
+        cleanser: g.has(g.player.id, 'care.face-cleanser'),
+        acneGel: g.has(g.player.id, 'care.acne-gel'),
+        moisturizer: g.has(g.player.id, 'care.moisturizer'),
+        washcloth: g.has(g.player.id, 'care.washcloth'),
+      },
+    };
+    return { home, live, labels, fit, closet, clutter, hasHairHook, domainTitle, adultAllowed, activeDress, selfCare };
   });
+
+  function doSinkCare(action: SinkCareAction) {
+    session.mutate((g) => {
+      const res = performSinkCare(g, g.player.id, action);
+      notice = res.message;
+    });
+    atmosphereAudio.playFoley(action === 'mouthwash' || action === 'brush-teeth' ? 'complete' : 'splash');
+  }
+
+  function pickSinkAttire(attire: SinkAttireMode) {
+    session.mutate((g) => {
+      setSinkAttire(g, g.player.id, attire);
+    });
+    notice = attire === 'basewear' ? 'Changed to loungewear for sink wash.' : attire === 'uncensored' ? 'Undressed (18+).' : 'Staying clothed.';
+  }
 
   function setDressMode(next: WorldDressState) {
     session.mutate((g) => {
@@ -485,29 +533,129 @@
             </div>
           {:else if view.home.domain === 'grooming'}
             <div class="hd-pills" role="group" aria-label="Bathroom activity">
+              <button type="button" class:active={view.home.groomingActivity === 'sink'} onclick={() => pickGroom('sink')}>Sink</button>
               <button type="button" class:active={view.home.groomingActivity === 'mirror'} onclick={() => pickGroom('mirror')}>Mirror</button>
               <button type="button" class:active={view.home.groomingActivity === 'shower'} onclick={() => pickGroom('shower')}>Shower</button>
               <button type="button" class:active={view.home.groomingActivity === 'bath'} onclick={() => pickGroom('bath')}>Bath</button>
               <button type="button" class:active={view.home.groomingActivity === 'toilet'} onclick={() => pickGroom('toilet')}>Toilet</button>
             </div>
-            <div class="hd-meta">
-              {#if view.home.groomingActivity === 'shower' || view.home.groomingActivity === 'bath'}
-                Rising steam &amp; warm water
-              {:else if view.home.groomingActivity === 'toilet'}
-                Quick freshen up
-              {:else}
-                Face wash, brush &amp; mirror check
-              {/if}
-            </div>
-            <div class="hd-actions">
-              <button type="button" class="primary" onclick={() => advanceGroom(false)}>
-                {view.home.step >= 1 ? 'Finish' : 'Next Step'}
-              </button>
-              {#if view.hasHairHook}
-                <button type="button" onclick={openHairCare}>Hair &amp; Razor</button>
-              {/if}
-              <button type="button" data-testid="home-live-done-btn" onclick={standUp}>Done (Esc)</button>
-            </div>
+            {#if view.home.groomingActivity === 'sink'}
+              <div class="hd-sink-dock" data-testid="bathroom-sink-dock">
+                <div class="hd-sink-stats">
+                  <span>Oral: <strong>{view.selfCare.oralCount}/3</strong></span>
+                  <span>Skin: <strong>{view.selfCare.skinCount}/3</strong></span>
+                  {#if view.selfCare.acneCount > 0}
+                    <span class="hd-acne-pill">Acne: {view.selfCare.acneCount}</span>
+                  {/if}
+                </div>
+                <div class="hd-meta">Quick Wash</div>
+                <div class="hd-pills">
+                  <button type="button" class:active={view.selfCare.has.soap} data-testid="sink-wash-hands" onclick={() => doSinkCare('wash-hands')}>
+                    Hands (2m)
+                  </button>
+                  <button type="button" data-testid="sink-wash-face" onclick={() => doSinkCare('wash-face')}>Face (3m)</button>
+                </div>
+                <div class="hd-meta">Dental Care</div>
+                <div class="hd-pills">
+                  <button
+                    type="button"
+                    class:active={view.selfCare.oralDone.has('brush')}
+                    data-testid="sink-brush"
+                    onclick={() => doSinkCare('brush-teeth')}
+                  >
+                    Brush (3m)
+                  </button>
+                  <button
+                    type="button"
+                    class:active={view.selfCare.oralDone.has('floss')}
+                    data-testid="sink-floss"
+                    onclick={() => doSinkCare('floss')}
+                  >
+                    Floss (2m)
+                  </button>
+                  <button
+                    type="button"
+                    class:active={view.selfCare.oralDone.has('mouthwash')}
+                    data-testid="sink-mouthwash"
+                    onclick={() => doSinkCare('mouthwash')}
+                  >
+                    Mouthwash (1m)
+                  </button>
+                  <button type="button" class="primary" data-testid="sink-full-oral" onclick={() => doSinkCare('full-oral')}>
+                    Full Oral Care (5m)
+                  </button>
+                </div>
+                <div class="hd-meta">Skincare</div>
+                <div class="hd-pills">
+                  <button
+                    type="button"
+                    class:active={view.selfCare.skinDone.has('cleanser')}
+                    data-testid="sink-cleanser"
+                    onclick={() => doSinkCare('cleanser')}
+                  >
+                    Cleanser{view.selfCare.has.cleanser ? ' ✓' : ''}
+                  </button>
+                  <button
+                    type="button"
+                    class:active={view.selfCare.skinDone.has('acne-spot')}
+                    data-testid="sink-acne-spot"
+                    onclick={() => doSinkCare('acne-spot')}
+                  >
+                    Acne Spot{view.selfCare.has.acneGel ? ' ✓' : ''}
+                  </button>
+                  <button
+                    type="button"
+                    class:active={view.selfCare.skinDone.has('moisturizer')}
+                    data-testid="sink-moisturizer"
+                    onclick={() => doSinkCare('moisturizer')}
+                  >
+                    Moisturizer{view.selfCare.has.moisturizer ? ' ✓' : ''}
+                  </button>
+                </div>
+                <div class="hd-meta">Sink Wash (Rag / Washcloth)</div>
+                <div class="hd-pills">
+                  <button type="button" class="primary" data-testid="sink-rag-wash" onclick={() => doSinkCare('rag-wash')}>
+                    Rag Wash (8m){view.selfCare.has.washcloth ? ' ✓' : ''}
+                  </button>
+                  <button type="button" class:active={(view.home.sinkAttire ?? 'clothed') === 'clothed'} onclick={() => pickSinkAttire('clothed')}>
+                    Clothed
+                  </button>
+                  <button type="button" class:active={view.home.sinkAttire === 'basewear'} onclick={() => pickSinkAttire('basewear')}>
+                    Loungewear
+                  </button>
+                  {#if view.adultAllowed}
+                    <button type="button" class:active={view.home.sinkAttire === 'uncensored'} onclick={() => pickSinkAttire('uncensored')}>
+                      Uncensored (18+)
+                    </button>
+                  {/if}
+                </div>
+                <div class="hd-actions">
+                  {#if view.hasHairHook}
+                    <button type="button" onclick={openHairCare}>Hair &amp; Razor</button>
+                  {/if}
+                  <button type="button" data-testid="home-live-done-btn" onclick={standUp}>Done (Esc)</button>
+                </div>
+              </div>
+            {:else}
+              <div class="hd-meta">
+                {#if view.home.groomingActivity === 'shower' || view.home.groomingActivity === 'bath'}
+                  Rising steam &amp; warm water
+                {:else if view.home.groomingActivity === 'toilet'}
+                  Quick freshen up
+                {:else}
+                  Face wash, brush &amp; mirror check
+                {/if}
+              </div>
+              <div class="hd-actions">
+                <button type="button" class="primary" onclick={() => advanceGroom(false)}>
+                  {view.home.step >= 1 ? 'Finish' : 'Next Step'}
+                </button>
+                {#if view.hasHairHook}
+                  <button type="button" onclick={openHairCare}>Hair &amp; Razor</button>
+                {/if}
+                <button type="button" data-testid="home-live-done-btn" onclick={standUp}>Done (Esc)</button>
+              </div>
+            {/if}
           {:else if view.home.domain === 'wardrobe'}
             <div class="hd-meta">Quick Dress</div>
             <div class="hd-pills" role="group" aria-label="Quick dress mode" data-testid="wardrobe-quick-dress">
@@ -866,6 +1014,24 @@
     margin: 0;
     font-size: 0.7rem;
     color: #fde68a;
+  }
+  .hd-sink-dock {
+    display: grid;
+    gap: 0.34rem;
+  }
+  .hd-sink-stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    font-size: 0.7rem;
+    color: #cbd5e1;
+  }
+  .hd-acne-pill {
+    padding: 0.08rem 0.4rem;
+    border-radius: 999px;
+    background: rgba(251, 146, 60, 0.2);
+    border: 1px solid rgba(251, 146, 60, 0.45);
+    color: #fed7aa;
   }
   @media (max-width: 640px) {
     .rest-pill-wrap {

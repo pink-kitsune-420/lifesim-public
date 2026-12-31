@@ -2008,7 +2008,7 @@ function specsForBlueprintRoom(rm: BlueprintRoom, bp: BuildingBlueprint): FurnSp
         w: 0.72,
         d: 0.52,
         preferWalls: ['right', 'left'],
-        station: { label: 'Wash up', kind: 'wash', furnitureType: 'sink', posture: 'stand' },
+        station: { label: 'Bathroom Sink', kind: 'grooming', furnitureType: 'sink', posture: 'stand' },
       },
       {
         id: 'toilet',
@@ -3267,6 +3267,21 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
             radiusM: 1.85,
             posture: 'stand',
             fits: furnitureFitsOf(sp.shape, sp.fits),
+            seats: 1,
+            yaw: slot.yaw,
+          });
+        } else if ((shape === 'sink' || shape === 'vanity' || shape === 'water-basin') && rk !== 'kitchen') {
+          stations.push({
+            id: `bldg:${bp.id}:${rm.id}:${sp.id}:${shape}:${stations.length}`,
+            roomId: rm.id,
+            label: shape === 'vanity' ? 'Vanity Sink' : 'Bathroom Sink',
+            kind: 'grooming',
+            furnitureType: 'sink',
+            x: sx,
+            y: groundY + yOff,
+            z: sz,
+            radiusM: 1.55,
+            posture: 'stand',
             seats: 1,
             yaw: slot.yaw,
           });

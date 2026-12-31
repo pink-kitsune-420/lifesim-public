@@ -147,7 +147,15 @@ export interface EffectivePrivacyWear {
  * for any home activity (shower, bath, toilet, bed). Strictly enforces `ADULT_AGE = 18`.
  */
 export function resolvePrivacyWearForHome(
-  home: { domain: string; groomingActivity?: string; bedAttire?: 'outfit' | 'pajamas' | 'underwear' } | null | undefined,
+  home:
+    | {
+        domain: string;
+        groomingActivity?: string;
+        sinkAttire?: 'clothed' | 'basewear' | 'uncensored';
+        bedAttire?: 'outfit' | 'pajamas' | 'underwear';
+      }
+    | null
+    | undefined,
   activeWear: string | undefined,
   actorAge: number | undefined,
   adultAllowed: boolean,
@@ -160,6 +168,15 @@ export function resolvePrivacyWearForHome(
       return { dressState: 'uncensored', barefoot: true, mosaic: false, wet: 0.95 };
     }
     return { dressState: 'basewear', barefoot: true, mosaic: privacyMosaicOn, wet: 0.95, forceSwimsuit: true };
+  }
+  if (home?.domain === 'grooming' && home.groomingActivity === 'sink') {
+    const attire = home.sinkAttire ?? 'clothed';
+    if (attire === 'uncensored') {
+      if (canUncensor) return { dressState: 'uncensored', barefoot: false, mosaic: false, wet: 0.45 };
+      return { dressState: 'basewear', barefoot: false, mosaic: privacyMosaicOn, wet: 0.45, forceSwimsuit: true };
+    }
+    if (attire === 'basewear') return { dressState: 'basewear', barefoot: false, mosaic: false, wet: 0.35 };
+    return { dressState: safeWorldDressState(activeWear, actorAge, adultAllowed), barefoot: false, mosaic: false, wet: 0.15 };
   }
   if (home?.domain === 'grooming' && home.groomingActivity === 'toilet') {
     if (canUncensor) {

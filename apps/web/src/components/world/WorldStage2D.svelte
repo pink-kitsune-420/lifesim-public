@@ -1091,6 +1091,11 @@
         kitchenForAct2d?.stage === 'eat' && liveForAct2d && (liveForAct2d.x !== 0 || liveForAct2d.z !== 0)
           ? { target: { x: liveForAct2d.x, z: liveForAct2d.z } }
           : undefined;
+      const isSinkAnchor2d =
+        homeNow2d?.domain === 'grooming' &&
+        (homeNow2d.groomingActivity === 'sink' || homeNow2d.groomingActivity === 'mirror') &&
+        homeNow2d.targetX !== undefined &&
+        homeNow2d.targetZ !== undefined;
       worldCtrl.setAct(
         playerAct.now ? actPlaceFor(playerAct.now.prop) : null,
         isRestAdjust2d && homeNow2d
@@ -1101,7 +1106,9 @@
               slotIndex: homeNow2d.seatSlot ?? 0,
               nudge: { x: homeNow2d.nudgeX ?? 0, z: homeNow2d.nudgeZ ?? 0, yawRad: ((homeNow2d.yawOffsetDeg ?? 0) * Math.PI) / 180 },
             }
-          : eatTarget2d,
+          : isSinkAnchor2d && homeNow2d
+            ? { target: { x: homeNow2d.targetX!, z: homeNow2d.targetZ! } }
+            : eatTarget2d,
       );
       worldCtrl.setTalk(talkingWith);
 
