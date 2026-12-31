@@ -302,7 +302,13 @@ export class LiveStation3DProps {
       !perchOn &&
       (Boolean(board) ||
         Boolean(tt) ||
-        Boolean(hState && hState.domain === 'grooming' && hState.groomingActivity !== 'shower' && hState.groomingActivity !== 'bath') ||
+        Boolean(
+          hState &&
+          hState.domain === 'grooming' &&
+          hState.groomingActivity !== 'shower' &&
+          hState.groomingActivity !== 'bath' &&
+          hState.groomingActivity !== 'toilet',
+        ) ||
         Boolean(wState && (wState.domain === 'cafe-bar' || wState.domain === 'desk')));
     if (needsPedestal) {
       this.addGroundedPedestal(surfaceY, Boolean(tt || board) ? 0.82 : 0.74, Boolean(tt || board) ? 0.62 : 0.5);

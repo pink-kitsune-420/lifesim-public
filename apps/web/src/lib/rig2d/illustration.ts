@@ -340,10 +340,11 @@ export function illustrator(
         };
         const shortCol = side === near ? lit(pants, 0.08) : shade(pants, 0.36);
         const len = Math.max(0.15, Math.hypot(shortEnd.x - hip.x, shortEnd.y - hip.y) / unit);
-        const rw = w * 1.15,
-          rv = w * 0.94;
+        const rw = w * (1.18 + shape.taper * 0.16),
+          rv = w * 0.96;
+        const crown = rw * 1.34;
         place(hip.x, hip.y, Math.atan2(hip.x - shortEnd.x, shortEnd.y - hip.y));
-        const sd = `M${-rw} 0 C${-rw} ${-0.9 * rw} ${rw} ${-0.9 * rw} ${rw} 0 L${rv} ${len} Q0 ${len + 0.9 * rv} ${-rv} ${len} Z`;
+        const sd = `M${-rw} 0 C${-rw} ${-crown} ${rw} ${-crown} ${rw} 0 L${rv} ${len} Q0 ${len + 0.9 * rv} ${-rv} ${len} Z`;
         path(sd, wash(shortCol, -rw, 0, rw, len * 0.15), outline * 0.66, shade(shortCol, 0.82));
         c.restore();
       }

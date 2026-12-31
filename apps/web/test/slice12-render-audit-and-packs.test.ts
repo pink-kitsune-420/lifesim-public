@@ -738,9 +738,15 @@ describe('Slice 12 — render audit fixes, 13-pack live sweep & MP parity', () =
       mosaic: false,
     });
     expect(resolvePrivacyWearForHome({ domain: 'grooming', groomingActivity: 'toilet' }, 'clothed', 26, false, true)).toMatchObject({
-      dressState: 'clothed',
+      dressState: 'basewear',
       barefoot: false,
       mosaic: true,
+      forceSwimsuit: true,
+    });
+    expect(resolvePrivacyWearForHome({ domain: 'grooming', groomingActivity: 'toilet' }, 'clothed', 26, true, true)).toMatchObject({
+      dressState: 'uncensored',
+      barefoot: false,
+      mosaic: false,
     });
     expect(resolvePrivacyWearForHome({ domain: 'bed', bedAttire: 'pajamas' }, 'clothed', 26, false, true)).toMatchObject({
       dressState: 'clothed',

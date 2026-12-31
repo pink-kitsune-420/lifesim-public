@@ -1,8 +1,23 @@
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
+import {
+  BUILDING_STYLE_PACKS,
+  BUNDLED_MODS,
+  DEFAULT_MODS,
+  blueprintFor,
+  cancelHomeLive,
+  cancelLiveInteraction,
+  liveInteractionOf,
+  startGroomingLive,
+  type BuildingVisualKit,
+} from '@lifesim/bundled';
+import { Game, loadMods } from '@lifesim/engine';
 import { buildProp, type PropKind } from '../src/lib/world/prop-parts';
 import { actPerch, perchFor, SEAT_SURFACE } from '../src/lib/world/perches';
 import { actPlaceFor } from '../src/lib/world/player-act';
 import { bathSoakJoints, bedLieJoints } from '../src/lib/world/fallen-pose';
+import { LiveStation3DProps } from '../src/lib/world/live-station-raycast';
+import { buildModularInterior } from '../src/lib/world/modular-building';
 import type { PlacedProp } from '../src/lib/world/scene-plan';
 
 const prop = (kind: PropKind, x: number, z: number, w: number, d: number, h: number, turns = 0): PlacedProp => ({
@@ -115,5 +130,45 @@ describe('comprehensive furniture animation & position audit', () => {
       expect(v.y, `bath.${k} below tub floor`).toBeGreaterThanOrEqual(0.08);
       expect(Math.abs(v.z), `bath.${k} outside tub length`).toBeLessThanOrEqual(0.7);
     }
+  });
+
+  it('exposes toilet in modular bathroom workProps and spawns zero pedestal or mirror for toilet grooming', () => {
+    const kit = Object.keys(BUILDING_STYLE_PACKS)[0] as BuildingVisualKit;
+    const bp = blueprintFor({ id: 'audit-bath-house', category: 'home', placeKind: 'home', kit, w: 10.5, d: 7.5, storeys: 2 });
+    const interior = buildModularInterior(bp, 0, 0, 0);
+    expect(interior.workProps.some((p) => p.kind === 'toilet')).toBe(true);
+
+    const { content } = loadMods(
+      BUNDLED_MODS,
+      DEFAULT_MODS.filter((id) => id !== 'ai' && id !== 'ai-dialogue'),
+    );
+    const scenario = content.scenarios.all()[0]!;
+    const game = Game.create(content, scenario.id, { seed: 777, player: { name: 'Casey', pronouns: 'they', age: 26 } });
+    const pid = game.player.id;
+    const scene = new THREE.Scene();
+    const liveProps = new LiveStation3DProps();
+    startGroomingLive(game, pid, { activity: 'toilet', seatKind: 'toilet' });
+    const live = liveInteractionOf(game.world, pid)!;
+    liveProps.sync(scene, game, live, { x: 0, y: 0, z: 0, yawRad: 0 }, { perch: null });
+    expect(liveProps.group.children.length).toBe(0);
+    liveProps.sync(
+      scene,
+      game,
+      live,
+      { x: 0, y: 0, z: 0, yawRad: 0 },
+      {
+        perch: {
+          x: 0,
+          z: 0,
+          yaw: 0,
+          posture: 'sit',
+          on: { kind: 'toilet', surface: 0.41, reach: { x: 0, z: 0 }, foot: { x: 0, z: 0, w: 0.45, d: 0.68 }, turns: 0 },
+        },
+      },
+    );
+    expect(liveProps.group.children.length).toBe(0);
+    liveProps.dispose(scene);
+    cancelHomeLive(game, pid);
+    cancelLiveInteraction(game, pid);
   });
 });

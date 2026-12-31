@@ -162,11 +162,10 @@ export function resolvePrivacyWearForHome(
     return { dressState: 'basewear', barefoot: true, mosaic: privacyMosaicOn, wet: 0.95, forceSwimsuit: true };
   }
   if (home?.domain === 'grooming' && home.groomingActivity === 'toilet') {
-    return {
-      dressState: safeWorldDressState(activeWear, actorAge, adultAllowed),
-      barefoot: false,
-      mosaic: !canUncensor && privacyMosaicOn,
-    };
+    if (canUncensor) {
+      return { dressState: 'uncensored', barefoot: false, mosaic: false };
+    }
+    return { dressState: 'basewear', barefoot: false, mosaic: privacyMosaicOn, forceSwimsuit: true };
   }
   if (home?.domain === 'bed') {
     const attire = home.bedAttire ?? 'outfit';
