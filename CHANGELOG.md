@@ -6,6 +6,12 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+## [0.12.5-alpha] - 2026-12-31
+
+- Export characters with shape keys, animated bones, selected motion clips and optional internal layers.
+- Blender bundles organize armatures, add switchable IK controls and carry spring settings into Blender.
+- Use local GLB or VRM models for the player and nearby building shells in solo play. Multiplayer restores built-in models.
+
 ## [0.12.4-alpha] - 2026-12-31
 
 ### Added

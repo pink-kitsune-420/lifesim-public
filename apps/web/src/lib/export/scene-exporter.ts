@@ -2,10 +2,11 @@
 // Exports clean collection-organized .glb, 3D-print .stl, and Blender Bundle .zip archives
 // with portable PBR materials, optional real SkinnedMesh armatures, and zero Svelte dependencies.
 
+import { fullExportRoot, prepareRigExport, bakeClipsToGltfAnimations } from '../rig3d/rig-export';
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js';
-import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+
 import { createZipBlob } from '../rig3d/zip-store';
 import { buildExportLicenseNotice, generateBlenderSetupScript } from './blender-script';
 
@@ -47,6 +48,8 @@ export interface SceneExportOptions {
   poseMode?: CharacterPoseExportMode;
   castLineupSpacingM?: number;
   includePassports?: boolean;
+  includeInternalAnatomy?: boolean;
+  animationClips?: readonly string[];
   layers?: Partial<Record<SceneExportLayer, boolean>>;
   radiusM?: number;
   origin?: { x: number; y: number; z: number };
@@ -99,6 +102,7 @@ export interface SceneExportResult {
   byteLength: number;
   manifest: SceneExportManifest;
   blenderScript?: string;
+  springs?: Record<string, unknown>[];
 }
 
 export function slugifyExportName(raw: string): string {
@@ -186,12 +190,12 @@ export function bakeSkinnedMeshToStatic(
   if (posAttr && nextPos) {
     const v = new THREE.Vector3();
     for (let i = 0; i < posAttr.count; i++) {
-      v.fromBufferAttribute(posAttr, i);
-      mesh.applyBoneTransform(i, v);
+      mesh.getVertexPosition(i, v);
       nextPos.setXYZ(i, v.x, v.y, v.z);
     }
     nextPos.needsUpdate = true;
   }
+  bakedGeo.morphAttributes = {};
   bakedGeo.deleteAttribute('skinIndex');
   bakedGeo.deleteAttribute('skinWeight');
   bakedGeo.computeVertexNormals();
@@ -202,6 +206,7 @@ export function bakeSkinnedMeshToStatic(
     : bakePortableMaterial(mesh.material, materialCache, createdMaterials);
 
   const out = new THREE.Mesh(bakedGeo, bakedMat);
+  out.userData = { ...mesh.userData };
   out.name = mesh.name || 'Character_Mesh';
   out.position.copy(mesh.position);
   out.quaternion.copy(mesh.quaternion);
@@ -326,8 +331,42 @@ function cloneWithOptionalRadius(source: THREE.Object3D, radiusM: number | undef
   return cloned;
 }
 
+// Runtime helpers can contain cycles and references to other actors. Give Three a read-only
+// view with portable extras, then rebind each skin to the corresponding cloned joints.
+function cloneSkinned(source: THREE.Object3D) {
+  const copies = new Map<THREE.Object3D, THREE.Object3D>();
+  function visit(o: THREE.Object3D): THREE.Object3D {
+    const view = Object.create(o) as THREE.Object3D;
+    view.userData = {};
+    for (const key of ['isOutline', 'isStageHelper', 'isDebugOverlay', 'blenderBoneGroup', 'isInternalAnatomy', 'spring']) {
+      if (o.userData[key] !== undefined) view.userData[key] = structuredClone(o.userData[key]);
+    }
+    const copy = view.clone(false);
+    copies.set(o, copy);
+    for (const child of o.children) copy.add(visit(child));
+    return copy;
+  }
+  const clone = visit(source);
+  for (const [original, copy] of copies) {
+    if (original instanceof THREE.SkinnedMesh && copy instanceof THREE.SkinnedMesh) {
+      const skeleton = original.skeleton;
+      const bones = skeleton.bones.map((b: THREE.Bone) => copies.get(b) as THREE.Bone);
+      copy.bind(
+        new THREE.Skeleton(
+          bones,
+          skeleton.boneInverses.map((m: THREE.Matrix4) => m.clone()),
+        ),
+        original.bindMatrix,
+      );
+    }
+  }
+  return clone;
+}
+
 export interface BuiltExportScene {
   exportScene: THREE.Scene;
+  animations: THREE.AnimationClip[];
+  springs: Record<string, unknown>[];
   stats: SceneExportStats;
   dispose: () => void;
 }
@@ -346,10 +385,13 @@ export function buildExportSceneRoot(inputs: SceneExportInputs, opts: SceneExpor
   const recenter = opts.recenterToOrigin ?? true;
   const originVec = opts.origin ? new THREE.Vector3(opts.origin.x, opts.origin.y, opts.origin.z) : null;
 
+  const animations: THREE.AnimationClip[] = [];
+  const springs: Record<string, unknown>[] = [];
   const exportScene = new THREE.Scene();
   exportScene.name = slugifyExportName(opts.name);
 
   const materialCache = new Map<THREE.Material, THREE.MeshStandardMaterial>();
+  const cleanup: Array<() => void> = [];
   const createdMaterials: THREE.MeshStandardMaterial[] = [];
   const createdGeometries: THREE.BufferGeometry[] = [];
   const collections: string[] = [];
@@ -386,8 +428,13 @@ export function buildExportSceneRoot(inputs: SceneExportInputs, opts: SceneExpor
 
       for (let i = 0; i < eligible.length; i++) {
         const ch = eligible[i]!;
-        const needsSkeletonClone = rigMode === 'rigged' || poseMode === 'bind-pose';
-        const clone = needsSkeletonClone ? cloneSkinned(ch.root) : ch.root.clone(true);
+        const live = rigMode === 'rigged' ? fullExportRoot(ch.root, cleanup) : ch.root;
+        const clone = cloneSkinned(live);
+        prepareRigExport(live, clone, createdGeometries);
+        clone.traverse((o) => {
+          if (o.userData.isInternalAnatomy) o.visible = opts.includeInternalAnatomy === true;
+        });
+        clone.updateMatrixWorld(true);
         clone.name = slugifyExportName(ch.name || 'character');
 
         if (poseMode === 'bind-pose') {
@@ -404,6 +451,19 @@ export function buildExportSceneRoot(inputs: SceneExportInputs, opts: SceneExpor
         }
 
         stripAndBakeTree(clone, rigMode, materialCache, createdMaterials, createdGeometries);
+        if (rigMode === 'rigged') {
+          for (const clip of bakeClipsToGltfAnimations(live, clone, opts.animationClips ?? [])) {
+            const existing = animations.find((a) => a.name === clip.name);
+            if (existing) existing.tracks.push(...clip.tracks);
+            else animations.push(clip);
+          }
+          clone.traverse((o) => {
+            if (!(o instanceof THREE.Bone) || !o.userData.spring) return;
+            const chain: string[] = [];
+            for (let b: THREE.Object3D | null = o; b instanceof THREE.Bone; b = b.parent) chain.unshift(b.name);
+            springs.push({ ...o.userData.spring, character: clone.name, boneName: o.name, parentBone: o.parent?.name, chain });
+          });
+        }
         col.add(clone);
         characterCount += 1;
       }
@@ -466,8 +526,11 @@ export function buildExportSceneRoot(inputs: SceneExportInputs, opts: SceneExpor
   const stats = countTrianglesAndStats(exportScene, characterCount, collections);
   return {
     exportScene,
+    animations,
+    springs,
     stats,
     dispose: () => {
+      for (const release of cleanup) release();
       for (const m of createdMaterials) m.dispose();
       for (const g of createdGeometries) g.dispose();
     },
@@ -538,11 +601,11 @@ export async function exportSceneToGlb(inputs: SceneExportInputs, opts: SceneExp
   const built = buildExportSceneRoot(inputs, { ...opts, format: 'glb' });
   try {
     const exporter = new GLTFExporter();
-    const out = await exporter.parseAsync(built.exportScene, { binary: true });
+    const out = await exporter.parseAsync(built.exportScene, { binary: true, animations: built.animations });
     const blob =
       out instanceof ArrayBuffer ? new Blob([out], { type: 'model/gltf-binary' }) : new Blob([JSON.stringify(out)], { type: 'model/gltf+json' });
     const manifest = buildManifest(opts, 'glb', built.stats, [filename]);
-    return { blob, filename, byteLength: blob.size, manifest };
+    return { blob, filename, byteLength: blob.size, manifest, springs: built.springs };
   } finally {
     built.dispose();
   }
@@ -621,13 +684,24 @@ export async function exportSceneToBlenderZip(inputs: SceneExportInputs, opts: S
     }
   }
 
-  const files = [glbFilename, 'setup_in_blender.py', ...passportEntries.map((p) => p.name), 'manifest.json', 'LICENSE-EXPORT.txt'];
+  const physics = glbResult.springs?.length
+    ? [{ name: 'spring_bones.json', data: JSON.stringify({ version: 1, bones: glbResult.springs }, null, 2) }]
+    : [];
+  const files = [
+    glbFilename,
+    ...physics.map((p) => p.name),
+    'setup_in_blender.py',
+    ...passportEntries.map((p) => p.name),
+    'manifest.json',
+    'LICENSE-EXPORT.txt',
+  ];
   const manifest = buildManifest(opts, 'blender-zip', glbResult.manifest.stats, files);
   const license = buildExportLicenseNotice({ appVersion: opts.appVersion, worldName: opts.worldName, placeName: opts.placeName });
 
   const blob = createZipBlob([
     { name: glbFilename, data: glbBytes },
     { name: 'setup_in_blender.py', data: blenderScript },
+    ...physics,
     ...passportEntries,
     { name: 'manifest.json', data: JSON.stringify(manifest, null, 2) },
     { name: 'LICENSE-EXPORT.txt', data: license },

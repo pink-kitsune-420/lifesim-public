@@ -3,7 +3,8 @@
   import WorldCameraMenu from './world/WorldCameraMenu.svelte';
   import CreatorExportModal, { type CollectedExportScene } from './world/CreatorExportModal.svelte';
   import { buildDistrictWorldPack, buildPlaceBlueprint, type BuildingBlueprintV1 } from '../lib/export/asset-catalog-exporter';
-  import { canRenderCustomMeshOverrides, customAssetOverrides } from '../lib/export/asset-importer';
+  import { loadVrmOrGlbFromBuffer } from '../lib/rig3d/vrm-loader';
+  import { canRenderCustomMeshOverrides, customAssetOverrides, makeOverrideSlotKey } from '../lib/export/asset-importer';
   import { exportSceneToGlb, triggerBlobDownload } from '../lib/export/scene-exporter';
   import { passports } from '../lib/passports.svelte';
   import { propEraForKit } from '../lib/world/era-props';
@@ -837,7 +838,15 @@
     if (ceilingLamp) ceilingLamp.intensity = zone.kind === 'exterior' ? 0 : 1.1;
     if (zone.kind === 'exterior') {
       if (!streetScene) {
-        streetScene = new StreetScene(worldMats);
+        streetScene = new StreetScene(
+          worldMats,
+          (id) =>
+            canRenderCustomMeshOverrides(worldMultiplayer.connected) ? customAssetOverrides.getBuffer(makeOverrideSlotKey('building', id)) : null,
+          () => {
+            styleDirty = true;
+            lastRenderSig = '';
+          },
+        );
         scene.add(streetScene.group);
       }
       return;
@@ -1181,6 +1190,21 @@
   /** Chibi figures are painted in their colours, so theirs change in three steps. */
   const dampness = (pal: RigPalette) => Math.ceil((pal.wet ?? 0) * 2) / 2;
 
+  let overrideRevision = 0;
+  let localMeshes = canRenderCustomMeshOverrides(worldMultiplayer.connected);
+  function refreshOverrides() {
+    overrideRevision++;
+    localMeshes = canRenderCustomMeshOverrides(worldMultiplayer.connected);
+    if (streetScene) {
+      streetScene.group.removeFromParent();
+      streetScene.dispose();
+      streetScene = null;
+    }
+    if (scene && worldCtrl && worldMats) rebuildRoomGeometry();
+    styleDirty = true;
+    lastRenderSig = '';
+  }
+
   function syncPlayerRig() {
     // Anime figures share the room's light, so they wait for the room.
     if (!scene || !worldCtrl || (figure === 'anime' && !worldMats)) return;
@@ -1193,7 +1217,7 @@
       !useChibiFor(basePal) && p.physicalHeightM !== undefined && Math.abs(p.physicalHeightM - baseH) >= 0.02
         ? { ...basePal, heightScale: Math.max(0.55, Math.min(2.2, p.physicalHeightM / 1.7)) }
         : basePal;
-    const key = figureKey(p, pal);
+    const key = figureKey(p, pal) + '/' + overrideRevision;
     if (playerRig && playerRigKey === key) return playerChibi ? undefined : playerRig.setWet?.(pal.wet ?? 0, pal);
     if (playerRig) {
       scene.remove(playerRig.root);
@@ -1213,6 +1237,34 @@
     styleDirty = true;
     shadowDirty = true;
     scene.add(playerRig.root);
+    const buffer = localMeshes ? customAssetOverrides.getBuffer('character:player') : null;
+    if (buffer) {
+      const revision = overrideRevision;
+      const fallback = playerRig;
+      void loadVrmOrGlbFromBuffer(buffer)
+        .then((rig) => {
+          if (!scene || playerRig !== fallback || revision !== overrideRevision || !canRenderCustomMeshOverrides(worldMultiplayer.connected)) {
+            rig.dispose();
+            return;
+          }
+          rig.root.position.copy(fallback.root.position);
+          rig.root.quaternion.copy(fallback.root.quaternion);
+          rig.root.visible = fallback.root.visible;
+          rig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
+          scene.remove(fallback.root);
+          fallback.dispose();
+          playerRig = rig;
+          playerBody = null;
+          playerChibi = false;
+          scene.add(rig.root);
+          styleDirty = true;
+          shadowDirty = true;
+          lastRenderSig = '';
+        })
+        .catch(() => {
+          /* Procedural player remains available on loader failure. */
+        });
+    }
   }
 
   function actorVitalityOf(charId?: string): { energy01: number; mood01: number } {
@@ -1971,11 +2023,7 @@
       lastRenderSig = '';
     });
     void customAssetOverrides.init();
-    unsubCustomAssets = customAssetOverrides.subscribe(() => {
-      if (scene && worldCtrl && builtRoom) rebuildRoomGeometry();
-      styleDirty = true;
-      lastRenderSig = '';
-    });
+    unsubCustomAssets = customAssetOverrides.subscribe(refreshOverrides);
     unregChoreoProbe = registerWorldChoreographyProbe(
       () => session.game,
       () => worldCtrl,
@@ -2198,6 +2246,7 @@
           styleDirty = true;
         }
       }
+      if (localMeshes !== canRenderCustomMeshOverrides(worldMultiplayer.connected)) refreshOverrides();
       if (zone.zoneId !== builtZoneId || (zone.plan && zone.plan !== builtPlan)) {
         rebuildRoomGeometry();
         styleDirty = true;
@@ -3138,6 +3187,7 @@
     clearBuildPreview();
     unsubPerfPresets3D();
     unsubChoreo?.();
+    overrideRevision++;
     unsubCustomAssets?.();
     unregChoreoProbe?.();
     cancelAnimationFrame(rafId);

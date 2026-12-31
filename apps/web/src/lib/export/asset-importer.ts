@@ -121,7 +121,12 @@ export async function validateAndNormalizeGlb(
     return { ok: false, error: `Unsupported glTF binary version ${version} (expected glTF 2.0).` };
   }
 
-  const loader = new GLTFLoader();
+  const manager = new THREE.LoadingManager();
+  manager.setURLModifier((url) => {
+    if (!/^(data:|blob:)/i.test(url)) throw new Error('Embed all images and buffers in the model.');
+    return url;
+  });
+  const loader = new GLTFLoader(manager);
   let gltf;
   try {
     gltf = await loader.parseAsync(buffer, '');
@@ -267,7 +272,7 @@ export async function parseCreatorImportFile(filename: string, data: ArrayBuffer
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
   const lower = filename.toLowerCase();
 
-  if (lower.endsWith('.glb')) {
+  if (lower.endsWith('.glb') || lower.endsWith('.vrm')) {
     return { kind: 'glb', filename, bytes };
   }
 
@@ -453,3 +458,42 @@ class CustomAssetOverrideStore {
 }
 
 export const customAssetOverrides = new CustomAssetOverrideStore();
+
+/** Keep the procedural shell visible until a complete, fitted replacement is ready. */
+export function mountBuildingOverride(
+  shell: THREE.Group,
+  data: ArrayBuffer,
+  lot: { x: number; y: number; z: number; w: number; d: number },
+  refresh: () => void,
+) {
+  let active = true;
+  let model: THREE.Group | undefined;
+  const original = [...shell.children];
+  void validateAndNormalizeGlb(data)
+    .then((result) => {
+      if (!result.ok) return;
+      const { group, meta } = result;
+      const scale = Math.min(lot.w / meta.bounds.w, lot.d / meta.bounds.d);
+      if (!active || !Number.isFinite(scale) || scale <= 0) {
+        disposeImportedGroup(group);
+        return;
+      }
+      model = group;
+      group.scale.setScalar(scale);
+      group.position.set(lot.x, lot.y, lot.z);
+      for (const part of original) part.visible = false;
+      shell.add(group);
+      refresh();
+    })
+    .catch(() => {
+      /* Keep the built-in shell. */
+    });
+  return () => {
+    active = false;
+    if (model) {
+      model.removeFromParent();
+      disposeImportedGroup(model);
+      model = undefined;
+    }
+  };
+}

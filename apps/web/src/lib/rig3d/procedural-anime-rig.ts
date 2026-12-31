@@ -250,7 +250,9 @@ import {
 } from './rig-surface-math';
 export { chestApex, LOD_FAR_ENTER_M, LOD_FAR_LEAVE_M, ringBump } from './rig-surface-math';
 
+import { registerRigExport } from './rig-export';
 export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleRender, buildOptions: Rig3DBuildOptions = {}): Rig3DInstance {
+  const inputPalette = pal;
   if (pal.skinMarks?.length) {
     const repair = repairPlan(pal);
     pal = { ...pal, skinMarks: pal.skinMarks.map((m) => ({ ...m, repair })) };
@@ -417,7 +419,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   }
   // Spare bones for soft-tissue spring bones (T-2520): soft bodies claim them and reparent them under their parent
   // bone. Unclaimed slots carry no skin weight, so they cost nothing but a bone matrix.
-  const SOFT_BODY_SLOTS = 12;
+  const SOFT_BODY_SLOTS = pal.dressState === 'uncensored' && isAdultHooksAllowed(pal.age ?? 0) ? 14 : 12;
   const softSlots: THREE.Bone[] = [];
   for (let i = 0; i < SOFT_BODY_SLOTS; i++) {
     const b = new THREE.Bone();
@@ -2623,6 +2625,19 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       console.warn('[rig3d] attachment mount error:', err);
     }
   }
+  const unregisterExport = registerRigExport(root, {
+    lightweight: worldLight,
+    createSampler: () =>
+      buildProceduralAnimeRig({ ...inputPalette, customAnatomy: liveCustomAnatomy }, styleRender, { ...buildOptions, worldClothed: false }),
+    clips: () =>
+      rig3DAnimationHooksOf({ actorAge, includeAdult: isUncensoredAdult && adultAccess() }).filter(
+        (h) => !h.available || h.available(pal, liveCustomAnatomy),
+      ),
+    prepare(context) {
+      if (isUncensoredAdult && !adultAccess()) throw new Error('Refresh this character before exporting.');
+      for (const attachment of mountedAttachments) attachment.prepareExport?.(context);
+    },
+  });
   const unregisterActorBridge = registerPairActorBridge(root, {
     root,
     fluidSystem,
@@ -3880,6 +3895,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     offAnatomyDetail();
     offTorsoRebuilt();
     offPortOutlineMask();
+    unregisterExport();
     unregisterActorBridge();
     bubbleFilm?.dispose();
     fluidSystem.dispose();
