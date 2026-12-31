@@ -1,6 +1,7 @@
 import { oars, rowingPull } from './boat-parts';
 import type { World } from '@lifesim/engine';
 import { CHUNK_METRES } from '@lifesim/bundled';
+import { mountBuildingOverride } from '../export/asset-importer';
 import * as THREE from 'three';
 import { GroundCover3D } from './ground-cover-3d';
 import type { WindowLight } from './window-light';
@@ -84,6 +85,7 @@ interface ThrowPillowEntry {
 }
 
 interface NearEntry {
+  releaseOverride?: () => void;
   o: OutdoorObject;
   parts: PropPart[];
   group: THREE.Group;
@@ -322,6 +324,7 @@ export class StreetScene {
       this.splitQuads = [];
       for (const entry of this.nearMeshes.values()) {
         this.group.remove(entry.group);
+        entry.releaseOverride?.();
         disposeParts(entry.group);
         for (const dl of entry.doors) {
           this.group.remove(dl.pivot);
@@ -554,7 +557,11 @@ export class StreetScene {
   }
 
   /** The materials are shared with the rooms; whoever made them disposes them. */
-  constructor(private readonly mats: WorldMaterials) {
+  constructor(
+    private readonly mats: WorldMaterials,
+    private readonly buildingOverride?: (id: string) => ArrayBuffer | null,
+    private readonly refresh: () => void = () => {},
+  ) {
     this.group.name = 'world_street';
     this.signsGroup.name = 'street_signs';
     this.below = new UnderWater(mats);
@@ -982,7 +989,10 @@ export class StreetScene {
         const intBuilt = o.lod.interiorBuilder ? o.lod.interiorBuilder() : null;
         const interior = intBuilt ? intBuilt.parts : [];
         const parts = interior.length ? [...shell, ...interior] : shell;
-        const group = buildPartsMesh([{ ...o, parts }], this.mats, { detail: this.meshDetail });
+        const buffer = o.placeId ? this.buildingOverride?.(o.placeId) : null;
+        const group = buildPartsMesh([{ ...o, parts: buffer ? shell : parts }], this.mats, { detail: this.meshDetail });
+        const releaseOverride = buffer ? mountBuildingOverride(group, buffer, o, this.refresh) : undefined;
+        if (buffer && interior.length) group.add(buildPartsMesh([{ ...o, parts: interior }], this.mats, { detail: this.meshDetail }));
         group.visible = false;
         this.group.add(group);
         const doors: DoorLeafEntry[] = modularDoorSpecs(o).map((spec) => {
@@ -1022,7 +1032,17 @@ export class StreetScene {
           this.group.add(root);
           return { spec, root };
         });
-        entry = { o, parts, group, doors, applianceDoors, throwPillows, visible: false, culledSides: { n: false, s: false, e: false, w: false } };
+        entry = {
+          releaseOverride,
+          o,
+          parts,
+          group,
+          doors,
+          applianceDoors,
+          throwPillows,
+          visible: false,
+          culledSides: { n: false, s: false, e: false, w: false },
+        };
         this.nearMeshes.set(o.id, entry);
       }
       return entry;
@@ -1234,6 +1254,7 @@ export class StreetScene {
     for (const [id, entry] of this.nearMeshes) {
       if (keepNear.has(id)) continue;
       this.group.remove(entry.group);
+      entry.releaseOverride?.();
       disposeParts(entry.group);
       for (const dl of entry.doors) {
         this.group.remove(dl.pivot);
@@ -1507,6 +1528,7 @@ export class StreetScene {
         const near = this.nearMeshes.get(o.id);
         if (near) {
           this.group.remove(near.group);
+          near.releaseOverride?.();
           disposeParts(near.group);
           for (const dl of near.doors) {
             this.group.remove(dl.pivot);
@@ -1588,6 +1610,7 @@ export class StreetScene {
   dispose(): void {
     for (const near of this.nearMeshes.values()) {
       this.group.remove(near.group);
+      near.releaseOverride?.();
       disposeParts(near.group);
       for (const dl of near.doors) {
         this.group.remove(dl.pivot);

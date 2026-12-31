@@ -121,7 +121,7 @@
         }
       }
     } else if (parsed.kind === 'glb') {
-      messages.push(`Use the Custom .glb Mesh Override picker below to bind ${parsed.filename}.`);
+      messages.push(`Use the Custom .glb / .vrm Mesh Override picker below to bind ${parsed.filename}.`);
     }
     return messages;
   }
@@ -199,6 +199,9 @@
     statusTone = 'ok';
     statusText = `Restored built-in procedural mesh for ${slotKey}.`;
   }
+  import { rigClipChoices } from '../../lib/rig3d/rig-export';
+  let animationClips = $state<string[]>([]);
+  let includeInternalAnatomy = $state(false);
   let rigMode = $state<CharacterRigExportMode>('rigged');
   let poseMode = $state<CharacterPoseExportMode>('current-pose');
   let includePassports = $state(true);
@@ -413,6 +416,8 @@
         name: baseName,
         format,
         rigMode,
+        includeInternalAnatomy,
+        animationClips: characterOnly ? animationClips : [],
         poseMode: characterOnly ? poseMode : 'current-pose',
         includePassports,
         recenterToOrigin,
@@ -618,7 +623,16 @@
               </div>
             </div>
 
+            {#if rigMode === 'rigged'}
+              <div class="ce-label">Animation Clips</div>
+              <div class="ce-checks">
+                {#each rigClipChoices(chars.filter(isCharSelected).map((c) => c.root)) as clip (clip.id)}
+                  <label><input type="checkbox" bind:group={animationClips} value={clip.id} /> {clip.label}</label>
+                {/each}
+              </div>
+            {/if}
             <div class="ce-checks">
+              <label><input type="checkbox" bind:checked={includeInternalAnatomy} /> Include Internal Anatomy</label>
               <label><input type="checkbox" bind:checked={includePassports} /> Include OC Passport JSON in bundle</label>
               <label><input type="checkbox" bind:checked={useToonShading} /> Toon/Cel shader in Blender script</label>
             </div>
@@ -843,7 +857,7 @@
           </div>
 
           <div class="ce-section">
-            <span class="ce-label">Custom .glb Mesh Override Slot</span>
+            <span class="ce-label">Custom .glb / .vrm Mesh Override Slot</span>
             <div class="ce-prop-controls">
               <select class="ce-select" aria-label="Override category" bind:value={overrideCategory} data-testid="override-category-select">
                 <option value="prop">Prop / Furniture</option>
@@ -871,8 +885,8 @@
               {/if}
             </div>
             <label class="ce-file-btn primary-outline">
-              <input type="file" accept=".glb" disabled={busy} data-testid="import-glb-file-input" onchange={handleImportGlbOverride} />
-              <strong>Upload Custom .glb Mesh…</strong>
+              <input type="file" accept=".glb,.vrm" disabled={busy} data-testid="import-glb-file-input" onchange={handleImportGlbOverride} />
+              <strong>Upload Custom .glb / .vrm Mesh…</strong>
               <small>Max 25 MB · glTF 2.0 · auto-centered &amp; floor-grounded</small>
             </label>
           </div>
@@ -882,7 +896,7 @@
             {#if activeOverrides.length > 0}
               <div class="ce-cast-list" data-testid="override-active-list">
                 {#each activeOverrides as ov (ov.slotKey)}
-                  <div class="ce-cast-row" data-testid="override-row-{ov.slotKey}">
+                  <div class="ce-cast-row ce-override" data-testid="override-row-{ov.slotKey}">
                     <span class="ce-cast-name">{ov.label} <small class="ce-muted">({ov.filename})</small></span>
                     <span class="ce-badge">{ov.triangleCount.toLocaleString()} tris</span>
                     <span class="ce-badge">{ov.bounds.w}×{ov.bounds.h}×{ov.bounds.d}m</span>
@@ -930,7 +944,7 @@
     backdrop-filter: blur(4px);
   }
   .ce-modal {
-    width: min(40rem, 100%);
+    width: min(46rem, 100%);
     max-height: min(88dvh, 46rem);
     display: flex;
     flex-direction: column;
@@ -979,6 +993,8 @@
   }
   .ce-tabs {
     display: flex;
+    flex-wrap: wrap;
+    flex-shrink: 0;
     gap: 0.24rem;
     padding: 0.5rem 1rem;
     overflow-x: auto;
@@ -989,7 +1005,7 @@
     display: none;
   }
   .ce-tab {
-    flex: none;
+    flex: 1 1 auto;
     min-height: 32px;
     padding: 0.22rem 0.66rem;
     border-radius: var(--r-pill);
@@ -1048,6 +1064,7 @@
     font-size: 0.7rem;
   }
   .ce-cast-list {
+    grid-template-columns: minmax(0, 1fr);
     display: grid;
     gap: 0.28rem;
     max-height: 9.5rem;
@@ -1311,6 +1328,17 @@
     background: color-mix(in srgb, var(--bad) 14%, transparent);
   }
   @media (max-width: 640px) {
+    .ce-override {
+      flex-wrap: wrap;
+    }
+    .ce-override .ce-cast-name {
+      flex-basis: 100%;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .ce-override button {
+      margin-left: auto;
+    }
     .ce-actions {
       grid-template-columns: 1fr;
     }

@@ -155,3 +155,36 @@ describe('Export Slice 4 — Round-Trip Importer & Custom .glb Mesh Overrides', 
     expect(customAssetOverrides.getBuffer(slotKey)).toBeNull();
   });
 });
+
+import { mountBuildingOverride } from '../src/lib/export/asset-importer';
+import { loadVrmOrGlbFromBuffer } from '../src/lib/rig3d/vrm-loader';
+it('fits solo building shells, cancels stale loads and accepts binary character buffers', async () => {
+  const asset = await exportCatalogAsset(
+    CREATOR_PROP_CATALOG.find((e) => e.id === 'sofa')!,
+    { format: 'glb', era: 'modern' },
+  );
+  const data = await asset.blob.arrayBuffer();
+  const rig = await loadVrmOrGlbFromBuffer(data.slice(0));
+  expect(rig.root.children).toHaveLength(1);
+  rig.dispose();
+  const shell = new THREE.Group(),
+    original = new THREE.Group();
+  shell.add(original);
+  const lot = { w: 5, d: 3, x: 2, y: 1, z: 4 };
+  const cancel = mountBuildingOverride(shell, data.slice(0), lot, () => {
+    throw Error('stale');
+  });
+  cancel();
+  let release = () => {};
+  await new Promise<void>((resolve) => {
+    release = mountBuildingOverride(shell, data, lot, resolve);
+  });
+  expect(original.visible).toBe(false);
+  expect(shell.children).toHaveLength(2);
+  const box = new THREE.Box3().setFromObject(shell.children[1]!);
+  expect(box.min.y).toBeCloseTo(1);
+  expect(box.max.x - box.min.x).toBeLessThanOrEqual(5.05);
+  expect(box.max.z - box.min.z).toBeLessThanOrEqual(3.05);
+  release();
+  expect(shell.children).toHaveLength(1);
+});

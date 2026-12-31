@@ -71,6 +71,7 @@ export interface Rig3DAnatomyLandmark {
 }
 
 export interface Rig3DAttachmentInstance {
+  prepareExport?: (context: import('./rig-export').ExportPreparation) => void;
   /** Local shape templates for this rig. Picking one copies data into the current scene. */
   sceneShapes?: readonly Rig3DObjectShapeSpec[];
   getLandmarks?: () => readonly Rig3DAnatomyLandmark[];

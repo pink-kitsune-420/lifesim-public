@@ -358,3 +358,89 @@ describe('Export Slice 1 — 3D Scene Exporter & Blender Bundle Pipeline', () =>
     expect(castBundle?.count).toBe(2);
   });
 });
+
+import { registerRigExport } from '../src/lib/rig3d/rig-export';
+it('snapshots proxy morphs and exports sampled bones, spring chains and opt-in internals', async () => {
+  const { root } = makeSkinnedDummy('sample');
+  const mesh = root.getObjectByName('body') as THREE.SkinnedMesh;
+  mesh.geometry.setAttribute('customMask', new THREE.Uint8BufferAttribute(new Uint8Array(mesh.geometry.getAttribute('position').count), 1, true));
+  const influences = [0.4];
+  mesh.geometry.morphAttributes.position = [mesh.geometry.getAttribute('position').clone()];
+  Object.defineProperties(mesh, { morphTargetInfluences: { get: () => influences }, morphTargetDictionary: { get: () => ({ Smile: 0 }) } });
+  const inner = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+  inner.name = 'Interior';
+  inner.userData.isInternalAnatomy = true;
+  root.add(inner);
+  root.getObjectByName('Spine')!.userData.spring = { stiffness: 1, damping: 2, massKg: 0.5, maxOffsetMm: 8, regionGroup: 'core' };
+  registerRigExport(root, {
+    prepare({ copies }) {
+      const copy = copies.get(mesh) as THREE.Mesh;
+      expect(copy.geometry).not.toBe(mesh.geometry);
+      copy.morphTargetInfluences![0] = 0.7;
+    },
+    clips: () => [{ id: 'test', label: 'Test' }],
+    createSampler() {
+      const sample = makeSkinnedDummy('sample').root;
+      return {
+        root: sample,
+        update(_, t) {
+          sample.getObjectByName('Spine')!.rotation.y = t;
+        },
+        dispose() {},
+      };
+    },
+  });
+  const inputs = { characters: [{ name: 'sample', root }] };
+  const opts = { name: 'sample', animationClips: ['Idle', 'Walk', 'Run', 'Sit', 'Lay', 'mod:test'] };
+  const result = await exportSceneToGlb(inputs, opts);
+  const bytes = Buffer.from(await result.blob.arrayBuffer());
+  expect(bytes.toString('ascii', 0, 4)).toBe('glTF');
+  const json = JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)));
+  expect(json.meshes[0].primitives[0].attributes._CUSTOMMASK).toBeUndefined();
+  expect(mesh.geometry.hasAttribute('customMask')).toBe(true);
+  expect(json.meshes[0].extras.targetNames).toEqual(['Smile']);
+  expect(json.meshes[0].primitives[0].targets[0].POSITION).toBeTypeOf('number');
+  expect(json.animations.map((a: { name: string }) => a.name)).toEqual(['Idle', 'Walk', 'Run', 'Sit', 'Lay', 'Test']);
+  expect(json.animations[0].channels[0].target.path).toBe('rotation');
+  expect(JSON.stringify(json)).not.toContain('Interior');
+  expect(influences).toEqual([0.4]);
+  const bundle = await exportSceneToBlenderZip(inputs, { ...opts, includeInternalAnatomy: true });
+  const entries = zipEntries(new Uint8Array(await bundle.blob.arrayBuffer()));
+  const read = async (name: string) => new TextDecoder().decode(await entries.find((e) => e.name === name)!.read());
+  expect(JSON.parse(await read('spring_bones.json')).bones[0]).toMatchObject({
+    boneName: 'Spine',
+    parentBone: 'Hips',
+    chain: ['Hips', 'Spine'],
+    maxOffsetMm: 8,
+  });
+  expect(await read('sample.glb')).toContain('Interior');
+});
+import { execFileSync } from 'node:child_process';
+it('parses Blender setup in every IK and shading configuration', () => {
+  for (const setupLimbIK of [true, false])
+    for (const useToonShading of [true, false]) {
+      const input = generateBlenderSetupScript({ glbFilename: 'rig.glb', sceneTitle: 'Scene', setupLimbIK, useToonShading });
+      expect(input).toContain('SETUP_LIMB_IK = ' + (setupLimbIK ? 'True' : 'False'));
+      execFileSync('python3', ['-c', 'import ast,sys;ast.parse(sys.stdin.read())'], { input });
+    }
+});
+
+import { exportRigToGlbBlob } from '../src/lib/rig3d/vrm-loader';
+it('uses the same safe preparation for studio GLBs with circular renderer metadata', async () => {
+  const { root } = makeSkinnedDummy('studio');
+  root.userData.runtime = root;
+  registerRigExport(root, {
+    prepare: ({ root }) => {
+      root.userData.isStageHelper = false;
+      root.getObjectByName('body')!.name = 'prepared-body';
+    },
+    clips: () => [],
+    createSampler: () => {
+      throw Error('unexpected clip');
+    },
+  });
+  const data = Buffer.from(await (await exportRigToGlbBlob(root)).arrayBuffer());
+  expect(data.toString('ascii', 0, 4)).toBe('glTF');
+  expect(data.includes('prepared-body')).toBe(true);
+  expect(root.userData.runtime).toBe(root);
+});

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
+import { exportSceneToGlb } from '../export/scene-exporter';
 import { VRM, VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import type { SkeletonPose } from '@lifesim/bundled';
 import type { JointWorldMap, Rig3DInstance } from './rig3d-types';
@@ -41,6 +41,7 @@ export async function loadVrmOrGlbFromBuffer(buffer: ArrayBuffer): Promise<Rig3D
   root.updateWorldMatrix(true, true);
   const scaledBox = new THREE.Box3().setFromObject(root);
   const offset = new THREE.Vector3(-(scaledBox.min.x + scaledBox.max.x) * 0.5, -scaledBox.min.y, -(scaledBox.min.z + scaledBox.max.z) * 0.5);
+  offset.divideScalar(scale);
   if (vrm) vrm.scene.position.add(offset);
   else gltf.scene.position.add(offset);
 
@@ -149,7 +150,7 @@ export async function loadVrmOrGlbFromBuffer(buffer: ArrayBuffer): Promise<Rig3D
   };
 
   const dispose = () => {
-    if (vrm) VRMUtils.deepDispose(vrm.scene);
+    VRMUtils.deepDispose(root);
   };
 
   return {
@@ -165,73 +166,6 @@ export async function loadVrmOrGlbFromBuffer(buffer: ArrayBuffer): Promise<Rig3D
 
 /** Export a 3D rig (excluding inverted-hull outline helper shells) as a portable binary .glb Blob. */
 export async function exportRigToGlbBlob(root: THREE.Object3D): Promise<Blob> {
-  const exporter = new GLTFExporter();
-  const clone = root.clone(true);
-  const toRemove: THREE.Object3D[] = [];
-  clone.traverse((obj) => {
-    if (obj.userData.isOutline || obj.userData.isStageHelper || obj.userData.isDebugOverlay) toRemove.push(obj);
-  });
-  for (const r of toRemove) r.parent?.remove(r);
-
-  // glTF has no representation for the procedural cel shader. Bake its
-  // painted albedo into a standard material, sharing the live rig's textures.
-  const portable = new Map<THREE.Material, THREE.MeshStandardMaterial>();
-  const materialForExport = (material: THREE.Material): THREE.Material => {
-    if (!(material instanceof THREE.ShaderMaterial)) return material;
-    if (material.uniforms.uSclera) {
-      let result = portable.get(material);
-      if (!result) {
-        result = new THREE.MeshStandardMaterial({
-          color: (material.uniforms.uIrisMid?.value as THREE.Color | undefined) ?? new THREE.Color('#4f6d9a'),
-          roughness: 0.22,
-        });
-        portable.set(material, result);
-      }
-      return result;
-    }
-    if (!material.uniforms.uColorBase || !material.uniforms.uUseMap) return material;
-    let result = portable.get(material);
-    if (!result) {
-      const map = material.uniforms.uUseMap.value ? (material.uniforms.uMap?.value as THREE.Texture | null) : null;
-      result = new THREE.MeshStandardMaterial({
-        color: map ? 0xffffff : (material.uniforms.uColorBase.value as THREE.Color),
-        map,
-        side: material.side,
-        transparent: material.transparent,
-        alphaTest: material.uniforms.uAlphaTest?.value ?? 0,
-        roughness: 0.86,
-      });
-      portable.set(material, result);
-    }
-    return result;
-  };
-  const exportGeometry: THREE.BufferGeometry[] = [];
-  try {
-    clone.traverse((obj) => {
-      if (!(obj instanceof THREE.Mesh)) return;
-      // Preserve the rig's spherical face normals when a viewer lights the GLB.
-      const shader = obj.material;
-      if (shader instanceof THREE.ShaderMaterial && shader.uniforms.uFaceNormalBlend?.value > 0) {
-        const geometry = obj.geometry.clone();
-        exportGeometry.push(geometry);
-        const positions = geometry.getAttribute('position'),
-          normals = geometry.getAttribute('normal');
-        const normal = new THREE.Vector3(),
-          sphere = new THREE.Vector3();
-        for (let i = 0; i < normals.count; i++) {
-          sphere.fromBufferAttribute(positions, i).sub(shader.uniforms.uHeadCenterLocal!.value).normalize();
-          normal.fromBufferAttribute(normals, i).lerp(sphere, shader.uniforms.uFaceNormalBlend.value).normalize();
-          normals.setXYZ(i, normal.x, normal.y, normal.z);
-        }
-        obj.geometry = geometry;
-      }
-      obj.material = Array.isArray(obj.material) ? obj.material.map(materialForExport) : materialForExport(obj.material);
-    });
-    const buf = await exporter.parseAsync(clone, { binary: true });
-    if (buf instanceof ArrayBuffer) return new Blob([buf], { type: 'model/gltf-binary' });
-    return new Blob([JSON.stringify(buf)], { type: 'model/gltf+json' });
-  } finally {
-    for (const material of portable.values()) material.dispose();
-    for (const geometry of exportGeometry) geometry.dispose();
-  }
+  const name = root.name || 'character';
+  return (await exportSceneToGlb({ characters: [{ name, root }] }, { name, includeInternalAnatomy: false })).blob;
 }

@@ -739,6 +739,9 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
     detail.softTissueBodies === 'all' || r === 'chest' || r === 'glutes' || primaryBody === true;
 
   const computeParams = (e: BodyEntry) => {
+    const { massKg, stiffness, damping, maxOffsetMm, parentBone, parentBody } = e.spec;
+    e.slot.userData.blenderBoneGroup = '03_SoftBody_Physics';
+    e.slot.userData.spring = { massKg, stiffness, damping, maxOffsetMm, parentBone, parentBody, regionGroup: e.region };
     const firm = settings.firmness[e.region] ?? 1;
     axisValue(e.spec.stiffness, e.params.k).multiplyScalar(firm);
     axisValue(e.spec.damping, e.params.c).multiplyScalar(Math.sqrt(firm));
@@ -1168,6 +1171,8 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
       e.slot.position.set(0, 0, 0);
       e.slot.quaternion.identity();
       e.slot.name = 'soft_slot';
+      delete e.slot.userData.spring;
+      delete e.slot.userData.blenderBoneGroup;
       // Park the slot under the skeleton's first bone with an identity bind; nothing is painted to it now.
       const host = skeleton.bones[0];
       if (host && host !== e.slot) host.add(e.slot);

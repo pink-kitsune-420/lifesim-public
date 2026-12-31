@@ -8,6 +8,7 @@ export interface BlenderScriptOptions {
   placeName?: string;
   roomName?: string | null;
   useToonShading?: boolean;
+  setupLimbIK?: boolean;
   skyColorHex?: string;
   sunColorHex?: string;
   sunDirection?: readonly [number, number, number];
@@ -49,6 +50,7 @@ Usage:
      (Or run headless: blender --python setup_in_blender.py)
 """
 
+import json
 import math
 import os
 import sys
@@ -63,6 +65,7 @@ except ImportError:
 # --- Creator Settings (toggle before running) ---
 GLB_FILENAME = ${pyStr(opts.glbFilename)}
 USE_TOON_SHADING = ${opts.useToonShading ? 'True' : 'False'}
+SETUP_LIMB_IK = ${opts.setupLimbIK === false ? 'False' : 'True'}
 SETUP_WORLD_SKY = True
 FRAME_IMPORTED_CAMERA = True
 CLEAR_DEFAULT_CUBE = True
@@ -237,6 +240,93 @@ def apply_toon_shader(mat):
     nt.links.new(color_out, out_node.inputs[0])
 
 
+GROUPS = {"01_Main_Body": "THEME04", "02_Face_Eyes": "THEME03",
+          "03_SoftBody_Physics": "THEME02", "04_Attachments": "THEME01"}
+
+
+def configure_armature(arm, springs):
+    modern = hasattr(arm.data, "collections")
+    owner = arm.data.collections if modern else arm.pose.bone_groups
+    groups = {key: owner.get(key) or owner.new(name=key) for key in GROUPS}
+    for pb in arm.pose.bones:
+        name = pb.name
+        region = pb.bone.get("blenderBoneGroup") or pb.get("blenderBoneGroup")
+        if region not in groups:
+            region = ("03_SoftBody_Physics" if name.startswith("soft_") else
+                      "02_Face_Eyes" if any(s in name.lower() for s in ("head", "eye", "jaw", "face")) else
+                      "01_Main_Body")
+        if modern:
+            groups[region].assign(pb.bone)
+            pb.bone.color.palette = GROUPS[region]
+        else:
+            groups[region].color_set = GROUPS[region]
+            pb.bone_group = groups[region]
+        if name not in springs:
+            continue
+        spring = springs[name]
+        for key, value in spring.items():
+            if value is not None:
+                pb["lifesim_spring_" + key] = json.dumps(value) if isinstance(value, list) else value
+        pb["wiggle_enable"] = True
+        pb["wiggle_mass"] = spring["massKg"]
+        for key in ("stiffness", "damping"):
+            value = spring[key]
+            pb["wiggle_" + key] = sum(value.values()) / len(value) if isinstance(value, dict) else value
+
+    if not SETUP_LIMB_IK:
+        return
+    for side in ("l", "r"):
+        for joint, end, direction in (("Shin", "Foot", -1), ("Forearm", "Hand", 1)):
+            limb = arm.pose.bones.get(side + joint)
+            tip = arm.pose.bones.get(side + end)
+            if not limb or not tip or not limb.parent:
+                continue
+            axis = (tip.head - limb.parent.head).normalized()
+            elbow = limb.head - limb.parent.head
+            bend = elbow - axis * elbow.dot(axis)
+            if bend.length < 0.001:
+                bend = Vector((0, direction, 0))
+            pole = limb.head + bend.normalized() * 0.45
+            targets = []
+            for role, point in (("IK", tip.head), ("Pole", pole)):
+                target = bpy.data.objects.new(side + end + "_" + role, None)
+                arm.users_collection[0].objects.link(target)
+                target.parent = arm
+                target.location = point.copy()
+                target.empty_display_type = 'SPHERE'
+                target.empty_display_size = 0.06
+                targets.append(target)
+            constraint = limb.constraints.new("IK")
+            constraint.name = "LifeSim FK / IK"
+            constraint.target, constraint.pole_target = targets
+            constraint.chain_count = 2
+            # Influence zero leaves all imported FK actions and NLA strips untouched.
+            constraint.influence = 0.0
+
+
+def configure_rigs(objects, folder):
+    path = os.path.join(folder, "spring_bones.json")
+    rows = []
+    if os.path.isfile(path):
+        with open(path, encoding="utf8") as stream:
+            rows = json.load(stream)["bones"]
+    for obj in objects:
+        if obj.type == "ARMATURE":
+            lineage = set()
+            node = obj
+            while node:
+                lineage.add(node.name.split(".")[0])
+                node = node.parent
+            selected = [r for r in rows if r["character"] in lineage]
+            configure_armature(obj, {r["boneName"]: r for r in selected or rows})
+        elif obj.type == "MESH" and obj.get("isInternalAnatomy"):
+            col = get_or_create_collection("01b_Internal_Anatomy", bpy.context.scene.collection)
+            for old in list(obj.users_collection):
+                old.objects.unlink(obj)
+            col.objects.link(obj)
+            col.hide_viewport = True
+
+
 def main():
     glb_path = resolve_glb_path()
     if not os.path.exists(glb_path):
@@ -250,6 +340,7 @@ def main():
     imported = [o for o in bpy.data.objects if o not in before]
 
     organize_collections(imported)
+    configure_rigs(imported, os.path.dirname(glb_path))
     setup_world_and_lighting(imported)
     configure_render_engine()
 
