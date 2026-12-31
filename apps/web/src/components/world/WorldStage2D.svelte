@@ -1848,10 +1848,23 @@
           const restFrontShift = isRestLive2dTop && perch?.on ? (couchLie2dTop ? -0.06 : bodyLoop === 'lounging' ? -0.04 : 0.02) : 0;
           const bbX = wPos.x + Math.sin(restFacing) * restFrontShift;
           const bbZ = wPos.z + Math.cos(restFacing) * restFrontShift;
-          const bbY =
-            isRestLive2dTop && perch?.on
-              ? actor.floorY + (bodyLoop === 'kneeling' || bodyLoop === 'kneel-back' || couchLie2dTop ? perch.on.surface : 0)
-              : actor.y;
+          const isKneelRest2d = bodyLoop === 'kneeling' || bodyLoop === 'kneel-back';
+          const bbY = (() => {
+            if (!isRestLive2dTop || !perch?.on) return actor.y;
+            if (couchLie2dTop) return actor.floorY + perch.on.surface;
+            const safeS = Math.max(1e-3, s);
+            const safeKy = Math.max(0.25, ky);
+            if (isKneelRest2d && frame.joints.lKnee && frame.joints.rKnee) {
+              const kneeY = (frame.joints.lKnee.y + frame.joints.rKnee.y) * 0.5;
+              const kneesAboveFeetM = Math.max(0.02, (feet - kneeY) / safeS);
+              return actor.floorY + perch.on.surface + 0.02 - kneesAboveFeetM / safeKy;
+            }
+            if (frame.joints.hips) {
+              const hipsAboveFeetM = Math.max(0.1, (feet - frame.joints.hips.y) / safeS);
+              return actor.floorY + perch.on.surface + 0.13 - hipsAboveFeetM / safeKy;
+            }
+            return actor.floorY;
+          })();
           bbEntries.push({
             actor,
             frame,

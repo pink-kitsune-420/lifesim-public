@@ -360,7 +360,7 @@ export class ActorBillboards2D {
         const camFront = e.restSeatFacingRad !== undefined ? Math.cos(e.restSeatFacingRad + headingRad) : 1;
         const bias = e.couchLying
           ? Math.min(0.5, Math.max(0, camFront + 0.35) * 0.34 + sinEl * 0.32)
-          : Math.min(0.46, Math.max(Math.max(0, camFront) * 0.44, sinEl * 0.28));
+          : Math.min(0.84, Math.max(Math.max(0, camFront) * 0.44, sinEl * 0.88));
         px += -Math.sin(headingRad) * cosEl * bias;
         py += sinEl * bias;
         pz += Math.cos(headingRad) * cosEl * bias;
@@ -379,7 +379,7 @@ export class ActorBillboards2D {
       const shrink = 1 / (1 + above * 0.12);
       const sx = (e.actor.fallen ? 2.4 : 0.85) * shrink;
       const sz = (e.actor.fallen ? 0.9 : 0.65) * shrink;
-      slot.shadow.visible = !e.couchLying;
+      slot.shadow.visible = !e.couchLying && e.restSeatFacingRad === undefined;
       slot.shadow.position.set(e.x, e.floorY + 0.02, e.z);
       slot.shadow.scale.set(sx, 1, sz);
 
