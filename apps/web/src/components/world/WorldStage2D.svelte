@@ -573,9 +573,7 @@
 
   function inspect(npcId: string) {
     selectedNpcId = npcId;
-    street.greet(npcId);
-    if (onInspectNpc) onInspectNpc(npcId);
-    else ui.open('person', null, { id: npcId });
+    void street.approachAndTalk(npcId);
     dirty = true;
   }
 

@@ -1583,7 +1583,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
       id: `station:${st.id}`,
       kind: 'station',
       label: st.label,
-      verb: st.id.startsWith('set:') ? 'Play' : 'Use',
+      verb: st.id.startsWith('set:') ? 'Play' : st.kind === 'shop' ? (st.label.includes('Shop') ? 'Shop' : 'Order') : 'Use',
       x: st.x,
       z: st.z,
       blocked: stationBlocked(game, st),

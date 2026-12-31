@@ -27,6 +27,7 @@ import {
   startWorkstationLive,
   stepTidyLive,
   stepWorkstationLive,
+  storeCatalogForPlace,
   washKitchenDishes,
   type CouchPropKind,
   type LiveStationKind,
@@ -201,7 +202,10 @@ export function dispatchWorldStation(worldCtrl: WorldController | null, station:
   opts.onPosture?.(station.posture);
 
   if (station.kind === 'shop') {
-    ui.open('shop', null);
+    const hasCatalog =
+      storeCatalogForPlace(g, g.player.location).length > 0 || g.options(g.player.id).some((o) => o.listed && o.category === 'Shop' && !o.target);
+    if (hasCatalog) ui.open('shop', null);
+    else ui.open('act', null, { path: ['Do'] });
     return;
   }
   if (station.kind === 'clinic-hair') {

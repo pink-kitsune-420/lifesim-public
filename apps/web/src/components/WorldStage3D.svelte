@@ -1392,9 +1392,7 @@
     if (thing.blocked) statusNotice = thing.blocked;
     else if (thing.station) interactWithStation(thing.station);
     else if (thing.target) {
-      street.greet(thing.target);
-      if (onInspectNpc) onInspectNpc(thing.target);
-      else ui.open('person', null, { id: thing.target });
+      void street.approachAndTalk(thing.target);
     }
   }
 
@@ -1539,10 +1537,7 @@
     if (picked?.kind === 'npc') {
       pendingStationId = null;
       pendingPortalId = null;
-      worldCtrl.setWalkTarget(picked.x, picked.z);
-      street.greet(picked.id);
-      if (onInspectNpc) onInspectNpc(picked.id);
-      else ui.open('person', null, { id: picked.id });
+      void street.approachAndTalk(picked.id);
       return;
     }
     if (picked?.kind === 'station') {

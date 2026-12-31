@@ -297,6 +297,41 @@
             {/each}
             <span class="rp-sep" aria-hidden="true"></span>
           {/if}
+          {#if view.home.domain === 'bed'}
+            <div class="rp-mobile-extras">
+              <button type="button" class:active={view.home.blanketOn} onclick={flipBlanket}>
+                {view.home.blanketOn ? 'Blanket On' : 'Blanket'}
+              </button>
+              <button type="button" class:active={(view.home.bedAttire ?? 'outfit') !== 'outfit'} onclick={cycleBedAttire}>
+                {(view.home.bedAttire ?? 'outfit') === 'pajamas'
+                  ? 'Pajamas'
+                  : (view.home.bedAttire ?? 'outfit') === 'underwear'
+                    ? 'Underwear'
+                    : 'Outfit'}
+              </button>
+            </div>
+          {:else if !isStall}
+            <div class="rp-mobile-extras">
+              {#if curPose === 'seated' || curPose === 'lounging' || curPose === 'seated-lean'}
+                <button type="button" class:active={(view.home.seatLegs ?? 'relaxed') !== 'relaxed'} onclick={cycleSeatLegs}>
+                  Legs: {(view.home.seatLegs ?? 'relaxed') === 'crossed'
+                    ? 'Crossed'
+                    : (view.home.seatLegs ?? 'relaxed') === 'tucked'
+                      ? 'Tucked'
+                      : 'Relaxed'}
+                </button>
+              {:else if curPose === 'lying-reclined'}
+                <button type="button" class:active={(view.home.lieStyle ?? 'supine-sprawl') !== 'supine-sprawl'} onclick={cycleLieStyle}>
+                  Style: {(view.home.lieStyle ?? 'supine-sprawl') === 'curled-side' ? 'Curled Side' : 'Supine Sprawl'}
+                </button>
+              {/if}
+              {#if (view.home.availableProps?.length ?? 0) > 0}
+                <button type="button" onclick={cycleCouchProp}>
+                  Prop: {(view.home.couchProp ?? 'none') === 'none' ? 'None' : view.home.couchProp!.toUpperCase()}
+                </button>
+              {/if}
+            </div>
+          {/if}
           {#if showSlots}
             {#each slotLabels as sLbl, idx (sLbl)}
               <button type="button" class:active={(view.home.seatSlot ?? 0) % slotLabels.length === idx} onclick={() => nudge({ seatSlot: idx })}>
@@ -314,72 +349,92 @@
         </div>
       {/if}
       <div class="rest-pill-bar">
-        {#each poses as p (p.id)}
-          <button type="button" class:active={curPose === p.id} data-testid="rest-pose-{p.id}" onclick={() => pickRestPose(p.id)}>
-            {p.label}
-          </button>
-        {/each}
+        <div class="rp-poses" role="group" aria-label="Posture">
+          {#each poses as p (p.id)}
+            <button type="button" class:active={curPose === p.id} data-testid="rest-pose-{p.id}" onclick={() => pickRestPose(p.id)}>
+              {p.label}
+            </button>
+          {/each}
+        </div>
         <span class="rp-sep" aria-hidden="true"></span>
         {#if view.home.domain === 'bed'}
-          <button type="button" class:active={view.home.blanketOn} data-testid="bed-blanket-toggle" onclick={flipBlanket}>
-            {view.home.blanketOn ? 'Blanket On' : 'Blanket'}
-          </button>
+          <div class="rp-secondary">
+            <button type="button" class:active={view.home.blanketOn} data-testid="bed-blanket-toggle" onclick={flipBlanket}>
+              {view.home.blanketOn ? 'Blanket On' : 'Blanket'}
+            </button>
+            <button
+              type="button"
+              class:active={(view.home.bedAttire ?? 'outfit') !== 'outfit'}
+              title="Switch bedtime attire (Pajamas +18% rest, Underlayer +12% rest)"
+              data-testid="bed-attire-cycle"
+              onclick={cycleBedAttire}
+            >
+              {(view.home.bedAttire ?? 'outfit') === 'pajamas'
+                ? 'Pajamas'
+                : (view.home.bedAttire ?? 'outfit') === 'underwear'
+                  ? 'Underwear'
+                  : 'Outfit'}
+            </button>
+          </div>
+        {:else if !isStall}
+          <div class="rp-secondary">
+            {#if showSlots}
+              <button type="button" title="Slide seat left (A)" data-testid="seat-slot-prev" onclick={() => slideSeat(-1)}>◀</button>
+              <button type="button" title="Slide seat right (D)" data-testid="seat-slot-next" onclick={() => slideSeat(1)}>▶</button>
+            {/if}
+            {#if curPose === 'seated' || curPose === 'lounging' || curPose === 'seated-lean'}
+              <button
+                type="button"
+                class:active={(view.home.seatLegs ?? 'relaxed') !== 'relaxed'}
+                data-testid="seat-legs-cycle"
+                onclick={cycleSeatLegs}
+              >
+                Legs: {(view.home.seatLegs ?? 'relaxed') === 'crossed'
+                  ? 'Crossed'
+                  : (view.home.seatLegs ?? 'relaxed') === 'tucked'
+                    ? 'Tucked'
+                    : 'Relaxed'}
+              </button>
+            {:else if curPose === 'lying-reclined'}
+              <button
+                type="button"
+                class:active={(view.home.lieStyle ?? 'supine-sprawl') !== 'supine-sprawl'}
+                data-testid="lie-style-cycle"
+                onclick={cycleLieStyle}
+              >
+                Style: {(view.home.lieStyle ?? 'supine-sprawl') === 'curled-side' ? 'Curled Side' : 'Supine Sprawl'}
+              </button>
+            {/if}
+            {#if (view.home.availableProps?.length ?? 0) > 0}
+              <button type="button" onclick={cycleCouchProp}>
+                Prop: {(view.home.couchProp ?? 'none') === 'none' ? 'None' : view.home.couchProp!.toUpperCase()}
+              </button>
+            {/if}
+          </div>
+        {/if}
+        <div class="rp-primary">
+          {#if view.home.domain === 'bed'}
+            <button type="button" onclick={() => doPassRest('nap-1h')}>Nap 1h</button>
+            <button type="button" onclick={() => doPassRest('sleep-alarm')}>Sleep</button>
+          {:else if isStall}
+            {#if view.home.groomingActivity !== 'toilet'}
+              <button type="button" onclick={() => doPassRest('quick-wash')}>Quick Wash</button>
+            {/if}
+          {:else}
+            <button type="button" onclick={() => doPassRest('unwind-15m')}>Relax 15m</button>
+          {/if}
           <button
             type="button"
-            class:active={(view.home.bedAttire ?? 'outfit') !== 'outfit'}
-            title="Switch bedtime attire (Pajamas +18% rest, Underlayer +12% rest)"
-            data-testid="bed-attire-cycle"
-            onclick={cycleBedAttire}
+            class:active={adjustOpen || roleplayActive}
+            data-testid="rest-adjust-toggle"
+            onclick={() => (adjustOpen = !adjustOpen)}
           >
-            {(view.home.bedAttire ?? 'outfit') === 'pajamas' ? 'Pajamas' : (view.home.bedAttire ?? 'outfit') === 'underwear' ? 'Underwear' : 'Outfit'}
+            {view.home.domain === 'couch' ? 'More / Adjust' : 'Adjust'}
           </button>
-          <button type="button" onclick={() => doPassRest('nap-1h')}>Nap 1h</button>
-          <button type="button" onclick={() => doPassRest('sleep-alarm')}>Sleep</button>
-        {:else if isStall}
-          {#if view.home.groomingActivity !== 'toilet'}
-            <button type="button" onclick={() => doPassRest('quick-wash')}>Quick Wash</button>
-          {/if}
-        {:else}
-          {#if showSlots}
-            <button type="button" title="Slide seat left (A)" data-testid="seat-slot-prev" onclick={() => slideSeat(-1)}>◀</button>
-            <button type="button" title="Slide seat right (D)" data-testid="seat-slot-next" onclick={() => slideSeat(1)}>▶</button>
-          {/if}
-          {#if curPose === 'seated' || curPose === 'lounging' || curPose === 'seated-lean'}
-            <button
-              type="button"
-              class:active={(view.home.seatLegs ?? 'relaxed') !== 'relaxed'}
-              data-testid="seat-legs-cycle"
-              onclick={cycleSeatLegs}
-            >
-              Legs: {(view.home.seatLegs ?? 'relaxed') === 'crossed'
-                ? 'Crossed'
-                : (view.home.seatLegs ?? 'relaxed') === 'tucked'
-                  ? 'Tucked'
-                  : 'Relaxed'}
-            </button>
-          {:else if curPose === 'lying-reclined'}
-            <button
-              type="button"
-              class:active={(view.home.lieStyle ?? 'supine-sprawl') !== 'supine-sprawl'}
-              data-testid="lie-style-cycle"
-              onclick={cycleLieStyle}
-            >
-              Style: {(view.home.lieStyle ?? 'supine-sprawl') === 'curled-side' ? 'Curled Side' : 'Supine Sprawl'}
-            </button>
-          {/if}
-          <button type="button" onclick={() => doPassRest('unwind-15m')}>Relax 15m</button>
-          {#if (view.home.availableProps?.length ?? 0) > 0}
-            <button type="button" onclick={cycleCouchProp}>
-              Prop: {(view.home.couchProp ?? 'none') === 'none' ? 'None' : view.home.couchProp!.toUpperCase()}
-            </button>
-          {/if}
-        {/if}
-        <button type="button" class:active={adjustOpen || roleplayActive} data-testid="rest-adjust-toggle" onclick={() => (adjustOpen = !adjustOpen)}>
-          {view.home.domain === 'couch' ? 'More / Adjust' : 'Adjust'}
-        </button>
-        <button type="button" class="primary" data-testid="rest-stand-up-btn" onclick={standUp}>
-          {isStall ? 'Step Out' : 'Stand Up'}
-        </button>
+          <button type="button" class="primary rp-stand-btn" data-testid="rest-stand-up-btn" onclick={standUp}>
+            {isStall ? 'Step Out' : 'Stand Up'}
+          </button>
+        </div>
       </div>
       {#if notice}<span class="rp-notice" aria-live="polite">{notice}</span>{/if}
     </div>
@@ -625,6 +680,17 @@
     color: #111827;
     font-weight: 700;
   }
+  .rp-poses,
+  .rp-secondary,
+  .rp-primary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.2rem;
+  }
+  .rp-mobile-extras {
+    display: none;
+  }
   .rp-sep {
     width: 1px;
     height: 16px;
@@ -802,6 +868,64 @@
     color: #fde68a;
   }
   @media (max-width: 640px) {
+    .rest-pill-wrap {
+      left: 0.45rem;
+      right: 0.45rem;
+      bottom: 4.35rem;
+      transform: none;
+      width: auto;
+      max-width: none;
+      justify-items: stretch;
+    }
+    .rest-pill-bar {
+      border-radius: 14px;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.32rem;
+      padding: 0.4rem 0.48rem;
+    }
+    .rest-adjust-pop {
+      border-radius: 14px;
+      justify-content: flex-start;
+      padding: 0.4rem 0.48rem;
+      gap: 0.26rem;
+    }
+    .rp-primary {
+      order: -1;
+      flex-wrap: nowrap;
+      justify-content: space-between;
+      gap: 0.3rem;
+    }
+    .rp-primary button {
+      min-height: 36px;
+      padding: 0.3rem 0.65rem;
+      font-size: 0.78rem;
+    }
+    .rp-stand-btn {
+      margin-left: auto;
+    }
+    .rp-poses {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      gap: 0.25rem;
+      scrollbar-width: none;
+      padding-bottom: 0.05rem;
+    }
+    .rp-poses button {
+      flex: none;
+      min-height: 32px;
+      padding: 0.24rem 0.56rem;
+    }
+    .rp-secondary,
+    .rest-pill-bar .rp-sep {
+      display: none;
+    }
+    .rp-mobile-extras {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.25rem;
+      width: 100%;
+    }
     .home-dock {
       top: auto;
       bottom: 8.6rem;

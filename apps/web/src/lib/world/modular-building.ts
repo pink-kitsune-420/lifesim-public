@@ -3270,6 +3270,21 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
             seats: 1,
             yaw: slot.yaw,
           });
+        } else if (shape === 'cafe-counter' || shape === 'shop-counter' || shape === 'bar-counter') {
+          stations.push({
+            id: `bldg:${bp.id}:${rm.id}:${sp.id}:${shape}:${stations.length}`,
+            roomId: rm.id,
+            label: shape === 'cafe-counter' ? 'Café Counter' : shape === 'bar-counter' ? 'Bar Counter' : 'Shop Counter',
+            kind: 'shop',
+            furnitureType: 'counter',
+            x: sx,
+            y: groundY + yOff,
+            z: sz,
+            radiusM: 2.35,
+            posture: 'stand',
+            seats: 1,
+            yaw: slot.yaw,
+          });
         }
       }
     };

@@ -62,4 +62,36 @@ describe('Slice 3 — outdoor nearby places & resident quick-talk loop', () => {
     const talkable = npcs.filter((n) => options.some((o) => o.enabled && o.actionId === 'talk.start' && o.target === n.id));
     expect(talkable.length).toBeGreaterThan(0);
   });
+
+  it('places Mara and Jonas visibly behind Bean & Bloom counter and emits shop/order stations for venues', () => {
+    const g = makeGame();
+    const ctrl = new WorldController(g);
+    expect(ctrl.stepOutside()).toBe(true);
+    recordWorldPosition(g);
+    expect(g.perform('core-life.arrive||oldtown.cafe').ok).toBe(true);
+    ctrl.syncFromGame(true, 1);
+
+    const open = ctrl.getOpenWorld();
+    const cafeBldg = open.buildingOf('oldtown.cafe');
+    const cafeInt = cafeBldg?.lod?.interiorBuilder?.();
+    const counterProp = cafeInt?.workProps.find((p) => p.roomId === 'counter' && p.kind === 'cafe-counter');
+    expect(counterProp).toBeDefined();
+
+    const npcs = ctrl.getNpcsInRoom().filter((n) => n.id === 'mara' || n.id === 'jonas');
+    expect(npcs.length).toBe(2);
+    const [mara, jonas] = npcs;
+    expect(Math.hypot(mara!.x - jonas!.x, mara!.z - jonas!.z)).toBeGreaterThanOrEqual(0.75);
+    for (const npc of npcs) {
+      expect(npc.y).toBeCloseTo(0.3, 1);
+      expect(npc.z).toBeLessThan(counterProp!.z);
+      expect(npc.doing).toMatch(/counter|books|working/i);
+    }
+
+    for (const placeId of ['oldtown.cafe', 'riverside.market', 'oldtown.pub']) {
+      const bldg = open.buildingOf(placeId);
+      const interior = bldg?.lod?.interiorBuilder?.();
+      const shopStations = interior?.stations.filter((s) => s.kind === 'shop') ?? [];
+      expect(shopStations.length).toBeGreaterThanOrEqual(1);
+    }
+  });
 });

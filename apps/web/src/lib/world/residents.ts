@@ -267,6 +267,7 @@ export class Residents {
       }),
     );
     const benches: Point[] = [];
+    const indoorTaken = new Map<string, Point[]>();
     if (anchor && !hasFire)
       for (const o of open.near(anchor.x, anchor.z, 20).flatMap((c) => c.objects))
         if (o.kind === 'bench' && Math.hypot(o.x - anchor.x, o.z - anchor.z) < 14) benches.push({ x: o.x, z: o.z });
@@ -356,20 +357,72 @@ export class Residents {
           gatheredAtSpot = true;
         }
       } else if (c.location !== STREET && !isLost(c) && !hasFire) {
-        // Place residents inside nearby walkable open-world buildings so cafés, shops, and homes feel alive from the street.
+        // Place residents visibly inside nearby walkable open-world buildings (staff behind counters, patrons by tables).
         const bldg = open.buildingOf(c.location);
         if (bldg && !bldg.solid && bldg.lod?.interiorBuilder && Math.hypot(bldg.x - me.x, bldg.z - me.z) < SIGHT) {
-          const rms = bldg.lod.interiorBuilder().rooms.filter((r) => r.level === 0);
+          const interior = bldg.lod.interiorBuilder();
+          const rms = interior.rooms.filter((r) => r.level === 0);
           if (rms.length) {
             const h = hashText(c.id);
-            const rm = rms[h % rms.length]!;
-            const ox = (((h >>> 3) % 5) - 2) * 0.65;
-            const oz = (((h >>> 6) % 5) - 2) * 0.65;
-            const pt = besideCells(cellsOf(open, c.location), open.nearestFree((rm.minX + rm.maxX) / 2 + ox, (rm.minZ + rm.maxZ) / 2 + oz, 0.35));
-            at = { ...pt, y: rm.floorY, yaw: ((h % 8) * Math.PI) / 4 };
+            const doingInfo = isKeeper(c.id) && offDuty(this.game, c.id) ? null : residentDoing(this.game, c.id);
+            const rm = (doingInfo ? rms.find((r) => r.roomId === doingInfo.room.id) : undefined) ?? rms[h % rms.length]!;
+            const rmKey = `${c.location}:${rm.roomId}`;
+            const taken = indoorTaken.get(rmKey) ?? [];
+            indoorTaken.set(rmKey, taken);
+            const cx = (rm.minX + rm.maxX) / 2;
+            const cz = (rm.minZ + rm.maxZ) / 2;
+            const isStaff = !!doingInfo?.busy || /counter|bar|clerk|shop|cashier|books|shift|serve|cook/i.test(doingInfo?.label ?? '');
+            const counter = interior.workProps.find(
+              (p) => p.roomId === rm.roomId && (p.kind === 'cafe-counter' || p.kind === 'shop-counter' || p.kind === 'bar-counter'),
+            );
+            const placeName = world.places[c.location]?.name ?? 'inside';
+            let pt: Point | null = null;
+            let yaw = ((h % 8) * Math.PI) / 4;
+            if (isStaff && counter) {
+              const sz = counter.z <= cz ? Math.max(rm.minZ + 0.52, counter.z - 0.78) : Math.min(rm.maxZ - 0.52, counter.z + 0.78);
+              const offsets = [-0.55, 0.55, -1.25, 1.25, 0];
+              for (const off of offsets) {
+                const sx = Math.max(rm.minX + 0.5, Math.min(rm.maxX - 0.5, counter.x + off));
+                if (taken.every((t) => Math.hypot(t.x - sx, t.z - sz) >= 0.85)) {
+                  pt = { x: sx, z: sz };
+                  break;
+                }
+              }
+              if (!pt) pt = { x: Math.max(rm.minX + 0.5, Math.min(rm.maxX - 0.5, counter.x)), z: sz };
+              yaw = Math.atan2(cx - pt.x, cz - pt.z);
+              motion = doingInfo?.motion ?? 'working';
+              doing = doingInfo?.label ?? `working at ${placeName}`;
+            } else {
+              const chairs = interior.workProps.filter((p) => p.roomId === rm.roomId && p.kind === 'chair');
+              for (let i = 0; i < chairs.length; i++) {
+                const ch = chairs[(h + i) % chairs.length]!;
+                if (taken.every((t) => Math.hypot(t.x - ch.x, t.z - ch.z) >= 0.95)) {
+                  pt = { x: ch.x, z: ch.z };
+                  break;
+                }
+              }
+              if (!pt) {
+                const ox = (((h >>> 3) % 5) - 2) * 0.65;
+                const oz = (((h >>> 6) % 5) - 2) * 0.65;
+                const raw = open.nearestFree(
+                  Math.max(rm.minX + 0.8, Math.min(rm.maxX - 0.8, cx + ox)),
+                  Math.max(rm.minZ + 0.8, Math.min(rm.maxZ - 0.8, cz + oz)),
+                  0.35,
+                );
+                pt = {
+                  x: Math.max(rm.minX + 0.6, Math.min(rm.maxX - 0.6, raw.x)),
+                  z: Math.max(rm.minZ + 0.6, Math.min(rm.maxZ - 0.6, raw.z)),
+                };
+              }
+              yaw = Math.atan2(cx - pt.x, cz - pt.z);
+              motion = doingInfo?.motion ?? (['idle', 'talking', 'stretching'] as const)[h % 3]!;
+              doing = doingInfo?.label ?? `at ${placeName}`;
+            }
+            const cells = cellsOf(open, c.location);
+            const finalPt = cells.length ? besideCells(cells, pt) : pt;
+            taken.push(finalPt);
+            at = { ...finalPt, y: rm.floorY, yaw };
             posture = 'stand';
-            motion = (['idle', 'talking', 'stretching'] as const)[h % 3]!;
-            doing = `at ${world.places[c.location]?.name ?? 'inside'}`;
             gatheredAtSpot = true;
           }
         }
