@@ -6,6 +6,25 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+## [0.12.3-alpha] - 2026-12-31
+
+### Added
+
+- Introduced a cohesive **Cozy-Sim Frosted Glass** HUD system (`--glass-*` tokens with high-contrast and reduced-motion support) across spatial 3D and 2D modes.
+- Added a unified top-right **`Camera | Map`** control pill (`WorldCameraMenu`) with a shared **`Camera & Display`** popover across both 3D and 2D stages (View Mode switcher, perspective/zoom/compass/tilt/figure/posture controls, and opt-in collapsible `Studio & Director Tools` closed by default).
+- Added a shared **`WorldStationCard`** frosted-glass station shell with 2-column visual action tiles, completion checkmarks, a header `1st Person` POV toggle, `×` / `Esc` exit, and a collapsible mobile bottom sheet across Bathroom Sink, Kitchen, Wardrobe, Laundry, Tidy, and Work Shifts.
+- Streamlined resting, sitting, laying, shower, bath, and toilet controls into a **4-item frosted-glass Posture Pill** (`Posture ▾ | Primary Action | Customize | Stand Up / Step Out`) paired with mutually exclusive **Posture Popover** and **Customize** slide-up drawers on desktop and mobile.
+
+### Changed
+
+- Slimmed the top bar in visual world modes (eliminating `1280px` overlap between urgent status chips, Multiplayer, and wallet balance), converted `PlayGuideBar` into a compact floating bottom-left goal pill that auto-hides during live interactions, and unified the bottom-right utilities (`Actions · Go · Map · Log · Chat`) into one frosted-glass pill dock.
+- Suppressed the duplicate bottom `LiveInteractionHud` bar whenever a dedicated Home, Kitchen, or Work overlay is active, and removed internal `"Standard home fit"` and `"WorldVerb"` jargon from player-facing station cards.
+
+### Fixed
+
+- Hid outdoor movement and transport buttons (`Jump`, `Fly`, drones, and `E-scooter`) while indoors inside buildings (`!street.inOpenStreet`) while keeping `Go outside` indoors and restoring outdoor controls on the street.
+- Added an `Escape` modal guard to `WorldCameraMenu` so open modal dialogs close before the underlying camera popover.
+
 ## [0.12.2-alpha] - 2026-12-31
 
 ### Added
