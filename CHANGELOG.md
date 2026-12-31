@@ -6,6 +6,13 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+## [0.12.7-alpha] - 2026-12-31
+
+- Upgraded 2D Puppet Animator and cutout/Live2D exporters to use the real illustrated (`ink`, `cel`, `paint`, `paper`, `pixel`) and chibi (`Chibi A · Rounded`, `Chibi B · Compact`, saved chibi) puppets with saved `CharacterDesigner` look parity; `basewear` and `uncensored` pair the illustrated head and hair with the sculpted model-sheet body and age-gated attachment hooks.
+- Added rig-ready layer splitting (`Hair_Back`, `Face_Base`, `Eyes_L`, `Eyes_R`, `Mouth`, `Accessories`, `Hair_Front`, `Torso`, and hinged overlapping limbs with optional whole-limb mode), a collapsible Layer Inspector with thumbnails and visibility toggles, 6 motion presets (defaulting to Idle & Wave), per-key easing, onion skin, bones overlay, and Stage backdrop switcher (`Studio`, `Checker`, `Light`, `Scene Studio`).
+- Added `1×` / `2×` Hi-Res export resolution, baked animation tracks inside Spine, DragonBones, and Blender (`PuppetAction`), two-pass Blender bone parenting, and Blender 5.0+ material compatibility with zero warnings.
+- Connected Animation Lab to inherit active player looks and styles, and Scene Studio to seed the selected actor's look, parts, shape, yaw, keyframes, and backdrop.
+
 ## [0.12.6-alpha] - 2026-12-31
 
 - Animate a character or mirrored pair in the 2D Puppet Animator, available in Animation Lab and the Scene Studio export menu.
