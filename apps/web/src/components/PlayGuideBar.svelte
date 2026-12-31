@@ -403,6 +403,9 @@
     .guide-bar.floating .gb-dismiss {
       min-height: var(--hud-touch-mobile);
     }
+    .guide-bar.floating .gb-chip span {
+      display: none;
+    }
     .guide-bar.floating .gb-dismiss {
       min-width: var(--hud-touch-mobile);
     }

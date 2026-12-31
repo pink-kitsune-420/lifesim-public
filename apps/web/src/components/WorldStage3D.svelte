@@ -1,5 +1,6 @@
 <script lang="ts">
   import { talkPartnerOf } from '../lib/world/world-talk';
+  import WorldCameraMenu from './world/WorldCameraMenu.svelte';
   import { AFLOAT, isSwimming } from '../lib/world/in-water';
   import { lieOf, MIDDLE } from '../lib/world/swim-body';
   import { waterTint } from '../lib/world/sea-floor';
@@ -3207,148 +3208,155 @@
               {/each}
             </div>
           {/if}
-          <button
-            type="button"
-            class="hud-btn hud-controls-toggle"
-            class:active={viewControlsOpen}
-            aria-expanded={viewControlsOpen}
-            data-testid="world-3d-controls-toggle"
-            onclick={() => (viewControlsOpen = !viewControlsOpen)}
-          >
-            View &amp; Pose
-          </button>
         </div>
-        {#if viewControlsOpen}
-          <div class="hud-view-controls" data-testid="world-3d-controls-panel">
-            <div class="pill-group" role="group" aria-label="Camera perspective">
-              {#each [['third-person', '3rd Person'], ['first-person', '1st Person (POV)'], ['top-down', 'Top'], ['side', 'Side'], ['isometric-25d', '2.5D Iso'], ['free-orbit', 'Free Orbit']] as [id, label] (id)}
-                <button type="button" class:active={cameraMode === id} onclick={() => (cameraMode = id as WorldCameraMode)}>
-                  {label}
-                </button>
-              {/each}
-              <select
-                class="iso-snap"
-                aria-label="Camera help"
-                title={CAMERA_HELP.find((h) => h.id === help)?.about}
-                value={help}
-                onchange={(e) => setHelp(e.currentTarget.value as CameraHelp)}
-              >
-                {#each CAMERA_HELP as h (h.id)}
-                  <option value={h.id}>{h.label}</option>
-                {/each}
-              </select>
-              <select
-                class="iso-snap"
-                aria-label="Characters"
-                title={FIGURES.find((f) => f.id === figure)?.about}
-                value={figure}
-                onchange={(e) => setFigure(e.currentTarget.value)}
-              >
-                {#each FIGURES as f (f.id)}
-                  <option value={f.id} disabled={chibiStyle && f.id === 'regular'}>
-                    {f.label}{chibiStyle && f.id === 'regular' ? ' (not in the Chibi art style)' : ''}
-                  </option>
-                {/each}
-              </select>
-              {#if cameraMode === 'isometric-25d'}
-                <select
-                  class="iso-snap"
-                  aria-label="2.5D turning"
-                  title="Turn freely, or snap to set directions when you let go"
-                  value={isoSnap}
-                  onchange={(e) => setIsoSnap(e.currentTarget.value)}
-                >
-                  <option value="free">Turn freely</option>
-                  {#each isoSnapSets as s (s.id)}
-                    <option value={s.id}>Snap: {s.label}</option>
-                  {/each}
-                </select>
-                {#if worldAiSpriteAvailable}
-                  <button
-                    type="button"
-                    class:active={showWorldAiSprite}
-                    aria-pressed={showWorldAiSprite}
-                    title="Display cached AI-polished sprite frames in 2.5D mode when standing/walking at a matching angle"
-                    onclick={() => (showWorldAiSprite = !showWorldAiSprite)}
-                  >
-                    AI Sprite
-                  </button>
-                {/if}
-              {/if}
-            </div>
-            <div class="pill-group" role="group" aria-label="Posture">
-              {#each [['stand', 'Stand'], ['sit', 'Sit'], ['lie', 'Lie'], ['kneel', 'Kneel']] as [pId, pLabel] (pId)}
-                <button
-                  type="button"
-                  class:active={activePosture === pId}
-                  onclick={() => {
-                    activePosture = pId as WorldPosture;
-                    postureVariant = null;
-                    worldCtrl?.setPosture(activePosture);
-                  }}
-                >
-                  {pLabel}
-                </button>
-              {/each}
-            </div>
-            {#if activePosture !== 'stand' && !isMinimalHomeRest}
-              {@const styles =
-                activePosture === 'sit'
-                  ? ([
-                      ['seated', 'Upright'],
-                      ['lounging', 'Lounge'],
-                      ['leaning', 'Lean'],
-                    ] as const)
-                  : activePosture === 'lie'
-                    ? ([
-                        ['lying', 'Flat'],
-                        ['lying-reclined', 'Reclined'],
-                        ['sleeping', 'Sleep'],
-                      ] as const)
-                    : ([
-                        ['kneeling', 'Kneel'],
-                        ['kneeling-spread', 'Spread'],
-                        ['stretching', 'Stretch'],
-                      ] as const)}
-              <div class="pill-group" role="group" aria-label="Pose style" data-testid="posture-style-group">
-                {#each styles as [sId, sLabel] (sId)}
-                  <button type="button" class:active={(postureVariant ?? styles[0]![0]) === sId} onclick={() => (postureVariant = sId)}>
-                    {sLabel}
-                  </button>
-                {/each}
-              </div>
-            {/if}
-            <div class="pill-group" role="group" aria-label="Presentation">
-              <button type="button" class:active={activeWear === 'clothed'} onclick={() => changeWear('clothed')}>Clothed</button>
-              <button type="button" class:active={activeWear === 'basewear'} onclick={() => changeWear('basewear')}>Loungewear</button>
-              {#if adultAllowed}
-                <button type="button" class:active={activeWear === 'uncensored'} onclick={() => changeWear('uncensored')}>Uncensored (18+)</button>
-              {/if}
-            </div>
-          </div>
-        {/if}
       </div>
 
-      <div class="hud-top-right">
+      <WorldCameraMenu
+        bind:open={viewControlsOpen}
+        toggleTestId="world-3d-controls-toggle"
+        panelTestId="world-3d-controls-panel"
+        {choreoActiveLabel}
+        onStopChoreo={() => worldChoreographySession.stop()}
+        showStudioTools={true}
+        {directorOpen}
+        mpConnected={mp.connected}
+        onOpenTvStudio={() => (tvStudioOpen = true)}
+        onToggleDirector={() => (directorOpen = !directorOpen)}
+      >
+        <div class="wcm-section">
+          <span class="wcm-label">Camera &amp; Perspective</span>
+          <div class="wcm-row" role="group" aria-label="Camera perspective">
+            {#each [['third-person', '3rd Person'], ['first-person', '1st Person (POV)'], ['top-down', 'Top'], ['side', 'Side'], ['isometric-25d', '2.5D Iso'], ['free-orbit', 'Free Orbit']] as [id, label] (id)}
+              <button type="button" class="wcm-chip" class:active={cameraMode === id} onclick={() => (cameraMode = id as WorldCameraMode)}>
+                {label}
+              </button>
+            {/each}
+            <select
+              class="wcm-select"
+              aria-label="Camera help"
+              title={CAMERA_HELP.find((h) => h.id === help)?.about}
+              value={help}
+              onchange={(e) => setHelp(e.currentTarget.value as CameraHelp)}
+            >
+              {#each CAMERA_HELP as h (h.id)}
+                <option value={h.id}>{h.label}</option>
+              {/each}
+            </select>
+            <select
+              class="wcm-select"
+              aria-label="Characters"
+              title={FIGURES.find((f) => f.id === figure)?.about}
+              value={figure}
+              onchange={(e) => setFigure(e.currentTarget.value)}
+            >
+              {#each FIGURES as f (f.id)}
+                <option value={f.id} disabled={chibiStyle && f.id === 'regular'}>
+                  {f.label}{chibiStyle && f.id === 'regular' ? ' (not in the Chibi art style)' : ''}
+                </option>
+              {/each}
+            </select>
+            {#if cameraMode === 'isometric-25d'}
+              <select
+                class="wcm-select"
+                aria-label="2.5D turning"
+                title="Turn freely, or snap to set directions when you let go"
+                value={isoSnap}
+                onchange={(e) => setIsoSnap(e.currentTarget.value)}
+              >
+                <option value="free">Turn freely</option>
+                {#each isoSnapSets as s (s.id)}
+                  <option value={s.id}>Snap: {s.label}</option>
+                {/each}
+              </select>
+              {#if worldAiSpriteAvailable}
+                <button
+                  type="button"
+                  class="wcm-chip"
+                  class:active={showWorldAiSprite}
+                  aria-pressed={showWorldAiSprite}
+                  title="Display cached AI-polished sprite frames in 2.5D mode when standing/walking at a matching angle"
+                  onclick={() => (showWorldAiSprite = !showWorldAiSprite)}
+                >
+                  AI Sprite
+                </button>
+              {/if}
+            {/if}
+          </div>
+        </div>
         {#if cameraMode !== 'first-person'}
-          <div class="pill-group" role="group" aria-label="Zoom">
-            <button type="button" aria-label="Zoom out" onclick={() => zoomBy(1.2)}>−</button>
-            <button type="button" aria-label="Zoom in" onclick={() => zoomBy(1 / 1.2)}>+</button>
+          <div class="wcm-section">
+            <span class="wcm-label">Zoom</span>
+            <div class="wcm-row" role="group" aria-label="Zoom">
+              <button type="button" class="wcm-chip" aria-label="Zoom out" onclick={() => zoomBy(1.2)}>−</button>
+              <button type="button" class="wcm-chip" onclick={() => camCtrl.reset()}>Reset</button>
+              <button type="button" class="wcm-chip" aria-label="Zoom in" onclick={() => zoomBy(1 / 1.2)}>+</button>
+            </div>
           </div>
         {/if}
-        {#if choreoActiveLabel}
-          <button type="button" class="hud-btn" data-world-choreo-stop onclick={() => worldChoreographySession.stop()}>
-            End: {choreoActiveLabel}
-          </button>
-        {/if}
-        <button type="button" class="hud-btn" onclick={() => (tvStudioOpen = true)} data-testid="world-tv-studio-btn">TV / Studio</button>
-        <button type="button" class="hud-btn" onclick={() => (directorOpen = !directorOpen)} data-testid="world-director-toggle">
-          {directorOpen ? 'Close Director' : 'Director'}
-        </button>
-        <button type="button" class="hud-btn desktop-only-hud" onclick={() => ui.openMultiplayer()}>
-          {mp.connected ? 'MP Connected' : 'MP'}
-        </button>
-      </div>
+        <div class="wcm-section">
+          <span class="wcm-label">Posture</span>
+          <div class="wcm-row" role="group" aria-label="Posture">
+            {#each [['stand', 'Stand'], ['sit', 'Sit'], ['lie', 'Lie'], ['kneel', 'Kneel']] as [pId, pLabel] (pId)}
+              <button
+                type="button"
+                class="wcm-chip"
+                class:active={activePosture === pId}
+                onclick={() => {
+                  activePosture = pId as WorldPosture;
+                  postureVariant = null;
+                  worldCtrl?.setPosture(activePosture);
+                }}
+              >
+                {pLabel}
+              </button>
+            {/each}
+          </div>
+          {#if activePosture !== 'stand' && !isMinimalHomeRest}
+            {@const styles =
+              activePosture === 'sit'
+                ? ([
+                    ['seated', 'Upright'],
+                    ['lounging', 'Lounge'],
+                    ['leaning', 'Lean'],
+                  ] as const)
+                : activePosture === 'lie'
+                  ? ([
+                      ['lying', 'Flat'],
+                      ['lying-reclined', 'Reclined'],
+                      ['sleeping', 'Sleep'],
+                    ] as const)
+                  : ([
+                      ['kneeling', 'Kneel'],
+                      ['kneeling-spread', 'Spread'],
+                      ['stretching', 'Stretch'],
+                    ] as const)}
+            <div class="wcm-row" role="group" aria-label="Pose style" data-testid="posture-style-group">
+              {#each styles as [sId, sLabel] (sId)}
+                <button
+                  type="button"
+                  class="wcm-chip"
+                  class:active={(postureVariant ?? styles[0]![0]) === sId}
+                  onclick={() => (postureVariant = sId)}
+                >
+                  {sLabel}
+                </button>
+              {/each}
+            </div>
+          {/if}
+        </div>
+        <div class="wcm-section">
+          <span class="wcm-label">Presentation</span>
+          <div class="wcm-row" role="group" aria-label="Presentation">
+            <button type="button" class="wcm-chip" class:active={activeWear === 'clothed'} onclick={() => changeWear('clothed')}>Clothed</button>
+            <button type="button" class="wcm-chip" class:active={activeWear === 'basewear'} onclick={() => changeWear('basewear')}>Loungewear</button>
+            {#if adultAllowed}
+              <button type="button" class="wcm-chip" class:active={activeWear === 'uncensored'} onclick={() => changeWear('uncensored')}>
+                Uncensored (18+)
+              </button>
+            {/if}
+          </div>
+        </div>
+      </WorldCameraMenu>
     </div>
 
     {#if tvStudioOpen}
@@ -3548,13 +3556,13 @@
   }
   .hud-top-bar {
     position: absolute;
-    top: 0.45rem;
-    left: 0.45rem;
-    right: 0.45rem;
+    top: 0.55rem;
+    left: 0.55rem;
+    right: 0.55rem;
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
-    gap: 0.35rem;
+    gap: 0.45rem;
     pointer-events: none;
     z-index: 4;
   }
@@ -3564,7 +3572,7 @@
     gap: 0.3rem;
     pointer-events: auto;
     min-width: 0;
-    max-width: calc(100% - 7.5rem);
+    max-width: calc(100% - 10.5rem);
   }
   .hud-top-row {
     display: flex;
@@ -3573,44 +3581,21 @@
     gap: 0.28rem;
     min-width: 0;
   }
-  .hud-controls-toggle.active {
-    background: var(--sodium);
-    color: var(--ink-on-accent);
-    border-color: transparent;
-    font-weight: 700;
-  }
-  .hud-view-controls {
-    display: flex;
-    flex-direction: column;
-    gap: 0.28rem;
-    padding: 0.38rem;
-    border-radius: 10px;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    background: rgba(15, 23, 42, 0.72);
-    backdrop-filter: blur(8px);
-    max-width: 100%;
-  }
-  .hud-top-right {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    gap: 0.25rem;
-    pointer-events: auto;
-    flex: none;
-  }
   .stage-place-heading {
     margin: 0;
     line-height: 1.1;
   }
   .stage-place-btn {
     font-family: var(--story);
-    font-size: 0.95rem;
+    font-size: 0.94rem;
     font-weight: 700;
     color: var(--paper);
-    background: rgba(15, 23, 42, 0.72);
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    border-radius: 7px;
-    padding: 0.16rem 0.48rem;
+    background: var(--glass-bg-strong);
+    backdrop-filter: var(--glass-blur);
+    border: 1px solid var(--glass-border);
+    border-radius: var(--r-pill);
+    padding: 0.24rem 0.72rem;
+    box-shadow: var(--glass-pill-shadow);
     cursor: pointer;
     text-align: left;
     max-width: 100%;
@@ -3618,28 +3603,39 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .stage-place-btn:hover {
+    border-color: var(--sodium);
+  }
   .pill-group {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.24rem;
+    gap: 0.22rem;
   }
   .pill-group button,
-  .pill-group .iso-snap,
   .hud-btn {
-    font-size: 0.7rem;
-    padding: 0.2rem 0.46rem;
-    border-radius: 7px;
-    border: 1px solid rgba(255, 255, 255, 0.22);
-    background: rgba(15, 23, 42, 0.78);
-    color: #f1f5f9;
+    min-height: 30px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 0.2rem 0.56rem;
+    border-radius: var(--r-pill);
+    border: 1px solid var(--glass-border);
+    background: var(--glass-bg-strong);
+    backdrop-filter: var(--glass-blur);
+    box-shadow: var(--glass-pill-shadow);
+    color: var(--paper);
     cursor: pointer;
     white-space: nowrap;
+  }
+  .pill-group button:hover,
+  .hud-btn:hover {
+    background: var(--glass-bg-hover);
+    border-color: var(--sodium);
   }
   .pill-group button.active {
     background: var(--sodium);
     color: var(--ink-on-accent);
     border-color: transparent;
-    font-weight: 600;
+    font-weight: 700;
   }
   .dir-field {
     display: flex;
@@ -3663,7 +3659,6 @@
   }
   @media (pointer: coarse) {
     .pill-group button,
-    .pill-group .iso-snap,
     .hud-btn {
       min-height: 44px;
       min-width: 44px;
@@ -3671,19 +3666,24 @@
     }
   }
   @media (max-width: 640px) {
-    .desktop-only-hud {
-      display: none;
-    }
     .hud-top-bar {
-      flex-direction: column;
-      align-items: stretch;
-      gap: 0.24rem;
+      top: 0.45rem;
+      left: 0.45rem;
+      right: 0.45rem;
+      gap: 0.3rem;
     }
     .hud-top-left {
-      max-width: 100%;
+      flex: 1;
+      min-width: 0;
+      max-width: calc(100% - 9.8rem);
     }
-    .hud-top-right {
-      justify-content: flex-end;
+    .hud-top-row {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .hud-top-row::-webkit-scrollbar {
+      display: none;
     }
     .pill-group {
       flex-wrap: nowrap;
@@ -3731,21 +3731,21 @@
   }
   .director-drawer {
     position: absolute;
-    left: 0.75rem;
+    right: 0.55rem;
     top: 3.35rem;
     z-index: 15;
-    width: min(260px, calc(100% - 1.5rem));
-    background: rgba(15, 20, 32, 0.88);
-    backdrop-filter: blur(8px);
-    color: #f1f5f9;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    border-radius: 10px;
+    width: min(260px, calc(100% - 1.1rem));
+    background: var(--glass-bg-strong);
+    backdrop-filter: var(--glass-blur);
+    color: var(--paper);
+    border: 1px solid var(--glass-border);
+    border-radius: var(--r-lg);
     padding: 0.65rem;
     display: flex;
     flex-direction: column;
     gap: 0.45rem;
     font-size: 0.76rem;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    box-shadow: var(--glass-shadow);
   }
   .director-drawer select,
   .director-drawer input[type='range'] {

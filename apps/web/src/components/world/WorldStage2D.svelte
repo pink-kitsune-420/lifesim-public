@@ -3,6 +3,8 @@
   import { fieldRows, type FieldRow } from './paint-fields-2d';
   import { skylineAt } from '../../lib/world/skyline';
   import { talkPartnerOf } from '../../lib/world/world-talk';
+  import WorldCameraMenu from './WorldCameraMenu.svelte';
+  let cameraMenuOpen = $state(false);
   import { onDestroy, onMount, untrack } from 'svelte';
   import { isTree, type OutdoorObject } from '../../lib/world/open-world';
   import { pickIndividual2D, regularFigure, regularPalette, regularPose } from '../../lib/rig2d/regular-figure';
@@ -4037,84 +4039,96 @@
         </div>
       {/if}
     </div>
-    <div class="hud-right">
-      {#if choreoActiveLabel}
-        <button type="button" class="hud-btn" data-world-choreo-stop onclick={() => worldChoreographySession.stop()}>
-          End: {choreoActiveLabel}
-        </button>
-      {/if}
-      <div class="pill-row" role="group" aria-label="Zoom">
-        <button type="button" aria-label="Zoom out" disabled={zoom <= ZOOM_MIN} onclick={() => setZoom(zoom / 1.2)}>−</button>
-        <button type="button" title="Reset zoom" onclick={() => setZoom(1)}>{Math.round(zoom * 100)}%</button>
-        <button type="button" aria-label="Zoom in" disabled={zoom >= ZOOM_MAX} onclick={() => setZoom(zoom * 1.2)}>+</button>
+    <WorldCameraMenu
+      bind:open={cameraMenuOpen}
+      toggleTestId="world-2d-controls-toggle"
+      panelTestId="world-2d-controls-panel"
+      {choreoActiveLabel}
+      onStopChoreo={() => worldChoreographySession.stop()}
+    >
+      <div class="wcm-section">
+        <span class="wcm-label">Zoom</span>
+        <div class="wcm-row" role="group" aria-label="Zoom">
+          <button type="button" class="wcm-chip" aria-label="Zoom out" disabled={zoom <= ZOOM_MIN} onclick={() => setZoom(zoom / 1.2)}>−</button>
+          <button type="button" class="wcm-chip" title="Reset zoom" onclick={() => setZoom(1)}>{Math.round(zoom * 100)}%</button>
+          <button type="button" class="wcm-chip" aria-label="Zoom in" disabled={zoom >= ZOOM_MAX} onclick={() => setZoom(zoom * 1.2)}>+</button>
+        </div>
       </div>
-      <div class="pill-row" role="group" aria-label="Camera">
-        <button type="button" aria-label="Turn left" title="Turn left (Q, or hold it)" onclick={() => turnBy(-1)}>⟲</button>
-        <button
-          type="button"
-          class="compass"
-          aria-label="Face north, {headingDeg}° round"
-          title="Face north. Drag with the right button, or two fingers, to look from any side."
-          onclick={() => lookFrom(0)}
-        >
-          <svg viewBox="-10 -10 20 20" width="18" height="18" aria-hidden="true" style:rotate="{-headingDeg}deg">
-            <path d="M0-9 4 0H-4Z" fill="#f59e0b" /><path d="M0 9 4 0H-4Z" fill="currentColor" opacity="0.55" />
-          </svg>
-        </button>
-        <button type="button" aria-label="Turn right" title="Turn right (R, or hold it)" onclick={() => turnBy(1)}>⟳</button>
-        <input
-          class="tilt"
-          type="range"
-          min={outdoors && !street.insideBuilding ? LOOK_UP : 0}
-          max="1"
-          step="0.05"
-          value={tilt}
-          aria-label="Tilt"
-          title={outdoors
-            ? 'Tilt: up at the sky, along the street, or down on it (Page Up, Page Down)'
-            : 'Tilt: along the room, or down on it (Page Up, Page Down)'}
-          oninput={(e) => setTilt(e.currentTarget.valueAsNumber)}
-        />
+      <div class="wcm-section">
+        <span class="wcm-label">Camera</span>
+        <div class="wcm-row" role="group" aria-label="Camera">
+          <button type="button" class="wcm-chip" aria-label="Turn left" title="Turn left (Q, or hold it)" onclick={() => turnBy(-1)}>⟲</button>
+          <button
+            type="button"
+            class="wcm-chip compass"
+            aria-label="Face north, {headingDeg}° round"
+            title="Face north. Drag with the right button, or two fingers, to look from any side."
+            onclick={() => lookFrom(0)}
+          >
+            <svg viewBox="-10 -10 20 20" width="18" height="18" aria-hidden="true" style:rotate="{-headingDeg}deg">
+              <path d="M0-9 4 0H-4Z" fill="#f59e0b" /><path d="M0 9 4 0H-4Z" fill="currentColor" opacity="0.55" />
+            </svg>
+          </button>
+          <button type="button" class="wcm-chip" aria-label="Turn right" title="Turn right (R, or hold it)" onclick={() => turnBy(1)}>⟳</button>
+          <input
+            class="tilt"
+            type="range"
+            min={outdoors && !street.insideBuilding ? LOOK_UP : 0}
+            max="1"
+            step="0.05"
+            value={tilt}
+            aria-label="Tilt"
+            title={outdoors
+              ? 'Tilt: up at the sky, along the street, or down on it (Page Up, Page Down)'
+              : 'Tilt: along the room, or down on it (Page Up, Page Down)'}
+            oninput={(e) => setTilt(e.currentTarget.valueAsNumber)}
+          />
+        </div>
       </div>
-      <select
-        class="hud-select"
-        aria-label="Camera help"
-        title={CAMERA_HELP.find((h) => h.id === help)?.about}
-        value={help}
-        onchange={(e) => setHelp(e.currentTarget.value as CameraHelp)}
-      >
-        {#each CAMERA_HELP as h (h.id)}
-          <option value={h.id}>{h.label}</option>
-        {/each}
-      </select>
-      <select class="hud-select" aria-label="Motion cadence" bind:value={cadenceOverride}>
-        {#each MOTION_CADENCE_OPTIONS as opt (opt.id)}
-          <option value={opt.id}>{opt.shortLabel}</option>
-        {/each}
-      </select>
-      <select
-        class="hud-select"
-        aria-label="Figure style"
-        value={figure2dMode}
-        onchange={(e) => setFigure2dMode(e.currentTarget.value as Figure2DMode)}
-      >
-        <option value="auto">Figure: Auto</option>
-        <option value="regular">Figure: Regular</option>
-        <option value="chibi">Figure: Chibi</option>
-      </select>
-      {#if adultAllowed}
-        <select
-          class="hud-select"
-          aria-label="Presentation"
-          value={activeWear}
-          onchange={(e) => changeWear(e.currentTarget.value as WorldDressState)}
-        >
-          <option value="clothed">Clothed</option>
-          <option value="basewear">Loungewear</option>
-          <option value="uncensored">Uncensored (18+)</option>
-        </select>
-      {/if}
-    </div>
+      <div class="wcm-section">
+        <span class="wcm-label">Display &amp; Style</span>
+        <div class="wcm-row">
+          <select
+            class="wcm-select"
+            aria-label="Camera help"
+            title={CAMERA_HELP.find((h) => h.id === help)?.about}
+            value={help}
+            onchange={(e) => setHelp(e.currentTarget.value as CameraHelp)}
+          >
+            {#each CAMERA_HELP as h (h.id)}
+              <option value={h.id}>{h.label}</option>
+            {/each}
+          </select>
+          <select class="wcm-select" aria-label="Motion cadence" bind:value={cadenceOverride}>
+            {#each MOTION_CADENCE_OPTIONS as opt (opt.id)}
+              <option value={opt.id}>{opt.shortLabel}</option>
+            {/each}
+          </select>
+          <select
+            class="wcm-select"
+            aria-label="Figure style"
+            value={figure2dMode}
+            onchange={(e) => setFigure2dMode(e.currentTarget.value as Figure2DMode)}
+          >
+            <option value="auto">Figure: Auto</option>
+            <option value="regular">Figure: Regular</option>
+            <option value="chibi">Figure: Chibi</option>
+          </select>
+          {#if adultAllowed}
+            <select
+              class="wcm-select"
+              aria-label="Presentation"
+              value={activeWear}
+              onchange={(e) => changeWear(e.currentTarget.value as WorldDressState)}
+            >
+              <option value="clothed">Clothed</option>
+              <option value="basewear">Loungewear</option>
+              <option value="uncensored">Uncensored (18+)</option>
+            </select>
+          {/if}
+        </div>
+      </div>
+    </WorldCameraMenu>
   </div>
 
   {#if !ui.stageInWorld && !talkingWith && !ui.chatOpen}<WorldStreetHud {street} notice={statusNotice} onUse={use} />{/if}
@@ -4172,27 +4186,24 @@
   }
   .hud-bar {
     position: absolute;
-    top: 0.45rem;
-    left: 0.45rem;
-    right: 0.45rem;
+    top: 0.55rem;
+    left: 0.55rem;
+    right: 0.55rem;
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
-    gap: 0.4rem;
+    gap: 0.45rem;
     pointer-events: none;
-  }
-  .hud-left,
-  .hud-right {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.28rem;
-    pointer-events: auto;
+    z-index: 4;
   }
   .hud-left {
+    display: flex;
     flex-direction: column;
     align-items: flex-start;
+    gap: 0.28rem;
     min-width: 0;
+    max-width: calc(100% - 10.5rem);
+    pointer-events: auto;
   }
   .stage-title {
     margin: 0;
@@ -4200,30 +4211,42 @@
   }
   .title-btn {
     font-family: var(--story);
-    font-size: 0.96rem;
+    font-size: 0.94rem;
     font-weight: 700;
-    color: #f8fafc;
-    background: rgba(15, 23, 42, 0.8);
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    border-radius: 7px;
-    padding: 0.18rem 0.5rem;
+    color: var(--paper);
+    background: var(--glass-bg-strong);
+    backdrop-filter: var(--glass-blur);
+    border: 1px solid var(--glass-border);
+    border-radius: var(--r-pill);
+    padding: 0.24rem 0.72rem;
+    box-shadow: var(--glass-pill-shadow);
     cursor: pointer;
+  }
+  .title-btn:hover {
+    border-color: var(--sodium);
   }
   .pill-row {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.24rem;
+    gap: 0.22rem;
   }
-  .pill-row button,
-  .hud-btn,
-  .hud-select {
-    font-size: 0.7rem;
-    padding: 0.2rem 0.46rem;
-    border-radius: 7px;
-    border: 1px solid rgba(255, 255, 255, 0.22);
-    background: rgba(15, 23, 42, 0.8);
-    color: #f1f5f9;
+  .pill-row button {
+    min-height: 30px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 0.2rem 0.56rem;
+    border-radius: var(--r-pill);
+    border: 1px solid var(--glass-border);
+    background: var(--glass-bg-strong);
+    backdrop-filter: var(--glass-blur);
+    box-shadow: var(--glass-pill-shadow);
+    color: var(--paper);
     cursor: pointer;
+    white-space: nowrap;
+  }
+  .pill-row button:hover {
+    background: var(--glass-bg-hover);
+    border-color: var(--sodium);
   }
   .pill-row button.active {
     background: var(--sodium);
@@ -4235,7 +4258,8 @@
     display: block;
   }
   .tilt {
-    width: 4.6rem;
+    flex: 1 1 5.5rem;
+    min-width: 4.6rem;
     accent-color: var(--sodium);
   }
   .joystick {
@@ -4263,21 +4287,21 @@
     }
   }
   @media (pointer: coarse) {
-    .pill-row button,
-    .hud-btn,
-    .hud-select {
+    .pill-row button {
       min-height: 44px;
       min-width: 44px;
     }
   }
   @media (max-width: 640px) {
+    .hud-bar {
+      top: 0.45rem;
+      left: 0.45rem;
+      right: 0.45rem;
+      gap: 0.3rem;
+    }
     .hud-left {
       flex: 1;
-    }
-    .hud-right {
-      flex: none;
-      flex-direction: column;
-      align-items: flex-end;
+      max-width: calc(100% - 9.8rem);
     }
     .pill-row {
       flex-wrap: nowrap;

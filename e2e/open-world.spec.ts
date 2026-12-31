@@ -20,9 +20,11 @@ test('the front door leads to a street you can walk, ride and see on the map', a
   await switchMode(page, 'Top-Down');
   const stage = page.getByTestId('world-stage-top-down');
 
+  await stage.getByTestId('world-2d-controls-toggle').click();
   const zoom = stage.getByRole('group', { name: 'Zoom' });
   await zoom.getByRole('button', { name: 'Zoom in' }).click();
   await expect(zoom.getByRole('button', { name: '120%' })).toBeVisible();
+  await page.keyboard.press('Escape');
 
   await stage.getByRole('button', { name: 'Go outside', exact: true }).click();
   await expect(page.getByTestId('world-door-prompt')).toContainText('Go back inside');
