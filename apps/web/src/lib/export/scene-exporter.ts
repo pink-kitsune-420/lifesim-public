@@ -1,0 +1,561 @@
+// Unified 3D scene, character, building & prop exporter for LifeSim Base Edition.
+// Exports clean collection-organized .glb, 3D-print .stl, and Blender Bundle .zip archives
+// with portable PBR materials, optional real SkinnedMesh armatures, and zero Svelte dependencies.
+
+import * as THREE from 'three';
+import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
+import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { createZipBlob } from '../rig3d/zip-store';
+import { buildExportLicenseNotice, generateBlenderSetupScript } from './blender-script';
+
+export type SceneExportLayer = 'characters' | 'furniture' | 'architecture' | 'vehicles' | 'cameraAndLights';
+export type SceneExportFormat = 'glb' | 'blender-zip' | 'stl';
+export type CharacterRigExportMode = 'rigged' | 'baked-pose';
+
+export const SCENE_COLLECTION_NAMES = {
+  characters: '01_Characters',
+  furniture: '02_Furniture_Props',
+  architecture: '03_Architecture',
+  vehicles: '04_Vehicles',
+  cameraAndLights: '05_Cameras_Lights',
+} as const;
+
+export interface SceneExportCharacterInput {
+  name: string;
+  root: THREE.Object3D;
+}
+
+export interface SceneExportInputs {
+  characters?: readonly SceneExportCharacterInput[];
+  furnitureAndProps?: readonly THREE.Object3D[];
+  architecture?: readonly THREE.Object3D[];
+  vehicles?: readonly THREE.Object3D[];
+  camera?: THREE.Camera | null;
+  lights?: readonly THREE.Light[];
+}
+
+export interface SceneExportOptions {
+  name: string;
+  format?: SceneExportFormat;
+  rigMode?: CharacterRigExportMode;
+  layers?: Partial<Record<SceneExportLayer, boolean>>;
+  radiusM?: number;
+  origin?: { x: number; y: number; z: number };
+  recenterToOrigin?: boolean;
+  useToonShading?: boolean;
+  artStyleId?: string;
+  worldName?: string;
+  placeName?: string;
+  roomName?: string | null;
+  timeLabel?: string;
+  skyColorHex?: string;
+  sunColorHex?: string;
+  sunDirection?: readonly [number, number, number];
+  sunIntensity?: number;
+  appVersion?: string;
+}
+
+export interface SceneExportStats {
+  meshCount: number;
+  triangleCount: number;
+  boneCount: number;
+  characterCount: number;
+  lightCount: number;
+  hasCamera: boolean;
+  collections: string[];
+}
+
+export interface SceneExportManifest {
+  format: 'lifesim-scene-export';
+  version: 1;
+  sceneName: string;
+  exportFormat: SceneExportFormat;
+  rigMode: CharacterRigExportMode;
+  worldName?: string;
+  placeName?: string;
+  roomName?: string | null;
+  artStyleId?: string;
+  timeLabel?: string;
+  radiusM?: number;
+  recenteredToOrigin: boolean;
+  stats: SceneExportStats;
+  files: string[];
+  exportedAt: string;
+}
+
+export interface SceneExportResult {
+  blob: Blob;
+  filename: string;
+  byteLength: number;
+  manifest: SceneExportManifest;
+  blenderScript?: string;
+}
+
+export function slugifyExportName(raw: string): string {
+  const cleaned = (raw || 'lifesim-scene')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return cleaned || 'lifesim-scene';
+}
+
+function shouldSkipObject(obj: THREE.Object3D): boolean {
+  return Boolean(
+    !obj.visible ||
+    obj.userData?.isOutline ||
+    obj.userData?.isStageHelper ||
+    obj.userData?.isDebugOverlay ||
+    obj instanceof THREE.Sprite ||
+    obj instanceof THREE.Line ||
+    obj instanceof THREE.LineSegments ||
+    obj instanceof THREE.Points,
+  );
+}
+
+/** Bake LifeSim custom procedural shaders (cel / eye / generic color) into glTF-portable PBR MeshStandardMaterial. */
+export function bakePortableMaterial(
+  material: THREE.Material,
+  cache: Map<THREE.Material, THREE.MeshStandardMaterial>,
+  created: THREE.MeshStandardMaterial[],
+): THREE.Material {
+  if (!(material instanceof THREE.ShaderMaterial)) return material;
+  const cached = cache.get(material);
+  if (cached) return cached;
+
+  let result: THREE.MeshStandardMaterial;
+  if (material.uniforms.uSclera) {
+    result = new THREE.MeshStandardMaterial({
+      color: (material.uniforms.uIrisMid?.value as THREE.Color | undefined) ?? new THREE.Color('#4f6d9a'),
+      roughness: 0.22,
+      metalness: 0.0,
+    });
+  } else if (material.uniforms.uColorBase && material.uniforms.uUseMap) {
+    const map = material.uniforms.uUseMap.value ? (material.uniforms.uMap?.value as THREE.Texture | null) : null;
+    result = new THREE.MeshStandardMaterial({
+      color: map ? 0xffffff : ((material.uniforms.uColorBase.value as THREE.Color | undefined) ?? 0xffffff),
+      ...(map ? { map } : {}),
+      side: material.side,
+      transparent: material.transparent,
+      alphaTest: (material.uniforms.uAlphaTest?.value as number | undefined) ?? 0,
+      roughness: 0.86,
+      metalness: 0.0,
+    });
+  } else {
+    const colorUniform = (material.uniforms.uColor?.value ?? material.uniforms.color?.value) as THREE.Color | number | string | undefined;
+    const mapUniform = (material.uniforms.uMap?.value ?? material.uniforms.map?.value) as THREE.Texture | null | undefined;
+    result = new THREE.MeshStandardMaterial({
+      color: mapUniform ? 0xffffff : colorUniform !== undefined ? colorUniform : 0xd8dce3,
+      ...(mapUniform ? { map: mapUniform } : {}),
+      side: material.side,
+      transparent: material.transparent,
+      roughness: 0.82,
+      metalness: 0.0,
+    });
+  }
+  result.name = material.name || 'LifeSim_Material';
+  cache.set(material, result);
+  created.push(result);
+  return result;
+}
+
+/** Bake a posed SkinnedMesh into a static THREE.Mesh using Three.js's built-in applyBoneTransform evaluation. */
+export function bakeSkinnedMeshToStatic(
+  mesh: THREE.SkinnedMesh,
+  materialCache: Map<THREE.Material, THREE.MeshStandardMaterial>,
+  createdMaterials: THREE.MeshStandardMaterial[],
+  createdGeometries: THREE.BufferGeometry[],
+): THREE.Mesh {
+  mesh.updateMatrixWorld(true);
+  mesh.skeleton?.update();
+
+  const srcGeo = mesh.geometry;
+  const posAttr = srcGeo.getAttribute('position');
+  const bakedGeo = srcGeo.clone();
+  const nextPos = bakedGeo.getAttribute('position');
+
+  if (posAttr && nextPos) {
+    const v = new THREE.Vector3();
+    for (let i = 0; i < posAttr.count; i++) {
+      v.fromBufferAttribute(posAttr, i);
+      mesh.applyBoneTransform(i, v);
+      nextPos.setXYZ(i, v.x, v.y, v.z);
+    }
+    nextPos.needsUpdate = true;
+  }
+  bakedGeo.deleteAttribute('skinIndex');
+  bakedGeo.deleteAttribute('skinWeight');
+  bakedGeo.computeVertexNormals();
+  createdGeometries.push(bakedGeo);
+
+  const bakedMat = Array.isArray(mesh.material)
+    ? mesh.material.map((m) => bakePortableMaterial(m, materialCache, createdMaterials))
+    : bakePortableMaterial(mesh.material, materialCache, createdMaterials);
+
+  const out = new THREE.Mesh(bakedGeo, bakedMat);
+  out.name = mesh.name || 'Character_Mesh';
+  out.position.copy(mesh.position);
+  out.quaternion.copy(mesh.quaternion);
+  out.scale.copy(mesh.scale);
+  return out;
+}
+
+function applySphericalFaceNormalsIfNeeded(mesh: THREE.Mesh, createdGeometries: THREE.BufferGeometry[]): void {
+  const mat = mesh.material;
+  if (!(mat instanceof THREE.ShaderMaterial) || !(mat.uniforms.uFaceNormalBlend?.value > 0)) return;
+  const headCenter = mat.uniforms.uHeadCenterLocal?.value as THREE.Vector3 | undefined;
+  if (!headCenter) return;
+  const geometry = mesh.geometry.clone();
+  const positions = geometry.getAttribute('position');
+  const normals = geometry.getAttribute('normal');
+  if (!positions || !normals) {
+    geometry.dispose();
+    return;
+  }
+  createdGeometries.push(geometry);
+  const normal = new THREE.Vector3();
+  const sphere = new THREE.Vector3();
+  const blend = Number(mat.uniforms.uFaceNormalBlend.value);
+  for (let i = 0; i < normals.count; i++) {
+    sphere.fromBufferAttribute(positions, i).sub(headCenter).normalize();
+    normal.fromBufferAttribute(normals, i).lerp(sphere, blend).normalize();
+    normals.setXYZ(i, normal.x, normal.y, normal.z);
+  }
+  normals.needsUpdate = true;
+  mesh.geometry = geometry;
+}
+
+function stripAndBakeTree(
+  root: THREE.Object3D,
+  rigMode: CharacterRigExportMode,
+  materialCache: Map<THREE.Material, THREE.MeshStandardMaterial>,
+  createdMaterials: THREE.MeshStandardMaterial[],
+  createdGeometries: THREE.BufferGeometry[],
+): void {
+  const toRemove: THREE.Object3D[] = [];
+  const toReplace: Array<{ oldObj: THREE.SkinnedMesh; nextObj: THREE.Mesh }> = [];
+
+  root.traverse((obj) => {
+    if (obj !== root && shouldSkipObject(obj)) {
+      toRemove.push(obj);
+      return;
+    }
+    if (obj instanceof THREE.SkinnedMesh && rigMode === 'baked-pose') {
+      toReplace.push({ oldObj: obj, nextObj: bakeSkinnedMeshToStatic(obj, materialCache, createdMaterials, createdGeometries) });
+      return;
+    }
+    if (obj instanceof THREE.Mesh) {
+      applySphericalFaceNormalsIfNeeded(obj, createdGeometries);
+      obj.material = Array.isArray(obj.material)
+        ? obj.material.map((m) => bakePortableMaterial(m, materialCache, createdMaterials))
+        : bakePortableMaterial(obj.material, materialCache, createdMaterials);
+    }
+  });
+
+  for (const r of toRemove) r.parent?.remove(r);
+  for (const { oldObj, nextObj } of toReplace) {
+    const parent = oldObj.parent;
+    if (!parent) continue;
+    parent.add(nextObj);
+    parent.remove(oldObj);
+  }
+}
+
+function countTrianglesAndStats(root: THREE.Scene, characterCount: number, collections: string[]): SceneExportStats {
+  let meshCount = 0;
+  let triangleCount = 0;
+  let boneCount = 0;
+  let lightCount = 0;
+  let hasCamera = false;
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Bone) boneCount += 1;
+    else if (obj instanceof THREE.Light) lightCount += 1;
+    else if (obj instanceof THREE.Camera) hasCamera = true;
+    else if (obj instanceof THREE.Mesh) {
+      meshCount += 1;
+      const geo = obj.geometry;
+      const tri = geo.index ? geo.index.count / 3 : (geo.getAttribute('position')?.count ?? 0) / 3;
+      const instances = obj instanceof THREE.InstancedMesh ? obj.count : 1;
+      triangleCount += Math.round(tri * Math.max(1, instances));
+    }
+  });
+  return { meshCount, triangleCount, boneCount, characterCount, lightCount, hasCamera, collections };
+}
+
+function pruneGroupByRadius(group: THREE.Object3D, radiusM: number, origin: THREE.Vector3, depth = 0): void {
+  const box = new THREE.Box3();
+  const center = new THREE.Vector3();
+  const size = new THREE.Vector3();
+  const r2 = radiusM * radiusM;
+  const pruned: THREE.Object3D[] = [];
+  for (const child of group.children) {
+    box.setFromObject(child);
+    if (box.isEmpty()) continue;
+    box.getCenter(center);
+    box.getSize(size);
+    const dx = center.x - origin.x;
+    const dz = center.z - origin.z;
+    const dist2 = dx * dx + dz * dz;
+    const span = Math.max(size.x, size.z);
+    if (depth < 1 && child.children.length > 0 && span > radiusM * 1.5) {
+      pruneGroupByRadius(child, radiusM, origin, depth + 1);
+      if (child.children.length === 0) pruned.push(child);
+      continue;
+    }
+    if (dist2 > r2) pruned.push(child);
+  }
+  for (const p of pruned) group.remove(p);
+}
+
+function cloneWithOptionalRadius(source: THREE.Object3D, radiusM: number | undefined, origin: THREE.Vector3 | null): THREE.Object3D | null {
+  if (shouldSkipObject(source)) return null;
+  source.updateWorldMatrix(true, true);
+  const cloned = source.clone(true);
+  if (radiusM && radiusM > 0 && origin) {
+    pruneGroupByRadius(cloned, radiusM, origin, 0);
+  }
+  return cloned;
+}
+
+export interface BuiltExportScene {
+  exportScene: THREE.Scene;
+  stats: SceneExportStats;
+  dispose: () => void;
+}
+
+/** Build a clean, collection-organized THREE.Scene ready for GLTFExporter or STLExporter without mutating live objects. */
+export function buildExportSceneRoot(inputs: SceneExportInputs, opts: SceneExportOptions): BuiltExportScene {
+  const layers = {
+    characters: opts.layers?.characters ?? true,
+    furniture: opts.layers?.furniture ?? true,
+    architecture: opts.layers?.architecture ?? true,
+    vehicles: opts.layers?.vehicles ?? true,
+    cameraAndLights: opts.layers?.cameraAndLights ?? opts.format !== 'stl',
+  };
+  const rigMode: CharacterRigExportMode = opts.format === 'stl' ? 'baked-pose' : (opts.rigMode ?? 'rigged');
+  const recenter = opts.recenterToOrigin ?? true;
+  const originVec = opts.origin ? new THREE.Vector3(opts.origin.x, opts.origin.y, opts.origin.z) : null;
+
+  const exportScene = new THREE.Scene();
+  exportScene.name = slugifyExportName(opts.name);
+
+  const materialCache = new Map<THREE.Material, THREE.MeshStandardMaterial>();
+  const createdMaterials: THREE.MeshStandardMaterial[] = [];
+  const createdGeometries: THREE.BufferGeometry[] = [];
+  const collections: string[] = [];
+
+  const attachCollection = (name: string): THREE.Group => {
+    const group = new THREE.Group();
+    group.name = name;
+    if (recenter && originVec) group.position.set(-originVec.x, -originVec.y, -originVec.z);
+    exportScene.add(group);
+    collections.push(name);
+    return group;
+  };
+
+  let characterCount = 0;
+  if (layers.characters && inputs.characters?.length) {
+    const col = attachCollection(SCENE_COLLECTION_NAMES.characters);
+    const chPos = new THREE.Vector3();
+    for (let i = 0; i < inputs.characters.length; i++) {
+      const ch = inputs.characters[i]!;
+      if (shouldSkipObject(ch.root)) continue;
+      ch.root.updateWorldMatrix(true, true);
+      if (i > 0 && opts.radiusM && opts.radiusM > 0 && originVec) {
+        ch.root.getWorldPosition(chPos);
+        if (Math.hypot(chPos.x - originVec.x, chPos.z - originVec.z) > opts.radiusM) continue;
+      }
+      const clone = rigMode === 'rigged' ? cloneSkinned(ch.root) : ch.root.clone(true);
+      clone.name = slugifyExportName(ch.name || 'character');
+      stripAndBakeTree(clone, rigMode, materialCache, createdMaterials, createdGeometries);
+      col.add(clone);
+      characterCount += 1;
+    }
+  }
+
+  if (layers.furniture && inputs.furnitureAndProps?.length) {
+    const col = attachCollection(SCENE_COLLECTION_NAMES.furniture);
+    for (const obj of inputs.furnitureAndProps) {
+      const cloned = cloneWithOptionalRadius(obj, opts.radiusM, originVec);
+      if (!cloned) continue;
+      stripAndBakeTree(cloned, 'baked-pose', materialCache, createdMaterials, createdGeometries);
+      col.add(cloned);
+    }
+  }
+
+  if (layers.architecture && inputs.architecture?.length) {
+    const col = attachCollection(SCENE_COLLECTION_NAMES.architecture);
+    for (const obj of inputs.architecture) {
+      const cloned = cloneWithOptionalRadius(obj, opts.radiusM, originVec);
+      if (!cloned) continue;
+      stripAndBakeTree(cloned, 'baked-pose', materialCache, createdMaterials, createdGeometries);
+      col.add(cloned);
+    }
+  }
+
+  if (layers.vehicles && inputs.vehicles?.length) {
+    const col = attachCollection(SCENE_COLLECTION_NAMES.vehicles);
+    for (const obj of inputs.vehicles) {
+      const cloned = cloneWithOptionalRadius(obj, opts.radiusM, originVec);
+      if (!cloned) continue;
+      stripAndBakeTree(cloned, 'baked-pose', materialCache, createdMaterials, createdGeometries);
+      col.add(cloned);
+    }
+  }
+
+  if (layers.cameraAndLights && opts.format !== 'stl') {
+    const hasCam = Boolean(inputs.camera);
+    const validLights = (inputs.lights ?? []).filter(
+      (l) => l instanceof THREE.DirectionalLight || l instanceof THREE.PointLight || l instanceof THREE.SpotLight,
+    );
+    if (hasCam || validLights.length > 0) {
+      const col = attachCollection(SCENE_COLLECTION_NAMES.cameraAndLights);
+      if (inputs.camera) {
+        inputs.camera.updateWorldMatrix(true, false);
+        const camClone = inputs.camera.clone();
+        camClone.name = 'Active_Camera';
+        col.add(camClone);
+      }
+      for (let i = 0; i < validLights.length; i++) {
+        const src = validLights[i]!;
+        const lightClone = src.clone(false);
+        lightClone.name = src.name || `Light_${i + 1}`;
+        col.add(lightClone);
+      }
+    }
+  }
+
+  exportScene.updateMatrixWorld(true);
+  const stats = countTrianglesAndStats(exportScene, characterCount, collections);
+  return {
+    exportScene,
+    stats,
+    dispose: () => {
+      for (const m of createdMaterials) m.dispose();
+      for (const g of createdGeometries) g.dispose();
+    },
+  };
+}
+
+function buildManifest(opts: SceneExportOptions, format: SceneExportFormat, stats: SceneExportStats, files: string[]): SceneExportManifest {
+  return {
+    format: 'lifesim-scene-export',
+    version: 1,
+    sceneName: opts.name || 'LifeSim Scene',
+    exportFormat: format,
+    rigMode: format === 'stl' ? 'baked-pose' : (opts.rigMode ?? 'rigged'),
+    ...(opts.worldName ? { worldName: opts.worldName } : {}),
+    ...(opts.placeName ? { placeName: opts.placeName } : {}),
+    ...(opts.roomName !== undefined ? { roomName: opts.roomName } : {}),
+    ...(opts.artStyleId ? { artStyleId: opts.artStyleId } : {}),
+    ...(opts.timeLabel ? { timeLabel: opts.timeLabel } : {}),
+    ...(opts.radiusM ? { radiusM: opts.radiusM } : {}),
+    recenteredToOrigin: opts.recenterToOrigin ?? true,
+    stats,
+    files,
+    exportedAt: new Date().toISOString(),
+  };
+}
+
+/** Export a scene as a portable binary glTF 2.0 `.glb` Blob. */
+export async function exportSceneToGlb(inputs: SceneExportInputs, opts: SceneExportOptions): Promise<SceneExportResult> {
+  const slug = slugifyExportName(opts.name);
+  const filename = `${slug}.glb`;
+  const built = buildExportSceneRoot(inputs, { ...opts, format: 'glb' });
+  try {
+    const exporter = new GLTFExporter();
+    const out = await exporter.parseAsync(built.exportScene, { binary: true });
+    const blob =
+      out instanceof ArrayBuffer ? new Blob([out], { type: 'model/gltf-binary' }) : new Blob([JSON.stringify(out)], { type: 'model/gltf+json' });
+    const manifest = buildManifest(opts, 'glb', built.stats, [filename]);
+    return { blob, filename, byteLength: blob.size, manifest };
+  } finally {
+    built.dispose();
+  }
+}
+
+/** Export a posed scene or character as a binary `.stl` mesh ready for 3D printing. */
+export async function exportSceneToStl(inputs: SceneExportInputs, opts: SceneExportOptions): Promise<SceneExportResult> {
+  const slug = slugifyExportName(opts.name);
+  const filename = `${slug}.stl`;
+  const built = buildExportSceneRoot(inputs, {
+    ...opts,
+    format: 'stl',
+    rigMode: 'baked-pose',
+    layers: { ...opts.layers, cameraAndLights: false },
+  });
+  try {
+    const exporter = new STLExporter();
+    const raw = exporter.parse(built.exportScene, { binary: true }) as unknown as DataView | ArrayBuffer | Uint8Array;
+    let blob: Blob;
+    if (raw instanceof DataView) {
+      const copy = new Uint8Array(raw.byteLength);
+      copy.set(new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength));
+      blob = new Blob([copy.buffer], { type: 'model/stl' });
+    } else if (raw instanceof Uint8Array) {
+      const copy = new Uint8Array(raw.byteLength);
+      copy.set(raw);
+      blob = new Blob([copy.buffer], { type: 'model/stl' });
+    } else {
+      blob = new Blob([raw], { type: 'model/stl' });
+    }
+    const manifest = buildManifest(opts, 'stl', built.stats, [filename]);
+    return { blob, filename, byteLength: blob.size, manifest };
+  } finally {
+    built.dispose();
+  }
+}
+
+/** Export a full Blender Bundle `.zip` containing `<slug>.glb`, `setup_in_blender.py`, `manifest.json`, and `LICENSE-EXPORT.txt`. */
+export async function exportSceneToBlenderZip(inputs: SceneExportInputs, opts: SceneExportOptions): Promise<SceneExportResult> {
+  const slug = slugifyExportName(opts.name);
+  const glbFilename = `${slug}.glb`;
+  const zipFilename = `${slug}-blender-bundle.zip`;
+  const glbResult = await exportSceneToGlb(inputs, { ...opts, format: 'glb' });
+  const glbBytes = new Uint8Array(await glbResult.blob.arrayBuffer());
+
+  const blenderScript = generateBlenderSetupScript({
+    glbFilename,
+    sceneTitle: opts.name || 'LifeSim Scene',
+    worldName: opts.worldName,
+    placeName: opts.placeName,
+    roomName: opts.roomName,
+    useToonShading: opts.useToonShading,
+    skyColorHex: opts.skyColorHex,
+    sunColorHex: opts.sunColorHex,
+    sunDirection: opts.sunDirection,
+    sunIntensity: opts.sunIntensity,
+    artStyleId: opts.artStyleId,
+  });
+
+  const files = [glbFilename, 'setup_in_blender.py', 'manifest.json', 'LICENSE-EXPORT.txt'];
+  const manifest = buildManifest(opts, 'blender-zip', glbResult.manifest.stats, files);
+  const license = buildExportLicenseNotice({ appVersion: opts.appVersion, worldName: opts.worldName, placeName: opts.placeName });
+
+  const blob = createZipBlob([
+    { name: glbFilename, data: glbBytes },
+    { name: 'setup_in_blender.py', data: blenderScript },
+    { name: 'manifest.json', data: JSON.stringify(manifest, null, 2) },
+    { name: 'LICENSE-EXPORT.txt', data: license },
+  ]);
+  return { blob, filename: zipFilename, byteLength: blob.size, manifest, blenderScript };
+}
+
+/** Dispatch helper across `.glb`, `.stl`, and Blender Bundle `.zip`. */
+export function exportScene(inputs: SceneExportInputs, opts: SceneExportOptions): Promise<SceneExportResult> {
+  if (opts.format === 'stl') return exportSceneToStl(inputs, opts);
+  if (opts.format === 'blender-zip') return exportSceneToBlenderZip(inputs, opts);
+  return exportSceneToGlb(inputs, opts);
+}
+
+/** Trigger a browser file download for an exported Blob and revoke its object URL safely afterward. */
+export function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}

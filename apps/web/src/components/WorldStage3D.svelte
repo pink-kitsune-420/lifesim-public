@@ -1,6 +1,8 @@
 <script lang="ts">
   import { talkPartnerOf } from '../lib/world/world-talk';
   import WorldCameraMenu from './world/WorldCameraMenu.svelte';
+  import CreatorExportModal, { type CollectedExportScene } from './world/CreatorExportModal.svelte';
+  import { exportSceneToGlb, triggerBlobDownload } from '../lib/export/scene-exporter';
   import { AFLOAT, isSwimming } from '../lib/world/in-water';
   import { lieOf, MIDDLE } from '../lib/world/swim-body';
   import { waterTint } from '../lib/world/sea-floor';
@@ -237,6 +239,121 @@
   let viewControlsOpen = $state(false);
   let directorOpen = $state(false);
   let tvStudioOpen = $state(false);
+  let creatorExportOpen = $state(false);
+
+  function collectExportScene(): CollectedExportScene | null {
+    if (!scene || !worldCtrl) return null;
+    const g = session.game;
+    const me = worldCtrl.getPlayer();
+    const isOutdoors = street.inOpenStreet;
+    const curRoomId = street.insideBuilding ? street.insideRoomId : activeRoomId;
+    const roomName = !isOutdoors ? (roomsInPlace.find((r) => r.id === curRoomId)?.name ?? null) : null;
+
+    const architecture: THREE.Object3D[] = [];
+    const furnitureAndProps: THREE.Object3D[] = [];
+    const vehicles: THREE.Object3D[] = [];
+    let indoorBounds: { minX: number; maxX: number; minZ: number; maxZ: number } | null = null;
+    let fallbackRadiusM: number | undefined;
+    if (isOutdoors) {
+      if (streetScene?.group.visible) architecture.push(streetScene.group);
+      if (movers3D.group.visible && movers3D.group.children.length > 0) vehicles.push(movers3D.group);
+    } else if (builtRoom?.group.visible) {
+      architecture.push(builtRoom.group);
+    } else if (streetScene) {
+      const bldg = streetScene.getBuildingExportAt(me.x, me.z);
+      if (bldg) {
+        architecture.push(...bldg.architecture);
+        furnitureAndProps.push(...bldg.furniture);
+        indoorBounds = bldg.bounds;
+      } else if (streetScene.group.visible) {
+        architecture.push(streetScene.group);
+        fallbackRadiusM = 16;
+      }
+    }
+    if (actProps3D.group.visible && actProps3D.group.children.length > 0) {
+      furnitureAndProps.push(actProps3D.group);
+    }
+
+    const characters: Array<{ name: string; root: THREE.Object3D }> = [];
+    if (playerRig?.root.visible) {
+      characters.push({ name: g?.player.name || 'player', root: playerRig.root });
+    }
+    for (const [id, entry] of actorRigs.entries()) {
+      if (!entry.rig.root.visible) continue;
+      if (indoorBounds) {
+        if (entry.x < indoorBounds.minX || entry.x > indoorBounds.maxX || entry.z < indoorBounds.minZ || entry.z > indoorBounds.maxZ) continue;
+      } else if (fallbackRadiusM) {
+        if (Math.hypot(entry.x - me.x, entry.z - me.z) > fallbackRadiusM) continue;
+      }
+      const actorName = g?.world.characters[id]?.name || id;
+      characters.push({ name: actorName, root: entry.rig.root });
+    }
+    const activeCam = cameraMode === 'isometric-25d' ? orthoCam : perspCam;
+    const lights: THREE.Light[] = [];
+    if (keyLight) lights.push(keyLight);
+    if (fillLight) lights.push(fillLight);
+    if (rimLight) lights.push(rimLight);
+    if (ceilingLamp) lights.push(ceilingLamp);
+
+    const skyColorHex = scene.background instanceof THREE.Color ? `#${scene.background.getHexString()}` : '#6e8ec4';
+    const sunColorHex = keyLight ? `#${keyLight.color.getHexString()}` : '#fff5e0';
+    const sunDirVec = keyLight ? keyLight.position.clone().sub(keyLight.target.position).normalize() : new THREE.Vector3(0.45, 0.78, 0.42);
+    const rawStyle = g ? artStyleForCharacter(g, g.player.id) : 'editorial-realism';
+    const artStyleId = typeof rawStyle === 'string' ? rawStyle : rawStyle.id;
+
+    return {
+      inputs: {
+        characters,
+        architecture,
+        furnitureAndProps,
+        vehicles,
+        camera: activeCam,
+        lights,
+      },
+      defaults: {
+        worldName: g?.world.scenario ?? 'LifeSim World',
+        placeName,
+        roomName,
+        artStyleId,
+        origin: { x: me.x, y: me.y, z: me.z },
+        ...(fallbackRadiusM ? { radiusM: fallbackRadiusM } : {}),
+        skyColorHex,
+        sunColorHex,
+        sunDirection: [sunDirVec.x, sunDirVec.y, sunDirVec.z],
+        sunIntensity: keyLight ? Math.max(0.5, keyLight.intensity * 1.4) : 3.0,
+      },
+      isOutdoors,
+      summary: {
+        placeName,
+        roomName,
+        characterCount: characters.length,
+        artStyleId,
+      },
+    };
+  }
+
+  async function quickExportSceneGlb() {
+    const snap = collectExportScene();
+    if (!snap) {
+      statusNotice = 'Open a 3D scene first to export.';
+      return;
+    }
+    try {
+      const name = snap.summary.roomName ? `${snap.summary.placeName}-${snap.summary.roomName}` : snap.summary.placeName;
+      const res = await exportSceneToGlb(snap.inputs, {
+        ...snap.defaults,
+        name,
+        format: 'glb',
+        rigMode: 'rigged',
+        recenterToOrigin: true,
+        ...(snap.isOutdoors ? { radiusM: 40 } : {}),
+      });
+      triggerBlobDownload(res.blob, res.filename);
+      statusNotice = `Exported ${res.filename} (${res.manifest.stats.triangleCount.toLocaleString()} tris).`;
+    } catch (err) {
+      statusNotice = `Export failed: ${(err as Error).message || String(err)}`;
+    }
+  }
   let directorBodyLoop = $state<string>('auto');
   let directorModAnim = $state<string>('');
   let directorIntensity = $state(1.0);
@@ -3222,6 +3339,8 @@
         mpConnected={mp.connected}
         onOpenTvStudio={() => (tvStudioOpen = true)}
         onToggleDirector={() => (directorOpen = !directorOpen)}
+        onQuickExportGlb={() => void quickExportSceneGlb()}
+        onOpenCreatorExport={() => (creatorExportOpen = true)}
       >
         <div class="wcm-section">
           <span class="wcm-label">Camera &amp; Perspective</span>
@@ -3362,6 +3481,8 @@
     {#if tvStudioOpen}
       <ScreenTheaterModal onClose={() => (tvStudioOpen = false)} />
     {/if}
+
+    <CreatorExportModal open={creatorExportOpen} onClose={() => (creatorExportOpen = false)} collectScene={collectExportScene} />
 
     {#if directorOpen}
       <div class="director-drawer" data-testid="world-quick-director">

@@ -1536,6 +1536,55 @@ export class StreetScene {
     this.lastReveal = null;
   }
 
+  /** Collect the promoted modular building shell/cutaway, doors, and interior props at `(x, z)` for scene export. */
+  getBuildingExportAt(
+    x: number,
+    z: number,
+  ): {
+    architecture: THREE.Object3D[];
+    furniture: THREE.Object3D[];
+    bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+  } | null {
+    let best: NearEntry | null = null;
+    let bestDist2 = Infinity;
+    for (const entry of this.nearMeshes.values()) {
+      const { o } = entry;
+      const hw = o.w / 2 + 1.5;
+      const hd = o.d / 2 + 1.5;
+      if (Math.abs(x - o.x) <= hw && Math.abs(z - o.z) <= hd) {
+        const d2 = (x - o.x) * (x - o.x) + (z - o.z) * (z - o.z);
+        if (d2 < bestDist2) {
+          bestDist2 = d2;
+          best = entry;
+        }
+      }
+    }
+    if (!best) return null;
+    const { o } = best;
+    const cut = this.cutMeshes.get(o.id);
+    const architecture: THREE.Object3D[] = [cut?.group.visible ? cut.group : best.group];
+    const furniture: THREE.Object3D[] = [];
+    for (const dl of best.doors) {
+      if (dl.pivot.visible) furniture.push(dl.pivot);
+    }
+    for (const ad of best.applianceDoors) {
+      if (ad.root.visible) furniture.push(ad.root);
+    }
+    for (const tp of best.throwPillows) {
+      if (tp.root.visible) furniture.push(tp.root);
+    }
+    return {
+      architecture,
+      furniture,
+      bounds: {
+        minX: o.x - o.w / 2 - 1.2,
+        maxX: o.x + o.w / 2 + 1.2,
+        minZ: o.z - o.d / 2 - 1.2,
+        maxZ: o.z + o.d / 2 + 1.2,
+      },
+    };
+  }
+
   dispose(): void {
     for (const near of this.nearMeshes.values()) {
       this.group.remove(near.group);

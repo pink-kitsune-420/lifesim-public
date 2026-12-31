@@ -1,0 +1,295 @@
+// Generates a portable, zero-dependency Blender 3.6+ / 4.0+ setup script (`setup_in_blender.py`)
+// and license notice (`LICENSE-EXPORT.txt`) bundled alongside exported LifeSim `.glb` scenes.
+
+export interface BlenderScriptOptions {
+  glbFilename: string;
+  sceneTitle: string;
+  worldName?: string;
+  placeName?: string;
+  roomName?: string | null;
+  useToonShading?: boolean;
+  skyColorHex?: string;
+  sunColorHex?: string;
+  sunDirection?: readonly [number, number, number];
+  sunIntensity?: number;
+  artStyleId?: string;
+}
+
+function pyStr(value: string): string {
+  return JSON.stringify(value);
+}
+
+function hexToLinearRgbTuple(hex: string | undefined, fallback: readonly [number, number, number]): [number, number, number] {
+  if (!hex || !/^#?[0-9a-fA-F]{6}$/.test(hex.trim())) return [fallback[0], fallback[1], fallback[2]];
+  const clean = hex.trim().replace(/^#/, '');
+  const toLin = (c: number) => {
+    const s = c / 255;
+    return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  const r = Number.parseInt(clean.slice(0, 2), 16);
+  const g = Number.parseInt(clean.slice(2, 4), 16);
+  const b = Number.parseInt(clean.slice(4, 6), 16);
+  return [Number(toLin(r).toFixed(4)), Number(toLin(g).toFixed(4)), Number(toLin(b).toFixed(4))];
+}
+
+/** Generate a clean, self-contained Blender 3.6+ / 4.0+ Python setup script for an exported `.glb` bundle. */
+export function generateBlenderSetupScript(opts: BlenderScriptOptions): string {
+  const sky = hexToLinearRgbTuple(opts.skyColorHex, [0.42, 0.56, 0.78]);
+  const sun = hexToLinearRgbTuple(opts.sunColorHex, [1.0, 0.96, 0.88]);
+  const sunDir = opts.sunDirection ?? [0.45, 0.78, 0.42];
+  const sunEnergy = Math.max(0.2, Math.min(12, opts.sunIntensity ?? 3.0));
+  const label = [opts.sceneTitle, opts.placeName, opts.roomName].filter(Boolean).join(' — ') || 'LifeSim Scene';
+
+  return `"""
+LifeSim Scene Setup Script for Blender 3.6 LTS / 4.0+
+Scene: ${label.replace(/"""/g, "'''")}
+Usage:
+  1. Unzip this bundle into a folder.
+  2. Open Blender -> Scripting workspace -> Open this file -> Run Script.
+     (Or run headless: blender --python setup_in_blender.py)
+"""
+
+import math
+import os
+import sys
+
+try:
+    import bpy
+    from mathutils import Vector
+except ImportError:
+    print("This script must be run inside Blender (Scripting workspace or blender --python).")
+    sys.exit(1)
+
+# --- Creator Settings (toggle before running) ---
+GLB_FILENAME = ${pyStr(opts.glbFilename)}
+USE_TOON_SHADING = ${opts.useToonShading ? 'True' : 'False'}
+SETUP_WORLD_SKY = True
+FRAME_IMPORTED_CAMERA = True
+CLEAR_DEFAULT_CUBE = True
+
+SKY_COLOR_LINEAR = (${sky[0]}, ${sky[1]}, ${sky[2]}, 1.0)
+SUN_COLOR_LINEAR = (${sun[0]}, ${sun[1]}, ${sun[2]})
+SUN_DIRECTION = (${Number(sunDir[0].toFixed(4))}, ${Number(sunDir[1].toFixed(4))}, ${Number(sunDir[2].toFixed(4))})
+SUN_ENERGY = ${Number(sunEnergy.toFixed(2))}
+
+COLLECTION_NAMES = [
+    "01_Characters",
+    "02_Furniture_Props",
+    "03_Architecture",
+    "04_Vehicles",
+    "05_Cameras_Lights",
+]
+
+
+def resolve_glb_path():
+    base_dir = None
+    if "__file__" in globals():
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+    if (not base_dir or not os.path.exists(os.path.join(base_dir, GLB_FILENAME))) and bpy.data.filepath:
+        base_dir = os.path.dirname(bpy.data.filepath)
+    if not base_dir:
+        base_dir = os.getcwd()
+    return os.path.join(base_dir, GLB_FILENAME)
+
+
+def get_or_create_collection(name, parent):
+    col = bpy.data.collections.get(name)
+    if col is None:
+        col = bpy.data.collections.new(name)
+        parent.children.link(col)
+    elif col.name not in parent.children:
+        parent.children.link(col)
+    return col
+
+
+def move_tree_to_collection(obj, target_col, visited=None):
+    if visited is None:
+        visited = set()
+    if obj.name in visited:
+        return
+    visited.add(obj.name)
+    for col in list(obj.users_collection):
+        col.objects.unlink(obj)
+    target_col.objects.link(obj)
+    for child in obj.children:
+        move_tree_to_collection(child, target_col, visited)
+
+
+def clear_default_scene_objects():
+    for name in ("Cube", "Light", "Camera"):
+        obj = bpy.data.objects.get(name)
+        if obj is not None:
+            bpy.data.objects.remove(obj, do_unlink=True)
+
+
+def organize_collections(imported_objs):
+    scene_col = bpy.context.scene.collection
+    col_map = {name: get_or_create_collection(name, scene_col) for name in COLLECTION_NAMES}
+    for obj in imported_objs:
+        if obj.parent is not None:
+            continue
+        matched = None
+        for cname in COLLECTION_NAMES:
+            if obj.name == cname or obj.name.startswith(cname):
+                matched = col_map[cname]
+                break
+        if matched is not None:
+            for child in list(obj.children):
+                move_tree_to_collection(child, matched)
+            move_tree_to_collection(obj, matched)
+
+
+def setup_world_and_lighting(imported_objs):
+    scene = bpy.context.scene
+    if SETUP_WORLD_SKY:
+        if scene.world is None:
+            scene.world = bpy.data.worlds.new("LifeSim_World")
+        scene.world.use_nodes = True
+        nt = scene.world.node_tree
+        bg = next((n for n in nt.nodes if n.type == "BACKGROUND"), None)
+        if bg is None:
+            bg = nt.nodes.new("ShaderNodeBackground")
+        bg.inputs[0].default_value = SKY_COLOR_LINEAR
+        bg.inputs[1].default_value = 0.7
+
+    lights = [o for o in imported_objs if o.type == "LIGHT"]
+    if not lights:
+        sun_data = bpy.data.lights.new(name="LifeSim_Sun", type="SUN")
+        sun_data.color = SUN_COLOR_LINEAR
+        sun_data.energy = SUN_ENERGY
+        sun_obj = bpy.data.objects.new(name="LifeSim_Sun", object_data=sun_data)
+        target_col = get_or_create_collection("05_Cameras_Lights", scene.collection)
+        target_col.objects.link(sun_obj)
+        # Convert Three.js Y-up vector into Blender Z-up roughly
+        vec = Vector((SUN_DIRECTION[0], -SUN_DIRECTION[2], SUN_DIRECTION[1]))
+        if vec.length > 0.001:
+            sun_obj.rotation_euler = vec.to_track_quat("Z", "Y").to_euler()
+        else:
+            sun_obj.rotation_euler = (math.radians(48), 0.0, math.radians(32))
+
+    if FRAME_IMPORTED_CAMERA:
+        cams = [o for o in imported_objs if o.type == "CAMERA"]
+        if cams:
+            scene.camera = cams[0]
+
+
+def configure_render_engine():
+    scene = bpy.context.scene
+    engine_ids = [item.identifier for item in bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items]
+    if "BLENDER_EEVEE_NEXT" in engine_ids:
+        scene.render.engine = "BLENDER_EEVEE_NEXT"
+    elif "BLENDER_EEVEE" in engine_ids:
+        scene.render.engine = "BLENDER_EEVEE"
+
+
+def apply_toon_shader(mat):
+    if not mat.use_nodes or not mat.node_tree:
+        return
+    nt = mat.node_tree
+    bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+    out_node = next((n for n in nt.nodes if n.type == "OUTPUT_MATERIAL"), None)
+    if bsdf is None or out_node is None:
+        return
+
+    base_input = bsdf.inputs.get("Base Color")
+    base_color = tuple(base_input.default_value) if base_input else (0.8, 0.8, 0.8, 1.0)
+    tex_link = base_input.links[0].from_socket if (base_input and base_input.is_linked) else None
+
+    diffuse = nt.nodes.new("ShaderNodeBsdfDiffuse")
+    diffuse.inputs[0].default_value = (1.0, 1.0, 1.0, 1.0)
+    diffuse.location = (bsdf.location.x - 420, bsdf.location.y + 180)
+
+    s2rgb = nt.nodes.new("ShaderNodeShaderToRGB")
+    s2rgb.location = (bsdf.location.x - 220, bsdf.location.y + 180)
+    nt.links.new(diffuse.outputs[0], s2rgb.inputs[0])
+
+    ramp = nt.nodes.new("ShaderNodeValToRGB")
+    ramp.location = (bsdf.location.x - 20, bsdf.location.y + 180)
+    ramp.color_ramp.interpolation = "CONSTANT"
+    ramp.color_ramp.elements[0].position = 0.0
+    ramp.color_ramp.elements[0].color = (0.58, 0.56, 0.64, 1.0)
+    ramp.color_ramp.elements[1].position = 0.36
+    ramp.color_ramp.elements[1].color = (1.0, 1.0, 1.0, 1.0)
+    nt.links.new(s2rgb.outputs[0], ramp.inputs[0])
+
+    mix_node = None
+    try:
+        mix_node = nt.nodes.new("ShaderNodeMix")
+        mix_node.data_type = "RGBA"
+        mix_node.blend_type = "MULTIPLY"
+        mix_node.inputs[0].default_value = 1.0
+        mix_node.inputs[6].default_value = base_color
+        if tex_link is not None:
+            nt.links.new(tex_link, mix_node.inputs[6])
+        nt.links.new(ramp.outputs[0], mix_node.inputs[7])
+        color_out = mix_node.outputs[2]
+    except Exception:
+        mix_node = nt.nodes.new("ShaderNodeMixRGB")
+        mix_node.blend_type = "MULTIPLY"
+        mix_node.inputs[0].default_value = 1.0
+        mix_node.inputs[1].default_value = base_color
+        if tex_link is not None:
+            nt.links.new(tex_link, mix_node.inputs[1])
+        nt.links.new(ramp.outputs[0], mix_node.inputs[2])
+        color_out = mix_node.outputs[0]
+
+    mix_node.location = (bsdf.location.x + 220, bsdf.location.y + 180)
+    nt.links.new(color_out, out_node.inputs[0])
+
+
+def main():
+    glb_path = resolve_glb_path()
+    if not os.path.exists(glb_path):
+        raise FileNotFoundError(f"Could not find {GLB_FILENAME} at {glb_path}")
+
+    if CLEAR_DEFAULT_CUBE:
+        clear_default_scene_objects()
+
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=glb_path)
+    imported = [o for o in bpy.data.objects if o not in before]
+
+    organize_collections(imported)
+    setup_world_and_lighting(imported)
+    configure_render_engine()
+
+    if USE_TOON_SHADING:
+        seen_mats = set()
+        for obj in imported:
+            if obj.type != "MESH" or not obj.data or not getattr(obj.data, "materials", None):
+                continue
+            for mat in obj.data.materials:
+                if mat and mat.name not in seen_mats:
+                    seen_mats.add(mat.name)
+                    apply_toon_shader(mat)
+
+    print(f"[LifeSim] Imported {len(imported)} object(s) from {GLB_FILENAME} into organized collections.")
+
+
+if __name__ == "__main__":
+    main()
+`;
+}
+
+/** Generate the portable Apache-2.0 / creator-rights notice included inside exported bundles. */
+export function buildExportLicenseNotice(meta: { appVersion?: string; worldName?: string; placeName?: string } = {}): string {
+  const version = meta.appVersion ? ` (${meta.appVersion})` : '';
+  const where = [meta.worldName, meta.placeName].filter(Boolean).join(' / ');
+  return [
+    `LifeSim Base Edition Scene Export${version}`,
+    where ? `Source Scene: ${where}` : '',
+    '',
+    '1. LifeSim Base Edition engine code and built-in procedural assets are',
+    '   licensed under the Apache License, Version 2.0 (Apache-2.0).',
+    '   See THIRD_PARTY_NOTICES.md in the LifeSim repository for attribution.',
+    '',
+    '2. Characters, rooms, layouts, stories, and custom edits you create',
+    '   belong to you. You are free to render, remix, rig, print, or import',
+    '   them into Blender, Godot, Unity, Unreal, or other 3D tools.',
+    '',
+    '3. Keep exported scenes compliant with applicable laws and platform',
+    '   rules when sharing publicly.',
+  ]
+    .filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
+    .join('\n');
+}
