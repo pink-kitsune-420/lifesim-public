@@ -6,6 +6,7 @@
   import { loadVrmOrGlbFromBuffer } from '../lib/rig3d/vrm-loader';
   import { canRenderCustomMeshOverrides, customAssetOverrides, makeOverrideSlotKey } from '../lib/export/asset-importer';
   import { exportSceneToGlb, triggerBlobDownload } from '../lib/export/scene-exporter';
+  import { stageCurrentWorldLocation } from '../lib/scene3d/scene3d-bridge';
   import { passports } from '../lib/passports.svelte';
   import { propEraForKit } from '../lib/world/era-props';
   import { AFLOAT, isSwimming } from '../lib/world/in-water';
@@ -3466,6 +3467,42 @@
         onToggleDirector={() => (directorOpen = !directorOpen)}
         onQuickExportGlb={() => void quickExportSceneGlb()}
         onOpenCreatorExport={() => (creatorExportOpen = true)}
+        onStageInSceneStudio={() => {
+          const g = session.game;
+          const ctrl = worldCtrl;
+          if (!g || !ctrl) return;
+          const place = g.world.places[g.player.location];
+          if (!place) return;
+          const zone = ctrl.getZone();
+          const me = ctrl.getPlayer();
+          const isExt = zone.kind === 'exterior';
+          const npcs = (isExt ? ctrl.getNpcsPresent() : ctrl.getNpcsInRoom()).slice(0, 3);
+          stageCurrentWorldLocation({
+            game: g,
+            place,
+            roomId: isExt ? null : zone.room.id,
+            mode: isExt ? 'exterior' : 'interior',
+            worldX: isExt ? me.x : 0,
+            worldZ: isExt ? me.z : 0,
+            timeMinutes: minuteOfDay(g.world.time),
+            weather: weatherOver(g.world)?.id ?? 'clear',
+            actors: [me, ...npcs].map((a) => {
+              const pal = palettes.of(g, session.version, a, undefined, adultAllowed);
+              return {
+                id: a.id,
+                name: a.name,
+                palette: pal,
+                x: isExt ? a.x - me.x : a.x,
+                y: a.y,
+                z: isExt ? a.z - me.z : a.z,
+                yawRad: a.yawRad,
+                clip: a.motion || 'idle',
+                expression: 'neutral',
+                wear: pal.dressState === 'uncensored' ? 'uncensored' : pal.dressState === 'basewear' ? 'basewear' : 'clothed',
+              };
+            }),
+          });
+        }}
       >
         <div class="wcm-section">
           <span class="wcm-label">Camera &amp; Perspective</span>

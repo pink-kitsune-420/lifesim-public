@@ -16,6 +16,7 @@
     onToggleDirector,
     onQuickExportGlb,
     onOpenCreatorExport,
+    onStageInSceneStudio,
     children,
   }: {
     open?: boolean;
@@ -30,6 +31,7 @@
     onToggleDirector?: () => void;
     onQuickExportGlb?: () => void;
     onOpenCreatorExport?: () => void;
+    onStageInSceneStudio?: () => void;
     children: Snippet;
   } = $props();
 
@@ -221,6 +223,19 @@
                 }}
               >
                 Creator Export Studio…
+              </button>
+            {/if}
+            {#if onStageInSceneStudio}
+              <button
+                type="button"
+                class="wcm-chip"
+                data-testid="world-stage-3d-studio-btn"
+                onclick={() => {
+                  close();
+                  onStageInSceneStudio();
+                }}
+              >
+                Stage Here (3D Studio)
               </button>
             {/if}
             {#if mpAllowed}
