@@ -127,10 +127,11 @@ describe('Live interactions state machine & Phase 1 polish', () => {
     expect(BED_REST_POSES.length).toBeGreaterThanOrEqual(4);
     expect(COUCH_REST_POSES.length).toBeGreaterThanOrEqual(4);
 
-    // Couch starts with calm lounging & NO forced prop
+    // Couch starts with calm upright sitting & NO forced prop
     const couch = startCouchLive(game, pid);
-    expect(couch.restPose).toBe('lounging');
+    expect(couch.restPose).toBe('seated');
     expect(couch.couchProp).toBe('none');
+    expect(setHomeRestPose(game, pid, 'lounging')?.restPose).toBe('lounging');
     expect(setHomeRestPose(game, pid, 'lying-reclined')?.restPose).toBe('lying-reclined');
     expect(setHomeRestPose(game, pid, 'seated')?.restPose).toBe('seated');
     expect(setCouchProp(game, pid, 'book')?.couchProp).toBe('book');

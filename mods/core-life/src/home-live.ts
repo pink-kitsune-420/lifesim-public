@@ -965,7 +965,7 @@ export function startCouchLive(
     domain: 'couch',
     startedAt: game.world.time,
     step: 0,
-    restPose: 'lounging',
+    restPose: 'seated',
     seatKind: opts.seatKind ?? 'sofa',
     seatSlot: 0,
     nudgeX: 0,
