@@ -473,9 +473,8 @@ describe('a house in front of you', () => {
 });
 
 describe('2D bare-hand shading', () => {
-  it('uses a side-lit horizontal wash on bare hands instead of a dark top-to-bottom glove gradient', () => {
-    const gradients: Array<[number, number, number, number]> = [];
-    const fakeGrad = { addColorStop() {} };
+  it('uses soft continuous skin shading on bare hands instead of the harsh cloth cel wash', () => {
+    const gradients: Array<{ coords: [number, number, number, number]; stops: Array<[number, string]> }> = [];
     const baseCtx: Record<string, unknown> = {
       fillStyle: '',
       strokeStyle: '',
@@ -483,8 +482,13 @@ describe('2D bare-hand shading', () => {
       lineCap: 'round',
       lineJoin: 'round',
       createLinearGradient(x0: number, y0: number, x1: number, y1: number) {
-        gradients.push([x0, y0, x1, y1]);
-        return fakeGrad;
+        const entry = { coords: [x0, y0, x1, y1] as [number, number, number, number], stops: [] as Array<[number, string]> };
+        gradients.push(entry);
+        return {
+          addColorStop(offset: number, color: string) {
+            entry.stops.push([offset, color]);
+          },
+        };
       },
     };
     const ctx = new Proxy(baseCtx, {
@@ -528,8 +532,11 @@ describe('2D bare-hand shading', () => {
       });
       const draw = illustrator(ctx, realFrame, palette, style, 'cel', false);
       draw.arm('l');
-      expect(gradients.some(([, y0, , y1]) => y0 === 5 && y1 === 5)).toBe(true);
-      expect(gradients.some(([x0, y0, x1, y1]) => x0 === -3 && y0 === 1 && x1 === 3 && y1 === 6)).toBe(false);
+      const handGrad = gradients.find(({ coords: [x0, y0, x1, y1] }) => x0 === -3.5 && y0 === 5 && x1 === 4.5 && y1 === 5);
+      expect(handGrad).toBeDefined();
+      expect(handGrad!.stops.map(([o]) => o)).toEqual([0, 0.55, 1]);
+      expect(handGrad!.stops.some(([o]) => o === 0.625 || o === 0.63)).toBe(false);
+      expect(gradients.some(({ coords: [x0, y0, x1, y1] }) => x0 === -3 && y0 === 1 && x1 === 3 && y1 === 6)).toBe(false);
     } finally {
       globalThis.Path2D = origPath2D;
       globalThis.DOMMatrix = origDOMMatrix;
