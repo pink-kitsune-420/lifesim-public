@@ -78,6 +78,7 @@ export interface ActorBillboardEntry {
   pitchDeg?: number;
   couchLying?: boolean;
   restSeatFacingRad?: number;
+  mosaic?: boolean;
   illustration: Illustration;
   style: ArtStylePreset;
   styleId: string;
@@ -152,6 +153,8 @@ function buildCacheKey(e: ActorBillboardEntry, dpr: number): string {
     e.actor.motion ?? '',
     e.actor.fight ? `${e.actor.fight.stance}:${Math.round(e.animElapsed * 15)}` : '',
     e.projected ? Math.round(e.animElapsed * 30) : '',
+    e.couchLying ? 'hl' : '',
+    e.mosaic ? 'mz' : '',
     animKey,
   ].join('|');
 }
@@ -330,6 +333,33 @@ export class ActorBillboards2D {
           lost?.front(ctx);
           gear?.front();
           if (Math.cos(yawed) >= -0.3) swingTool();
+          if (e.mosaic) {
+            const jH = e.frame.joints.hips;
+            const jC = e.frame.joints.chest ?? e.frame.joints.neck;
+            if (jH && jC) {
+              const mW = Math.max(20, e.frame.hipWidthPx * 1.12);
+              const mH = Math.max(44, Math.abs(jH.y - jC.y) * 1.55 + e.frame.hipWidthPx * 0.78);
+              const mX = (jH.x + jC.x) / 2 - mW / 2;
+              const mY = Math.min(jH.y, jC.y) + Math.abs(jH.y - jC.y) * 0.04;
+              const cols = 6;
+              const rows = 8;
+              const cwCell = mW / cols;
+              const chCell = mH / rows;
+              const mTick = Math.floor(e.animElapsed * 4);
+              const mCols = ['#d8b4a0', '#c99f89', '#e2c5b3', '#9aa9bf', '#7f8fa6', '#b89482'];
+              ctx.save();
+              ctx.globalAlpha = 0.94;
+              for (let my = 0; my < rows; my++) {
+                for (let mx = 0; mx < cols; mx++) {
+                  if ((mx === 0 || mx === cols - 1) && (my === 0 || my === rows - 1)) continue;
+                  const h = Math.abs(Math.imul((mx * 73856093) ^ (my * 19349663) ^ (mTick * 83492791), 2654435761)) >>> 0;
+                  ctx.fillStyle = mCols[h % mCols.length]!;
+                  ctx.fillRect(mX + mx * cwCell, mY + my * chCell, cwCell + 0.5, chCell + 0.5);
+                }
+              }
+              ctx.restore();
+            }
+          }
           ctx.restore();
           slot.tex.needsUpdate = true;
         }

@@ -129,7 +129,8 @@
       homeLive &&
       (homeLive.domain === 'bed' ||
         homeLive.domain === 'couch' ||
-        (homeLive.domain === 'grooming' && (homeLive.groomingActivity === 'shower' || homeLive.groomingActivity === 'bath'))),
+        (homeLive.domain === 'grooming' &&
+          (homeLive.groomingActivity === 'shower' || homeLive.groomingActivity === 'bath' || homeLive.groomingActivity === 'toilet'))),
     ),
   );
 
@@ -476,7 +477,12 @@
           effectiveProp = 'bed-blanket';
         } else if (hState.domain === 'grooming') {
           clip = hState.groomingActivity === 'bath' ? 'lie-down' : hState.groomingActivity === 'toilet' ? 'sit-lean' : 'shower-wash';
-          effectiveProp = hState.groomingActivity === 'shower' || hState.groomingActivity === 'bath' ? 'shower-booth' : 'mirror-vanity';
+          effectiveProp =
+            hState.groomingActivity === 'toilet'
+              ? 'toilet-seat'
+              : hState.groomingActivity === 'shower' || hState.groomingActivity === 'bath'
+                ? 'shower-booth'
+                : 'mirror-vanity';
         } else if (hState.domain === 'wardrobe') {
           clip = hState.doorOpen === false ? 'open-door' : 'fold-laundry';
           effectiveProp = 'wardrobe-doors';

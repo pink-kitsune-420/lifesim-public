@@ -1038,6 +1038,7 @@ export class LiveStation3DProps {
         this.group.add(blanket);
       }
     } else if (hState.domain === 'grooming') {
+      if (hState.groomingActivity === 'toilet') return;
       if (hState.groomingActivity === 'shower' || hState.groomingActivity === 'bath') {
         // Real shower stall / bathtub: render ONLY clean translucent water droplets & soft steam puffs (zero mirror/vanity/pedestal!)
         const isBath = hState.groomingActivity === 'bath';

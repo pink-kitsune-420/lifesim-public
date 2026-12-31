@@ -11,7 +11,7 @@ export interface Perch {
   yaw: number;
   posture: WorldPosture;
   /** The furniture they're using: how high its top is, and where to put things on it, square to it from where they stand. */
-  on?: { surface: number; reach: { x: number; z: number }; foot: { x: number; z: number; w: number; d: number }; turns: number };
+  on?: { kind?: PropKind; surface: number; reach: { x: number; z: number }; foot: { x: number; z: number; w: number; d: number }; turns: number };
   /** Number of selectable cushions / sides on a multi-seat sofa, bench, or double bed. */
   seatSlots?: number;
 }
@@ -147,6 +147,7 @@ export function actPerch(
     const pos = side === 'on' ? { x: spot.x + nx, z: spot.z + nz } : clamp(spot.x + nx, spot.z + nz);
     const turns = ((Math.round(yaw / (Math.PI / 2)) % 4) + 4) % 4;
     const on = {
+      kind: prop.kind,
       surface: WORKTOP[prop.kind] ?? SEAT_SURFACE[prop.kind] ?? prop.y + prop.h,
       reach: { x: 0, z: 0 },
       foot: { x: prop.x, z: prop.z, w: prop.w, d: prop.d },
@@ -215,7 +216,7 @@ export function perchFor(
         z: seat.z,
         yaw: seat.yaw,
         posture,
-        on: { surface: SEAT_SURFACE[p.kind] ?? p.y + p.h, reach: { x: 0, z: 0 }, foot: { x: p.x, z: p.z, w: p.w, d: p.d }, turns },
+        on: { kind: p.kind, surface: SEAT_SURFACE[p.kind] ?? p.y + p.h, reach: { x: 0, z: 0 }, foot: { x: p.x, z: p.z, w: p.w, d: p.d }, turns },
       };
     }
     return { ...clamp(at.x, at.z), yaw: 0, posture: spot?.tags?.includes('workout') ? 'sit' : 'stand' };
@@ -230,7 +231,7 @@ export function perchFor(
         z: bed.z,
         yaw: bed.yaw,
         posture,
-        on: { surface: SEAT_SURFACE[p.kind] ?? p.y + p.h, reach: { x: 0, z: 0 }, foot: { x: p.x, z: p.z, w: p.w, d: p.d }, turns },
+        on: { kind: p.kind, surface: SEAT_SURFACE[p.kind] ?? p.y + p.h, reach: { x: 0, z: 0 }, foot: { x: p.x, z: p.z, w: p.w, d: p.d }, turns },
       };
     }
   }

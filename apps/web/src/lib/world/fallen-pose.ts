@@ -100,6 +100,123 @@ const COUCH_SIDE = {
 
 export const couchLieJoints = (style: 'supine-sprawl' | 'curled-side'): Joints => (style === 'curled-side' ? COUCH_SIDE : COUCH_SPRAWL);
 
+/** Relaxed bed lying poses (metres above mattress surface, head toward -Z pillows, feet toward +Z). */
+const BED_SLEEP = {
+  neck: at(-0.02, 0.2, -0.49),
+  head: at(-0.05, 0.24, -0.64),
+  nose: at(-0.11, 0.29, -0.63),
+  lEye: at(-0.08, 0.31, -0.65),
+  rEye: at(-0.11, 0.25, -0.65),
+  lEar: at(-0.01, 0.3, -0.65),
+  rEar: at(-0.1, 0.18, -0.65),
+  lShoulder: at(0.15, 0.2, -0.45),
+  rShoulder: at(-0.16, 0.18, -0.45),
+  lElbow: at(0.24, 0.16, -0.22),
+  lWrist: at(0.12, 0.24, -0.14),
+  rElbow: at(-0.24, 0.16, -0.24),
+  rWrist: at(-0.16, 0.22, -0.18),
+  lHip: at(0.095, 0.14, -0.02),
+  rHip: at(-0.095, 0.14, -0.02),
+  lKnee: at(0.14, 0.24, 0.38),
+  lAnkle: at(0.15, 0.12, 0.78),
+  rKnee: at(-0.12, 0.22, 0.39),
+  rAnkle: at(-0.14, 0.12, 0.79),
+} as Joints;
+
+const BED_FLAT = {
+  neck: at(0, 0.16, -0.49),
+  head: at(0, 0.18, -0.64),
+  nose: at(0, 0.27, -0.64),
+  lEye: at(0.036, 0.25, -0.66),
+  rEye: at(-0.036, 0.25, -0.66),
+  lEar: at(0.075, 0.18, -0.65),
+  rEar: at(-0.075, 0.18, -0.65),
+  lShoulder: at(0.155, 0.16, -0.45),
+  rShoulder: at(-0.155, 0.16, -0.45),
+  lElbow: at(0.24, 0.12, -0.2),
+  lWrist: at(0.25, 0.1, 0.04),
+  rElbow: at(-0.24, 0.12, -0.2),
+  rWrist: at(-0.25, 0.1, 0.04),
+  lHip: at(0.095, 0.14, -0.02),
+  rHip: at(-0.095, 0.14, -0.02),
+  lKnee: at(0.12, 0.15, 0.4),
+  lAnkle: at(0.12, 0.1, 0.82),
+  rKnee: at(-0.12, 0.15, 0.4),
+  rAnkle: at(-0.12, 0.1, 0.82),
+} as Joints;
+
+const BED_RECLINED = {
+  neck: at(0, 0.42, -0.42),
+  head: at(0, 0.56, -0.52),
+  nose: at(0, 0.59, -0.43),
+  lEye: at(0.036, 0.59, -0.45),
+  rEye: at(-0.036, 0.59, -0.45),
+  lEar: at(0.075, 0.56, -0.52),
+  rEar: at(-0.075, 0.56, -0.52),
+  lShoulder: at(0.16, 0.39, -0.4),
+  rShoulder: at(-0.16, 0.39, -0.4),
+  lElbow: at(0.22, 0.24, -0.2),
+  lWrist: at(0.12, 0.24, -0.05),
+  rElbow: at(-0.22, 0.24, -0.2),
+  rWrist: at(-0.12, 0.24, -0.05),
+  lHip: at(0.095, 0.14, -0.02),
+  rHip: at(-0.095, 0.14, -0.02),
+  lKnee: at(0.13, 0.32, 0.34),
+  lAnkle: at(0.13, 0.12, 0.72),
+  rKnee: at(-0.13, 0.32, 0.34),
+  rAnkle: at(-0.13, 0.12, 0.72),
+} as Joints;
+
+const BED_STRETCH = {
+  neck: at(0, 0.18, -0.49),
+  head: at(0, 0.2, -0.64),
+  nose: at(0, 0.29, -0.64),
+  lEye: at(0.036, 0.27, -0.66),
+  rEye: at(-0.036, 0.27, -0.66),
+  lEar: at(0.075, 0.2, -0.65),
+  rEar: at(-0.075, 0.2, -0.65),
+  lShoulder: at(0.155, 0.17, -0.45),
+  rShoulder: at(-0.155, 0.17, -0.45),
+  lElbow: at(0.22, 0.2, -0.7),
+  lWrist: at(0.14, 0.22, -0.9),
+  rElbow: at(-0.22, 0.2, -0.7),
+  rWrist: at(-0.14, 0.22, -0.9),
+  lHip: at(0.095, 0.14, -0.02),
+  rHip: at(-0.095, 0.14, -0.02),
+  lKnee: at(0.11, 0.14, 0.4),
+  lAnkle: at(0.11, 0.11, 0.82),
+  rKnee: at(-0.11, 0.14, 0.4),
+  rAnkle: at(-0.11, 0.11, 0.82),
+} as Joints;
+
+export const bedLieJoints = (mode: 'lying' | 'lying-reclined' | 'sleeping' | 'stretching'): Joints =>
+  mode === 'sleeping' ? BED_SLEEP : mode === 'lying' ? BED_FLAT : mode === 'stretching' ? BED_STRETCH : BED_RECLINED;
+
+/** Relaxed soak posture inside a hollow bathtub basin (metres above tub floor, feet toward +Z faucet end). */
+const BATH_SOAK = {
+  neck: at(0, 0.34, -0.42),
+  head: at(0, 0.46, -0.52),
+  nose: at(0, 0.49, -0.43),
+  lEye: at(0.036, 0.49, -0.45),
+  rEye: at(-0.036, 0.49, -0.45),
+  lEar: at(0.075, 0.46, -0.52),
+  rEar: at(-0.075, 0.46, -0.52),
+  lShoulder: at(0.15, 0.3, -0.38),
+  rShoulder: at(-0.15, 0.3, -0.38),
+  lElbow: at(0.2, 0.22, -0.18),
+  lWrist: at(0.16, 0.26, -0.04),
+  rElbow: at(-0.2, 0.22, -0.18),
+  rWrist: at(-0.16, 0.26, -0.04),
+  lHip: at(0.09, 0.16, -0.04),
+  rHip: at(-0.09, 0.16, -0.04),
+  lKnee: at(0.1, 0.3, 0.28),
+  lAnkle: at(0.09, 0.16, 0.56),
+  rKnee: at(-0.1, 0.3, 0.28),
+  rAnkle: at(-0.09, 0.16, 0.56),
+} as Joints;
+
+export const bathSoakJoints = (): Joints => BATH_SOAK;
+
 /** The same person always lies the same way, whoever draws them and after any reload. */
 export const fallsForward = (id: string): boolean => [...id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 997, 7) % 3 === 0;
 

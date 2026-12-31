@@ -103,7 +103,7 @@
   import { hasTool, toolRods } from '../../lib/world/hand-tools';
   import type { JointWorldMap } from '../../lib/rig3d/rig3d-types';
   import { adriftBody } from '../../lib/world/fight-body';
-  import { couchLieJoints, fallenJoints, fallsForward, lyingYawDeg } from '../../lib/world/fallen-pose';
+  import { bathSoakJoints, bedLieJoints, couchLieJoints, fallenJoints, fallsForward, lyingYawDeg } from '../../lib/world/fallen-pose';
   import WorldStreetHud from './WorldStreetHud.svelte';
   import { paintAnimal } from './paint-animal-2d';
   import { splitAtNeck, type AnimalShape } from '../../lib/world/animal-body';
@@ -1086,7 +1086,8 @@
         homeNow2d &&
         (homeNow2d.domain === 'bed' ||
           homeNow2d.domain === 'couch' ||
-          (homeNow2d.domain === 'grooming' && (homeNow2d.groomingActivity === 'shower' || homeNow2d.groomingActivity === 'bath'))),
+          (homeNow2d.domain === 'grooming' &&
+            (homeNow2d.groomingActivity === 'shower' || homeNow2d.groomingActivity === 'bath' || homeNow2d.groomingActivity === 'toilet'))),
       );
       const eatTarget2d =
         kitchenForAct2d?.stage === 'eat' && liveForAct2d && (liveForAct2d.x !== 0 || liveForAct2d.z !== 0)
@@ -1806,10 +1807,25 @@
           if (ax < -2 * figureH || ax > cw + 2 * figureH || feet < -figureH || feet > ch + 3 * figureH) continue;
           const seated = !!on?.motion && !on.deck;
           const homeRest2dTop = actor.isPlayer && session.game ? homeLiveOf(session.game.world, session.game.player.id) : null;
-          const isRestLive2dTop = Boolean(actor.isPlayer && act && (homeRest2dTop?.domain === 'bed' || homeRest2dTop?.domain === 'couch'));
+          const isStallRest2dTop = Boolean(
+            homeRest2dTop?.domain === 'grooming' &&
+            (homeRest2dTop.groomingActivity === 'shower' || homeRest2dTop.groomingActivity === 'bath' || homeRest2dTop.groomingActivity === 'toilet'),
+          );
+          const isRestLive2dTop = Boolean(
+            actor.isPlayer && act && (homeRest2dTop?.domain === 'bed' || homeRest2dTop?.domain === 'couch' || isStallRest2dTop),
+          );
           const isLyingAct = Boolean(actor.isPlayer && act && perch?.posture === 'lie' && !isRestLive2dTop);
           const rawLoop2dTop = isRestLive2dTop
-            ? ((homeRest2dTop!.restPose ?? (homeRest2dTop!.domain === 'bed' ? 'lying-reclined' : 'seated')) as typeof stance)
+            ? ((homeRest2dTop!.restPose ??
+                (homeRest2dTop!.domain === 'bed'
+                  ? 'lying-reclined'
+                  : isStallRest2dTop
+                    ? homeRest2dTop!.groomingActivity === 'bath'
+                      ? 'lying-reclined'
+                      : homeRest2dTop!.groomingActivity === 'toilet'
+                        ? 'seated'
+                        : 'idle'
+                    : 'seated')) as typeof stance)
             : isLyingAct
               ? ('sleeping' as const)
               : on?.prop === 'bike'
@@ -1818,14 +1834,37 @@
           const bodyLoop =
             homeRest2dTop?.domain === 'couch' && rawLoop2dTop === 'lying-reclined'
               ? (((homeRest2dTop.lieStyle ?? 'supine-sprawl') === 'curled-side' ? 'couch-side' : 'couch-sprawl') as typeof stance)
-              : rawLoop2dTop;
+              : homeRest2dTop?.domain === 'grooming' &&
+                  homeRest2dTop.groomingActivity === 'bath' &&
+                  rawLoop2dTop === 'lying-reclined' &&
+                  perch?.on?.kind !== 'bath'
+                ? ('idle' as typeof stance)
+                : rawLoop2dTop;
           const couchLie2dTop = Boolean(homeRest2dTop?.domain === 'couch' && (bodyLoop === 'couch-side' || bodyLoop === 'couch-sprawl') && perch?.on);
+          const bedLie2dTop = Boolean(
+            homeRest2dTop?.domain === 'bed' &&
+            (bodyLoop === 'lying' || bodyLoop === 'lying-reclined' || bodyLoop === 'sleeping' || bodyLoop === 'stretching') &&
+            perch?.on,
+          );
+          const bathSoak2dTop = Boolean(
+            homeRest2dTop?.domain === 'grooming' &&
+            homeRest2dTop.groomingActivity === 'bath' &&
+            bodyLoop === 'lying-reclined' &&
+            perch?.on?.kind === 'bath',
+          );
+          const isHorizRest2dTop = couchLie2dTop || bedLie2dTop || bathSoak2dTop;
+          const bedSitEdge2dTop = Boolean(homeRest2dTop?.domain === 'bed' && bodyLoop === 'seated' && perch?.on);
           const restFacing = perch?.on ? (perch.on.turns * Math.PI) / 2 : 0;
-          const couchLieYawDeg = ((((((actor.yawRad + (spin?.a ?? 0) + Math.PI / 2) * 180) / Math.PI) % 360) + 540) % 360) - 180;
+          const horizYawRad = couchLie2dTop
+            ? actor.yawRad + (spin?.a ?? 0) + Math.PI / 2
+            : bathSoak2dTop
+              ? actor.yawRad + (spin?.a ?? 0) - Math.PI / 2
+              : actor.yawRad + (spin?.a ?? 0);
+          const horizLieYawDeg = (((((horizYawRad * 180) / Math.PI) % 360) + 540) % 360) - 180;
           const camPitchDeg = (Math.atan2(kz, Math.max(0.01, ky)) * 180) / Math.PI;
-          const restPitchDeg = couchLie2dTop ? camPitchDeg : isRestLive2dTop ? Math.min(28, Math.max(6, camPitchDeg * 0.45)) : undefined;
-          const effectiveYawDegTop = couchLie2dTop
-            ? couchLieYawDeg
+          const restPitchDeg = isHorizRest2dTop ? camPitchDeg : isRestLive2dTop ? Math.min(28, Math.max(6, camPitchDeg * 0.45)) : undefined;
+          const effectiveYawDegTop = isHorizRest2dTop
+            ? horizLieYawDeg
             : isRestLive2dTop && bodyLoop === 'kneel-back'
               ? ((yawDeg + 180 + 540) % 360) - 180
               : yawDeg;
@@ -1842,9 +1881,13 @@
                     ? shaped(fallenJoints(fallsForward(actor.id)) as unknown as JointWorldMap)
                     : couchLie2dTop
                       ? shaped(couchLieJoints(homeRest2dTop?.lieStyle ?? 'supine-sprawl') as unknown as JointWorldMap)
-                      : custom && !isRestLive2dTop
-                        ? shaped(jointsFromPose(actor.pose))
-                        : null;
+                      : bedLie2dTop
+                        ? shaped(bedLieJoints(bodyLoop as 'lying' | 'lying-reclined' | 'sleeping' | 'stretching') as unknown as JointWorldMap)
+                        : bathSoak2dTop
+                          ? shaped(bathSoakJoints() as unknown as JointWorldMap)
+                          : custom && !isRestLive2dTop
+                            ? shaped(jointsFromPose(actor.pose))
+                            : null;
           const actorRepMode = !rig && !forceRegular && actorChibi > 0.5 ? 'chibi' : 'anime';
           const actorFigureH = hasPhysScale ? (figureH * physScale) / (actorRepMode === 'chibi' && !posed && !bodyShape ? 0.78 : 1) : figureH;
           const makeFig = (gy = feet) =>
@@ -1874,13 +1917,30 @@
           if (regular && (!actor.palette.dressState || actor.palette.dressState === 'clothed')) frame.tailoredWaist = regular.body.waist;
           const wPos = unturnPoint(actor.x, actor.z, turn);
           const isMoving = !!gait && (gaits.get(actor.id)?.gait.move ?? 0) > 0.01;
-          const restFrontShift = isRestLive2dTop && perch?.on ? (couchLie2dTop ? -0.06 : bodyLoop === 'lounging' ? -0.04 : 0.02) : 0;
+          const bedEdgeShift = bedSitEdge2dTop && perch?.on ? Math.max(0.35, (perch.on.turns % 2 ? perch.on.foot.w : perch.on.foot.d) / 2 - 0.14) : 0;
+          const restFrontShift =
+            bedSitEdge2dTop && perch?.on
+              ? bedEdgeShift
+              : isRestLive2dTop && perch?.on
+                ? isHorizRest2dTop
+                  ? couchLie2dTop
+                    ? -0.06
+                    : bedLie2dTop
+                      ? 0.08
+                      : 0
+                  : homeRest2dTop?.groomingActivity === 'shower'
+                    ? 0
+                    : bodyLoop === 'lounging'
+                      ? -0.04
+                      : 0.02
+                : 0;
           const bbX = wPos.x + Math.sin(restFacing) * restFrontShift;
           const bbZ = wPos.z + Math.cos(restFacing) * restFrontShift;
           const isKneelRest2d = bodyLoop === 'kneeling' || bodyLoop === 'kneel-back';
           const bbY = (() => {
             if (!isRestLive2dTop || !perch?.on) return actor.y;
-            if (couchLie2dTop) return actor.floorY + perch.on.surface;
+            if (isHorizRest2dTop) return actor.floorY + perch.on.surface + (bathSoak2dTop ? 0.04 : 0);
+            if (homeRest2dTop?.domain === 'grooming' && homeRest2dTop.groomingActivity === 'shower') return actor.floorY + perch.on.surface;
             const safeS = Math.max(1e-3, s);
             const safeKy = Math.max(0.25, ky);
             if (isKneelRest2d && frame.joints.lKnee && frame.joints.rKnee) {
@@ -1910,8 +1970,9 @@
             bodyLoop,
             seatLegs: actor.isPlayer ? (homeRest2dTop?.seatLegs ?? 'relaxed') : 'relaxed',
             pitchDeg: restPitchDeg,
-            couchLying: couchLie2dTop,
+            couchLying: isHorizRest2dTop,
             restSeatFacingRad: isRestLive2dTop && perch?.on ? restFacing : undefined,
+            mosaic: Boolean(homePrivacy2d?.mosaic),
             illustration: actorIllustration,
             style: actorStyle,
             styleId: regular ? `${actorRenderStyleId}:${regular.key}` : `${actorRenderStyleId}${forceRegular ? ':reg' : ''}`,
@@ -1924,7 +1985,7 @@
           // Behind the walls of a house nobody reads who they are.
           if (!actor.isPlayer && worldCtrl.behindWalls(wPos.x, wPos.z, actor.y)) continue;
           const liftPx = (bbY - actor.y) * s * ky;
-          const headX = couchLie2dTop && frame.joints.head ? frame.joints.head.x : ax;
+          const headX = isHorizRest2dTop && frame.joints.head ? frame.joints.head.x : ax;
           const headY = (frame.joints.head?.y ?? feet - tall * 0.8) - liftPx;
           actorLabels.push({ actor, px: headX, y: Math.max(46, headY - (frame.headRadiusPx || 14) - 13), selected });
           nextHits.push({
@@ -3305,7 +3366,8 @@
         const seated = !!on?.motion && !on.deck;
         const homeRest2d = actor.isPlayer && session.game ? homeLiveOf(session.game.world, session.game.player.id) : null;
         const isStallRest2d = Boolean(
-          homeRest2d?.domain === 'grooming' && (homeRest2d.groomingActivity === 'shower' || homeRest2d.groomingActivity === 'bath'),
+          homeRest2d?.domain === 'grooming' &&
+          (homeRest2d.groomingActivity === 'shower' || homeRest2d.groomingActivity === 'bath' || homeRest2d.groomingActivity === 'toilet'),
         );
         const isRestLive2d = Boolean(actor.isPlayer && act && (homeRest2d?.domain === 'bed' || homeRest2d?.domain === 'couch' || isStallRest2d));
         const isLyingAct = Boolean(actor.isPlayer && act && perch?.posture === 'lie' && !isRestLive2d);
@@ -3316,7 +3378,9 @@
                 : isStallRest2d
                   ? homeRest2d!.groomingActivity === 'bath'
                     ? 'lying-reclined'
-                    : 'idle'
+                    : homeRest2d!.groomingActivity === 'toilet'
+                      ? 'seated'
+                      : 'idle'
                   : 'seated')) as typeof stance)
           : isLyingAct
             ? ('sleeping' as const)
@@ -3326,11 +3390,32 @@
         const bodyLoop =
           homeRest2d?.domain === 'couch' && rawLoop2d === 'lying-reclined'
             ? (((homeRest2d.lieStyle ?? 'supine-sprawl') === 'curled-side' ? 'couch-side' : 'couch-sprawl') as typeof stance)
-            : rawLoop2d;
+            : homeRest2d?.domain === 'grooming' &&
+                homeRest2d.groomingActivity === 'bath' &&
+                rawLoop2d === 'lying-reclined' &&
+                perch?.on?.kind !== 'bath'
+              ? ('idle' as typeof stance)
+              : rawLoop2d;
         const couchLie2d = Boolean(actor.isPlayer && homeRest2d?.domain === 'couch' && (bodyLoop === 'couch-side' || bodyLoop === 'couch-sprawl'));
-        const couchLieYawDegFallback = ((((((actor.yawRad + (spin?.a ?? 0) + Math.PI / 2) * 180) / Math.PI) % 360) + 540) % 360) - 180;
+        const bedLie2d = Boolean(
+          actor.isPlayer &&
+          homeRest2d?.domain === 'bed' &&
+          (bodyLoop === 'lying' || bodyLoop === 'lying-reclined' || bodyLoop === 'sleeping' || bodyLoop === 'stretching') &&
+          perch?.on,
+        );
+        const bathSoak2d = Boolean(
+          actor.isPlayer &&
+          homeRest2d?.domain === 'grooming' &&
+          homeRest2d.groomingActivity === 'bath' &&
+          bodyLoop === 'lying-reclined' &&
+          perch?.on?.kind === 'bath',
+        );
+        const isHorizRest2d = couchLie2d || bedLie2d || bathSoak2d;
+        const horizYawDegFallback =
+          ((((((actor.yawRad + (spin?.a ?? 0) + (couchLie2d ? Math.PI / 2 : bathSoak2d ? -Math.PI / 2 : 0)) * 180) / Math.PI) % 360) + 540) % 360) -
+          180;
         const camPitchDegFallback = (Math.atan2(kz, Math.max(0.01, ky)) * 180) / Math.PI;
-        const restPitchDegFallback = couchLie2d
+        const restPitchDegFallback = isHorizRest2d
           ? camPitchDegFallback
           : isRestLive2d
             ? Math.min(28, Math.max(6, camPitchDegFallback * 0.45))
@@ -3350,9 +3435,13 @@
                     ? shaped(fallenJoints(fallsForward(actor.id)) as unknown as JointWorldMap)
                     : couchLie2d
                       ? shaped(couchLieJoints(homeRest2d?.lieStyle ?? 'supine-sprawl') as unknown as JointWorldMap)
-                      : custom && !isRestLive2d
-                        ? shaped(jointsFromPose(actor.pose))
-                        : null;
+                      : bedLie2d
+                        ? shaped(bedLieJoints(bodyLoop as 'lying' | 'lying-reclined' | 'sleeping' | 'stretching') as unknown as JointWorldMap)
+                        : bathSoak2d
+                          ? shaped(bathSoakJoints() as unknown as JointWorldMap)
+                          : custom && !isRestLive2d
+                            ? shaped(jointsFromPose(actor.pose))
+                            : null;
         const actorRepMode = !rig && !forceRegular && actorChibi > 0.5 ? 'chibi' : 'anime';
         const actorFigureH = hasPhysScale ? (figureH * physScale) / (actorRepMode === 'chibi' && !posed && !bodyShape ? 0.78 : 1) : figureH;
         const figure = (groundY = feet) =>
@@ -3365,7 +3454,7 @@
             centerX: ax,
             groundY,
             figureHeightPx: actorFigureH,
-            yawDeg: couchLie2d ? couchLieYawDegFallback : isRestLive2d && bodyLoop === 'kneel-back' ? ((yawDeg + 180 + 540) % 360) - 180 : yawDeg,
+            yawDeg: isHorizRest2d ? horizYawDegFallback : isRestLive2d && bodyLoop === 'kneel-back' ? ((yawDeg + 180 + 540) % 360) - 180 : yawDeg,
             pitchDeg: restPitchDegFallback,
             representationMode: actorRepMode,
             showVitalsFx: true,
@@ -3375,7 +3464,10 @@
             ...(posed ? { liveJoints3D: posed, stageMetres: true } : {}),
           });
         const standing = (() => {
-          if (couchLie2d) return figure(projY(proj, actor.floorY + (perch?.on?.surface ?? 0.47), at.z));
+          if (isHorizRest2d) return figure(projY(proj, actor.floorY + (perch?.on?.surface ?? 0.47) + (bathSoak2d ? 0.04 : 0), at.z));
+          if (isRestLive2d && homeRest2d?.domain === 'grooming' && homeRest2d.groomingActivity === 'shower' && perch?.on) {
+            return figure(projY(proj, actor.floorY + perch.on.surface, at.z));
+          }
           const baseFig = figure();
           const [lThigh, rThigh] = [baseFig.bones.lThigh, baseFig.bones.rThigh];
           if (seated && lThigh && rThigh) {

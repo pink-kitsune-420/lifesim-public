@@ -696,8 +696,8 @@ describe('Slice 12 — render audit fixes, 13-pack live sweep & MP parity', () =
     const bedPerch = actPerch(actPlaceFor('bed-blanket'), { x: 0, z: 0 }, [bed], [], (x, z) => ({ x, z }), false, {
       target: { x: -1.0, z: -1.0 },
     });
-    expect(bedPerch.on?.surface).toBeCloseTo(0.54, 2);
-    expect(bedPerch.z).toBeGreaterThan(bed.z);
+    expect(bedPerch.on?.surface).toBeCloseTo(0.5, 2);
+    expect(bedPerch.z).toBeCloseTo(bed.z, 2);
   });
 
   it('Slice 12g: bed/shower reach, zero fake bed prop, blanket toggle, and privacy mosaic enforcement (incl. ADULT_AGE = 18)', () => {
@@ -705,7 +705,7 @@ describe('Slice 12 — render audit fixes, 13-pack live sweep & MP parity', () =
     const shower = { id: 's1', kind: 'shower' as const, x: 2, y: 0, z: 0, w: 1.0, d: 0.9, h: 2.1, turns: 0, solid: true, parts: [] };
     const bedPerch = actPerch(actPlaceFor('bed-blanket'), { x: 0, z: 0 }, [bed], [], (x, z) => ({ x, z }), false, { target: { x: 0, z: 0 } });
     const showerPerch = actPerch(actPlaceFor('shower-booth'), { x: 2, z: 0 }, [shower], [], (x, z) => ({ x, z }), false, { target: { x: 2, z: 0 } });
-    expect(bedPerch.on?.surface).toBeCloseTo(0.54, 2);
+    expect(bedPerch.on?.surface).toBeCloseTo(0.5, 2);
     expect(showerPerch.on?.surface).toBeCloseTo(0.1, 2);
 
     // Zero duplicate fake bed box from bed-blanket act-props

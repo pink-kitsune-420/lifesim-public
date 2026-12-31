@@ -13,6 +13,7 @@ import {
 } from '../src/components/world/prop-paint-2d';
 import { buildProp, turnParts, type PropPart } from '../src/lib/world/prop-parts';
 import { orderFrom, spinAbout, spun, spunBox } from '../src/components/world/paint-spin-2d';
+import { footAngleForShin, headRollAngle, type Rig2DActorFrame } from '../src/lib/rig2d/rig2d-skeleton';
 import {
   adaptiveChibi2D,
   chibiAt,
@@ -167,6 +168,25 @@ describe('moving the camera', () => {
     expect(adaptiveChibi2D(1, 1.4, 120, true)).toBe(0);
     expect(adaptiveChibi2D(1, 1, 210, false)).toBe(0);
     expect(adaptiveChibi2D(1, 1, 120, false)).toBe(1);
+  });
+
+  it('keeps head roll damped when upright and follows the spine smoothly when lying left or right', () => {
+    const mk = (hx: number, hy: number, nx: number, ny: number, headX: number, headY: number) =>
+      ({ joints: { hips: { x: hx, y: hy, z: 0 }, neck: { x: nx, y: ny, z: 0 }, head: { x: headX, y: headY, z: 0 } } }) as Rig2DActorFrame;
+    // Upright standing: slight head tilt stays damped inside ±0.35 rad
+    expect(Math.abs(headRollAngle(mk(0, 0, 0, -60, 12, -85), 0.35, 0.35))).toBeLessThanOrEqual(0.35);
+    // Horizontal lying head-left (trunkAngle ≈ -π/2)
+    const leftAngle = headRollAngle(mk(0, 0, -60, 0, -85, -4), 0.25, 0.28);
+    expect(Math.abs(leftAngle - -Math.PI / 2)).toBeLessThan(0.35);
+    // Horizontal lying head-right (trunkAngle ≈ +π/2)
+    const rightAngle = headRollAngle(mk(0, 0, 60, 0, 85, -4), 0.25, 0.28);
+    expect(Math.abs(rightAngle - Math.PI / 2)).toBeLessThan(0.35);
+  });
+
+  it('keeps feet flat when standing upright and aligns with shin direction when lying down', () => {
+    expect(footAngleForShin({ x: 0, y: -40, z: 0 }, { x: 0, y: 0, z: 0 }, 0)).toBe(0);
+    const lyingLeftFoot = footAngleForShin({ x: -20, y: 0, z: 0 }, { x: 20, y: 4, z: 0 }, -Math.PI / 2);
+    expect(Math.abs(lyingLeftFoot)).toBeGreaterThan(0.8);
   });
 
   it('tilts without a jerk and settles without overshooting', () => {
