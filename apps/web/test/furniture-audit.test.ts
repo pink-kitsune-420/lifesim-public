@@ -12,7 +12,9 @@ import {
   type BuildingVisualKit,
 } from '@lifesim/bundled';
 import { Game, loadMods } from '@lifesim/engine';
-import { buildProp, type PropKind } from '../src/lib/world/prop-parts';
+import { buildProp, type PropColors, type PropKind } from '../src/lib/world/prop-parts';
+import { eraPropOverride } from '../src/lib/world/era-props';
+import { WorldController } from '../src/lib/world/world-controller';
 import { actPerch, perchFor, SEAT_SURFACE } from '../src/lib/world/perches';
 import { actPlaceFor } from '../src/lib/world/player-act';
 import { bathSoakJoints, bedLieJoints } from '../src/lib/world/fallen-pose';
@@ -170,5 +172,43 @@ describe('comprehensive furniture animation & position audit', () => {
     liveProps.dispose(scene);
     cancelHomeLive(game, pid);
     cancelLiveInteraction(game, pid);
+  });
+
+  it('builds hollow 4-wall era bathtubs with recessed translucent water for medieval, industrial, and arcane eras', () => {
+    const colors: PropColors = { wood: '#7a5433', woodDark: '#5c4028', fabric: '#8b7355', accent: '#3b82f6', trim: '#5c4028' };
+    for (const era of ['medieval', 'industrial', 'arcane'] as const) {
+      const parts = eraPropOverride('bath', 1.6, 0.78, colors, era);
+      expect(parts, `${era} bath override missing`).not.toBeNull();
+      const solidFill = parts!.find((p) => !p.glass && p.w > 1.2 && p.d > 0.5 && p.y + p.h > 0.2 && p.y < 0.3);
+      expect(solidFill, `${era} bath still has opaque solid fill`).toBeUndefined();
+      const water = parts!.find((p) => p.glass && p.w > 1.2 && p.d > 0.4);
+      expect(water, `${era} bath missing translucent water`).toBeDefined();
+      expect(water!.y).toBeGreaterThan(0.3);
+      expect(water!.y).toBeLessThan(0.5);
+    }
+  });
+
+  it('keeps open-world player inside the bathroom room when cancelling a live station act', () => {
+    const { content } = loadMods(
+      BUNDLED_MODS,
+      DEFAULT_MODS.filter((id) => id !== 'ai' && id !== 'ai-dialogue'),
+    );
+    const scenario = content.scenarios.all()[0]!;
+    const game = Game.create(content, scenario.id, { seed: 112, player: { name: 'Casey', pronouns: 'they', age: 26 } });
+    const ctrl = new WorldController(game);
+    const homeId = game.player.homeId!;
+    expect(ctrl.walkIntoBuildingRoom(homeId, 'bathroom')).toBe(true);
+    const p0 = ctrl.getPlayer();
+    const startRoom = ctrl.getOpenWorld().buildingAt(p0.x, p0.z, p0.y);
+    expect(startRoom?.room.roomId).toBe('bathroom');
+    const startY = p0.y;
+
+    ctrl.setAct(actPlaceFor('toilet-seat'));
+    ctrl.setAct(null);
+
+    const p1 = ctrl.getPlayer();
+    const afterRoom = ctrl.getOpenWorld().buildingAt(p1.x, p1.z, p1.y);
+    expect(afterRoom?.room.roomId).toBe('bathroom');
+    expect(p1.y).toBe(startY);
   });
 });

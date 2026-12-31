@@ -2824,10 +2824,26 @@ export class WorldController {
     const { perch } = this.acting;
     this.acting = null;
     this.player.motion = undefined;
-    // Up off the seat or the treadmill, but not away from it.
-    Object.assign(this.player, this.zone.clampPosition(perch.x, perch.z), { posture: 'stand' as const });
-    if (this.outside.active) Object.assign(this.outside, { x: this.player.x, z: this.player.z });
-    else this.noteInside();
+    // Up off the seat or the treadmill, staying inside the open-world room bounds when outside.active is true.
+    if (this.outside.active) {
+      const bAt =
+        this.outside.open.buildingAt(perch.x, perch.z, this.player.y) ?? this.outside.open.buildingAt(this.player.x, this.player.z, this.player.y);
+      const rm = bAt?.room;
+      const landed = rm
+        ? this.outside.open.nearestFree(
+            clamp(perch.x, rm.minX + 0.35, rm.maxX - 0.35),
+            clamp(perch.z, rm.minZ + 0.35, rm.maxZ - 0.35),
+            0.3,
+            'foot',
+            this.player.y,
+          )
+        : this.outside.open.nearestFree(perch.x, perch.z, 0.3, 'foot', this.player.y);
+      Object.assign(this.player, { x: landed.x, z: landed.z, posture: 'stand' as const });
+      Object.assign(this.outside, { x: this.player.x, z: this.player.z });
+    } else {
+      Object.assign(this.player, this.zone.clampPosition(perch.x, perch.z), { posture: 'stand' as const });
+      this.noteInside();
+    }
   }
 
   /** On the way there, then settled. True once settled, when nothing else moves the player. */

@@ -413,27 +413,53 @@ export function eraPropOverride(kind: PropKind, w: number, d: number, colors: Pr
 
     case 'bath':
     case 'shower': {
+      const wt = 0.08;
+      const innerW = Math.max(0.4, w - wt * 2);
+      const innerD = Math.max(0.3, d - wt * 2);
       if (era === 'primitive' || era === 'medieval') {
         return [
-          eraCyl(0, 0, 0, Math.min(w, d) * 0.94, 0.6, '#7a5433'),
-          eraCyl(0, 0.12, 0, Math.min(w, d) * 0.98, 0.05, iron),
-          eraCyl(0, 0.46, 0, Math.min(w, d) * 0.98, 0.05, iron),
-          eraCyl(0, 0.56, 0, Math.min(w, d) * 0.78, 0.03, '#8fb8c9'),
+          // Hollow wooden soaking tub floor & 4 stave walls (y = 0..0.56)
+          eraBox(0, 0, 0, w, 0.08, d, '#7a5433'),
+          eraBox(0, 0.08, -d / 2 + wt / 2, w, 0.48, wt, '#7a5433'),
+          eraBox(0, 0.08, d / 2 - wt / 2, w, 0.48, wt, '#7a5433'),
+          eraBox(-w / 2 + wt / 2, 0.08, 0, wt, 0.48, innerD, '#7a5433'),
+          eraBox(w / 2 - wt / 2, 0.08, 0, wt, 0.48, innerD, '#7a5433'),
+          // Iron hoop rim bands along all 4 outer walls
+          eraBox(0, 0.48, -d / 2 + wt / 2, w + 0.02, 0.04, wt + 0.02, iron),
+          eraBox(0, 0.48, d / 2 - wt / 2, w + 0.02, 0.04, wt + 0.02, iron),
+          eraBox(-w / 2 + wt / 2, 0.48, 0, wt + 0.02, 0.04, innerD + 0.02, iron),
+          eraBox(w / 2 - wt / 2, 0.48, 0, wt + 0.02, 0.04, innerD + 0.02, iron),
+          // Recessed translucent soaking water inside the cavity
+          { ...eraBox(0, 0.39, 0, innerW, 0.02, innerD, '#8fb8c9'), glass: true as const },
         ];
       }
       if (era === 'industrial') {
+        if (kind === 'shower') {
+          return [
+            eraBox(0, 0, 0, w, 0.08, d, copper),
+            eraCyl(-w / 2 + 0.14, 0.08, 0, 0.05, 1.92, brass),
+            eraBox(-w / 2 + 0.26, 1.98, 0, 0.22, 0.04, 0.16, brass),
+          ];
+        }
         return [
-          eraBox(0, 0.08, 0, w, 0.52, d, copper),
-          eraBox(0, 0.59, 0, w - 0.14, 0.02, d - 0.14, '#a9d6e2'),
-          eraCyl(-w / 2 + 0.14, 0.6, 0, 0.05, kind === 'shower' ? 1.55 : 0.22, brass),
-          ...(kind === 'shower' ? [eraBox(-w / 2 + 0.26, 2.1, 0, 0.22, 0.04, 0.16, brass)] : []),
+          eraBox(0, 0, 0, w, 0.08, d, copper),
+          eraBox(0, 0.08, -d / 2 + wt / 2, w, 0.48, wt, copper),
+          eraBox(0, 0.08, d / 2 - wt / 2, w, 0.48, wt, copper),
+          eraBox(-w / 2 + wt / 2, 0.08, 0, wt, 0.48, innerD, copper),
+          eraBox(w / 2 - wt / 2, 0.08, 0, wt, 0.48, innerD, copper),
+          { ...eraBox(0, 0.39, 0, innerW, 0.02, innerD, '#a9d6e2'), glass: true as const },
+          eraCyl(-w / 2 + 0.14, 0.56, 0, 0.05, 0.22, brass),
         ];
       }
       if (era === 'arcane') {
         return [
-          eraBox(0, 0, 0, w, 0.58, d, '#d9d4c7'),
-          eraBox(0, 0.57, 0, w - 0.16, 0.02, d - 0.16, '#67e8f9', true),
-          eraCyl(-w / 2 + 0.14, 0.58, 0, 0.08, 0.36, brass),
+          eraBox(0, 0, 0, w, 0.08, d, '#d9d4c7'),
+          eraBox(0, 0.08, -d / 2 + wt / 2, w, 0.48, wt, '#d9d4c7'),
+          eraBox(0, 0.08, d / 2 - wt / 2, w, 0.48, wt, '#d9d4c7'),
+          eraBox(-w / 2 + wt / 2, 0.08, 0, wt, 0.48, innerD, '#d9d4c7'),
+          eraBox(w / 2 - wt / 2, 0.08, 0, wt, 0.48, innerD, '#d9d4c7'),
+          { ...eraBox(0, 0.39, 0, innerW, 0.02, innerD, '#67e8f9', true), glass: true as const },
+          eraCyl(-w / 2 + 0.14, 0.56, 0, 0.06, 0.26, brass),
         ];
       }
       // scifi hygiene pod
