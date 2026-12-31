@@ -2,7 +2,7 @@
 // sculpted bangs, angel-ring specular halo, strand highlights, and gentle sway).
 
 import { gradeHex, type ArtStylePreset, type RigPalette } from '@lifesim/bundled';
-import type { Rig2DActorFrame } from './rig2d-skeleton';
+import { headRollAngle, type Rig2DActorFrame } from './rig2d-skeleton';
 import type { SurfaceLight } from './surface-light';
 import { animeOutlineWidth, clamp, deriveShadowColor, mixHexColors, rgbaOf, shadeColor } from './anime-style-helpers';
 
@@ -35,6 +35,7 @@ export function drawAnimeBackHair(
 
   ctx.save();
   ctx.translate(h.x, h.y);
+  ctx.rotate(headRollAngle(frame, 0.38, 0.35));
   // Sweep the back mass behind the skull when the face turns into profile.
   const yaw = Math.sin(frame.headYawRad ?? frame.viewYawRad) * (frame.flipX ? -1 : 1);
   const sinPB = Math.sin(frame.viewPitchRad ?? 0);
@@ -148,7 +149,7 @@ export function drawAnimeFrontHair(
   const { shadow, ink, sheen } = hairColors(palette, style);
   const zScale = surface?.profile.zoomScale ?? 1;
   const outlineW = animeOutlineWidth(style, frame.scalePx) * (surface?.profile.line ?? 1);
-  const headTilt = clamp(frame.anchors.head.angleRad * 0.38, -0.35, 0.35);
+  const headTilt = headRollAngle(frame, 0.38, 0.35);
   const sinYaw = Math.sin(frame.headYawRad ?? frame.viewYawRad) * (frame.flipX ? -1 : 1);
   const sway = Math.sin(frame.elapsedSeconds * 1.85 + 0.5) * r * 0.05;
   const isFullBack = frame.isBackView && !frame.lookBackActive;
@@ -158,6 +159,7 @@ export function drawAnimeFrontHair(
 
   ctx.save();
   ctx.translate(h.x, h.y);
+  ctx.rotate(headRollAngle(frame, 0.38, 0.35));
   ctx.rotate(headTilt);
 
   if (isFullBack) {

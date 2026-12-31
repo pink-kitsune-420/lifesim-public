@@ -11,7 +11,7 @@ import { isPixelShaderStyle, resolveEffectiveFlat2DStyle, type Flat2DRenderStyle
 import { resolveRenderStyleFromRender } from '../rig3d/render-styles';
 import { resolveStyleProfile } from '../rig3d/style-profile';
 import { animeOutlineWidth, dampedZoomScale, mixHexColors as mix, rgbaOf as alpha, clamp } from './anime-style-helpers';
-import { drawingTilt, type Rig2DActorFrame, type Rig2DPoint } from './rig2d-skeleton';
+import { drawingTilt, footAngleForShin, headRollAngle, type Rig2DActorFrame, type Rig2DPoint } from './rig2d-skeleton';
 
 import { modelDefaults, type ModelShape } from '@lifesim/images';
 import { portrait } from './vector-portrait';
@@ -367,7 +367,8 @@ export function illustrator(
     if (paper && !isSkirt && !isShorts) {
       line(`M${knee.x - 1.4 * unit} ${knee.y} L${knee.x + 1.4 * unit} ${knee.y - 0.5 * unit}`, alpha(ink, 0.24), 0.75 * zScale);
     }
-    place(foot.x, foot.y);
+    const trunkAngle = Math.atan2(j.neck.x - j.hips.x, j.hips.y - j.neck.y);
+    place(foot.x, foot.y, footAngleForShin(knee, foot, trunkAngle));
     c.scale(Math.abs(yaw) < 0.1 ? (side === 'l' ? 1 : -1) : dir * (0.55 + 0.58 * Math.abs(yaw)), 1);
     if (feet === 'shoe') {
       const shoe = paper ? shade(top, 0.7) : grade(p.shoes);
@@ -580,7 +581,7 @@ export function illustrator(
           const rx = tailor.bridge,
             ry = tailor.cap * 0.76;
           if (rx > 0) path(`M${-rx} ${h - ry * 0.66} H${rx} V${h + ry * 0.34} Q0 ${h + ry * 1.5} ${-rx} ${h + ry * 0.34}Z`, shade(pants, 0.055));
-        } else oval(fitted?.hipMid ?? 0, h, fitted ? fitted.hipHalf * (w / 16) : b, 6, shade(pants, 0.25));
+        } else oval(fitted?.hipMid ?? 0, h - 1.5, (fitted ? fitted.hipHalf * (w / 16) : b) * 1.03, 9.2, shade(pants, 0.25));
       }
     }
 
@@ -745,7 +746,7 @@ export function illustrator(
   const long = hs === 'long' || hs === 'wavy' || hs === 'braids' || hs === 'curly';
   const radius = f.headRadiusPx * (paint ? 0.94 : paper ? 1.09 : 1.06);
   const headOutline = outline * (unit / Math.max(0.05, radius / 100));
-  const angle = clamp(f.anchors.head.angleRad * 0.38, -0.35, 0.35);
+  const angle = headRollAngle(f, 0.38, 0.35);
   const sway = Math.sin(f.elapsedSeconds * 2.2) * 7 - f.dynamics.pelvisVelocityX * 11;
   function atHead() {
     place(j.head.x, j.head.y, angle, radius / 100);

@@ -5,7 +5,7 @@ import { croupProjection, tailCurve, projectedHip } from './quadruped-croup';
 import { gradeHex, SPECIES_PIGMENTS, type RigPalette, type ArtStylePreset } from '@lifesim/bundled';
 import { resolveBodyPlanDescriptor, computeTopologyMetrics } from '../rig3d/body-plan';
 import { resolveSpeciesCapabilities } from '../rig3d/species-registry';
-import type { Rig2DActorFrame } from './rig2d-skeleton';
+import { headRollAngle, type Rig2DActorFrame } from './rig2d-skeleton';
 import { deriveShadowColor, mixHexColors, animeOutlineWidth, rgbaOf } from './anime-style-helpers';
 import { muzzleSpecFor } from './animal-face-2d';
 import { paintRegionCoatMarkings2D, resolveCoatMarkings2D } from './species-surface-2d';
@@ -908,7 +908,7 @@ export function speciesLayers(
     ctx.save();
     ctx.translate(f.joints.head.x, f.joints.head.y);
     ctx.scale(unit, unit);
-    ctx.rotate(Math.max(-0.35, Math.min(0.35, f.anchors.head.angleRad * 0.38)));
+    ctx.rotate(headRollAngle(f, 0.38, 0.35));
     const type = headMorph;
     const round = /mouse|rat|raccoon/.test(type);
     const long = headMorph === 'muzzle-lagomorph';

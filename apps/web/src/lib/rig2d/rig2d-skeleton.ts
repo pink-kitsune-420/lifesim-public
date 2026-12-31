@@ -1052,6 +1052,38 @@ function makeBone(
   };
 }
 
+/**
+ * Head roll angle in radians. Standing upright preserves the subtle damped tilt used by each
+ * painter; as the trunk tilts into reclining/lying, follows the trunk axis seamlessly so the
+ * head never twists ~70° off the neck.
+ */
+export function headRollAngle(frame: Rig2DActorFrame, uprightDamp = 0.35, uprightClamp = 0.35): number {
+  const { hips, neck, head } = frame.joints;
+  const trunkAngle = Math.atan2(neck.x - hips.x, hips.y - neck.y);
+  const rawHead = Math.atan2(head.x - neck.x, neck.y - head.y);
+  const wrapPi = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+  const uprightRoll = clamp(rawHead * uprightDamp, -uprightClamp, uprightClamp);
+  const lieBlend = clamp((Math.abs(trunkAngle) - 0.35) / 0.45, 0, 1);
+  if (lieBlend <= 0) return uprightRoll;
+  const rel = wrapPi(rawHead - trunkAngle);
+  const lyingRoll = trunkAngle + clamp(rel * 0.55, -0.42, 0.42);
+  return uprightRoll + wrapPi(lyingRoll - uprightRoll) * lieBlend;
+}
+
+/**
+ * Foot roll angle matching the shin direction when reclined/lying; returns 0 when standing
+ * upright so planted shoes stay completely flat on the floor.
+ */
+export function footAngleForShin(knee: Rig2DPoint, ankle: Rig2DPoint, trunkAngle: number): number {
+  const lieBlend = clamp((Math.abs(trunkAngle) - 0.45) / 0.45, 0, 1);
+  if (lieBlend <= 0) return 0;
+  const dx = ankle.x - knee.x;
+  const dy = ankle.y - knee.y;
+  if (Math.hypot(dx, dy) < 2) return 0;
+  const shinTilt = Math.atan2(-dx, dy);
+  return clamp(shinTilt, -1.35, 1.35) * lieBlend * 0.85;
+}
+
 function makeAnchor(pt: Rig2DPoint, upTarget: Rig2DPoint, sinYaw: number, cosYaw: number, frontFacing: number): Rig2DAnchorTransform {
   const uxRaw = upTarget.x - pt.x;
   const uyRaw = upTarget.y - pt.y;
@@ -1205,10 +1237,11 @@ function project3DJointsTo2D(
           z: (liveJoints3D.lShoulder.z + liveJoints3D.rShoulder.z) * 0.5,
         }
       : neck;
+  const uprightLive = Math.abs(neck.y - hips3.y) >= Math.abs(neck.z - hips3.z);
   const neckPt = proj({
-    x: lerp(neck.x, shMid3.x, 0.5),
-    y: Math.min(neck.y, lerp(neck.y, shMid3.y, 0.65)),
-    z: lerp(neck.z, shMid3.z, 0.5),
+    x: lerp(neck.x, shMid3.x, uprightLive ? 0.5 : 0.25),
+    y: uprightLive ? Math.min(neck.y, lerp(neck.y, shMid3.y, 0.65)) : lerp(neck.y, shMid3.y, 0.25),
+    z: lerp(neck.z, shMid3.z, uprightLive ? 0.5 : 0.25),
   });
   const eyeMidY = liveJoints3D.lEye && liveJoints3D.rEye ? (liveJoints3D.lEye.y + liveJoints3D.rEye.y) * 0.5 : null;
   const rawHead = liveJoints3D.head ?? { x: neck.x, y: neck.y + 0.14, z: neck.z };

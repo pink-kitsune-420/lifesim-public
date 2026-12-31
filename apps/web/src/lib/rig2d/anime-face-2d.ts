@@ -3,7 +3,7 @@
 // 3/4 Back / Over-the-Shoulder Glance, and Full Back views across all 5 art styles + custom styles.
 
 import { gradeHex, type ArtStylePreset, type RigPalette } from '@lifesim/bundled';
-import type { Rig2DActorFrame } from './rig2d-skeleton';
+import { headRollAngle, type Rig2DActorFrame } from './rig2d-skeleton';
 import { resolveBodyPlanDescriptor } from '../rig3d/body-plan';
 import { drawBeak2D, drawMuzzle, hidesHumanEars, muzzleSpecOf } from './animal-face-2d';
 import { paintFaceCoatMarkings2D, resolveCoatMarkings2D } from './species-surface-2d';
@@ -71,7 +71,7 @@ export function drawAnimeHeadAndFace(
   ctx.save();
   ctx.translate(h.x, h.y);
   // Subtle head tilt following neck/head bone orientation
-  const headTilt = clamp(frame.anchors.head.angleRad * 0.38, -0.35, 0.35);
+  const headTilt = headRollAngle(frame, 0.38, 0.35);
   ctx.rotate(headTilt);
 
   // Ears drawn behind face silhouette (for front/3/4/back), shifting opposite face pitch (Live2D depth parallax)

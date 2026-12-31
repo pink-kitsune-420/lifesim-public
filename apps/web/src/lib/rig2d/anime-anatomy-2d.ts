@@ -5,7 +5,7 @@ import type { SurfaceLight } from './surface-light';
 // delicate hands, sleek footwear, and live vitals renderer.
 
 import { effectiveHairDensity, gradeHex, hairVisualStage, type ArtStylePreset, type RigPalette } from '@lifesim/bundled';
-import { drawnPitchRad, type Rig2DActorFrame, type Rig2DBoneSegment, type Rig2DPoint } from './rig2d-skeleton';
+import { drawnPitchRad, footAngleForShin, type Rig2DActorFrame, type Rig2DBoneSegment, type Rig2DPoint } from './rig2d-skeleton';
 import { footKindFor, paintLimbCoatMarkings2D, paintTorsoCoatMarkings2D, resolveCoatMarkings2D, type CoatMarkingSpec } from './species-surface-2d';
 import {
   animeOutlineWidth,
@@ -984,6 +984,12 @@ export function drawAnimeFoot(
 
   ctx.save();
   ctx.translate(ankle.x, ankle.y);
+  if (frame && side) {
+    const trunkAngle = Math.atan2(frame.joints.neck.x - frame.joints.hips.x, frame.joints.hips.y - frame.joints.neck.y);
+    const knee = frame.joints[side === 'l' ? 'lKnee' : 'rKnee'];
+    const fa = footAngleForShin(knee, ankle, trunkAngle);
+    if (fa !== 0) ctx.rotate(fa);
+  }
 
   if (smoothBlend < 0.36) {
     // Front or Back foreshortened view (clean oval forefoot or sculpted heel, zero sideways profile!)

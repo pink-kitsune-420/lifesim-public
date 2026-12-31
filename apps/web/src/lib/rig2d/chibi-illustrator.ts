@@ -1,5 +1,5 @@
 import type { RigPalette } from '@lifesim/bundled';
-import type { Rig2DActorFrame, Rig2DPoint } from './rig2d-skeleton';
+import { footAngleForShin, headRollAngle, type Rig2DActorFrame, type Rig2DPoint } from './rig2d-skeleton';
 import { mixHexColors } from './anime-style-helpers';
 import type { ChibiRig } from './chibi-rig';
 
@@ -71,8 +71,9 @@ export function chibiIllustrator(c: CanvasRenderingContext2D, frame: Rig2DActorF
     c.restore();
   }
 
-  function foot(sign: number, ankle: Rig2DPoint) {
-    start(ankle);
+  function foot(sign: number, ankle: Rig2DPoint, knee: Rig2DPoint) {
+    const trunkAngle = Math.atan2(j.neck.x - j.hips.x, j.hips.y - j.neck.y);
+    start(ankle, footAngleForShin(knee, ankle, trunkAngle));
     c.scale(mirror, 1);
     c.translate(0, -4 - 12 * k);
     const sx = S * 1.02 + sign * C * 0.19;
@@ -121,7 +122,7 @@ export function chibiIllustrator(c: CanvasRenderingContext2D, frame: Rig2DActorF
       path(`M${-half - 2} -11 Q0 -7 ${half + 2} -11 L${half + 3} 4 Q0 10 ${-half - 3} 4Z`, fold, ink, 2.3);
     }
     c.restore();
-    foot((s === 'l' ? 1 : -1) * mirror, ankle);
+    foot((s === 'l' ? 1 : -1) * mirror, ankle, knee);
   }
   function arm(s: Side) {
     const sh = j[`${s}Shoulder`],
@@ -209,7 +210,7 @@ export function chibiIllustrator(c: CanvasRenderingContext2D, frame: Rig2DActorF
     c.restore();
   }
   function atHead() {
-    start(j.head, Math.atan2(j.head.x - j.neck.x, j.neck.y - j.head.y) * 0.32);
+    start(j.head, headRollAngle(frame, 0.32, 0.35));
     const ratio = frame.headRadiusPx / (125 * unit);
     c.scale(mirror * ratio, ratio);
   }

@@ -2,7 +2,7 @@ import { eyeProjection } from './eye-projection';
 import { fringePath, type VectorParts } from './vector-parts';
 import { gradeHex, type ArtStylePreset, type RigPalette } from '@lifesim/bundled';
 import type { ModelShape } from '@lifesim/images';
-import { drawingTilt, type Rig2DActorFrame } from './rig2d-skeleton';
+import { drawingTilt, headRollAngle, type Rig2DActorFrame } from './rig2d-skeleton';
 import { resolveBodyPlanDescriptor } from '../rig3d/body-plan';
 import { faceDifference } from '../rig3d/universal-human-data';
 import { animalJawMap, cheekTufts, drawBeak2D, drawMuzzle, hidesHumanEars, muzzleFacing, muzzleSpecOf } from './animal-face-2d';
@@ -81,10 +81,10 @@ export function portrait(
   const swing = clamp(Math.sin(f.elapsedSeconds * 2.1) * 5 - f.dynamics.pelvisVelocityX * 10, -21, 21) * dir;
   function start() {
     const u = (f.headRadiusPx * shape.head) / 100;
-    const { head, neck } = f.joints;
+    const { head } = f.joints;
     c.save();
     c.translate(head.x, head.y);
-    c.rotate(clamp(Math.atan2(head.x - neck.x, neck.y - head.y) * 0.25, -0.28, 0.28));
+    c.rotate(headRollAngle(f, 0.25, 0.28));
     c.scale(dir * u * (0.95 + q * 0.14), u * (1.02 - q * 0.065));
     c.lineCap = 'round';
     c.lineJoin = 'round';

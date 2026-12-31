@@ -1824,7 +1824,11 @@
           const couchLieYawDeg = ((((((actor.yawRad + (spin?.a ?? 0) + Math.PI / 2) * 180) / Math.PI) % 360) + 540) % 360) - 180;
           const camPitchDeg = (Math.atan2(kz, Math.max(0.01, ky)) * 180) / Math.PI;
           const restPitchDeg = couchLie2dTop ? camPitchDeg : isRestLive2dTop ? Math.min(28, Math.max(6, camPitchDeg * 0.45)) : undefined;
-          const effectiveYawDegTop = couchLie2dTop ? couchLieYawDeg : yawDeg;
+          const effectiveYawDegTop = couchLie2dTop
+            ? couchLieYawDeg
+            : isRestLive2dTop && bodyLoop === 'kneel-back'
+              ? ((yawDeg + 180 + 540) % 360) - 180
+              : yawDeg;
           const shaped = (joints: JointWorldMap) =>
             custom ? chibiPose(joints, custom, !!gait) : regular ? regularPose(joints, regular.body, !!gait) : reshapeJoints(joints, body2D);
           const posed =
@@ -3361,7 +3365,7 @@
             centerX: ax,
             groundY,
             figureHeightPx: actorFigureH,
-            yawDeg: couchLie2d ? couchLieYawDegFallback : yawDeg,
+            yawDeg: couchLie2d ? couchLieYawDegFallback : isRestLive2d && bodyLoop === 'kneel-back' ? ((yawDeg + 180 + 540) % 360) - 180 : yawDeg,
             pitchDeg: restPitchDegFallback,
             representationMode: actorRepMode,
             showVitalsFx: true,
