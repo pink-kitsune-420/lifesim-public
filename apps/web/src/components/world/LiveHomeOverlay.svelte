@@ -57,8 +57,19 @@
 
   let notice = $state('');
   let dockCollapsed = $state(false);
+  let postureOpen = $state(false);
   let adjustOpen = $state(false);
   let lastAutoCollapse3d = false;
+  let lastRestDomain = '';
+
+  $effect(() => {
+    const dom = view?.home.domain ?? '';
+    if (dom !== lastRestDomain) {
+      lastRestDomain = dom;
+      postureOpen = false;
+      adjustOpen = false;
+    }
+  });
 
   $effect(() => {
     session.version;
@@ -204,6 +215,7 @@
   }
 
   function standUp() {
+    postureOpen = false;
     adjustOpen = false;
     session.mutate((g) => {
       cancelHomeLive(g, g.player.id);
@@ -335,34 +347,93 @@
     {@const slotLabels = view.home.domain === 'bed' ? ['Left Side', 'Right Side'] : ['Left', 'Center', 'Right']}
     {@const showSlots = seatKind === 'sofa' || seatKind === 'bench' || seatKind === 'bed'}
     {@const roleplayActive = view.home.domain === 'couch' && COUCH_ROLEPLAY_POSES.some((p) => p.id === curPose)}
+    {@const activePoseLabel = poses.find((p) => p.id === curPose)?.label ?? COUCH_ROLEPLAY_POSES.find((p) => p.id === curPose)?.label ?? 'Posture'}
     <div class="rest-pill-wrap" role="region" aria-label={view.domainTitle} data-testid="rest-pill-bar">
-      {#if adjustOpen}
-        <div class="rest-adjust-pop" data-testid="rest-adjust-popover">
-          {#if view.home.domain === 'couch'}
-            {#each COUCH_ROLEPLAY_POSES as rp (rp.id)}
-              <button type="button" class:active={curPose === rp.id} data-testid="rest-pose-{rp.id}" onclick={() => pickRestPose(rp.id)}>
-                {rp.label}
+      {#if postureOpen}
+        <div class="rest-drawer" role="dialog" aria-label="Choose posture" data-testid="rest-posture-popover">
+          <div class="rd-head">
+            <strong>Posture</strong>
+            <button type="button" class="rd-close" aria-label="Close posture menu" onclick={() => (postureOpen = false)}>×</button>
+          </div>
+          <div class="rd-row" role="group" aria-label="Posture">
+            {#each poses as p (p.id)}
+              <button
+                type="button"
+                class:active={curPose === p.id}
+                data-testid="rest-pose-{p.id}"
+                onclick={() => {
+                  pickRestPose(p.id);
+                  postureOpen = false;
+                }}
+              >
+                {p.label}
               </button>
             {/each}
-            <span class="rp-sep" aria-hidden="true"></span>
+          </div>
+          {#if view.home.domain === 'couch'}
+            <div class="rd-label">Roleplay</div>
+            <div class="rd-row">
+              {#each COUCH_ROLEPLAY_POSES as rp (rp.id)}
+                <button
+                  type="button"
+                  class:active={curPose === rp.id}
+                  data-testid="rest-pose-{rp.id}"
+                  onclick={() => {
+                    pickRestPose(rp.id);
+                    postureOpen = false;
+                  }}
+                >
+                  {rp.label}
+                </button>
+              {/each}
+            </div>
           {/if}
+        </div>
+      {/if}
+
+      {#if adjustOpen}
+        <div class="rest-drawer" role="dialog" aria-label="Customize resting position" data-testid="rest-adjust-popover">
+          <div class="rd-head">
+            <strong>Customize</strong>
+            <button type="button" class="rd-close" aria-label="Close customize drawer" onclick={() => (adjustOpen = false)}>×</button>
+          </div>
+
           {#if view.home.domain === 'bed'}
-            <div class="rp-mobile-extras">
-              <button type="button" class:active={view.home.blanketOn} onclick={flipBlanket}>
+            <div class="rd-label">Sleep &amp; Comfort</div>
+            <div class="rd-row">
+              <button type="button" class:active={view.home.blanketOn} data-testid="bed-blanket-toggle" onclick={flipBlanket}>
                 {view.home.blanketOn ? 'Blanket On' : 'Blanket'}
               </button>
-              <button type="button" class:active={(view.home.bedAttire ?? 'outfit') !== 'outfit'} onclick={cycleBedAttire}>
+              <button
+                type="button"
+                class:active={(view.home.bedAttire ?? 'outfit') !== 'outfit'}
+                title="Switch bedtime attire (Pajamas +18% rest, Underlayer +12% rest)"
+                data-testid="bed-attire-cycle"
+                onclick={cycleBedAttire}
+              >
                 {(view.home.bedAttire ?? 'outfit') === 'pajamas'
                   ? 'Pajamas'
                   : (view.home.bedAttire ?? 'outfit') === 'underwear'
                     ? 'Underwear'
                     : 'Outfit'}
               </button>
+              <button type="button" onclick={() => doPassRest('nap-1h')}>Nap 1h</button>
+              <select class="rd-select" value={view.home.alarmHour ?? 7} onchange={pickAlarm} aria-label="Alarm hour">
+                {#each ALARM_HOURS as hr}
+                  <option value={hr}>Alarm {String(hr).padStart(2, '0')}:00</option>
+                {/each}
+              </select>
             </div>
           {:else if !isStall}
-            <div class="rp-mobile-extras">
+            <div class="rd-label">Style &amp; Props</div>
+            <div class="rd-row">
               {#if curPose === 'seated' || curPose === 'lounging' || curPose === 'seated-lean'}
-                <button type="button" class:active={(view.home.seatLegs ?? 'relaxed') !== 'relaxed'} onclick={cycleSeatLegs}>
+                <button
+                  type="button"
+                  class:active={(view.home.seatLegs ?? 'relaxed') !== 'relaxed'}
+                  data-testid="seat-legs-cycle"
+                  onclick={cycleSeatLegs}
+                >
                   Legs: {(view.home.seatLegs ?? 'relaxed') === 'crossed'
                     ? 'Crossed'
                     : (view.home.seatLegs ?? 'relaxed') === 'tucked'
@@ -370,7 +441,12 @@
                       : 'Relaxed'}
                 </button>
               {:else if curPose === 'lying-reclined'}
-                <button type="button" class:active={(view.home.lieStyle ?? 'supine-sprawl') !== 'supine-sprawl'} onclick={cycleLieStyle}>
+                <button
+                  type="button"
+                  class:active={(view.home.lieStyle ?? 'supine-sprawl') !== 'supine-sprawl'}
+                  data-testid="lie-style-cycle"
+                  onclick={cycleLieStyle}
+                >
                   Style: {(view.home.lieStyle ?? 'supine-sprawl') === 'curled-side' ? 'Curled Side' : 'Supine Sprawl'}
                 </button>
               {/if}
@@ -380,110 +456,85 @@
                 </button>
               {/if}
             </div>
+            {#if view.home.domain === 'couch'}
+              <div class="rd-label">Roleplay Poses</div>
+              <div class="rd-row">
+                {#each COUCH_ROLEPLAY_POSES as rp (rp.id)}
+                  <button type="button" class:active={curPose === rp.id} data-testid="rest-pose-{rp.id}" onclick={() => pickRestPose(rp.id)}>
+                    {rp.label}
+                  </button>
+                {/each}
+              </div>
+            {/if}
           {/if}
+
           {#if showSlots}
-            {#each slotLabels as sLbl, idx (sLbl)}
-              <button type="button" class:active={(view.home.seatSlot ?? 0) % slotLabels.length === idx} onclick={() => nudge({ seatSlot: idx })}>
-                {sLbl}
-              </button>
-            {/each}
-            <span class="rp-sep" aria-hidden="true"></span>
+            <div class="rd-label">Seat Position</div>
+            <div class="rd-row">
+              <button type="button" title="Slide seat left (A)" data-testid="seat-slot-prev" onclick={() => slideSeat(-1)}>◀</button>
+              {#each slotLabels as sLbl, idx (sLbl)}
+                <button type="button" class:active={(view.home.seatSlot ?? 0) % slotLabels.length === idx} onclick={() => nudge({ seatSlot: idx })}>
+                  {sLbl}
+                </button>
+              {/each}
+              <button type="button" title="Slide seat right (D)" data-testid="seat-slot-next" onclick={() => slideSeat(1)}>▶</button>
+            </div>
           {/if}
-          <button type="button" title="Nudge left" onclick={() => nudge({ nudgeDx: -0.1 })}>←</button>
-          <button type="button" title="Nudge right" onclick={() => nudge({ nudgeDx: 0.1 })}>→</button>
-          <button type="button" title="Nudge forward" onclick={() => nudge({ nudgeDz: 0.1 })}>↑</button>
-          <button type="button" title="Nudge back" onclick={() => nudge({ nudgeDz: -0.1 })}>↓</button>
-          <button type="button" title="Rotate 45°" onclick={() => nudge({ yawDeltaDeg: 45 })}>↻ 45°</button>
-          <button type="button" onclick={() => nudge({ reset: true })}>Reset</button>
+
+          <div class="rd-label">Fine Nudge</div>
+          <div class="rd-row">
+            <button type="button" title="Nudge left" onclick={() => nudge({ nudgeDx: -0.1 })}>←</button>
+            <button type="button" title="Nudge right" onclick={() => nudge({ nudgeDx: 0.1 })}>→</button>
+            <button type="button" title="Nudge forward" onclick={() => nudge({ nudgeDz: 0.1 })}>↑</button>
+            <button type="button" title="Nudge back" onclick={() => nudge({ nudgeDz: -0.1 })}>↓</button>
+            <button type="button" title="Rotate 45°" onclick={() => nudge({ yawDeltaDeg: 45 })}>↻ 45°</button>
+            <button type="button" onclick={() => nudge({ reset: true })}>Reset</button>
+          </div>
         </div>
       {/if}
+
       <div class="rest-pill-bar">
-        <div class="rp-poses" role="group" aria-label="Posture">
-          {#each poses as p (p.id)}
-            <button type="button" class:active={curPose === p.id} data-testid="rest-pose-{p.id}" onclick={() => pickRestPose(p.id)}>
-              {p.label}
-            </button>
-          {/each}
-        </div>
-        <span class="rp-sep" aria-hidden="true"></span>
+        <button
+          type="button"
+          class:active={postureOpen || roleplayActive}
+          aria-expanded={postureOpen}
+          data-testid="rest-posture-toggle"
+          onclick={() => {
+            postureOpen = !postureOpen;
+            if (postureOpen) adjustOpen = false;
+          }}
+        >
+          {activePoseLabel} ▾
+        </button>
+
         {#if view.home.domain === 'bed'}
-          <div class="rp-secondary">
-            <button type="button" class:active={view.home.blanketOn} data-testid="bed-blanket-toggle" onclick={flipBlanket}>
-              {view.home.blanketOn ? 'Blanket On' : 'Blanket'}
-            </button>
-            <button
-              type="button"
-              class:active={(view.home.bedAttire ?? 'outfit') !== 'outfit'}
-              title="Switch bedtime attire (Pajamas +18% rest, Underlayer +12% rest)"
-              data-testid="bed-attire-cycle"
-              onclick={cycleBedAttire}
-            >
-              {(view.home.bedAttire ?? 'outfit') === 'pajamas'
-                ? 'Pajamas'
-                : (view.home.bedAttire ?? 'outfit') === 'underwear'
-                  ? 'Underwear'
-                  : 'Outfit'}
-            </button>
-          </div>
-        {:else if !isStall}
-          <div class="rp-secondary">
-            {#if showSlots}
-              <button type="button" title="Slide seat left (A)" data-testid="seat-slot-prev" onclick={() => slideSeat(-1)}>◀</button>
-              <button type="button" title="Slide seat right (D)" data-testid="seat-slot-next" onclick={() => slideSeat(1)}>▶</button>
-            {/if}
-            {#if curPose === 'seated' || curPose === 'lounging' || curPose === 'seated-lean'}
-              <button
-                type="button"
-                class:active={(view.home.seatLegs ?? 'relaxed') !== 'relaxed'}
-                data-testid="seat-legs-cycle"
-                onclick={cycleSeatLegs}
-              >
-                Legs: {(view.home.seatLegs ?? 'relaxed') === 'crossed'
-                  ? 'Crossed'
-                  : (view.home.seatLegs ?? 'relaxed') === 'tucked'
-                    ? 'Tucked'
-                    : 'Relaxed'}
-              </button>
-            {:else if curPose === 'lying-reclined'}
-              <button
-                type="button"
-                class:active={(view.home.lieStyle ?? 'supine-sprawl') !== 'supine-sprawl'}
-                data-testid="lie-style-cycle"
-                onclick={cycleLieStyle}
-              >
-                Style: {(view.home.lieStyle ?? 'supine-sprawl') === 'curled-side' ? 'Curled Side' : 'Supine Sprawl'}
-              </button>
-            {/if}
-            {#if (view.home.availableProps?.length ?? 0) > 0}
-              <button type="button" onclick={cycleCouchProp}>
-                Prop: {(view.home.couchProp ?? 'none') === 'none' ? 'None' : view.home.couchProp!.toUpperCase()}
-              </button>
-            {/if}
-          </div>
-        {/if}
-        <div class="rp-primary">
-          {#if view.home.domain === 'bed'}
-            <button type="button" onclick={() => doPassRest('nap-1h')}>Nap 1h</button>
-            <button type="button" onclick={() => doPassRest('sleep-alarm')}>Sleep</button>
-          {:else if isStall}
-            {#if view.home.groomingActivity !== 'toilet'}
-              <button type="button" onclick={() => doPassRest('quick-wash')}>Quick Wash</button>
-            {/if}
-          {:else}
-            <button type="button" onclick={() => doPassRest('unwind-15m')}>Relax 15m</button>
+          <button type="button" data-testid="rest-primary-action" onclick={() => doPassRest('sleep-alarm')}>
+            Sleep {String(view.home.alarmHour ?? 7).padStart(2, '0')}:00
+          </button>
+        {:else if isStall}
+          {#if view.home.groomingActivity !== 'toilet'}
+            <button type="button" data-testid="rest-primary-action" onclick={() => doPassRest('quick-wash')}>Quick Wash</button>
           {/if}
-          <button
-            type="button"
-            class:active={adjustOpen || roleplayActive}
-            data-testid="rest-adjust-toggle"
-            onclick={() => (adjustOpen = !adjustOpen)}
-          >
-            {view.home.domain === 'couch' ? 'More / Adjust' : 'Adjust'}
-          </button>
-          <button type="button" class="primary rp-stand-btn" data-testid="rest-stand-up-btn" onclick={standUp}>
-            {isStall ? 'Step Out' : 'Stand Up'}
-          </button>
-        </div>
+        {:else}
+          <button type="button" data-testid="rest-primary-action" onclick={() => doPassRest('unwind-15m')}>Relax 15m</button>
+        {/if}
+
+        <button
+          type="button"
+          class:active={adjustOpen}
+          aria-expanded={adjustOpen}
+          data-testid="rest-adjust-toggle"
+          onclick={() => {
+            adjustOpen = !adjustOpen;
+            if (adjustOpen) postureOpen = false;
+          }}
+        >
+          Customize
+        </button>
+
+        <button type="button" class="primary rp-stand-btn" data-testid="rest-stand-up-btn" onclick={standUp}>
+          {isStall ? 'Step Out' : 'Stand Up'}
+        </button>
       </div>
       {#if notice}<span class="rp-notice" aria-live="polite">{notice}</span>{/if}
     </div>
@@ -890,78 +941,149 @@
   .rest-pill-wrap {
     position: fixed;
     left: 50%;
-    bottom: 0.9rem;
+    bottom: 0.75rem;
     transform: translateX(-50%);
     z-index: 36;
     display: grid;
     justify-items: center;
-    gap: 0.32rem;
+    gap: 0.42rem;
     width: max-content;
-    max-width: min(98vw, 78rem);
+    max-width: calc(100vw - 1.5rem);
     pointer-events: none;
   }
-  .rest-pill-bar,
-  .rest-adjust-pop {
+  .rest-pill-bar {
     pointer-events: auto;
-    display: flex;
-    flex-wrap: wrap;
+    display: inline-flex;
+    flex-wrap: nowrap;
     justify-content: center;
     align-items: center;
-    gap: 0.2rem;
-    padding: 0.28rem 0.44rem;
-    border-radius: 999px;
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    background: color-mix(in srgb, var(--sunken, #0f172a) 88%, transparent);
-    backdrop-filter: blur(8px);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+    gap: 0.18rem;
+    padding: 0.24rem;
+    border-radius: var(--r-pill);
+    border: 1px solid var(--glass-border);
+    background: var(--glass-bg-strong);
+    backdrop-filter: var(--glass-blur);
+    box-shadow: var(--glass-pill-shadow);
   }
-  .rest-pill-bar button,
-  .rest-adjust-pop button {
-    border-radius: 999px;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    background: rgba(255, 255, 255, 0.08);
-    color: #f1f5f9;
-    font-size: 0.71rem;
-    padding: 0.19rem 0.42rem;
+  .rest-pill-bar button {
+    min-height: 36px;
+    padding: 0.24rem 0.78rem;
+    border-radius: var(--r-pill);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--paper);
+    font-size: 0.78rem;
+    font-weight: 650;
     white-space: nowrap;
     cursor: pointer;
+    transition:
+      background 0.14s ease,
+      border-color 0.14s ease,
+      color 0.14s ease;
   }
-  .rest-pill-bar button.active,
-  .rest-adjust-pop button.active {
-    border-color: #38bdf8;
-    background: rgba(56, 189, 248, 0.25);
-    color: #e0f2fe;
-    font-weight: 700;
+  .rest-pill-bar button:hover {
+    background: var(--glass-bg-hover);
+    border-color: var(--glass-border);
+  }
+  .rest-pill-bar button.active {
+    background: var(--glass-bg-hover);
+    border-color: var(--glass-border-accent);
+    color: var(--sodium);
   }
   .rest-pill-bar button.primary {
     border-color: transparent;
-    background: var(--sodium, #f0c46a);
-    color: #111827;
+    background: var(--sodium);
+    color: var(--ink-on-accent);
     font-weight: 700;
   }
-  .rp-poses,
-  .rp-secondary,
-  .rp-primary {
+  .rest-pill-bar button.primary:hover {
+    background: color-mix(in srgb, var(--sodium) 90%, white);
+    border-color: transparent;
+  }
+  .rest-drawer {
+    pointer-events: auto;
+    width: min(24rem, calc(100vw - 1.5rem));
+    padding: 0.6rem 0.72rem 0.7rem;
+    border-radius: var(--r-lg);
+    border: 1px solid var(--glass-border);
+    background: var(--glass-bg-strong);
+    backdrop-filter: var(--glass-blur);
+    color: var(--paper);
+    box-shadow: var(--glass-shadow);
+    display: grid;
+    gap: 0.42rem;
+  }
+  .rd-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-bottom: 0.3rem;
+    border-bottom: 1px solid var(--glass-border);
+    font-size: 0.82rem;
+  }
+  .rd-close {
+    width: 28px;
+    height: 28px;
+    border-radius: var(--r-pill);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    font-size: 1rem;
+    line-height: 1;
+    display: inline-grid;
+    place-items: center;
+    cursor: pointer;
+  }
+  .rd-close:hover {
+    background: var(--glass-bg-hover);
+    color: var(--paper);
+  }
+  .rd-label {
+    font-size: 0.67rem;
+    font-weight: 750;
+    text-transform: uppercase;
+    letter-spacing: 0.055em;
+    color: var(--muted);
+  }
+  .rd-row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.2rem;
+    gap: 0.26rem;
   }
-  .rp-mobile-extras {
-    display: none;
+  .rd-row button,
+  .rd-select {
+    min-height: 32px;
+    padding: 0.2rem 0.56rem;
+    border-radius: var(--r-pill);
+    border: 1px solid var(--glass-border);
+    background: rgb(255 255 255 / 0.055);
+    color: var(--paper);
+    font-size: 0.72rem;
+    font-weight: 600;
+    cursor: pointer;
   }
-  .rp-sep {
-    width: 1px;
-    height: 16px;
-    background: rgba(255, 255, 255, 0.2);
-    margin: 0 0.15rem;
+  .rd-select {
+    border-radius: var(--r-sm);
+    background: color-mix(in srgb, var(--sunken) 85%, transparent);
+  }
+  .rd-row button:hover {
+    background: var(--glass-bg-hover);
+    border-color: var(--sodium);
+  }
+  .rd-row button.active {
+    background: var(--sodium);
+    color: var(--ink-on-accent);
+    border-color: transparent;
+    font-weight: 700;
   }
   .rp-notice {
     pointer-events: none;
-    padding: 0.16rem 0.58rem;
-    border-radius: 999px;
-    background: rgba(15, 23, 42, 0.85);
-    color: #e2e8f0;
+    padding: 0.18rem 0.62rem;
+    border-radius: var(--r-pill);
+    border: 1px solid var(--glass-border);
+    background: var(--glass-bg-strong);
+    color: var(--paper);
     font-size: 0.7rem;
   }
   .hd-fit {
@@ -1083,54 +1205,26 @@
       max-width: none;
       justify-items: stretch;
     }
+    .rest-drawer {
+      width: auto;
+      max-height: 46dvh;
+      overflow-y: auto;
+    }
     .rest-pill-bar {
-      border-radius: 14px;
-      flex-direction: column;
-      align-items: stretch;
-      gap: 0.32rem;
-      padding: 0.4rem 0.48rem;
-    }
-    .rest-adjust-pop {
-      border-radius: 14px;
-      justify-content: flex-start;
-      padding: 0.4rem 0.48rem;
-      gap: 0.26rem;
-    }
-    .rp-primary {
-      order: -1;
-      flex-wrap: nowrap;
-      justify-content: space-between;
-      gap: 0.3rem;
-    }
-    .rp-primary button {
-      min-height: 36px;
-      padding: 0.3rem 0.65rem;
-      font-size: 0.78rem;
-    }
-    .rp-stand-btn {
-      margin-left: auto;
-    }
-    .rp-poses {
-      flex-wrap: nowrap;
-      overflow-x: auto;
-      gap: 0.25rem;
-      scrollbar-width: none;
-      padding-bottom: 0.05rem;
-    }
-    .rp-poses button {
-      flex: none;
-      min-height: 32px;
-      padding: 0.24rem 0.56rem;
-    }
-    .rp-secondary,
-    .rest-pill-bar .rp-sep {
-      display: none;
-    }
-    .rp-mobile-extras {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.25rem;
       width: 100%;
+      justify-content: space-between;
+      gap: 0.12rem;
+      padding: 0.2rem;
+    }
+    .rest-pill-bar button {
+      min-height: var(--hud-touch-mobile);
+      padding: 0.2rem 0.46rem;
+      font-size: 0.72rem;
+    }
+    .rd-row button,
+    .rd-select,
+    .rd-close {
+      min-height: 36px;
     }
   }
   @media (prefers-reduced-motion: reduce) {
