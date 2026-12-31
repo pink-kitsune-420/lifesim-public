@@ -338,7 +338,9 @@
             ? (vm.kPrepMethods.find((m) => m.id === (ks.prepMethod ?? 'cutting-board'))?.label ?? vm.kLabels.prep)
             : ks.stage === 'stove'
               ? (vm.kCookMethods.find((m) => m.id === (ks.cookMethod ?? 'skillet'))?.label ?? vm.kLabels.stove)
-              : vm.kLabels[ks.stage === 'fridge' ? 'coldStorage' : ks.stage === 'eat' ? 'table' : ks.stage]}
+              : ks.stage === 'picker'
+                ? 'Where & What to Cook'
+                : vm.kLabels[ks.stage === 'fridge' ? 'coldStorage' : ks.stage === 'eat' ? 'table' : ks.stage]}
         </strong>
         <span class="fpv2d-pill">{qualityTierOf(ks.qualityScore).label} ({ks.qualityScore} pts)</span>
       {:else}
@@ -512,7 +514,7 @@
           {/if}
         {:else if ks}
           <!-- Illustrated 2D First-Person Kitchen Stations -->
-          {#if ks.stage === 'fridge'}
+          {#if ks.stage === 'fridge' || ks.stage === 'picker'}
             <div class="fpv2d-fridge" data-testid="fpv2d-fridge">
               <div class="fpv2d-row">
                 <select

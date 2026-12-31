@@ -5,15 +5,20 @@
     carryPlateToTable,
     cookSensoryStageOf,
     dirtyDishesAt,
+    dishwareStateOf,
     eatKitchenItem,
     eatPlatedMeal,
     economyRealismOf,
+    focusFoodStorageLive,
+    foodSourcesGroupedOf,
     fridgeShelvesOf,
+    grabCleanPlate,
     isRawIllnessRiskItem,
     kitchenEraLabelsOf,
     kitchenLiveOf,
     kitchenReachOf,
     liveInteractionOf,
+    pickUpPlatedMealToWalk,
     plateKitchenMeal,
     prepMethodsForWorld,
     qualityTierOf,
@@ -21,6 +26,7 @@
     recipesOf,
     recommendedPrepMethodsFor,
     selectKitchenRecipeGuide,
+    setAutoGrabPlate,
     setKitchenBurnerLevel,
     setKitchenCookMethod,
     setKitchenPortions,
@@ -36,6 +42,7 @@
     tickKitchenLiveHeat,
     toggleFridgePick,
     unpackGroceriesBag,
+    walkAwayFromKitchen,
     washKitchenDishes,
     type BurnerLevel,
     type CookMethod,
@@ -58,6 +65,8 @@
   let noticeTone = $state<'ok' | 'warn'>('ok');
   let dockCollapsed = $state(false);
   let showAllStations = $state(false);
+  let activeSourceTab = $state<string>('all');
+  let needsPlatePrompt = $state(false);
   let lastAutoCollapse3d = false;
   let autoUnpackedOnce = false;
   let lastStage = '';
@@ -135,6 +144,8 @@
     const recommendedPrepIds = new Set(recommendedPrepMethodsFor(g, state.pickedItems));
     const suggestions = suggestKitchenActionsFor(g, state.pickedItems);
     const sensory = cookSensoryStageOf(state);
+    const storageGroups = foodSourcesGroupedOf(g, g.player.id, state.placeId);
+    const dishware = dishwareStateOf(g.world, state.placeId);
     const activePrep = prepMethods.find((m) => m.id === (state.prepMethod ?? 'cutting-board')) ?? prepMethods[0]!;
     const activeCook = cookMethods.find((m) => m.id === (state.cookMethod ?? 'skillet')) ?? cookMethods[0]!;
     const shelves = fridgeShelvesOf(g, g.player.id);
@@ -180,6 +191,8 @@
       recommendedPrepIds,
       suggestions,
       sensory,
+      storageGroups,
+      dishware,
       cookMethods,
       activePrep,
       activeCook,
@@ -350,10 +363,50 @@
     atmosphereAudio.playFoley(act === 'toggle-oven-door' ? 'clink' : act === 'heat' ? 'sizzle' : 'boil');
   }
 
-  function doPlate() {
+  function doPlate(eatFromPan = false) {
     session.mutate((g) => {
-      const res = plateKitchenMeal(g, g.player.id);
-      say(res.notice, res.summary?.rawRisk || res.summary?.qualityKind === 'burnt' ? 'warn' : 'ok');
+      const res = plateKitchenMeal(g, g.player.id, eatFromPan ? { eatFromPan: true } : undefined);
+      needsPlatePrompt = Boolean(res.needsPlate);
+      say(res.notice, res.needsPlate || res.summary?.rawRisk || res.summary?.qualityKind === 'burnt' ? 'warn' : 'ok');
+    });
+    atmosphereAudio.playFoley('clink');
+  }
+
+  function doSelectSource(unitId: string) {
+    activeSourceTab = unitId;
+    if (unitId === 'all') return;
+    session.mutate((g) => {
+      focusFoodStorageLive(g, g.player.id, unitId);
+    });
+    atmosphereAudio.playFoley('clink');
+  }
+
+  function doToggleAutoGrab(e: Event) {
+    const checked = (e.currentTarget as HTMLInputElement).checked;
+    session.mutate((g) => {
+      const placeId = view?.state.placeId ?? g.player.location;
+      setAutoGrabPlate(g, placeId, checked);
+    });
+  }
+
+  function doGrabCleanPlate() {
+    session.mutate((g) => {
+      const r = grabCleanPlate(g, g.player.id, view?.state.placeId);
+      if (r.ok) needsPlatePrompt = false;
+      say(r.notice, r.ok ? 'ok' : 'warn');
+    });
+    atmosphereAudio.playFoley('clink');
+  }
+
+  function doWalkAway() {
+    session.mutate((g) => {
+      walkAwayFromKitchen(g, g.player.id);
+    });
+  }
+
+  function doPickUpPlate() {
+    session.mutate((g) => {
+      pickUpPlatedMealToWalk(g, g.player.id);
     });
     atmosphereAudio.playFoley('clink');
   }
@@ -415,16 +468,18 @@
   <section class="ko-card" class:collapsed={dockCollapsed} aria-label="Live Kitchen" data-testid="live-kitchen-overlay">
     <div class="ko-head">
       <strong>
-        {st.stage === 'prep'
-          ? view.activePrep.label
-          : st.stage === 'stove'
-            ? view.activeCook.label
-            : view.labels[st.stage === 'fridge' ? 'coldStorage' : st.stage === 'eat' ? 'table' : st.stage]}
+        {st.stage === 'picker'
+          ? 'Where & What to Cook'
+          : st.stage === 'prep'
+            ? view.activePrep.label
+            : st.stage === 'stove'
+              ? view.activeCook.label
+              : view.labels[st.stage === 'fridge' ? 'coldStorage' : st.stage === 'eat' ? 'table' : st.stage]}
       </strong>
       <div class="ko-head-right">
         {#if !dockCollapsed}
-          {#if st.stage === 'fridge'}
-            <span class="ko-pill">{st.pickedItems.length}/5 picked</span>
+          {#if st.stage === 'fridge' || st.stage === 'picker'}
+            <span class="ko-pill">{st.pickedItems.length}/5 picked · {view.dishware.cleanPlates} plate(s)</span>
           {:else if st.stage === 'prep'}
             <span class="ko-pill" class:gold={Boolean(st.prepDone)}>
               {st.prepDone ? 'Ready ✓' : `${st.prepProgressPct ?? 0}%`} · {st.seasoningIds.length} spice(s)
@@ -457,7 +512,35 @@
           {/if}
         </div>
       {/if}
-      {#if st.stage === 'fridge'}
+      {#if st.stage === 'fridge' || st.stage === 'picker'}
+        <div class="ko-row" role="tablist" aria-label="Food storage sources">
+          <button
+            type="button"
+            class="ko-item"
+            class:picked={activeSourceTab === 'all'}
+            data-testid="storage-tab-all"
+            onclick={() => doSelectSource('all')}
+          >
+            All
+          </button>
+          {#each view.storageGroups as grp (grp.unit.id)}
+            <button
+              type="button"
+              class="ko-item"
+              class:picked={activeSourceTab === grp.unit.id}
+              data-testid="storage-tab-{grp.unit.kind}"
+              onclick={() => doSelectSource(grp.unit.id)}
+            >
+              {grp.unit.label} ({grp.items.length})
+            </button>
+          {/each}
+        </div>
+        <div class="ko-row">
+          <label class="ko-check" title="Automatically grab a clean plate when plating (turn off for manual plate fetching)">
+            <input type="checkbox" checked={view.dishware.autoGrabPlate} onchange={doToggleAutoGrab} data-testid="kitchen-autograb-plate" />
+            <span>Auto-grab clean plate ({view.dishware.cleanPlates} clean)</span>
+          </label>
+        </div>
         <div class="ko-row">
           <select value={st.recipeId ?? ''} onchange={pickRecipe} aria-label="Recipe guide" data-testid="kitchen-recipe-select">
             <option value="">Free-form improv (pick anything)</option>
@@ -478,8 +561,10 @@
           </select>
         </div>
         {#if view.shelves.length > 0}
+          {@const visibleItems =
+            activeSourceTab === 'all' ? view.shelves : (view.storageGroups.find((g) => g.unit.id === activeSourceTab)?.items ?? view.shelves)}
           <div class="ko-shelves">
-            {#each view.shelves as item (`${item.shelf}:${item.itemId}`)}
+            {#each visibleItems as item (`${item.shelf}:${item.itemId}`)}
               {@const picked = st.pickedItems.includes(item.itemId)}
               {@const needed = view.neededIds.has(item.itemId)}
               <div class="ko-chip-group">
@@ -652,10 +737,19 @@
             <option value="2">×2</option>
             <option value="4">×4</option>
           </select>
-          <button type="button" class="primary" data-testid="kitchen-plate-btn" onclick={doPlate}>
+          <button type="button" class="primary" data-testid="kitchen-plate-btn" onclick={() => doPlate(false)}>
             {st.donenessPct < 50 && view.hasRawRisk ? 'Plate Raw!' : 'Plate Meal'}
           </button>
+          {#if view.activeCook.id !== 'cold-plate'}
+            <button type="button" data-testid="kitchen-walk-away-btn" onclick={doWalkAway}>Walk Away (Keep Cooking)</button>
+          {/if}
         </div>
+        {#if needsPlatePrompt}
+          <div class="ko-row">
+            <button type="button" class="primary" data-testid="kitchen-grab-plate-btn" onclick={doGrabCleanPlate}>Grab Clean Plate</button>
+            <button type="button" data-testid="kitchen-eat-from-pan-btn" onclick={() => doPlate(true)}>Eat From Pan</button>
+          </div>
+        {/if}
         <div class="ko-row">
           <button type="button" class="ko-toggle" onclick={() => (showAllStations = !showAllStations)}>
             {showAllStations ? 'Hide vessels' : 'More methods…'}
@@ -678,7 +772,8 @@
           </p>
         {/if}
         <div class="ko-row">
-          <button type="button" class="primary" data-testid="kitchen-carry-table-btn" onclick={toTable}>
+          <button type="button" class="primary" data-testid="kitchen-walk-plate-btn" onclick={doPickUpPlate}>Walk With Plate</button>
+          <button type="button" data-testid="kitchen-carry-table-btn" onclick={toTable}>
             Carry to {view.labels.table} &amp; Eat
           </button>
           {#if meal && meal.servingsLeft > 1}
@@ -935,5 +1030,13 @@
     background: #ef4444;
     border-color: #ef4444;
     color: #fff;
+  }
+  .ko-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.7rem;
+    color: var(--muted, #9aa4b2);
+    cursor: pointer;
   }
 </style>

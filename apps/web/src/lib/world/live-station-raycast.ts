@@ -4,6 +4,7 @@
 
 import * as THREE from 'three';
 import {
+  carriedPlateOf,
   closetGarmentsOf,
   fridgeShelvesOf,
   homeLiveOf,
@@ -27,6 +28,7 @@ import {
   wearClosetItem,
   workLiveOf,
   type CardCensorStyle,
+  type CarriedPlateState,
   type CouchPropKind,
   type HomeLiveState,
   type KitchenLiveState,
@@ -116,14 +118,17 @@ function disposeGroup(group: THREE.Group): void {
 export class LiveStation3DProps {
   readonly group = new THREE.Group();
   readonly stepStoolGroup = new THREE.Group();
+  readonly carriedPlateGroup = new THREE.Group();
   private pickables: THREE.Object3D[] = [];
   private signature = '';
   private stoolSig = '';
+  private carriedSig = '';
   private selectedSquare: number | null = null;
 
   constructor() {
     this.group.name = 'live-station-3d-props';
     this.stepStoolGroup.name = 'live-step-stool-3d';
+    this.carriedPlateGroup.name = 'live-carried-plate-3d';
   }
 
   get active(): boolean {
@@ -171,6 +176,46 @@ export class LiveStation3DProps {
     this.stepStoolGroup.add(bar);
   }
 
+  private syncCarriedPlate(
+    scene: THREE.Scene,
+    worldPos: { x: number; y: number; z: number; yawRad: number },
+    carried: CarriedPlateState | null,
+  ): void {
+    if (!carried || carried.setDownAt) {
+      if (this.carriedPlateGroup.parent) scene.remove(this.carriedPlateGroup);
+      if (this.carriedSig) {
+        disposeGroup(this.carriedPlateGroup);
+        this.carriedSig = '';
+      }
+      return;
+    }
+    if (!this.carriedPlateGroup.parent) scene.add(this.carriedPlateGroup);
+    const fx = Math.sin(worldPos.yawRad) * 0.42;
+    const fz = Math.cos(worldPos.yawRad) * 0.42;
+    this.carriedPlateGroup.position.set(worldPos.x + fx, worldPos.y + 0.94, worldPos.z + fz);
+    this.carriedPlateGroup.rotation.y = worldPos.yawRad;
+    const sig = carried.ateFromPan ? 'pan' : carried.meal.qualityKind;
+    if (sig === this.carriedSig) return;
+    this.carriedSig = sig;
+    disposeGroup(this.carriedPlateGroup);
+    const plate = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.145, 0.115, 0.024, 18),
+      new THREE.MeshStandardMaterial({ color: carried.ateFromPan ? 0x334155 : 0xf8fafc, roughness: 0.35 }),
+    );
+    const foodColor =
+      carried.meal.qualityKind === 'burnt'
+        ? 0x292524
+        : carried.meal.qualityKind === 'spiced-feast'
+          ? 0xd97706
+          : carried.meal.qualityKind === 'raw'
+            ? 0xfca5a5
+            : 0xf59e0b;
+    const food = new THREE.Mesh(new THREE.SphereGeometry(0.068, 12, 8), new THREE.MeshStandardMaterial({ color: foodColor, roughness: 0.55 }));
+    food.scale.set(1.25, 0.52, 1.0);
+    food.position.set(0, 0.026, 0);
+    this.carriedPlateGroup.add(plate, food);
+  }
+
   sync(
     scene: THREE.Scene,
     game: Game | null,
@@ -182,8 +227,11 @@ export class LiveStation3DProps {
       perch?: Perch | null;
       approaching?: boolean;
       stepStoolAt?: { x: number; y: number; z: number; liftM: number } | null;
+      carriedPlate?: CarriedPlateState | null;
     },
   ): void {
+    const activeCarried = opts?.carriedPlate !== undefined ? opts.carriedPlate : game ? carriedPlateOf(game.world, game.player.id) : null;
+    this.syncCarriedPlate(scene, worldPos, activeCarried);
     this.syncStepStool(scene, opts?.approaching ? null : opts?.stepStoolAt);
     if (!game || !live || opts?.approaching) {
       if (this.group.parent) scene.remove(this.group);
@@ -1128,9 +1176,12 @@ export class LiveStation3DProps {
     disposeGroup(this.group);
     if (this.stepStoolGroup.parent) scene.remove(this.stepStoolGroup);
     disposeGroup(this.stepStoolGroup);
+    if (this.carriedPlateGroup.parent) scene.remove(this.carriedPlateGroup);
+    disposeGroup(this.carriedPlateGroup);
     this.pickables = [];
     this.signature = '';
     this.stoolSig = '';
+    this.carriedSig = '';
     this.selectedSquare = null;
   }
 }

@@ -1,10 +1,13 @@
 import {
+  activeCookSlotsAt,
   clearActiveTabletopGame,
   dirtyDishesAt,
   interactionModeOf,
   kitchenEraLabelsOf,
   kitchenLiveOf,
   openFridgeLive,
+  openKitchenPickerLive,
+  resumeKitchenCookSlot,
   startBedLive,
   startCafeBarLive,
   startCouchLive,
@@ -303,7 +306,7 @@ export function dispatchWorldStation(worldCtrl: WorldController | null, station:
     return;
   }
 
-  // Hero Kitchen & Food loop: live Fridge/Larder shelf picking -> Prep -> Stove -> Plate -> Eat -> Sink
+  // Hero Kitchen & Food loop: Fridge opens directly; Cook opens "Where & What to Cook" picker (zero presumptuous fridge walk!)
   if (station.kind === 'fridge' || station.kind === 'cooking') {
     if (mode === 'classic') {
       ui.open('kitchen', null);
@@ -315,10 +318,17 @@ export function dispatchWorldStation(worldCtrl: WorldController | null, station:
     }
     session.mutate((game) => {
       const existing = kitchenLiveOf(game.world, game.player.id);
-      if (station.kind === 'cooking' && existing && existing.pickedItems.length > 0) {
-        startKitchenStove(game, game.player.id);
-      } else {
+      if (station.kind === 'fridge') {
         openFridgeLive(game, game.player.id, game.player.location);
+      } else {
+        const parked = activeCookSlotsAt(game.world, game.player.location);
+        if (parked.length > 0) {
+          resumeKitchenCookSlot(game, game.player.id, game.player.location, parked[0]!.slotId);
+        } else if (existing && existing.pickedItems.length > 0) {
+          startKitchenStove(game, game.player.id);
+        } else {
+          openKitchenPickerLive(game, game.player.id, game.player.location);
+        }
       }
     });
     const started = g.world.flags.liveInteractions as Record<string, { id: string }> | undefined;
@@ -328,9 +338,10 @@ export function dispatchWorldStation(worldCtrl: WorldController | null, station:
         onOpenClassic: () => openClassicStation(station, opts),
       });
     }
-    const openedStove = station.kind === 'cooking' && kitchenLiveOf(g.world, g.player.id)?.stage === 'stove';
-    const noticeLabel = openedStove ? station.label : kitchenEraLabelsOf(g.world).coldStorage;
-    opts.onNotice?.(`${noticeLabel} — pick ingredients or follow a recipe (Esc to exit).`);
+    const curStage = kitchenLiveOf(g.world, g.player.id)?.stage;
+    const noticeLabel =
+      curStage === 'stove' ? station.label : curStage === 'fridge' ? kitchenEraLabelsOf(g.world).coldStorage : 'Where & What to Cook';
+    opts.onNotice?.(`${noticeLabel} — choose ingredients from any storage (Esc to walk away).`);
     return;
   }
 

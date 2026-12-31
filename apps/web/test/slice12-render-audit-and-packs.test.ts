@@ -7,6 +7,7 @@ import {
   cancelKitchenLive,
   cancelLiveInteraction,
   cancelWorkLive,
+  carriedPlateOf,
   acquireStepStool,
   cardCensorStyleOf,
   cardPrivacyOf,
@@ -20,6 +21,7 @@ import {
   liveInteractionOf,
   mpTabletopPolicyOf,
   openFridgeLive,
+  pickUpPlatedMealToWalk,
   plateKitchenMeal,
   setCardCensorStyle,
   setCardPrivacy,
@@ -482,5 +484,28 @@ describe('Slice 12 — render audit fixes, 13-pack live sweep & MP parity', () =
 
     const rinse = actProps({ pose, prop: 'rinse-hands', value: 0.5, active: true, items: [] }, hands, null, 0);
     expect(rinse.held).toHaveLength(0);
+  });
+
+  it('Slice 12d-1: renders & disposes 3D carried plate in hands while walking freely with live === null', () => {
+    const { game } = makeDefaultGame(456);
+    const pid = game.player.id;
+    const scene = new THREE.Scene();
+    const liveProps = new LiveStation3DProps();
+
+    game.give(pid, 'groceries', 1);
+    openFridgeLive(game, pid);
+    startKitchenStove(game, pid, 'skillet');
+    expect(plateKitchenMeal(game, pid).ok).toBe(true);
+    const carried = pickUpPlatedMealToWalk(game, pid);
+    expect(carried).not.toBeNull();
+    expect(liveInteractionOf(game.world, pid)).toBeNull();
+
+    liveProps.sync(scene, game, null, { x: 1.5, y: 0, z: 2.0, yawRad: 0 }, { carriedPlate: carriedPlateOf(game.world, pid) });
+    expect(liveProps.carriedPlateGroup.parent).toBe(scene);
+    expect(liveProps.carriedPlateGroup.children.length).toBeGreaterThanOrEqual(2);
+
+    liveProps.dispose(scene);
+    expect(liveProps.carriedPlateGroup.parent).toBeNull();
+    expect(liveProps.carriedPlateGroup.children.length).toBe(0);
   });
 });

@@ -15,6 +15,7 @@
     artStyleForCharacter,
     bodyHairOf,
     cancelKitchenLive,
+    carriedPlateOf,
     cardCensorStyleOf,
     cardPrivacyOf,
     clearActiveTabletopGame,
@@ -2157,6 +2158,7 @@
           perch,
           approaching,
           stepStoolAt: kitchenReach?.usingStepStool ? { x: player.x, y: player.y, z: player.z, liftM: kitchenReach.liftM } : null,
+          carriedPlate: session.game ? carriedPlateOf(session.game.world, session.game.player.id) : null,
         });
       }
       const openAppliance =

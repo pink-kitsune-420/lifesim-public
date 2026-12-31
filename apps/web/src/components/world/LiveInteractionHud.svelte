@@ -6,18 +6,21 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import {
+    activeCookSlotsAt,
     advanceLiveInteraction,
     autoFpvOf,
     cancelHomeLive,
     cancelKitchenLive,
     cancelLiveInteraction,
     cancelWorkLive,
+    carriedPlateOf,
     carryPlateToTable,
     clearActiveTabletopGame,
     closetGarmentsOf,
     cookMethodsForWorld,
     cookSensoryStageOf,
     eatPlatedMeal,
+    finishCarriedPlate,
     fridgeShelvesOf,
     homeLiveOf,
     interactionModeOf,
@@ -27,7 +30,9 @@
     liveInteractionOf,
     plateKitchenMeal,
     prepMethodsForWorld,
+    resumeKitchenCookSlot,
     setAutoFpv,
+    setDownCarriedPlate,
     setInteractionMode,
     setLiveInteractionPov,
     startKitchenPrep,
@@ -43,10 +48,14 @@
     stepTidyLive,
     stepWorkoutLive,
     stepWorkstationLive,
+    takeCarriedPlateBite,
     takePlatedBite,
+    tickAllKitchenCookSlots,
     toggleFridgePick,
+    walkAwayFromKitchen,
     workLiveOf,
     type InteractionPlayMode,
+    type KitchenCookSlotId,
     type LivePoseClipId,
   } from '@lifesim/bundled';
   import { session } from '../../lib/session.svelte';
@@ -104,8 +113,67 @@
     const g = session.game;
     return g ? kitchenLiveOf(g.world, g.player.id) : null;
   });
+  const parkedSlots = $derived.by(() => {
+    session.version;
+    const g = session.game;
+    return g ? activeCookSlotsAt(g.world, g.player.location) : [];
+  });
+  const carriedPlate = $derived.by(() => {
+    session.version;
+    const g = session.game;
+    return g ? carriedPlateOf(g.world, g.player.id) : null;
+  });
+  let trayNotice = $state('');
+
+  // Background tick for persistent parked cooking slots (survives walking away & room switches)
+  $effect(() => {
+    if (parkedSlots.length === 0) return;
+    const timer = setInterval(() => {
+      if (session.clockConfig.paused || document.hidden) return;
+      const g = session.game;
+      if (!g) return;
+      if (activeCookSlotsAt(g.world, g.player.location).length === 0) return;
+      session.mutate((game) => {
+        const res = tickAllKitchenCookSlots(game, game.player.location, 1.5);
+        if (res.alerts.length > 0) trayNotice = res.alerts[0]!;
+      });
+    }, 1500);
+    return () => clearInterval(timer);
+  });
+
+  function resumeSlot(placeId: string, slotId: KitchenCookSlotId) {
+    trayNotice = '';
+    session.mutate((g) => {
+      resumeKitchenCookSlot(g, g.player.id, placeId, slotId);
+    });
+    atmosphereAudio.playFoley('sizzle');
+  }
+
+  function carriedBite() {
+    session.mutate((g) => {
+      const r = takeCarriedPlateBite(g, g.player.id);
+      trayNotice = r.notice;
+    });
+    atmosphereAudio.playFoley('clink');
+  }
+
+  function carriedSetDown() {
+    session.mutate((g) => {
+      setDownCarriedPlate(g, g.player.id, 'Nearby Surface');
+    });
+    atmosphereAudio.playFoley('clink');
+  }
+
+  function carriedFinish() {
+    session.mutate((g) => {
+      const r = finishCarriedPlate(g, g.player.id);
+      trayNotice = r.notice;
+    });
+    atmosphereAudio.playFoley('complete');
+  }
   const primaryBtnLabel = $derived.by(() => {
     if (kitchenLive) {
+      if (kitchenLive.stage === 'picker') return kitchenLive.pickedItems.length > 0 ? 'Start Cooking' : 'Pick & Cook';
       if (kitchenLive.stage === 'fridge') return kitchenLive.cookMethod === 'cold-plate' ? 'Assemble Cold' : 'Start Cooking';
       if (kitchenLive.stage === 'prep') {
         const pm = kitchenLive.prepMethod ?? 'cutting-board';
@@ -146,6 +214,7 @@
   });
   const hudSub = $derived.by(() => {
     if (kitchenLive) {
+      if (kitchenLive.stage === 'picker') return `${kitchenLive.pickedItems.length} item(s) picked · choose any storage`;
       if (kitchenLive.stage === 'fridge') return `${kitchenLive.pickedItems.length} item(s) picked`;
       if (kitchenLive.stage === 'prep') {
         const pm = kitchenLive.prepMethod ?? 'cutting-board';
@@ -173,6 +242,7 @@
   });
   const progressPct = $derived.by(() => {
     if (kitchenLive) {
+      if (kitchenLive.stage === 'picker') return 0;
       if (kitchenLive.stage === 'prep') return kitchenLive.prepProgressPct ?? 0;
       if (kitchenLive.stage === 'stove') return Math.round(kitchenLive.donenessPct);
       if (kitchenLive.stage === 'plate') return 100;
@@ -182,6 +252,7 @@
   });
   const caption = $derived.by(() => {
     if (kitchenLive) {
+      if (kitchenLive.stage === 'picker') return 'Choose where & what to cook';
       if (kitchenLive.stage === 'fridge') return 'Pick ingredients from the shelves';
       if (kitchenLive.stage === 'prep') {
         const pm = kitchenLive.prepMethod ?? 'cutting-board';
@@ -252,7 +323,10 @@
       let clip: LivePoseClipId = kState?.stage === 'eat' ? 'eat-utensil' : step.clip;
       let effectiveProp: RigPropKind = kState?.stage === 'eat' ? ('plate-utensil' as RigPropKind) : propKind;
       if (kState) {
-        if (kState.stage === 'prep') {
+        if (kState.stage === 'picker') {
+          clip = 'reach-shelf';
+          effectiveProp = 'none';
+        } else if (kState.stage === 'prep') {
           const pm = kState.prepMethod ?? 'cutting-board';
           if (pm === 'mixing-bowl') {
             clip = 'stir';
@@ -382,7 +456,13 @@
       const k = kitchenLiveOf(g.world, g.player.id);
       if (k) {
         const pid = g.player.id;
-        if (k.stage === 'fridge') {
+        if (k.stage === 'picker') {
+          if (k.pickedItems.length === 0) {
+            const first = fridgeShelvesOf(g, pid)[0];
+            if (first) toggleFridgePick(g, pid, first.itemId, k.recipeId);
+          }
+          startKitchenStove(g, pid, k.cookMethod ?? 'skillet');
+        } else if (k.stage === 'fridge') {
           if (k.pickedItems.length === 0) {
             const first = fridgeShelvesOf(g, pid)[0];
             if (first) toggleFridgePick(g, pid, first.itemId, k.recipeId);
@@ -543,6 +623,12 @@
     session.mutate((g) => {
       cancelHomeLive(g, g.player.id);
       cancelWorkLive(g, g.player.id);
+      const k = kitchenLiveOf(g.world, g.player.id);
+      if (k?.stage === 'stove' && k.cookMethod !== 'cold-plate') {
+        const res = walkAwayFromKitchen(g, g.player.id);
+        if (res.parked && res.slot) trayNotice = `${res.slot.title} is still cooking — click pill to resume!`;
+        return;
+      }
       cancelKitchenLive(g, g.player.id);
       if (active.stationKind === 'tabletop-game') clearActiveTabletopGame(g);
       leaveTabletopSession(g, g.player.id);
@@ -654,6 +740,40 @@
   </div>
 {/if}
 
+{#if parkedSlots.length > 0 || carriedPlate}
+  <div class="kitchen-float-tray" role="status" aria-live="polite" data-testid="kitchen-float-tray">
+    {#each parkedSlots as sl (`${sl.placeId}:${sl.slotId}`)}
+      {@const sens = cookSensoryStageOf(sl)}
+      <button
+        type="button"
+        class="kft-pill"
+        class:warn={sens.stage === 'scorched' || sens.stage === 'smoking'}
+        class:ready={sens.stage === 'ready'}
+        data-testid="active-cook-slot-pill"
+        onclick={() => resumeSlot(sl.placeId, sl.slotId)}
+      >
+        <span>{sl.title}</span>
+        <small>{Math.round(sl.donenessPct)}% · {sens.label}</small>
+      </button>
+    {/each}
+    {#if carriedPlate}
+      <div class="kft-carried" data-testid="carried-plate-bar">
+        <strong>
+          {carriedPlate.setDownAt ? 'Plate Set Down:' : 'Carrying:'}
+          {carriedPlate.meal.title}
+        </strong>
+        <small>{carriedPlate.meal.bitesLeft}/3 bite(s)</small>
+        <button type="button" class="primary" data-testid="carried-bite-btn" onclick={carriedBite}>Take Bite</button>
+        <button type="button" data-testid="carried-setdown-btn" onclick={carriedSetDown}>
+          {carriedPlate.setDownAt ? 'Pick Up' : 'Set Down'}
+        </button>
+        <button type="button" data-testid="carried-finish-btn" onclick={carriedFinish}>Finish</button>
+      </div>
+    {/if}
+    {#if trayNotice}<span class="kft-note">{trayNotice}</span>{/if}
+  </div>
+{/if}
+
 <style>
   .live-hud {
     position: relative;
@@ -737,6 +857,73 @@
     color: var(--muted, #9aa4b2);
     cursor: pointer;
     padding: 0 0.2rem;
+  }
+  .kitchen-float-tray {
+    position: fixed;
+    left: 0.9rem;
+    bottom: 6.2rem;
+    z-index: 28;
+    pointer-events: auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    max-width: min(94vw, 34rem);
+  }
+  .kft-pill,
+  .kft-carried {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.38rem;
+    padding: 0.34rem 0.62rem;
+    border-radius: 999px;
+    border: 1px solid rgba(251, 191, 36, 0.55);
+    background: color-mix(in srgb, var(--sunken, #0f172a) 95%, transparent);
+    color: #f8fafc;
+    font-size: 0.72rem;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+    cursor: pointer;
+  }
+  .kft-pill.ready {
+    border-color: #86efac;
+    color: #dcfce7;
+  }
+  .kft-pill.warn {
+    border-color: #ef4444;
+    color: #fca5a5;
+  }
+  .kft-pill small,
+  .kft-carried small {
+    color: var(--muted, #9aa4b2);
+    font-size: 0.66rem;
+  }
+  .kft-carried {
+    border-radius: 10px;
+    border-color: #93c5fd;
+    cursor: default;
+  }
+  .kft-carried button {
+    padding: 0.16rem 0.48rem;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(255, 255, 255, 0.08);
+    color: inherit;
+    font-size: 0.7rem;
+    cursor: pointer;
+  }
+  .kft-carried button.primary {
+    background: var(--sodium, #f0c46a);
+    color: #111827;
+    border-color: transparent;
+    font-weight: 700;
+  }
+  .kft-note {
+    font-size: 0.68rem;
+    color: #fde68a;
+    background: rgba(15, 23, 42, 0.9);
+    padding: 0.18rem 0.48rem;
+    border-radius: 6px;
   }
   @media (prefers-reduced-motion: reduce) {
     .live-bar i {
