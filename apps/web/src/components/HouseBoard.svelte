@@ -52,6 +52,8 @@
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
   import { drawnHouse } from '../lib/world/house-scene';
+  import { buildPlaceBlueprint, exportBuildingBlueprintJson } from '../lib/export/asset-catalog-exporter';
+  import { triggerBlobDownload } from '../lib/export/scene-exporter';
   import { hashText } from '../lib/world/prop-parts';
   import { worldStyleOf } from '../lib/world/world-style';
   import Pop from './Pop.svelte';
@@ -653,6 +655,21 @@
       {/if}
       <span class="row">
         <button type="button" class="primary" disabled={saved} onclick={keep}>{saved ? 'Kept' : 'Keep this drawing'}</button>
+        <button
+          type="button"
+          data-testid="house-export-blueprint-btn"
+          onclick={() => {
+            const snapDraft = copy(draft);
+            const bp = buildPlaceBlueprint(game, game.player.location, {
+              houseId: here?.id,
+              houseDraft: snapDraft as unknown as Record<string, unknown>,
+            });
+            const res = exportBuildingBlueprintJson(bp);
+            triggerBlobDownload(res.blob, res.filename);
+          }}
+        >
+          Export Blueprint (.json)
+        </button>
         <button type="button" onclick={() => ui.close()}>Done</button>
       </span>
       <small>Take it outside town to a level piece of land, and start there.</small>

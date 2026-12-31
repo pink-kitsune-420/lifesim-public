@@ -1,5 +1,14 @@
 <script lang="ts">
   import {
+    CREATOR_ASSET_CATALOG,
+    exportBuildingBlueprintJson,
+    exportBuildingBundle,
+    exportCatalogAsset,
+    exportWorldDistrictBundle,
+    type BuildingBlueprintV1,
+    type CreatorAssetCategory,
+  } from '../../lib/export/asset-catalog-exporter';
+  import {
     buildCharacterPassportsBundle,
     exportScene,
     triggerBlobDownload,
@@ -11,6 +20,7 @@
     type SceneExportLayer,
     type SceneExportOptions,
   } from '../../lib/export/scene-exporter';
+  import type { PropEra } from '../../lib/world/era-props';
 
   export interface CollectedExportScene {
     inputs: SceneExportInputs;
@@ -22,6 +32,21 @@
       characterCount: number;
       artStyleId: string;
     };
+    buildingInfo?: {
+      placeId: string;
+      placeName: string;
+      roomCount: number;
+      furnitureCount: number;
+      era: PropEra;
+    };
+    worldInfo?: {
+      districtId: string;
+      districtName: string;
+      placeCount: number;
+      residentCount: number;
+    };
+    buildBlueprint?: () => BuildingBlueprintV1;
+    buildWorldPack?: () => Record<string, unknown>;
   }
 
   let {
@@ -41,6 +66,11 @@
   let includePassports = $state(true);
   let selectedCharKeys = $state<Record<string, boolean>>({});
   let radiusM = $state<20 | 40 | 80>(40);
+  let worldRadiusM = $state<40 | 80>(40);
+  let propSearch = $state('');
+  let propCategory = $state<'all' | CreatorAssetCategory>('all');
+  let propEra = $state<PropEra>('modern');
+  let selectedAssetId = $state<string>(CREATOR_ASSET_CATALOG[0]?.id ?? 'sofa');
   let recenterToOrigin = $state(true);
   let useToonShading = $state(true);
   let layers = $state<Record<SceneExportLayer, boolean>>({
@@ -91,6 +121,105 @@
     const chars = snapshot?.inputs.characters ?? [];
     return chars.filter((ch, idx) => isCharSelected(ch, idx)).length;
   });
+
+  const filteredAssets = $derived.by(() => {
+    const q = propSearch.trim().toLowerCase();
+    return CREATOR_ASSET_CATALOG.filter((entry) => {
+      if (propCategory !== 'all' && entry.category !== propCategory) return false;
+      if (q && !entry.label.toLowerCase().includes(q) && !entry.kind.toLowerCase().includes(q) && !entry.category.includes(q)) return false;
+      return true;
+    });
+  });
+
+  const selectedAsset = $derived(
+    CREATOR_ASSET_CATALOG.find((e) => e.id === selectedAssetId) ?? filteredAssets[0] ?? CREATOR_ASSET_CATALOG[0] ?? null,
+  );
+
+  function fmtSize(bytes: number): string {
+    if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+
+  async function runBuildingExport(mode: 'blender-zip' | 'glb' | 'blueprint-json') {
+    if (busy) return;
+    const snap = collectScene();
+    if (!snap || !snap.buildBlueprint) {
+      statusTone = 'warn';
+      statusText = 'Open a building or world location to export its blueprint.';
+      return;
+    }
+    busy = true;
+    statusTone = 'ok';
+    try {
+      const bp = snap.buildBlueprint();
+      if (mode === 'blueprint-json') {
+        const res = exportBuildingBlueprintJson(bp);
+        triggerBlobDownload(res.blob, res.filename);
+        statusText = `Exported ${res.filename} (${fmtSize(res.byteLength)} · ${bp.rooms.length} rooms · ${bp.furniture.length} items)`;
+      } else {
+        const res = await exportBuildingBundle(snap.inputs, bp, {
+          ...snap.defaults,
+          name: bp.name || snap.summary.placeName,
+          format: mode,
+          useToonShading,
+          recenterToOrigin,
+        });
+        triggerBlobDownload(res.blob, res.filename);
+        statusText = `Exported ${res.filename} (${fmtSize(res.byteLength)} · ${res.manifest.stats.triangleCount.toLocaleString()} tris · ${bp.rooms.length} rooms)`;
+      }
+    } catch (err) {
+      statusTone = 'warn';
+      statusText = `Export failed: ${(err as Error).message || String(err)}`;
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function runCatalogExport(format: SceneExportFormat) {
+    if (busy || !selectedAsset) return;
+    busy = true;
+    statusTone = 'ok';
+    try {
+      const res = await exportCatalogAsset(selectedAsset, { format, era: propEra, useToonShading });
+      triggerBlobDownload(res.blob, res.filename);
+      statusText = `Exported ${res.filename} (${fmtSize(res.byteLength)} · ${res.manifest.stats.triangleCount.toLocaleString()} tris · centered at 0,0,0)`;
+    } catch (err) {
+      statusTone = 'warn';
+      statusText = `Export failed: ${(err as Error).message || String(err)}`;
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function runWorldExport(format: 'pack-json' | 'pack-zip') {
+    if (busy) return;
+    const snap = collectScene();
+    if (!snap || !snap.buildWorldPack) {
+      statusTone = 'warn';
+      statusText = 'Open a world district to export a playable pack.';
+      return;
+    }
+    busy = true;
+    statusTone = 'ok';
+    try {
+      const pack = snap.buildWorldPack();
+      const name = snap.worldInfo?.districtName || snap.summary.placeName;
+      const res = await exportWorldDistrictBundle(snap.isOutdoors ? snap.inputs : null, pack, {
+        name,
+        format,
+        radiusM: worldRadiusM,
+        origin: snap.defaults.origin,
+        useToonShading,
+      });
+      triggerBlobDownload(res.blob, res.filename);
+      statusText = `Exported ${res.filename} (${fmtSize(res.byteLength)} · ${res.summary})`;
+    } catch (err) {
+      statusTone = 'warn';
+      statusText = `Export failed: ${(err as Error).message || String(err)}`;
+    } finally {
+      busy = false;
+    }
+  }
 
   function onWindowKey(e: KeyboardEvent) {
     if (open && e.key === 'Escape') {
@@ -403,20 +532,165 @@
             <p class="ce-empty">Open a 3D World scene with visible characters to export individual rigs, cast lineups, or OC Passports.</p>
           {/if}
         {:else if activeTab === 'buildings'}
-          <p class="ce-empty">
-            Dedicated building blueprints (<code>.lifesim-building.json</code>) and HouseBoard round-trip export arrive in Export Slice 3. Meanwhile,
-            use <strong>Current Scene</strong> with only <strong>Architecture</strong> and <strong>Furniture &amp; Props</strong> checked!
-          </p>
+          {#if snapshot?.buildingInfo && snapshot.buildBlueprint}
+            <div class="ce-summary">
+              <span class="ce-pill">{snapshot.buildingInfo.placeName}</span>
+              <span class="ce-pill">{snapshot.buildingInfo.roomCount} room(s)</span>
+              <span class="ce-pill">{snapshot.buildingInfo.furnitureCount} fixture(s)</span>
+              <span class="ce-pill">Era: {snapshot.buildingInfo.era}</span>
+            </div>
+            <div class="ce-checks">
+              <label><input type="checkbox" bind:checked={recenterToOrigin} /> Recenter building to (0, 0, 0)</label>
+              <label><input type="checkbox" bind:checked={useToonShading} /> Toon/Cel shader in Blender script</label>
+            </div>
+            <div class="ce-actions">
+              <button
+                type="button"
+                class="ce-card-btn primary"
+                disabled={busy}
+                data-testid="export-building-zip-btn"
+                onclick={() => void runBuildingExport('blender-zip')}
+              >
+                <strong>Building Blender Bundle (.zip)</strong>
+                <small>.glb + setup script + .lifesim-building.json</small>
+              </button>
+              <button
+                type="button"
+                class="ce-card-btn"
+                disabled={busy}
+                data-testid="export-building-glb-btn"
+                onclick={() => void runBuildingExport('glb')}
+              >
+                <strong>Building Mesh (.glb)</strong>
+                <small>Architecture &amp; furniture only (no cast)</small>
+              </button>
+              <button
+                type="button"
+                class="ce-card-btn"
+                disabled={busy}
+                data-testid="export-building-json-btn"
+                onclick={() => void runBuildingExport('blueprint-json')}
+              >
+                <strong>Building Blueprint (.json)</strong>
+                <small>Portable rooms &amp; layout for Slice 4 import</small>
+              </button>
+            </div>
+          {:else}
+            <p class="ce-empty">Open a 3D World building or room to export its mesh and portable <code>.lifesim-building.json</code> blueprint.</p>
+          {/if}
         {:else if activeTab === 'props'}
-          <p class="ce-empty">
-            Searchable catalog export for individual furniture, kitchen fixtures, and vehicles centered at <code>(0, 0, 0)</code> arrives in Export Slice
-            3.
-          </p>
+          <div class="ce-prop-controls">
+            <input
+              type="search"
+              class="ce-search"
+              placeholder="Search furniture, appliances, vehicles…"
+              aria-label="Search props and vehicles"
+              data-testid="export-prop-search"
+              bind:value={propSearch}
+            />
+            <select class="ce-select" aria-label="Asset era" bind:value={propEra}>
+              {#each ['modern', 'medieval', 'industrial', 'arcane', 'scifi', 'primitive'] as const as eraOpt (eraOpt)}
+                <option value={eraOpt}>{eraOpt}</option>
+              {/each}
+            </select>
+          </div>
+          <div class="ce-pills" role="group" aria-label="Asset categories">
+            {#each [['all', 'All'], ['furniture', 'Furniture'], ['kitchen', 'Kitchen'], ['bath', 'Bath'], ['decor', 'Decor'], ['vehicle', 'Vehicles']] as const as [catId, catLabel] (catId)}
+              <button type="button" class="ce-chip ce-chip-sm" class:active={propCategory === catId} onclick={() => (propCategory = catId)}>
+                {catLabel}
+              </button>
+            {/each}
+          </div>
+          <div class="ce-cast-list" role="listbox" aria-label="Exportable props and vehicles">
+            {#each filteredAssets as entry (entry.id)}
+              <button
+                type="button"
+                role="option"
+                aria-selected={selectedAsset?.id === entry.id}
+                class="ce-asset-row"
+                class:active={selectedAsset?.id === entry.id}
+                data-testid="export-prop-item-{entry.id}"
+                onclick={() => (selectedAssetId = entry.id)}
+              >
+                <span class="ce-cast-name">{entry.label}</span>
+                <span class="ce-badge">{entry.category}</span>
+                <span class="ce-badge">{entry.defaultW.toFixed(1)}×{entry.defaultD.toFixed(1)}m</span>
+              </button>
+            {:else}
+              <p class="ce-empty">No matching props or vehicles.</p>
+            {/each}
+          </div>
+          <div class="ce-actions">
+            <button
+              type="button"
+              class="ce-card-btn primary"
+              disabled={busy || !selectedAsset}
+              data-testid="export-prop-zip-btn"
+              onclick={() => void runCatalogExport('blender-zip')}
+            >
+              <strong>Blender Asset (.zip)</strong>
+              <small>Centered (0,0,0) .glb + setup script</small>
+            </button>
+            <button
+              type="button"
+              class="ce-card-btn"
+              disabled={busy || !selectedAsset}
+              data-testid="export-prop-glb-btn"
+              onclick={() => void runCatalogExport('glb')}
+            >
+              <strong>Centered 3D (.glb)</strong>
+              <small>Floor-grounded at origin</small>
+            </button>
+            <button
+              type="button"
+              class="ce-card-btn"
+              disabled={busy || !selectedAsset}
+              data-testid="export-prop-stl-btn"
+              onclick={() => void runCatalogExport('stl')}
+            >
+              <strong>3D Print (.stl)</strong>
+              <small>Printable tabletop miniature</small>
+            </button>
+          </div>
+        {:else if snapshot?.worldInfo && snapshot.buildWorldPack}
+          <div class="ce-summary">
+            <span class="ce-pill">{snapshot.worldInfo.districtName}</span>
+            <span class="ce-pill">{snapshot.worldInfo.placeCount} place(s)</span>
+            <span class="ce-pill">{snapshot.worldInfo.residentCount} adult resident(s)</span>
+            <span class="ce-pill">{snapshot.isOutdoors ? '3D block ready' : 'Pack JSON only indoors'}</span>
+          </div>
+          <div class="ce-section">
+            <span class="ce-label">Town Block Mesh Radius (Outdoors)</span>
+            <div class="ce-pills" role="group" aria-label="Town block radius">
+              {#each [40, 80] as const as r (r)}
+                <button type="button" class="ce-chip" class:active={worldRadiusM === r} onclick={() => (worldRadiusM = r)}>{r}m block</button>
+              {/each}
+            </div>
+          </div>
+          <div class="ce-actions ce-actions-2">
+            <button
+              type="button"
+              class="ce-card-btn primary"
+              disabled={busy}
+              data-testid="export-world-zip-btn"
+              onclick={() => void runWorldExport('pack-zip')}
+            >
+              <strong>World &amp; District Bundle (.zip)</strong>
+              <small>Playable lifesim-pack.json + 3D block .glb</small>
+            </button>
+            <button
+              type="button"
+              class="ce-card-btn"
+              disabled={busy}
+              data-testid="export-world-json-btn"
+              onclick={() => void runWorldExport('pack-json')}
+            >
+              <strong>Playable Pack (.lifesim-pack.json)</strong>
+              <small>Shareable district, places &amp; adult cast</small>
+            </button>
+          </div>
         {:else}
-          <p class="ce-empty">
-            Neighborhood block export combining a playable <code>lifesim-pack</code> JSON/ZIP with a simplified 3D town block arrives in Export Slice
-            3, followed by custom <code>.glb</code> mesh override importing in Slice 4.
-          </p>
+          <p class="ce-empty">Open a 3D World district to export a portable <code>lifesim-pack</code> JSON or town block bundle.</p>
         {/if}
 
         {#if statusText}
@@ -606,6 +880,56 @@
     display: flex;
     flex-wrap: wrap;
     gap: 0.4rem;
+  }
+  .ce-prop-controls {
+    display: flex;
+    gap: 0.45rem;
+    align-items: center;
+  }
+  .ce-search {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 34px;
+    padding: 0.28rem 0.62rem;
+    border-radius: var(--r-md);
+    border: 1px solid var(--glass-border);
+    background: rgb(255 255 255 / 0.06);
+    color: var(--paper);
+    font-size: 0.78rem;
+  }
+  .ce-select {
+    min-height: 34px;
+    padding: 0.24rem 0.5rem;
+    border-radius: var(--r-md);
+    border: 1px solid var(--glass-border);
+    background: rgb(20 26 38 / 0.95);
+    color: var(--paper);
+    font-size: 0.76rem;
+    text-transform: capitalize;
+  }
+  .ce-asset-row {
+    display: flex;
+    align-items: center;
+    gap: 0.42rem;
+    width: 100%;
+    padding: 0.3rem 0.48rem;
+    border: 1px solid transparent;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--paper);
+    text-align: left;
+    font-size: 0.76rem;
+    cursor: pointer;
+  }
+  .ce-asset-row:hover {
+    background: rgb(255 255 255 / 0.06);
+  }
+  .ce-asset-row.active {
+    background: color-mix(in srgb, var(--sodium) 18%, transparent);
+    border-color: color-mix(in srgb, var(--sodium) 55%, transparent);
+  }
+  .ce-actions-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .ce-label {
     font-size: 0.68rem;

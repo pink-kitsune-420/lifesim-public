@@ -2,7 +2,9 @@
   import { talkPartnerOf } from '../lib/world/world-talk';
   import WorldCameraMenu from './world/WorldCameraMenu.svelte';
   import CreatorExportModal, { type CollectedExportScene } from './world/CreatorExportModal.svelte';
+  import { buildDistrictWorldPack, buildPlaceBlueprint } from '../lib/export/asset-catalog-exporter';
   import { exportSceneToGlb, triggerBlobDownload } from '../lib/export/scene-exporter';
+  import { propEraForKit } from '../lib/world/era-props';
   import { AFLOAT, isSwimming } from '../lib/world/in-water';
   import { lieOf, MIDDLE } from '../lib/world/swim-body';
   import { waterTint } from '../lib/world/sea-floor';
@@ -336,6 +338,18 @@
     const rawStyle = g ? artStyleForCharacter(g, g.player.id) : 'editorial-realism';
     const artStyleId = typeof rawStyle === 'string' ? rawStyle : rawStyle.id;
 
+    const curPlaceId = (street.insideBuilding && street.insidePlaceId) || g?.player.location || '';
+    const curPlace = curPlaceId && g ? g.world.places[curPlaceId] : undefined;
+    const curDistrictId = curPlace?.district ?? '';
+    const curDistrict = curDistrictId && g ? g.world.districts[curDistrictId] : undefined;
+    const curEra = propEraForKit(g ? resolveWorldProfile(g, curDistrictId || undefined).eraFamily : undefined);
+    const placeFurnitureCount = curPlaceId && g ? furnitureInPlace(g, curPlaceId).length : 0;
+    const districtPlaces = curDistrictId && g ? Object.values(g.world.places).filter((p) => p.district === curDistrictId) : [];
+    const districtPlaceIds = new Set(districtPlaces.map((p) => p.id));
+    const districtResidentCount = g
+      ? Object.values(g.world.characters).filter((ch) => ch.id !== g.player.id && ch.age >= ADULT_AGE && districtPlaceIds.has(ch.location)).length
+      : 0;
+
     return {
       inputs: {
         characters,
@@ -364,6 +378,21 @@
         characterCount: characters.length,
         artStyleId,
       },
+      buildingInfo: {
+        placeId: curPlaceId,
+        placeName: curPlace?.name || placeName,
+        roomCount: curPlace ? roomsOfPlace(curPlace).length : 0,
+        furnitureCount: placeFurnitureCount,
+        era: curEra,
+      },
+      worldInfo: {
+        districtId: curDistrictId,
+        districtName: curDistrict?.name || placeName,
+        placeCount: districtPlaces.length,
+        residentCount: districtResidentCount,
+      },
+      buildBlueprint: g && curPlaceId ? () => buildPlaceBlueprint(g, curPlaceId, { era: curEra }) : undefined,
+      buildWorldPack: g && curDistrictId ? () => buildDistrictWorldPack(g, { districtId: curDistrictId }) : undefined,
     };
   }
 
