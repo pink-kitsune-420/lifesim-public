@@ -1,18 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import { ADULT_AGE, Game, loadMods, type SaveFile } from '@lifesim/engine';
 import {
+  activeCookSlotsAt,
   availableCookMethodsForWorld,
   buildImprovisedRecipe,
   BUNDLED_MODS,
   cancelKitchenLive,
+  carriedPlateOf,
   carryPlateToTable,
   cookMethodsForWorld,
   cookSensoryStageOf,
   DEFAULT_MODS,
   dirtyDishesAt,
+  dishwareStateOf,
   eatPlatedMeal,
   ECONOMY_REALISM_OPTION,
+  finishCarriedPlate,
+  focusFoodStorageLive,
+  foodSourcesGroupedOf,
+  foodStorageUnitsOf,
   fridgeShelvesOf,
+  grabCleanPlate,
   isRawIllnessRiskItem,
   KITCHEN_LIVE_FLAG,
   kitchenEraLabelsOf,
@@ -21,11 +29,17 @@ import {
   modsForSetting,
   npcCookKitchenStep,
   openFridgeLive,
+  openKitchenPickerLive,
+  pickUpPlatedMealToWalk,
   plateKitchenMeal,
   prepMethodsForWorld,
   quickFinishKitchenCook,
   recommendedPrepMethodsFor,
+  registerFoodStorageUnit,
+  resumeKitchenCookSlot,
   selectKitchenRecipeGuide,
+  setAutoGrabPlate,
+  setDownCarriedPlate,
   setKitchenBurnerLevel,
   setKitchenCookMethod,
   setKitchenPortions,
@@ -37,9 +51,12 @@ import {
   stepKitchenPrep,
   stepKitchenStove,
   suggestKitchenActionsFor,
+  takeCarriedPlateBite,
   takePlatedBite,
+  tickAllKitchenCookSlots,
   tickKitchenLiveHeat,
   toggleFridgePick,
+  walkAwayFromKitchen,
 } from '../src/index';
 
 function bootSetting(settingId: string, seed = 42) {
@@ -386,5 +403,85 @@ describe('Hero live Kitchen & Food loop', () => {
     expect(qf.panScorched).toBe(false);
     expect(JSON.stringify(g.rng)).toBe(rngBefore);
     cancelKitchenLive(g, pid);
+  });
+
+  it('Slice 12d-1: modular storage units, picker without fridge walk, persistent multi-slot walk-away cooking & carried plates', () => {
+    const city = bootSetting('city');
+    const g = city.game;
+    const pid = g.player.id;
+    const loc = g.player.location;
+    const rngBefore = JSON.stringify(g.rng);
+
+    // Universal modular storage: Pockets + Fridge + Pantry + Freezer + custom extra unit
+    const baseUnits = foodStorageUnitsOf(g, pid, loc);
+    expect(baseUnits.some((u) => u.kind === 'pockets')).toBe(true);
+    expect(baseUnits.some((u) => u.kind === 'fridge')).toBe(true);
+    expect(baseUnits.some((u) => u.kind === 'pantry')).toBe(true);
+    registerFoodStorageUnit(g, {
+      id: 'extra:basement-freezer',
+      placeId: loc,
+      kind: 'freezer',
+      label: 'Basement Freezer',
+      containerId: 'custom:basement-freezer',
+      isCold: true,
+    });
+    expect(foodSourcesGroupedOf(g, pid, loc).some((grp) => grp.unit.id === 'extra:basement-freezer')).toBe(true);
+
+    // Picker opens WITHOUT forcing fridge walk; focusing pantry stays in picker; focusing fridge enters fridge
+    expect(openKitchenPickerLive(g, pid, loc).stage).toBe('picker');
+    const pantryUnit = baseUnits.find((u) => u.kind === 'pantry')!;
+    expect(focusFoodStorageLive(g, pid, pantryUnit.id)?.stage).toBe('picker');
+    const fridgeUnit = baseUnits.find((u) => u.kind === 'fridge')!;
+    expect(focusFoodStorageLive(g, pid, fridgeUnit.id)?.stage).toBe('fridge');
+
+    // Persistent multi-slot walk-away cooking: park skillet AND oven simultaneously
+    g.give(pid, 'groceries', 3);
+    toggleFridgePick(g, pid, 'groceries');
+    startKitchenStove(g, pid, 'skillet');
+    expect(walkAwayFromKitchen(g, pid).parked).toBe(true);
+    expect(kitchenLiveOf(g.world, pid)).toBeNull();
+
+    openKitchenPickerLive(g, pid, loc);
+    toggleFridgePick(g, pid, 'groceries');
+    startKitchenStove(g, pid, 'oven');
+    expect(walkAwayFromKitchen(g, pid).parked).toBe(true);
+
+    expect(activeCookSlotsAt(g.world, loc)).toHaveLength(2);
+    g.setOption(ECONOMY_REALISM_OPTION, 'cozy');
+    for (let i = 0; i < 8; i++) tickAllKitchenCookSlots(g, loc, 2.0);
+    const saved = g.save();
+    const loaded = Game.load(city.content, saved).game;
+    expect(activeCookSlotsAt(loaded.world, loc)).toHaveLength(2);
+    expect(activeCookSlotsAt(loaded.world, loc).every((s) => !s.panScorched)).toBe(true);
+
+    // Resume oven slot & test clean plate supply + manual grab toggle + eatFromPan fallback
+    expect(resumeKitchenCookSlot(g, pid, loc, 'oven')?.cookMethod).toBe('oven');
+    expect(dishwareStateOf(g.world, loc).cleanPlates).toBe(6);
+    setAutoGrabPlate(g, loc, false);
+    expect(plateKitchenMeal(g, pid).needsPlate).toBe(true);
+    expect(grabCleanPlate(g, pid, loc).ok).toBe(true);
+    expect(dishwareStateOf(g.world, loc).cleanPlates).toBe(5);
+    expect(plateKitchenMeal(g, pid).ok).toBe(true);
+
+    // Pick up plate & walk freely carrying physical plate; finishing adds dirty dish
+    const carried = pickUpPlatedMealToWalk(g, pid);
+    expect(carried).not.toBeNull();
+    expect(kitchenLiveOf(g.world, pid)).toBeNull();
+    expect(carriedPlateOf(g.world, pid)?.meal.bitesLeft).toBe(3);
+    expect(setDownCarriedPlate(g, pid, 'Dining Table')?.setDownAt?.surfaceLabel).toBe('Dining Table');
+    expect(setDownCarriedPlate(g, pid)?.setDownAt).toBeUndefined();
+    const dirtyBefore = dishwareStateOf(g.world, loc).dirtyPlates;
+    expect(takeCarriedPlateBite(g, pid).done).toBe(false);
+    expect(takeCarriedPlateBite(g, pid).done).toBe(false);
+    expect(takeCarriedPlateBite(g, pid).done).toBe(true);
+    expect(carriedPlateOf(g.world, pid)).toBeNull();
+    expect(dishwareStateOf(g.world, loc).dirtyPlates).toBe(dirtyBefore + 1);
+
+    // Zero RNG drift & exact replay parity
+    expect(JSON.stringify(g.rng)).toBe(rngBefore);
+    const replayed = Game.replay(city.content, g.log);
+    expect(dishwareStateOf(replayed.world, loc).dirtyPlates).toBe(dirtyBefore + 1);
+    expect(activeCookSlotsAt(replayed.world, loc)).toHaveLength(1);
+    void finishCarriedPlate;
   });
 });

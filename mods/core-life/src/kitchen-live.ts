@@ -17,13 +17,70 @@ import { resolveWorldProfile } from './world-profile';
 
 export const KITCHEN_LIVE_FLAG = 'kitchenLive';
 
-export type KitchenStage = 'fridge' | 'prep' | 'stove' | 'plate' | 'eat' | 'sink';
+export type KitchenStage = 'picker' | 'fridge' | 'prep' | 'stove' | 'plate' | 'eat' | 'sink';
 export type MealQualityKind = 'raw' | 'burnt' | 'bland' | 'tasty' | 'spiced-feast';
 export type MealPortions = 1 | 2 | 4;
 export type PrepMethod = 'cutting-board' | 'mixing-bowl' | 'sink-rinse' | 'cold-plate';
 export type CookMethod = 'cold-plate' | 'skillet' | 'saucepan' | 'oven' | 'kettle' | 'microwave' | 'grill-hearth';
 export type BurnerLevel = 'off' | 'low' | 'med' | 'high';
 export type CookSensoryStage = 'cold' | 'warming' | 'cooking' | 'ready' | 'smoking' | 'scorched';
+export type FoodStorageKind = 'fridge' | 'freezer' | 'pantry' | 'cupboard' | 'cellar' | 'larder' | 'pockets' | 'custom';
+export type KitchenCookSlotId = 'skillet' | 'saucepan' | 'oven' | 'appliance';
+
+export const FOOD_STORAGE_FLAG = 'foodStorageRegistry';
+export const KITCHEN_COOK_SLOTS_FLAG = 'kitchenCookSlots';
+export const KITCHEN_DISHWARE_FLAG = 'kitchenDishware';
+export const CARRIED_PLATES_FLAG = 'carriedPlates';
+
+export interface FoodStorageUnit {
+  id: string;
+  placeId: Id;
+  roomId?: Id;
+  kind: FoodStorageKind;
+  label: string;
+  containerId: string;
+  isCold: boolean;
+  defaultHome?: boolean;
+}
+
+export interface FoodStorageGroup {
+  unit: FoodStorageUnit;
+  items: FridgeShelfItem[];
+}
+
+export interface ActiveKitchenCookSlot {
+  slotId: KitchenCookSlotId;
+  placeId: Id;
+  ownerId: Id;
+  title: string;
+  cookMethod: CookMethod;
+  pickedItems: Id[];
+  recipeId?: Id;
+  portions: MealPortions;
+  burnerLevel: BurnerLevel;
+  heatPct: number;
+  donenessPct: number;
+  seasoningIds: Id[];
+  qualityScore: number;
+  ovenDoorOpen?: boolean;
+  panScorched?: boolean;
+  startedAt: number;
+}
+
+export interface KitchenDishwareState {
+  cleanPlates: number;
+  dryingPlates: number;
+  dirtyPlates: number;
+  autoGrabPlate: boolean;
+}
+
+export interface CarriedPlateState {
+  actorId: Id;
+  originPlaceId: Id;
+  meal: PlatedMealSummary;
+  ateFromPan?: boolean;
+  setDownAt?: { placeId: Id; surfaceLabel: string };
+}
 
 export interface KitchenSuggestion {
   id: string;
@@ -96,6 +153,8 @@ export interface KitchenLiveState {
   pickedItems: Id[];
   recipeId?: Id;
   recipeTitle?: string;
+  selectedStorageId?: string;
+  holdingCleanPlate?: boolean;
   portions: MealPortions;
   prepMethod?: PrepMethod;
   cookMethod?: CookMethod;
@@ -1230,9 +1289,41 @@ function evaluateMealQuality(game: Game, cur: KitchenLiveState, effectiveIds: re
  * Plate the cooked (or undercooked/raw!) meal, consume real ingredients, award cooking XP,
  * and dirty dishes scaled by batch size. Food/fun fulfillment & raw-food illness trigger when eaten.
  */
-export function plateKitchenMeal(game: Game, actorId: Id = game.player.id): { ok: boolean; summary?: PlatedMealSummary; notice: string } {
+export function plateKitchenMeal(
+  game: Game,
+  actorId: Id = game.player.id,
+  opts?: { eatFromPan?: boolean },
+): { ok: boolean; needsPlate?: boolean; ateFromPan?: boolean; summary?: PlatedMealSummary; notice: string } {
   const cur = kitchenLiveOf(game.world, actorId);
   if (!cur) return { ok: false, notice: 'No active cooking session.' };
+
+  const dw = dishwareStateOf(game.world, cur.placeId);
+  let ateFromPan = Boolean(opts?.eatFromPan);
+  if (!ateFromPan && !dw.autoGrabPlate && !cur.holdingCleanPlate) {
+    return {
+      ok: false,
+      needsPlate: true,
+      notice: 'Grab a clean plate from the cupboard first (or eat straight from the pan).',
+    };
+  }
+  if (!ateFromPan) {
+    if (cur.holdingCleanPlate) {
+      // Plate already in hand
+    } else if (dw.cleanPlates > 0) {
+      game.emit('world.kitchen.dishware', { placeId: cur.placeId, state: { ...dw, cleanPlates: dw.cleanPlates - 1 } });
+    } else if (dw.dryingPlates > 0) {
+      game.emit('world.kitchen.dishware', { placeId: cur.placeId, state: { ...dw, dryingPlates: dw.dryingPlates - 1 } });
+    } else {
+      // Zero soft-lock: if all plates are dirty, eat straight from the pan/pot!
+      ateFromPan = true;
+    }
+  }
+
+  // Clear any matching parked cook slot when plating finishes
+  const slotId = cookSlotIdForMethod(cur.cookMethod ?? 'skillet');
+  if (cookSlotsMapOf(game.world)[cookSlotKey(cur.placeId, slotId)]) {
+    game.emit('world.kitchen.slot.clear', { key: cookSlotKey(cur.placeId, slotId) });
+  }
 
   const shelfIds = fridgeShelvesOf(game, actorId).map((s) => s.itemId);
   const effectiveIds = cur.pickedItems.length > 0 ? cur.pickedItems : shelfIds.slice(0, 1);
@@ -1246,6 +1337,7 @@ export function plateKitchenMeal(game: Game, actorId: Id = game.player.id): { ok
   const evalQ = evaluateMealQuality(game, cur, effectiveIds);
   const baseFood = recipe.food || 42;
   const foodGain = Math.round(baseFood * evalQ.foodMult);
+  const funGain = ateFromPan ? evalQ.funGain - 2 : evalQ.funGain;
   const portions: MealPortions = cur.portions ?? 1;
   const baseTitle = portions === 4 ? `Family ${recipe.label}` : portions === 2 ? `Shared ${recipe.label}` : recipe.label;
 
@@ -1273,7 +1365,7 @@ export function plateKitchenMeal(game: Game, actorId: Id = game.player.id): { ok
       const summary: PlatedMealSummary = {
         title: baseTitle,
         foodGain,
-        funGain: evalQ.funGain,
+        funGain,
         energyGain: evalQ.energyGain,
         score: evalQ.score,
         tierLabel: evalQ.tierLabel,
@@ -1283,11 +1375,12 @@ export function plateKitchenMeal(game: Game, actorId: Id = game.player.id): { ok
         servingsLeft: portions,
         bitesLeft: 3,
       };
-      writeState(game, { ...cur, stage: 'plate', platedMeal: summary });
+      writeState(game, { ...cur, stage: 'plate', holdingCleanPlate: false, platedMeal: summary });
       return {
         ok: true,
+        ateFromPan,
         summary,
-        notice: `Plated ${summary.title} (${summary.tierLabel}${summary.rawRisk ? ' · raw illness risk!' : ''}).`,
+        notice: `${ateFromPan ? 'Serving from pan: ' : 'Plated '}${summary.title} (${summary.tierLabel}${summary.rawRisk ? ' · raw illness risk!' : ''}).`,
       };
     }
   }
@@ -1299,7 +1392,7 @@ export function plateKitchenMeal(game: Game, actorId: Id = game.player.id): { ok
   const summary: PlatedMealSummary = {
     title: baseTitle,
     foodGain,
-    funGain: evalQ.funGain,
+    funGain,
     energyGain: evalQ.energyGain,
     score: evalQ.score,
     tierLabel: evalQ.tierLabel,
@@ -1310,9 +1403,10 @@ export function plateKitchenMeal(game: Game, actorId: Id = game.player.id): { ok
     bitesLeft: 3,
   };
 
-  writeState(game, { ...cur, stage: 'plate', platedMeal: summary });
+  writeState(game, { ...cur, stage: 'plate', holdingCleanPlate: false, platedMeal: summary });
   const riskTag = summary.rawRisk ? ' · raw illness risk!' : '';
-  return { ok: true, summary, notice: `Plated ${summary.title} (${summary.tierLabel}, +${summary.foodGain} food${riskTag}).` };
+  const panTag = ateFromPan ? ' · straight from the pan' : '';
+  return { ok: true, ateFromPan, summary, notice: `Plated ${summary.title} (${summary.tierLabel}, +${summary.foodGain} food${riskTag}${panTag}).` };
 }
 
 /** Carry the plated meal to the dining/trestle/mess table and begin animated seated eating. */
@@ -1623,6 +1717,485 @@ export function acquireStepStool(game: Game, actorId: Id = game.player.id): { ok
   return { ok: false, message: 'Need €22 (or 1 wood/plank) for a Folding Step-Stool.' };
 }
 
+// ─── Slice 12d-1: Universal Modular Food Storage, Multi-Slot Walk-Away Cooking & Carried Plates ───
+
+function storageRegistryOf(world: World): Record<string, FoodStorageUnit> {
+  const raw = world.flags[FOOD_STORAGE_FLAG];
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  return raw as unknown as Record<string, FoodStorageUnit>;
+}
+
+function cookSlotsMapOf(world: World): Record<string, ActiveKitchenCookSlot> {
+  const raw = world.flags[KITCHEN_COOK_SLOTS_FLAG];
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  return raw as unknown as Record<string, ActiveKitchenCookSlot>;
+}
+
+function dishwareMapOf(world: World): Record<Id, KitchenDishwareState> {
+  const raw = world.flags[KITCHEN_DISHWARE_FLAG];
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  return raw as unknown as Record<Id, KitchenDishwareState>;
+}
+
+function carriedPlatesMapOf(world: World): Record<Id, CarriedPlateState> {
+  const raw = world.flags[CARRIED_PLATES_FLAG];
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  return raw as unknown as Record<Id, CarriedPlateState>;
+}
+
+const cookSlotKey = (placeId: Id, slotId: KitchenCookSlotId) => `${placeId}:${slotId}`;
+
+export function cookSlotIdForMethod(method: CookMethod): KitchenCookSlotId {
+  if (method === 'oven') return 'oven';
+  if (method === 'saucepan') return 'saucepan';
+  if (method === 'kettle' || method === 'microwave' || method === 'cold-plate') return 'appliance';
+  return 'skillet';
+}
+
+/** Register an extra modular food storage unit (extra Fridge, Freezer, Pantry, Cellar, or modded container). */
+export function registerFoodStorageUnit(game: Game, unit: FoodStorageUnit): void {
+  game.emit('world.kitchen.storage.register', { unit });
+}
+
+/** List all available food storage units for an actor at a place (Pockets + default Home units + registered extras). */
+export function foodStorageUnitsOf(game: Game, actorId: Id = game.player.id, placeId?: Id): FoodStorageUnit[] {
+  const ch = game.world.characters[actorId];
+  const loc = placeId ?? ch?.location ?? game.player.location;
+  const kit = String(game.world.flags.worldKit ?? '');
+  const era = resolveWorldProfile(game.world).eraFamily;
+  const primitiveOrMedieval = kit === 'primitive' || era === 'medieval' || era === 'arcane';
+  const hasFreezer = !primitiveOrMedieval && era !== 'industrial';
+
+  const units: FoodStorageUnit[] = [
+    {
+      id: `pockets:${actorId}`,
+      placeId: loc,
+      kind: 'pockets',
+      label: 'In Your Pockets',
+      containerId: 'person',
+      isCold: false,
+      defaultHome: true,
+    },
+  ];
+  if (ch?.homeId && loc === ch.homeId) {
+    units.push({
+      id: `home:fridge:${ch.homeId}`,
+      placeId: loc,
+      kind: primitiveOrMedieval ? 'larder' : 'fridge',
+      label: primitiveOrMedieval ? 'Cold Larder' : era === 'scifi' ? 'Cold-Locker' : 'Fridge',
+      containerId: homeContainerId(ch.homeId, 'fridge'),
+      isCold: true,
+      defaultHome: true,
+    });
+    units.push({
+      id: `home:pantry:${ch.homeId}`,
+      placeId: loc,
+      kind: 'pantry',
+      label: primitiveOrMedieval ? 'Root Bin & Shelves' : 'Pantry & Cupboard',
+      containerId: homeContainerId(ch.homeId, 'pantry'),
+      isCold: false,
+      defaultHome: true,
+    });
+    if (hasFreezer) {
+      units.push({
+        id: `home:freezer:${ch.homeId}`,
+        placeId: loc,
+        kind: 'freezer',
+        label: 'Freezer',
+        containerId: homeContainerId(ch.homeId, 'freezer'),
+        isCold: true,
+        defaultHome: true,
+      });
+    }
+  }
+  const extras = Object.values(storageRegistryOf(game.world))
+    .filter((u) => u.placeId === loc)
+    .sort((a, b) => a.label.localeCompare(b.label));
+  units.push(...extras);
+  return units;
+}
+
+/** Grouped food inventory across every modular storage unit available to the actor. */
+export function foodSourcesGroupedOf(game: Game, actorId: Id = game.player.id, placeId?: Id): FoodStorageGroup[] {
+  const ch = game.world.characters[actorId];
+  if (!ch) return [];
+  const units = foodStorageUnitsOf(game, actorId, placeId);
+  return units.map((unit) => {
+    const rawMap = unit.kind === 'pockets' ? ch.inventory : containerContents(game, unit.containerId);
+    const shelf: FridgeShelfItem['shelf'] = unit.kind === 'pockets' ? 'pockets' : unit.isCold ? 'cold' : 'pantry';
+    const items: FridgeShelfItem[] = [];
+    for (const [itemId, qty] of Object.entries(rawMap)) {
+      if (qty <= 0) continue;
+      const def = game.content.items.get(itemId);
+      if (!def || !isCookableOrFood(itemId, def)) continue;
+      const fresh = freshnessOf(game, unit.containerId, itemId);
+      if (fresh.state === 'spoiled') continue;
+      const colors = kitchenItemColors(itemId);
+      items.push({
+        itemId,
+        label: def.label,
+        qty,
+        shelf,
+        freshnessState: fresh.state,
+        readyToEat: isReadyToEatItem(def),
+        colorHex: colors.colorHex,
+        accentHex: colors.accentHex,
+      });
+    }
+    items.sort((a, b) => a.label.localeCompare(b.label));
+    return { unit, items };
+  });
+}
+
+/** Open the compact "Where & What to Cook" picker WITHOUT presumptuously walking to the Fridge. */
+export function openKitchenPickerLive(game: Game, actorId: Id = game.player.id, placeId?: Id): KitchenLiveState {
+  const actor = game.world.characters[actorId];
+  const loc = placeId ?? actor?.location ?? game.player.location;
+  const prev = kitchenLiveOf(game.world, actorId);
+  const state: KitchenLiveState = {
+    actorId,
+    placeId: loc,
+    stage: 'picker',
+    pickedItems: prev ? [...prev.pickedItems] : [],
+    ...(prev?.recipeId ? { recipeId: prev.recipeId } : {}),
+    ...(prev?.recipeTitle ? { recipeTitle: prev.recipeTitle } : {}),
+    ...(prev?.selectedStorageId ? { selectedStorageId: prev.selectedStorageId } : {}),
+    ...(prev?.holdingCleanPlate ? { holdingCleanPlate: prev.holdingCleanPlate } : {}),
+    portions: prev?.portions ?? 1,
+    ...(prev?.prepMethod ? { prepMethod: prev.prepMethod } : {}),
+    ...(prev?.cookMethod ? { cookMethod: prev.cookMethod } : {}),
+    heatPct: 0,
+    donenessPct: 0,
+    chopsDone: 0,
+    seasoningIds: [],
+    qualityScore: 58,
+    startedAt: game.world.time,
+  };
+  writeState(game, state);
+  if (actorId === game.player.id) {
+    startLiveInteraction(game, {
+      actorId,
+      stationKind: 'kitchen-prep',
+      stationId: `${loc}:picker`,
+      label: 'Where & What to Cook',
+      placeId: loc,
+      focusCamera: true,
+    });
+  }
+  return state;
+}
+
+/** Focus a storage unit inside the picker; ONLY Fridge/Freezer walks to & opens the hollow Fridge. */
+export function focusFoodStorageLive(game: Game, actorId: Id, unitId: string): KitchenLiveState | null {
+  const cur = kitchenLiveOf(game.world, actorId) ?? openKitchenPickerLive(game, actorId);
+  const unit = foodStorageUnitsOf(game, actorId, cur.placeId).find((u) => u.id === unitId);
+  const shouldOpenCold = Boolean(unit && (unit.kind === 'fridge' || unit.kind === 'freezer'));
+  const next: KitchenLiveState = {
+    ...cur,
+    selectedStorageId: unitId,
+    stage: shouldOpenCold ? 'fridge' : 'picker',
+  };
+  writeState(game, next);
+  if (actorId === game.player.id) {
+    const keepFpv = Boolean(liveInteractionOf(game.world, actorId)?.firstPerson);
+    startLiveInteraction(game, {
+      actorId,
+      stationKind: shouldOpenCold ? 'kitchen-fridge' : 'kitchen-prep',
+      stationId: `${cur.placeId}:${shouldOpenCold ? 'fridge' : 'picker'}`,
+      label: unit?.label ?? 'Where & What to Cook',
+      placeId: cur.placeId,
+      focusCamera: true,
+      ...(keepFpv ? { firstPerson: true } : {}),
+    });
+  }
+  return next;
+}
+
+/** List all active parked cooking slots at a kitchen place (up to 4 concurrent). */
+export function activeCookSlotsAt(world: World, placeId: Id): ActiveKitchenCookSlot[] {
+  return Object.values(cookSlotsMapOf(world))
+    .filter((s) => s.placeId === placeId)
+    .sort((a, b) => a.startedAt - b.startedAt);
+}
+
+/** Walk away from the kitchen without cancelling heated cooking — parks the active pot/oven in its persistent slot! */
+export function walkAwayFromKitchen(game: Game, actorId: Id = game.player.id): { parked: boolean; slot?: ActiveKitchenCookSlot } {
+  const cur = kitchenLiveOf(game.world, actorId);
+  if (!cur) {
+    cancelLiveInteraction(game, actorId);
+    return { parked: false };
+  }
+  const cm: CookMethod = cur.cookMethod ?? 'skillet';
+  if (cur.stage === 'stove' && cm !== 'cold-plate') {
+    const slotId = cookSlotIdForMethod(cm);
+    const spec = cookMethodsForWorld(game.world).find((m) => m.id === cm);
+    const recLabel = cur.recipeTitle ?? (spec?.shortLabel ? `${spec.shortLabel} Meal` : 'Dish');
+    const slot: ActiveKitchenCookSlot = {
+      slotId,
+      placeId: cur.placeId,
+      ownerId: actorId,
+      title: recLabel,
+      cookMethod: cm,
+      pickedItems: [...cur.pickedItems],
+      ...(cur.recipeId ? { recipeId: cur.recipeId } : {}),
+      portions: cur.portions ?? 1,
+      burnerLevel: cur.burnerLevel ?? 'med',
+      heatPct: Math.round(cur.heatPct),
+      donenessPct: Math.round(cur.donenessPct),
+      seasoningIds: [...cur.seasoningIds],
+      qualityScore: Math.round(cur.qualityScore),
+      ...(cur.ovenDoorOpen !== undefined ? { ovenDoorOpen: cur.ovenDoorOpen } : {}),
+      ...(cur.panScorched ? { panScorched: true } : {}),
+      startedAt: cur.startedAt,
+    };
+    game.emit('world.kitchen.slot.set', { key: cookSlotKey(cur.placeId, slotId), slot });
+    clearState(game, actorId);
+    cancelLiveInteraction(game, actorId);
+    return { parked: true, slot };
+  }
+  clearState(game, actorId);
+  cancelLiveInteraction(game, actorId);
+  return { parked: false };
+}
+
+/** Resume a parked cooking slot right back onto its live station. */
+export function resumeKitchenCookSlot(game: Game, actorId: Id, placeId: Id, slotId: KitchenCookSlotId): KitchenLiveState | null {
+  const key = cookSlotKey(placeId, slotId);
+  const slot = cookSlotsMapOf(game.world)[key];
+  if (!slot) return null;
+  const activeSpec = cookMethodsForWorld(game.world).find((m) => m.id === slot.cookMethod);
+  const next: KitchenLiveState = {
+    actorId,
+    placeId: slot.placeId,
+    stage: 'stove',
+    pickedItems: [...slot.pickedItems],
+    ...(slot.recipeId ? { recipeId: slot.recipeId } : {}),
+    recipeTitle: slot.title,
+    portions: slot.portions,
+    cookMethod: slot.cookMethod,
+    burnerLevel: slot.burnerLevel,
+    heatPct: slot.heatPct,
+    donenessPct: slot.donenessPct,
+    chopsDone: 0,
+    seasoningIds: [...slot.seasoningIds],
+    qualityScore: slot.qualityScore,
+    ...(slot.ovenDoorOpen !== undefined ? { ovenDoorOpen: slot.ovenDoorOpen } : {}),
+    ...(slot.panScorched ? { panScorched: true } : {}),
+    startedAt: slot.startedAt,
+  };
+  game.emit('world.kitchen.slot.clear', { key });
+  writeState(game, next);
+  if (actorId === game.player.id) {
+    startLiveInteraction(game, {
+      actorId,
+      stationKind: 'kitchen-stove',
+      stationId: `${placeId}:stove`,
+      label: activeSpec?.label ?? kitchenEraLabelsOf(game.world).stove,
+      placeId,
+      focusCamera: true,
+    });
+  }
+  return next;
+}
+
+/** Tick ALL parked persistent cook slots at a kitchen place (zero `game.rng` mutation). */
+export function tickAllKitchenCookSlots(game: Game, placeId: Id, dtSec = 1.5): { alerts: string[] } {
+  const slots = activeCookSlotsAt(game.world, placeId);
+  const alerts: string[] = [];
+  if (slots.length === 0 || dtSec <= 0) return { alerts };
+
+  const realism = economyRealismOf(game);
+  const dt = Math.min(10, dtSec);
+  for (const s of slots) {
+    let heatPct = s.heatPct;
+    let donenessPct = s.donenessPct;
+    let qualityScore = s.qualityScore;
+    let panScorched = Boolean(s.panScorched);
+    const burner = s.burnerLevel;
+
+    if (burner === 'off') {
+      heatPct = Math.max(35, heatPct - dt * 5);
+    } else if (burner === 'low') {
+      donenessPct = Math.min(100, donenessPct + dt * 4.5);
+      heatPct = Math.min(74, Math.max(heatPct, 52) + dt * 1.2);
+    } else if (realism === 'cozy') {
+      // Cozy auto-holds unattended slots safely at Ready!
+      donenessPct = Math.min(92, donenessPct + dt * (burner === 'high' ? 11 : 7.5));
+      heatPct = Math.min(88, heatPct + dt * 1.5);
+      panScorched = false;
+    } else {
+      const isHardcore = realism === 'hardcore';
+      const isHigh = burner === 'high';
+      donenessPct = Math.min(100, donenessPct + dt * (isHigh ? 12 : 7.5));
+      const overAt = isHigh ? 88 : isHardcore ? 90 : 95;
+      if (donenessPct >= overAt) {
+        heatPct = Math.min(130, heatPct + dt * (isHigh ? (isHardcore ? 10 : 6.5) : isHardcore ? 7 : 4));
+        const scorchAt = isHardcore ? 104 : 108;
+        if (heatPct >= scorchAt && !panScorched) {
+          panScorched = true;
+          qualityScore = Math.max(15, qualityScore - (isHardcore ? 10 : 6));
+          alerts.push(`${s.title} is smoking / scorched!`);
+        } else if (heatPct >= 98 && s.heatPct < 98) {
+          alerts.push(`${s.title} is getting hot — check on it!`);
+        }
+      }
+    }
+    if (s.donenessPct < 82 && donenessPct >= 82 && !panScorched) {
+      alerts.push(`${s.title} is Golden & Ready!`);
+    }
+
+    const nh = Math.round(heatPct);
+    const nd = Math.round(donenessPct);
+    const nq = Math.round(qualityScore);
+    if (
+      nh !== Math.round(s.heatPct) ||
+      nd !== Math.round(s.donenessPct) ||
+      nq !== Math.round(s.qualityScore) ||
+      panScorched !== Boolean(s.panScorched)
+    ) {
+      game.emit('world.kitchen.slot.set', {
+        key: cookSlotKey(s.placeId, s.slotId),
+        slot: { ...s, heatPct: nh, donenessPct: nd, qualityScore: nq, ...(panScorched ? { panScorched: true } : {}) },
+      });
+    }
+  }
+  return { alerts };
+}
+
+/** Dishware supply state for a kitchen place (defaults to 6 clean starter plates, `autoGrabPlate: true`). */
+export function dishwareStateOf(world: World, placeId: Id): KitchenDishwareState {
+  const s = dishwareMapOf(world)[placeId];
+  return s ?? { cleanPlates: 6, dryingPlates: 0, dirtyPlates: 0, autoGrabPlate: true };
+}
+
+export function setAutoGrabPlate(game: Game, placeId: Id, enabled: boolean): KitchenDishwareState {
+  const next: KitchenDishwareState = { ...dishwareStateOf(game.world, placeId), autoGrabPlate: enabled };
+  game.emit('world.kitchen.dishware', { placeId, state: next });
+  return next;
+}
+
+/** Pull 1 clean plate from the cupboard (or drying rack) into the actor's hand. */
+export function grabCleanPlate(game: Game, actorId: Id = game.player.id, placeId?: Id): { ok: boolean; notice: string } {
+  const cur = kitchenLiveOf(game.world, actorId);
+  const loc = placeId ?? cur?.placeId ?? game.player.location;
+  const dw = dishwareStateOf(game.world, loc);
+  if (cur?.holdingCleanPlate) return { ok: true, notice: 'Already holding a clean plate.' };
+  if (dw.cleanPlates > 0) {
+    game.emit('world.kitchen.dishware', { placeId: loc, state: { ...dw, cleanPlates: dw.cleanPlates - 1 } });
+  } else if (dw.dryingPlates > 0) {
+    game.emit('world.kitchen.dishware', { placeId: loc, state: { ...dw, dryingPlates: dw.dryingPlates - 1 } });
+  } else {
+    return { ok: false, notice: 'No clean plates left — wash one or eat from the pan!' };
+  }
+  if (cur) writeState(game, { ...cur, holdingCleanPlate: true });
+  return { ok: true, notice: 'Grabbed a clean plate from the cupboard.' };
+}
+
+export function carriedPlateOf(world: World, actorId: Id = world.playerId): CarriedPlateState | null {
+  return carriedPlatesMapOf(world)[actorId] ?? null;
+}
+
+/** Pick up the freshly plated meal and walk freely anywhere carrying it in your hands! */
+export function pickUpPlatedMealToWalk(game: Game, actorId: Id = game.player.id, ateFromPan = false): CarriedPlateState | null {
+  const cur = kitchenLiveOf(game.world, actorId);
+  if (!cur?.platedMeal) return null;
+  const carried: CarriedPlateState = {
+    actorId,
+    originPlaceId: cur.placeId,
+    meal: { ...cur.platedMeal, bitesLeft: Math.max(1, cur.platedMeal.bitesLeft || 3) },
+    ...(ateFromPan ? { ateFromPan: true } : {}),
+  };
+  game.emit('world.kitchen.carried.set', { state: carried });
+  clearState(game, actorId);
+  cancelLiveInteraction(game, actorId);
+  return carried;
+}
+
+function recordFinishedDirtyPlate(game: Game, placeId: Id): void {
+  const dw = dishwareStateOf(game.world, placeId);
+  game.emit('world.kitchen.dishware', { placeId, state: { ...dw, dirtyPlates: dw.dirtyPlates + 1 } });
+  game.emit('kitchen.dishes', { place: placeId, delta: 1 });
+}
+
+export function takeCarriedPlateBite(
+  game: Game,
+  actorId: Id = game.player.id,
+): { ok: boolean; done: boolean; sick: boolean; bitesLeft: number; notice: string } {
+  const cp = carriedPlateOf(game.world, actorId);
+  if (!cp) return { ok: false, done: true, sick: false, bitesLeft: 0, notice: 'Not carrying a plate.' };
+  const meal = cp.meal;
+  const bitesNow = Math.max(1, meal.bitesLeft);
+  const foodSlice = round1(meal.foodGain / 3);
+  const funSlice = round1(meal.funGain / 3);
+  const energySlice = round1(meal.energyGain / 3);
+  game.addStats(actorId, {
+    'need.food': foodSlice,
+    'need.fun': funSlice,
+    ...(energySlice !== 0 ? { 'need.energy': energySlice } : {}),
+  });
+  const sick = applyRawIllnessCheck(game, actorId, meal);
+  const bitesLeft = bitesNow - 1;
+  const illnessTriggered = meal.illnessTriggered || sick;
+  if (bitesLeft <= 0) {
+    const servingsLeft = Math.max(0, meal.servingsLeft - 1);
+    if (servingsLeft <= 0) {
+      game.emit('world.kitchen.carried.clear', { actorId });
+      recordFinishedDirtyPlate(game, cp.originPlaceId);
+      return {
+        ok: true,
+        done: true,
+        sick,
+        bitesLeft: 0,
+        notice: sick ? `Finished ${meal.title}, but it upset your stomach!` : `Finished ${meal.title} — dish added to sink.`,
+      };
+    }
+    game.emit('world.kitchen.carried.set', {
+      state: { ...cp, meal: { ...meal, bitesLeft: 3, servingsLeft, ...(illnessTriggered ? { illnessTriggered: true } : {}) } },
+    });
+    return { ok: true, done: false, sick, bitesLeft: 3, notice: `Finished a serving! ${servingsLeft} serving(s) left.` };
+  }
+  game.emit('world.kitchen.carried.set', {
+    state: { ...cp, meal: { ...meal, bitesLeft, ...(illnessTriggered ? { illnessTriggered: true } : {}) } },
+  });
+  return {
+    ok: true,
+    done: false,
+    sick,
+    bitesLeft,
+    notice: sick ? `Undercooked ${meal.title} upset your stomach! (${bitesLeft} left)` : `Took a bite of ${meal.title} (${bitesLeft} left).`,
+  };
+}
+
+export function setDownCarriedPlate(game: Game, actorId: Id = game.player.id, surfaceLabel = 'Table'): CarriedPlateState | null {
+  const cp = carriedPlateOf(game.world, actorId);
+  if (!cp) return null;
+  const next: CarriedPlateState = cp.setDownAt
+    ? { actorId: cp.actorId, originPlaceId: cp.originPlaceId, meal: cp.meal, ...(cp.ateFromPan ? { ateFromPan: true } : {}) }
+    : { ...cp, setDownAt: { placeId: game.world.characters[actorId]?.location ?? cp.originPlaceId, surfaceLabel } };
+  game.emit('world.kitchen.carried.set', { state: next });
+  return next;
+}
+
+export function finishCarriedPlate(game: Game, actorId: Id = game.player.id): { ok: boolean; sick: boolean; notice: string } {
+  const cp = carriedPlateOf(game.world, actorId);
+  if (!cp) return { ok: false, sick: false, notice: 'Not carrying a plate.' };
+  const meal = cp.meal;
+  const frac = Math.max(1, meal.bitesLeft) / 3;
+  game.addStats(actorId, {
+    'need.food': round1(meal.foodGain * frac),
+    'need.fun': round1(meal.funGain * frac),
+    ...(meal.energyGain !== 0 ? { 'need.energy': round1(meal.energyGain * frac) } : {}),
+  });
+  const sick = applyRawIllnessCheck(game, actorId, meal);
+  game.emit('world.kitchen.carried.clear', { actorId });
+  recordFinishedDirtyPlate(game, cp.originPlaceId);
+  return {
+    ok: true,
+    sick,
+    notice: sick ? `Finished ${meal.title}, but it upset your stomach!` : `Enjoyed ${meal.title} — dirty dish ready for the sink.`,
+  };
+}
+
 export function registerKitchenLive(api: ModApi): void {
   api.item({
     id: 'folding-step-stool',
@@ -1630,6 +2203,66 @@ export function registerKitchenLive(api: ModApi): void {
     price: 22,
     tags: ['furniture', 'kitchen', 'tool', 'step-stool', 'shop:general'],
     description: 'A sturdy folding wooden step-stool that lifts shorter cooks comfortably to standard counter and upper-shelf height.',
+  });
+  api.event<{ unit: FoodStorageUnit }>({
+    id: 'world.kitchen.storage.register',
+    reduce(world, d) {
+      const next = { ...storageRegistryOf(world), [d.unit.id]: { ...d.unit } };
+      world.flags[FOOD_STORAGE_FLAG] = next as unknown as Json;
+    },
+  });
+  api.event<{ key: string; slot: ActiveKitchenCookSlot }>({
+    id: 'world.kitchen.slot.set',
+    reduce(world, d) {
+      const next = {
+        ...cookSlotsMapOf(world),
+        [d.key]: { ...d.slot, pickedItems: [...d.slot.pickedItems], seasoningIds: [...d.slot.seasoningIds] },
+      };
+      world.flags[KITCHEN_COOK_SLOTS_FLAG] = next as unknown as Json;
+    },
+  });
+  api.event<{ key: string }>({
+    id: 'world.kitchen.slot.clear',
+    reduce(world, d) {
+      const prev = cookSlotsMapOf(world);
+      if (!(d.key in prev)) return;
+      const next = { ...prev };
+      delete next[d.key];
+      if (Object.keys(next).length === 0) delete world.flags[KITCHEN_COOK_SLOTS_FLAG];
+      else world.flags[KITCHEN_COOK_SLOTS_FLAG] = next as unknown as Json;
+    },
+  });
+  api.event<{ placeId: Id; state: KitchenDishwareState }>({
+    id: 'world.kitchen.dishware',
+    reduce(world, d) {
+      const next = { ...dishwareMapOf(world), [d.placeId]: { ...d.state } };
+      world.flags[KITCHEN_DISHWARE_FLAG] = next as unknown as Json;
+    },
+  });
+  api.event<{ state: CarriedPlateState }>({
+    id: 'world.kitchen.carried.set',
+    reduce(world, d) {
+      const next = {
+        ...carriedPlatesMapOf(world),
+        [d.state.actorId]: {
+          ...d.state,
+          meal: { ...d.state.meal, ...(d.state.meal.sharedWith ? { sharedWith: [...d.state.meal.sharedWith] } : {}) },
+          ...(d.state.setDownAt ? { setDownAt: { ...d.state.setDownAt } } : {}),
+        },
+      };
+      world.flags[CARRIED_PLATES_FLAG] = next as unknown as Json;
+    },
+  });
+  api.event<{ actorId: Id }>({
+    id: 'world.kitchen.carried.clear',
+    reduce(world, d) {
+      const prev = carriedPlatesMapOf(world);
+      if (!(d.actorId in prev)) return;
+      const next = { ...prev };
+      delete next[d.actorId];
+      if (Object.keys(next).length === 0) delete world.flags[CARRIED_PLATES_FLAG];
+      else world.flags[CARRIED_PLATES_FLAG] = next as unknown as Json;
+    },
   });
   api.event<{ state: KitchenLiveState }>({
     id: 'world.kitchen.state',
