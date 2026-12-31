@@ -105,7 +105,19 @@
   let lastSig = '';
   /** What's around, offered as choices: here you pick instead of walking up to things. */
   const street = new StreetState(true);
-  const around = $derived(street.reach.filter((i) => i.kind !== 'person' && i.kind !== 'seat').slice(0, 10));
+  const around = $derived.by(() => {
+    const seen = new Set<string>();
+    const out: Interactable[] = [];
+    for (const i of street.reach) {
+      if (i.kind === 'person' || i.kind === 'seat') continue;
+      const key = `${i.kind}|${i.verb}|${i.label}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(i);
+      if (out.length >= 10) break;
+    }
+    return out;
+  });
   let notice = $state<string | null>(null);
   $effect(() => {
     if (!street.notice) return;

@@ -1570,20 +1570,27 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
       });
     }
   }
-  for (const st of zone.stations)
-    if (far(st) <= reach(Math.max(REACH.station, st.radiusM ?? 0)) && (st.y === undefined || Math.abs(me.y - st.y) < 1.6))
-      out.push({
-        id: `station:${st.id}`,
-        kind: 'station',
-        label: st.label,
-        verb: st.id.startsWith('set:') ? 'Play' : 'Use',
-        x: st.x,
-        z: st.z,
-        blocked: stationBlocked(game, st),
-        station: st,
-      });
-  const brawl = brawlOf(game.world);
   const myHouseRoom = ctrl.isOutside ? ctrl.getOpenWorld().houseAt(me.x, me.z, me.y) : null;
+  for (const st of zone.stations) {
+    if (far(st) > reach(Math.max(REACH.station, st.radiusM ?? 0)) || (st.y !== undefined && Math.abs(me.y - st.y) >= 1.6)) continue;
+    // Isolate indoor/outdoor stations so exterior building walls never leak indoor furniture prompts onto the street.
+    if (ctrl.isOutside) {
+      const stHouseRoom = ctrl.getOpenWorld().houseAt(st.x, st.z, st.y ?? me.y);
+      if ((myHouseRoom?.houseId ?? null) !== (stHouseRoom?.houseId ?? null)) continue;
+      if (!myHouseRoom && (st.id.startsWith('bldg:') || st.id.startsWith('house:'))) continue;
+    }
+    out.push({
+      id: `station:${st.id}`,
+      kind: 'station',
+      label: st.label,
+      verb: st.id.startsWith('set:') ? 'Play' : 'Use',
+      x: st.x,
+      z: st.z,
+      blocked: stationBlocked(game, st),
+      station: st,
+    });
+  }
+  const brawl = brawlOf(game.world);
   for (const n of ctrl.getNpcsPresent()) {
     // Two people with their hands full of each other are past talking to.
     if (brawl && (n.id === brawl.a || n.id === brawl.b)) continue;

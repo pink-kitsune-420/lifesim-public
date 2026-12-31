@@ -415,6 +415,14 @@ describe('the same things to do in every view', () => {
       if (near) expect(all.find((i) => i.id === near.id)?.blocked).toBe(near.blocked);
     }
   });
+
+  it('never leaks indoor building or house stations onto the street in VN mode', () => {
+    const g = newGame();
+    const ctrl = new WorldController(g);
+    ctrl.stepOutside();
+    const all = interactablesNear(g, ctrl, true);
+    expect(all.some((i) => i.id.startsWith('station:bldg:') || i.id.startsWith('station:house:'))).toBe(false);
+  });
 });
 
 describe('playing together', () => {
