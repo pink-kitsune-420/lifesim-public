@@ -1039,22 +1039,24 @@ export function createBodyAnimationController(opts: {
         addLocalEuler('rForearm', -0.65, 0, 1.25);
       } else if (loop === 'couch-sprawl') {
         isLying = true;
-        bones[0]!.position.y = 0.15;
+        bones[0]!.position.y = 0.16;
         recline(-1.42);
-        addLocalEuler('spine', 0.08 + breathWave * 0.015, 0, 0);
-        addLocalEuler('chest', 0.08 - breathWave * 0.02, 0, 0);
-        addLocalEuler('neck', 0.18, 0, 0);
-        addLocalEuler('head', 0.16, Math.sin(t * 0.4) * 0.05 * expressionGain, 0);
-        addLocalEuler('lThigh', -0.14, 0.02, 0.02);
-        addLocalEuler('rThigh', -0.22, -0.06, 0.08);
-        addLocalEuler('lShin', 0.22, 0, 0);
-        addLocalEuler('rShin', 0.34, 0, 0);
-        addLocalEuler('lFoot', 0.12, 0, 0);
-        addLocalEuler('rFoot', 0.18, 0, 0);
-        addLocalEuler('lUpperArm', -2.15, 0.18, -0.42);
-        addLocalEuler('lForearm', -1.55, -0.35, 0);
-        addLocalEuler('rUpperArm', -0.22, -0.12, rollR - 0.18);
-        addLocalEuler('rForearm', -1.05, 0.48, 0);
+        addLocalEuler('spine', 0.1 + breathWave * 0.015, 0, 0);
+        addLocalEuler('chest', 0.1 - breathWave * 0.02, 0, 0);
+        addLocalEuler('neck', 0.2, 0, 0);
+        addLocalEuler('head', 0.18, Math.sin(t * 0.4) * 0.05 * expressionGain, 0);
+        // Relaxed bent knees keep shoes well inside the sofa armrests (no armrest poke-through)
+        addLocalEuler('lThigh', -0.72, 0.04, -0.06);
+        addLocalEuler('rThigh', -0.82, -0.06, 0.06);
+        addLocalEuler('lShin', 1.18, 0, 0);
+        addLocalEuler('rShin', 1.28, 0, 0);
+        addLocalEuler('lFoot', 0.22, 0, 0);
+        addLocalEuler('rFoot', 0.22, 0, 0);
+        // Both arms folded relaxed across stomach/ribs (no backrest clipping, no raised waving hand)
+        addLocalEuler('lUpperArm', 0.18, -0.35, -Math.max(rollL, 0.46));
+        addLocalEuler('lForearm', -0.65, 0, -1.18);
+        addLocalEuler('rUpperArm', 0.18, 0.35, Math.max(rollR, 0.46));
+        addLocalEuler('rForearm', -0.58, 0, 0.96);
       } else if (loop === 'lying') {
         isLying = true;
         bones[0]!.position.y = 0.16;

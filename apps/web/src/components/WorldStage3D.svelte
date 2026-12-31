@@ -2219,10 +2219,11 @@
           const nudgeZ = homeForRest?.nudgeZ ?? 0;
           const nwx = Math.cos(facing) * nudgeX + Math.sin(facing) * nudgeZ;
           const nwz = -Math.sin(facing) * nudgeX + Math.cos(facing) * nudgeZ;
+          const headShift = -0.1;
           playerRig.root.position.set(
-            perch.on.foot.x + Math.sin(facing) * 0.06 + nwx,
+            perch.on.foot.x + Math.sin(facing) * 0.1 + Math.cos(facing) * headShift + nwx,
             player.y + (player.ducking ? -0.18 : 0),
-            perch.on.foot.z + Math.cos(facing) * 0.06 + nwz,
+            perch.on.foot.z + Math.cos(facing) * 0.1 - Math.sin(facing) * headShift + nwz,
           );
           playerRig.root.rotation.set(0, facing + Math.PI / 2 + ((homeForRest?.yawOffsetDeg ?? 0) * Math.PI) / 180, 0, 'YXZ');
         } else if (couchKneel && perch?.on) {

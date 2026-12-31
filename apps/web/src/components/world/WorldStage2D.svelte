@@ -1849,7 +1849,15 @@
           const wPos = unturnPoint(actor.x, actor.z, turn);
           const isMoving = !!gait && (gaits.get(actor.id)?.gait.move ?? 0) > 0.01;
           const restFrontShift =
-            isRestLive2dTop && perch?.on ? (lieMode2d === 'flat' || lieMode2d === 'broadside' ? 0.04 : lieMode2d === 'recline' ? 0.14 : 0.3) : 0;
+            isRestLive2dTop && perch?.on
+              ? lieMode2d === 'flat' || lieMode2d === 'broadside'
+                ? -0.06
+                : lieMode2d === 'recline'
+                  ? -0.08
+                  : bodyLoop === 'lounging'
+                    ? -0.04
+                    : 0.02
+              : 0;
           const bbX = wPos.x + Math.sin(restFacing) * restFrontShift;
           const bbZ = wPos.z + Math.cos(restFacing) * restFrontShift;
           const bbY =
