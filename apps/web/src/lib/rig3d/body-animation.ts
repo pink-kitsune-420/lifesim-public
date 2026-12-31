@@ -961,6 +961,11 @@ export function createBodyAnimationController(opts: {
           addLocalEuler('rUpperArm', -0.18, -0.06, 0.44);
           addLocalEuler('lForearm', -0.72, -0.24, 0);
           addLocalEuler('rForearm', -0.72, 0.24, 0);
+        } else if (quadruped) {
+          addLocalEuler('lUpperArm', -0.1, -0.04, -rollL);
+          addLocalEuler('rUpperArm', -0.1, 0.04, rollR);
+          restForearmOnLap(6, 1, 0.28, 0.42, 0.86);
+          restForearmOnLap(10, -1, 0.28, 0.42, 0.86);
         } else {
           addLocalEuler('lUpperArm', -0.16, 0.05, -0.12);
           addLocalEuler('rUpperArm', -0.16, -0.05, 0.12);
