@@ -1752,8 +1752,16 @@
           // Nobody sees them, and not their shadow either.
           if (ax < -2 * figureH || ax > cw + 2 * figureH || feet < -figureH || feet > ch + 3 * figureH) continue;
           const seated = !!on?.motion && !on.deck;
-          const isLyingAct = Boolean(actor.isPlayer && act && perch?.posture === 'lie');
-          const bodyLoop = isLyingAct ? ('sleeping' as const) : on?.prop === 'bike' ? ('seated' as const) : stance;
+          const homeRest2dTop = actor.isPlayer && session.game ? homeLiveOf(session.game.world, session.game.player.id) : null;
+          const isRestLive2dTop = Boolean(actor.isPlayer && act && (homeRest2dTop?.domain === 'bed' || homeRest2dTop?.domain === 'couch'));
+          const isLyingAct = Boolean(actor.isPlayer && act && perch?.posture === 'lie' && !isRestLive2dTop);
+          const bodyLoop = isRestLive2dTop
+            ? ((homeRest2dTop!.restPose ?? (homeRest2dTop!.domain === 'bed' ? 'lying-reclined' : 'seated')) as typeof stance)
+            : isLyingAct
+              ? ('sleeping' as const)
+              : on?.prop === 'bike'
+                ? ('seated' as const)
+                : stance;
           const shaped = (joints: JointWorldMap) =>
             custom ? chibiPose(joints, custom, !!gait) : regular ? regularPose(joints, regular.body, !!gait) : reshapeJoints(joints, body2D);
           const posed = actor.held
@@ -1783,7 +1791,7 @@
               representationMode: actorRepMode,
               showVitalsFx: true,
               elapsedSeconds: animElapsed,
-              animationState: { bodyLoop },
+              animationState: { bodyLoop, seatLegs: actor.isPlayer ? (homeRest2dTop?.seatLegs ?? 'relaxed') : 'relaxed' },
               body: custom ? undefined : (regular?.shape ?? (forceRegular ? undefined : bodyShape)),
               ...(posed ? { liveJoints3D: posed, stageMetres: true } : {}),
             });
@@ -3250,13 +3258,19 @@
             representationMode: actorRepMode,
             showVitalsFx: true,
             elapsedSeconds: animElapsed,
-            animationState: { bodyLoop },
+            animationState: { bodyLoop, seatLegs: actor.isPlayer ? (homeRest2d?.seatLegs ?? 'relaxed') : 'relaxed' },
             body: custom ? undefined : (regular?.shape ?? (forceRegular ? undefined : bodyShape)),
             ...(posed ? { liveJoints3D: posed, stageMetres: true } : {}),
           });
-        let standing = figure();
-        const [lThigh, rThigh] = [standing.bones.lThigh, standing.bones.rThigh];
-        if (seated && lThigh && rThigh) standing = figure(feet + projY(proj, actor.y + HIP_HEIGHT, at.z) - (lThigh.start.y + rThigh.start.y) / 2);
+        const couchLie2d = Boolean(actor.isPlayer && homeRest2d?.domain === 'couch' && bodyLoop === 'lying-reclined');
+        const standing = (() => {
+          const baseFig = figure();
+          const [lThigh, rThigh] = [baseFig.bones.lThigh, baseFig.bones.rThigh];
+          if ((seated || couchLie2d) && lThigh && rThigh) {
+            return figure(feet + projY(proj, actor.y + (couchLie2d ? 0.56 : HIP_HEIGHT), at.z) - (lThigh.start.y + rThigh.start.y) / 2);
+          }
+          return baseFig;
+        })();
         const targeted = projected ? applyProjectedHandTargetsToRig2DFrame(standing, projected) : standing;
         const frame = custom ? fitChibi(targeted, custom) : targeted;
         if (regular && (!actor.palette.dressState || actor.palette.dressState === 'clothed')) frame.tailoredWaist = regular.body.waist;

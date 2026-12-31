@@ -496,6 +496,51 @@ export interface ApplianceDoorSpec {
 }
 
 /** Local-hinge door leaf parts for hollow `fridge` (left-front Y hinge) and `oven` (bottom-front X hinge) appliances. */
+export interface ThrowPillowSpec {
+  propX: number;
+  propY: number;
+  propZ: number;
+  restX: number;
+  restY: number;
+  restZ: number;
+  w: number;
+  h: number;
+  d: number;
+  color: string;
+  turns: number;
+  seatKind: 'sofa' | 'armchair';
+  propW: number;
+  propD: number;
+  storey?: number;
+}
+
+/** Pure dynamic throw-pillow placement: slides away on sofas or sets aside beside armchairs while occupied. */
+export function computeThrowPillowPos(
+  spec: ThrowPillowSpec,
+  sitters: readonly { x: number; y: number; z: number }[],
+): { x: number; y: number; z: number; yaw: number } {
+  const yaw = (spec.turns * Math.PI) / 2;
+  const maxR = Math.max(spec.propW, spec.propD) * 0.62;
+  const sitter = sitters.find((s) => Math.abs(s.y - spec.propY) < 1.5 && Math.hypot(s.x - spec.propX, s.z - spec.propZ) <= maxR);
+  if (!sitter) return { x: spec.restX, y: spec.restY, z: spec.restZ, yaw };
+  const cos = Math.cos(yaw);
+  const sin = Math.sin(yaw);
+  const localToWorld = (lx: number, lz: number) => ({
+    x: spec.propX + lx * cos + lz * sin,
+    z: spec.propZ - lx * sin + lz * cos,
+  });
+  if (spec.seatKind === 'sofa') {
+    const dx = sitter.x - spec.propX;
+    const dz = sitter.z - spec.propZ;
+    const sitterLocalX = dx * cos - dz * sin;
+    const sign = sitterLocalX <= 0 ? 1 : -1;
+    const at = localToWorld(sign * (spec.propW / 2 - 0.28), -spec.propD / 2 + 0.36);
+    return { x: at.x, y: spec.restY, z: at.z, yaw };
+  }
+  const at = localToWorld(-spec.propW / 2 - 0.18, 0.08);
+  return { x: at.x, y: spec.propY, z: at.z, yaw };
+}
+
 export function buildApplianceDoorParts(kind: 'fridge' | 'oven', w: number, d: number): PropPart[] {
   void d;
   if (kind === 'fridge') {
@@ -526,7 +571,7 @@ export function buildProp(
   d: number,
   colors: PropColors = DEFAULT_PROP_COLORS,
   seed = 1,
-  opts?: { omitDoor?: boolean },
+  opts?: { omitDoor?: boolean; omitPillow?: boolean },
 ): PropPart[] {
   const { wood, woodDark, fabric, accent, trim } = colors;
   const rnd = seededRandom(seed);
@@ -586,7 +631,11 @@ export function buildProp(
         parts.push(box(x, 0.34, 0.1, inner / seats - 0.02, 0.13, d - 0.3, shade(fabric, 0.1)));
         parts.push(box(x, 0.47, -d / 2 + 0.29, inner / seats - 0.06, 0.34, 0.13, shade(fabric, 0.05)));
       }
-      parts.push(box(-inner / 2 + 0.2, 0.47, 0.02, 0.32, 0.28, 0.12, accent));
+      if (!opts?.omitPillow) {
+        const px = kind === 'sofa' ? -inner / 2 + 0.18 : -inner / 2 + 0.16;
+        const pz = kind === 'sofa' ? -d / 2 + 0.36 : -d / 2 + 0.34;
+        parts.push(box(px, 0.47, pz, 0.32, 0.28, 0.12, accent));
+      }
       return parts;
     }
     case 'bed':

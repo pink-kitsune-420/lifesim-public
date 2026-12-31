@@ -36,6 +36,7 @@ export const CHIBI_SCALE = 1.1;
 /** How high the hips belong, in metres above the floor, when resting on furniture made for full-size people. */
 const HIPS_AT: Readonly<Record<string, number>> = {
   seated: 0.54,
+  'seated-lean': 0.53,
   lounging: 0.52,
   leaning: 0.52,
   lying: 0.15,
@@ -50,7 +51,7 @@ export const needsSeatLift = (bodyLoop: string): boolean => Object.hasOwn(HIPS_A
 export function seatLift(bodyLoop: string, hipsAboveFloor: number, localSeatHeightM?: number): number {
   const at = HIPS_AT[bodyLoop];
   if (at === undefined) return 0;
-  if (localSeatHeightM !== undefined && (bodyLoop === 'seated' || bodyLoop === 'lounging' || bodyLoop === 'leaning')) {
+  if (localSeatHeightM !== undefined && (bodyLoop === 'seated' || bodyLoop === 'seated-lean' || bodyLoop === 'lounging' || bodyLoop === 'leaning')) {
     if (localSeatHeightM <= hipsAboveFloor + 0.02) return 0;
     return Math.max(0, at + (localSeatHeightM - 0.45) - hipsAboveFloor);
   }

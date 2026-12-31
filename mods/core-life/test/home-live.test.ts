@@ -17,7 +17,9 @@ import {
   setBedMode,
   setCouchProp,
   setGroomingActivity,
+  setHomeRestPose,
   setLiveInteractionPov,
+  setSeatLegStyle,
   startBedLive,
   startCouchLive,
   startGroomingLive,
@@ -131,6 +133,17 @@ describe('Slice 10 — live home living, grooming, wardrobe, laundry & chores', 
     expect(g.rng.state).toEqual(rngCouchStart);
     expect(stepCouchLive(g, playerId).done).toBe(true);
     expect(g.stat(playerId, 'need.fun')).toBeGreaterThanOrEqual(funBefore);
+
+    // 7. Seated-lean pose & sparse seat leg style (zero RNG mutation)
+    const rngSeatStart = [...g.rng.state];
+    startCouchLive(g, playerId, { seatKind: 'sofa' });
+    expect(setHomeRestPose(g, playerId, 'seated-lean')?.restPose).toBe('seated-lean');
+    expect(setSeatLegStyle(g, playerId, 'crossed')?.seatLegs).toBe('crossed');
+    expect(homeLiveOf(g.world, playerId)?.seatLegs).toBe('crossed');
+    expect(setSeatLegStyle(g, playerId, 'tucked')?.seatLegs).toBe('tucked');
+    expect(setSeatLegStyle(g, playerId, 'relaxed')?.seatLegs).toBeUndefined();
+    expect(g.rng.state).toEqual(rngSeatStart);
+    expect(stepCouchLive(g, playerId).done).toBe(true);
 
     // Replay & compaction parity
     const replayed = Game.replay(content, g.log);

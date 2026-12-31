@@ -101,9 +101,10 @@ describe('anime chibi figures', () => {
   });
 
   it('sit on a seat rather than in it, and stay on the floor otherwise', () => {
-    for (const loop of ['seated', 'lounging', 'lying', 'lying-reclined', 'kneeling']) expect(needsSeatLift(loop)).toBe(true);
+    for (const loop of ['seated', 'seated-lean', 'lounging', 'lying', 'lying-reclined', 'kneeling']) expect(needsSeatLift(loop)).toBe(true);
     for (const loop of ['walk', 'run', 'idle']) expect(needsSeatLift(loop)).toBe(false);
     expect(seatLift('seated', 0.3)).toBeCloseTo(0.24);
+    expect(seatLift('seated-lean', 0.3)).toBeCloseTo(0.23);
     expect(seatLift('seated', 0.7)).toBe(0);
     expect(seatLift('walk', 0.3)).toBe(0);
   });

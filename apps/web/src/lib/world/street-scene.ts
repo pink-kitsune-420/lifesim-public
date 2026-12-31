@@ -17,7 +17,16 @@ import { modularDoorSpecs, type ModularDoorSpec } from './modular-building';
 import { isTree, type OpenWorld, type OutdoorChunk, type OutdoorObject } from './open-world';
 import { buildPartsMesh, disposeParts, type WorldMaterials } from './prop-mesh';
 import { fromAfar } from './car-parts';
-import { boardOf, buildApplianceDoorParts, buildDoorLeafParts, hashText, type ApplianceDoorSpec, type PropPart } from './prop-parts';
+import {
+  boardOf,
+  buildApplianceDoorParts,
+  buildDoorLeafParts,
+  computeThrowPillowPos,
+  hashText,
+  type ApplianceDoorSpec,
+  type PropPart,
+  type ThrowPillowSpec,
+} from './prop-parts';
 import { paintDrawing, houseOf, type ShownDrawing } from './drawn-walls';
 import { DrawnWalls } from './drawn-walls-3d';
 import { emblemOf, paintHanging, paintName, paintPlate, signLook } from './sign-painting';
@@ -69,12 +78,18 @@ interface ApplianceDoorEntry {
   angle: number;
 }
 
+interface ThrowPillowEntry {
+  spec: ThrowPillowSpec;
+  root: THREE.Group;
+}
+
 interface NearEntry {
   o: OutdoorObject;
   parts: PropPart[];
   group: THREE.Group;
   doors: DoorLeafEntry[];
   applianceDoors: ApplianceDoorEntry[];
+  throwPillows: ThrowPillowEntry[];
   visible: boolean;
   culledSides: { n: boolean; s: boolean; e: boolean; w: boolean };
 }
@@ -315,6 +330,10 @@ export class StreetScene {
         for (const ad of entry.applianceDoors) {
           this.group.remove(ad.root);
           disposeParts(ad.root);
+        }
+        for (const tp of entry.throwPillows) {
+          this.group.remove(tp.root);
+          disposeParts(tp.root);
         }
       }
       this.nearMeshes.clear();
@@ -992,7 +1011,18 @@ export class StreetScene {
           this.group.add(root);
           return { spec, root, pivot, angle: spec.hingeAxis === 'y' ? spec.closedYaw : 0 };
         });
-        entry = { o, parts, group, doors, applianceDoors, visible: false, culledSides: { n: false, s: false, e: false, w: false } };
+        const throwPillows: ThrowPillowEntry[] = (intBuilt?.throwPillows ?? []).map((spec) => {
+          const root = new THREE.Group();
+          root.name = `throw-pillow:${spec.seatKind}`;
+          root.position.set(spec.restX, spec.restY, spec.restZ);
+          root.rotation.y = (spec.turns * Math.PI) / 2;
+          const pParts: PropPart[] = [{ s: 'box', x: 0, y: 0, z: 0, w: spec.w, h: spec.h, d: spec.d, c: spec.color }];
+          root.add(buildPartsMesh([{ x: 0, y: 0, z: 0, parts: pParts }], this.mats, { detail: this.meshDetail, shadows: false }));
+          root.visible = false;
+          this.group.add(root);
+          return { spec, root };
+        });
+        entry = { o, parts, group, doors, applianceDoors, throwPillows, visible: false, culledSides: { n: false, s: false, e: false, w: false } };
         this.nearMeshes.set(o.id, entry);
       }
       return entry;
@@ -1106,6 +1136,7 @@ export class StreetScene {
               nm.visible = false;
               for (const dl of nm.doors) dl.pivot.visible = false;
               for (const ad of nm.applianceDoors) ad.root.visible = false;
+              for (const tp of nm.throwPillows) tp.root.visible = false;
             }
             const s = signById.get(ind.o.id);
             if (s) {
@@ -1122,6 +1153,7 @@ export class StreetScene {
               nm.visible = false;
               for (const dl of nm.doors) dl.pivot.visible = false;
               for (const ad of nm.applianceDoors) ad.root.visible = false;
+              for (const tp of nm.throwPillows) tp.root.visible = false;
             }
             continue;
           }
@@ -1145,6 +1177,9 @@ export class StreetScene {
             }
             for (const ad of near.applianceDoors) {
               ad.root.visible = (ad.spec.storey ?? 0) <= cut.level;
+            }
+            for (const tp of near.throwPillows) {
+              tp.root.visible = (tp.spec.storey ?? 0) <= cut.level;
             }
             activeCuts.add(ind.o.id);
             this.away.set(ind.o.id, ind.o);
@@ -1171,6 +1206,7 @@ export class StreetScene {
             near.group.visible = true;
             for (const dl of near.doors) dl.pivot.visible = true;
             for (const ad of near.applianceDoors) ad.root.visible = true;
+            for (const tp of near.throwPillows) tp.root.visible = true;
           }
         }
       }
@@ -1206,6 +1242,10 @@ export class StreetScene {
       for (const ad of entry.applianceDoors) {
         this.group.remove(ad.root);
         disposeParts(ad.root);
+      }
+      for (const tp of entry.throwPillows) {
+        this.group.remove(tp.root);
+        disposeParts(tp.root);
       }
       this.nearMeshes.delete(id);
       const cut = this.cutMeshes.get(id);
@@ -1372,6 +1412,21 @@ export class StreetScene {
     }
   }
 
+  /** Smoothly slide throw pillows away from occupied sofa/armchair cushions and restore them on stand-up. */
+  updateThrowPillows(sitters: readonly { x: number; y: number; z: number }[], dt: number): void {
+    const k = Math.min(1, Math.max(0.08, dt * 8.0));
+    for (const entry of this.nearMeshes.values()) {
+      for (const tp of entry.throwPillows) {
+        if (!tp.root.visible) continue;
+        const dst = computeThrowPillowPos(tp.spec, sitters);
+        tp.root.position.x += (dst.x - tp.root.position.x) * k;
+        tp.root.position.y += (dst.y - tp.root.position.y) * k;
+        tp.root.position.z += (dst.z - tp.root.position.z) * k;
+        tp.root.rotation.y = dst.yaw;
+      }
+    }
+  }
+
   /** Takes lamps, poles and wires off an opened house, and puts them back once it is closed. */
   private clearProps(open: readonly OutdoorObject[], cam: { x: number; y: number; z: number }): void {
     for (const { cutCells, group } of this.chunks.values())
@@ -1461,6 +1516,10 @@ export class StreetScene {
             this.group.remove(ad.root);
             disposeParts(ad.root);
           }
+          for (const tp of near.throwPillows) {
+            this.group.remove(tp.root);
+            disposeParts(tp.root);
+          }
           this.nearMeshes.delete(o.id);
         }
         const cut = this.cutMeshes.get(o.id);
@@ -1488,6 +1547,10 @@ export class StreetScene {
       for (const ad of near.applianceDoors) {
         this.group.remove(ad.root);
         disposeParts(ad.root);
+      }
+      for (const tp of near.throwPillows) {
+        this.group.remove(tp.root);
+        disposeParts(tp.root);
       }
     }
     this.nearMeshes.clear();

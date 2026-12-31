@@ -444,6 +444,7 @@ function evaluateBodyLoopOffsets(
   exertion: number,
   bodyParts: BodyPartRotationOffsets | undefined,
   modHook: Rig3DAnimationHook | undefined,
+  seatLegs: 'relaxed' | 'crossed' | 'tucked' = 'relaxed',
 ): ProceduralOffsets3D {
   const out: ProceduralOffsets3D = {
     hipsDx: 0,
@@ -526,12 +527,31 @@ function evaluateBodyLoopOffsets(
       out.rHipSpread = 0.08;
       out.lKneeBend = 1.42;
       out.rKneeBend = 1.42;
-      out.lArmSpread = 0.08;
-      out.rArmSpread = 0.08;
+      out.lArmSpread = 0.06;
+      out.rArmSpread = 0.06;
       out.lArmPitch = 0.18;
       out.rArmPitch = 0.18;
-      out.lElbowBend = 0.56;
-      out.rElbowBend = 0.56;
+      out.lElbowBend = 0.62;
+      out.rElbowBend = 0.62;
+      break;
+    }
+    case 'seated-lean': {
+      out.hipsDy = -0.18;
+      out.hipsDz = 0.04;
+      out.torsoPitch = 0.36 + breathWave * 0.02;
+      out.headPitch = -0.18;
+      out.lHipPitch = 1.44;
+      out.rHipPitch = 1.44;
+      out.lHipSpread = 0.12;
+      out.rHipSpread = 0.12;
+      out.lKneeBend = 1.48;
+      out.rKneeBend = 1.48;
+      out.lArmSpread = 0.08;
+      out.rArmSpread = 0.08;
+      out.lArmPitch = 0.62;
+      out.rArmPitch = 0.62;
+      out.lElbowBend = 0.84;
+      out.rElbowBend = 0.84;
       break;
     }
     case 'leaning': {
@@ -702,16 +722,19 @@ function evaluateBodyLoopOffsets(
       break;
     }
     case 'lounging': {
-      out.torsoPitch = -0.14;
-      out.hipsDy = -0.24;
-      out.lHipPitch = 1.18;
-      out.rHipPitch = 1.04;
-      out.lKneeBend = 1.16;
-      out.rKneeBend = 1.32;
-      out.lArmSpread = 0.14;
-      out.rArmSpread = 0.14;
-      out.lElbowBend = 0.52;
-      out.rElbowBend = 0.52;
+      out.torsoPitch = -0.18;
+      out.hipsDy = -0.22;
+      out.hipsDz = 0.05;
+      out.lHipPitch = 1.24;
+      out.rHipPitch = 1.18;
+      out.lKneeBend = 1.24;
+      out.rKneeBend = 1.34;
+      out.lArmSpread = 0.08;
+      out.rArmSpread = 0.08;
+      out.lArmPitch = 0.18;
+      out.rArmPitch = 0.18;
+      out.lElbowBend = 0.62;
+      out.rElbowBend = 0.62;
       break;
     }
     case 'sleeping': {
@@ -772,6 +795,22 @@ function evaluateBodyLoopOffsets(
       out.lArmPitch = 0.04;
       out.rArmPitch = 0.04;
       break;
+    }
+  }
+
+  if (bodyLoop === 'seated' || bodyLoop === 'lounging' || bodyLoop === 'seated-lean') {
+    if (seatLegs === 'crossed') {
+      out.rHipPitch += 0.22;
+      out.rHipSpread -= 0.18;
+      out.rKneeBend += 0.26;
+      out.lHipSpread -= 0.04;
+    } else if (seatLegs === 'tucked') {
+      out.lHipPitch += 0.42;
+      out.rHipPitch += 0.42;
+      out.lHipSpread += 0.12;
+      out.rHipSpread -= 0.06;
+      out.lKneeBend += 0.82;
+      out.rKneeBend += 0.82;
     }
   }
 
@@ -1243,7 +1282,15 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
   const effectiveOral: Partial<OralAnimationInput> | undefined =
     activeModHook?.oralAction && !oralState?.action ? { ...oralState, action: activeModHook.oralAction } : oralState;
 
-  const offsets = evaluateBodyLoopOffsets(bodyLoop, elapsedSeconds, breathWave, exertion, animationState?.bodyParts, activeModHook);
+  const offsets = evaluateBodyLoopOffsets(
+    bodyLoop,
+    elapsedSeconds,
+    breathWave,
+    exertion,
+    animationState?.bodyParts,
+    activeModHook,
+    animationState?.seatLegs ?? 'relaxed',
+  );
   // Subtle posture modulation from live energy/fatigue & pose presets (contrapposto, look-back, lounge, kneel-poise)
   if (vitals.tiredness > 0.25 && bodyLoop === 'idle') {
     offsets.torsoPitch += vitals.tiredness * 0.1;

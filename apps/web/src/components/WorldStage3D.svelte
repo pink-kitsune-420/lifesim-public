@@ -845,7 +845,7 @@
       if (
         localSeatH !== undefined &&
         (localSeatH < 0.42 || localSeatH > 0.49) &&
-        (bodyLoop === 'seated' || bodyLoop === 'lounging' || bodyLoop === 'leaning')
+        (bodyLoop === 'seated' || bodyLoop === 'seated-lean' || bodyLoop === 'lounging' || bodyLoop === 'leaning')
       ) {
         sitAtHeight(rig, floorY + localSeatH + (localSeatH > 0.49 ? 0.08 : 0.09));
       }
@@ -2160,6 +2160,20 @@
           (act && perch?.posture === 'lie' && !isRestLive) ||
           (restLoop && (restLoop === 'lying' || restLoop === 'lying-reclined' || restLoop === 'sleeping')),
         );
+        const couchLieAcross = Boolean(homeForRest?.domain === 'couch' && restLoop === 'lying-reclined' && perch?.on);
+        if (couchLieAcross && perch?.on) {
+          const facing = (perch.on.turns * Math.PI) / 2;
+          const nudgeX = homeForRest?.nudgeX ?? 0;
+          const nudgeZ = homeForRest?.nudgeZ ?? 0;
+          const nwx = Math.cos(facing) * nudgeX + Math.sin(facing) * nudgeZ;
+          const nwz = -Math.sin(facing) * nudgeX + Math.cos(facing) * nudgeZ;
+          playerRig.root.position.set(
+            perch.on.foot.x + Math.sin(facing) * 0.04 + nwx,
+            player.y + (player.ducking ? -0.18 : 0),
+            perch.on.foot.z + Math.cos(facing) * 0.04 + nwz,
+          );
+          playerRig.root.rotation.set(0, facing + Math.PI / 2 + ((homeForRest?.yawOffsetDeg ?? 0) * Math.PI) / 180, 0, 'YXZ');
+        }
         if (player.locomotion !== 'idle' && postureVariant !== null) postureVariant = null;
         if (act && !isLyingAct && !isRestLive) playerRig.applyPose(act.pose);
         else if (!isRestLive && (air?.pose ?? hands?.pose)) playerRig.applyPose((air?.pose ?? hands?.pose)!);
@@ -2181,6 +2195,7 @@
                     : (air?.bodyLoop ?? hands?.bodyLoop ?? postureToBodyLoop(...standingUp(player)));
         playerRig.setAnimationState?.({
           bodyLoop,
+          seatLegs: homeForRest?.seatLegs ?? 'relaxed',
           activeModAnimationId: directorModAnim || null,
           motionIntensity: directorIntensity,
           motionRhythm: directorRhythm,
@@ -2219,8 +2234,12 @@
         else if (fighting && !playerRig.applyJoints) setDown(playerRig, fighting.pose, player);
         else if (fighting || flat) handled = true;
         else if (swim) floatAt(playerRig, player, animDt);
+        else if (couchLieAcross && perch?.on) sitAtHeight(playerRig, player.y + perch.on.surface + 0.05);
         else if (isLyingAct && perch?.on) sitAtHeight(playerRig, player.y + perch.on.surface + 0.11);
-        else if (homeForRest?.domain === 'grooming' && homeForRest.groomingActivity === 'shower' && perch?.on) {
+        else if (homeForRest?.domain === 'couch' && restLoop === 'kneeling' && perch?.on) {
+          playerRig.root.position.y += perch.on.surface;
+          playerRig.root.updateMatrixWorld(true);
+        } else if (homeForRest?.domain === 'grooming' && homeForRest.groomingActivity === 'shower' && perch?.on) {
           playerRig.root.position.y += Math.max(0, perch.on.surface - 0.01);
           playerRig.root.updateMatrixWorld(true);
         } else if (homeForRest?.domain === 'grooming' && homeForRest.groomingActivity === 'bath' && perch?.on) {
@@ -2228,7 +2247,7 @@
         } else if (!air) {
           const furnSeatH = act && perch?.posture === 'sit' && perch.on ? perch.on.surface : undefined;
           const localSeatH = furnSeatH ?? worldCtrl.localSeatHeightAt(player.x, player.z, player.y, player.rides);
-          liftOntoSeat(playerRig, act && perch?.posture === 'sit' ? 'seated' : bodyLoop, player.y, playerChibi, localSeatH);
+          liftOntoSeat(playerRig, isRestLive ? bodyLoop : act && perch?.posture === 'sit' ? 'seated' : bodyLoop, player.y, playerChibi, localSeatH);
         }
         if (scene) {
           if (privacyMosaic3D.sprite.parent !== scene) scene.add(privacyMosaic3D.sprite);
@@ -2367,6 +2386,9 @@
       if (animals3D.group.parent !== scene) scene.add(animals3D.group);
       if (buildPreviewGroup.parent !== scene) scene.add(buildPreviewGroup);
       syncBuildPreview();
+      const activeSitters = [player, ...secondary]
+        .filter((a) => a.posture === 'sit' || a.posture === 'lie' || a.posture === 'kneel')
+        .map((a) => ({ x: a.x, y: a.y, z: a.z }));
       if (streetScene) {
         const tSt0 = perfProfiler.begin('3d.street');
         if (streetScene.update(worldCtrl.getOpenWorld(), hub.x, hub.z)) {
@@ -2377,6 +2399,7 @@
         const ow = worldCtrl.getOpenWorld();
         streetScene.updateDoors([player, ...secondary], ow.getOpenDoorKeys(), ow.getClosedDoorKeys(), rawDt);
         streetScene.updateApplianceDoors(openAppliance, rawDt);
+        streetScene.updateThrowPillows(activeSitters, rawDt);
         // Looking in from outside, the roof and near side come off for cars/cabs and while aboard.
         const eye = ride && lookedInto(ride) && cameraMode !== 'first-person' ? (cameraMode === 'isometric-25d' ? orthoCam : perspCam) : null;
         if (streetScene.setRide(ride, (x, z) => worldCtrl!.groundAt(x, z), rawDt, eye?.position ?? null)) styleDirty = true;
@@ -2401,6 +2424,7 @@
       if (builtRoom) {
         builtRoom.updateProps(animDt, animElapsed, [player, ...secondary]);
         builtRoom.updateApplianceDoors(openAppliance, animDt);
+        builtRoom.updateThrowPillows(activeSitters, animDt);
         if (builtRoom.hasTvScreen) {
           screenPlayer.setRoom(activeRoomId || 'living');
           screenPlayer.tick(animDt);

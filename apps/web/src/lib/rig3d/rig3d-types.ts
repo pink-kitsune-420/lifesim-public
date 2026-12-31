@@ -110,6 +110,7 @@ export type BodyAnimationId =
   | 'turn'
   | 'dance'
   | 'seated'
+  | 'seated-lean'
   | 'lounging'
   | 'leaning'
   | 'lying'
@@ -252,6 +253,7 @@ export interface FullAnimationInput {
   /** World-space inward normal for the active hand when walking abreast. */
   pairPalm?: { side: 'left' | 'right'; inward: THREE.Vector3Like; raised: boolean } | null;
   bodyLoop?: BodyAnimationId;
+  seatLegs?: 'relaxed' | 'crossed' | 'tucked';
   leftHandPose?: HandPoseId;
   rightHandPose?: HandPoseId;
   leftFingerCurl?: number;

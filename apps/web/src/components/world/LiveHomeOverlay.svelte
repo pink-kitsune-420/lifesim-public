@@ -18,6 +18,7 @@
     setCouchProp,
     setGroomingActivity,
     setHomeRestPose,
+    setSeatLegStyle,
     stepGroomingLive,
     stepLaundryLive,
     stepTidyLive,
@@ -29,6 +30,7 @@
     type GroomingActivity,
     type LaundryStage,
     type RestPoseId,
+    type SeatLegStyle,
   } from '@lifesim/bundled';
   import { session } from '../../lib/session.svelte';
   import { ui } from '../../lib/ui.svelte';
@@ -212,6 +214,16 @@
     atmosphereAudio.playFoley(prop === 'mug' ? 'clink' : 'complete');
     notice = '';
   }
+
+  function cycleSeatLegs() {
+    const order: readonly SeatLegStyle[] = ['relaxed', 'crossed', 'tucked'];
+    const cur: SeatLegStyle = view?.home.seatLegs ?? 'relaxed';
+    const next = order[(order.indexOf(cur) + 1) % order.length]!;
+    session.mutate((g) => {
+      setSeatLegStyle(g, g.player.id, next);
+    });
+    notice = '';
+  }
 </script>
 
 {#if view}
@@ -289,6 +301,20 @@
             <button type="button" onclick={() => doPassRest('quick-wash')}>Quick Wash</button>
           {/if}
         {:else}
+          {#if curPose === 'seated' || curPose === 'lounging' || curPose === 'seated-lean'}
+            <button
+              type="button"
+              class:active={(view.home.seatLegs ?? 'relaxed') !== 'relaxed'}
+              data-testid="seat-legs-cycle"
+              onclick={cycleSeatLegs}
+            >
+              Legs: {(view.home.seatLegs ?? 'relaxed') === 'crossed'
+                ? 'Crossed'
+                : (view.home.seatLegs ?? 'relaxed') === 'tucked'
+                  ? 'Tucked'
+                  : 'Relaxed'}
+            </button>
+          {/if}
           <button type="button" onclick={() => doPassRest('unwind-15m')}>Relax 15m</button>
           {#if (view.home.availableProps?.length ?? 0) > 0}
             <button type="button" onclick={cycleCouchProp}>

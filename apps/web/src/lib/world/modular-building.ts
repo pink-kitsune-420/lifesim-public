@@ -49,6 +49,7 @@ import {
   buildProp,
   cyl,
   type ApplianceDoorSpec,
+  type ThrowPillowSpec,
   furnitureFitsOf,
   hashText,
   openTrussParts,
@@ -84,6 +85,7 @@ export interface ModularInteriorResult {
   surfaces: (Surface & { roomId: string })[];
   workProps: (PlacedProp & { roomId: string })[];
   applianceDoors: ApplianceDoorSpec[];
+  throwPillows: ThrowPillowSpec[];
   placedAABBs: { roomId: string; id: string; minX: number; maxX: number; minZ: number; maxZ: number }[];
   doorsByRoom: Map<string, { x: number; z: number }[]>;
   /** What there is to lock somebody up in, in world metres. */
@@ -2269,7 +2271,7 @@ function buildCustomWorkProp(
   d: number,
   bp: BuildingBlueprint,
   roomKind = 'living',
-  opts?: { omitDoor?: boolean },
+  opts?: { omitDoor?: boolean; omitPillow?: boolean },
 ): PropPart[] {
   const pal = bp.stylePack;
   const era = propEraForKit(bp.kit);
@@ -2786,6 +2788,7 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
   const surfaces: (Surface & { roomId: string })[] = [];
   const workProps: (PlacedProp & { roomId: string })[] = [];
   const applianceDoors: ApplianceDoorSpec[] = [];
+  const throwPillows: ThrowPillowSpec[] = [];
   const placedAABBs: ModularInteriorResult['placedAABBs'] = [];
   const doorsByRoom = new Map<string, { x: number; z: number }[]>();
   const flip = bp.front === 'north' ? 2 : 0;
@@ -3057,13 +3060,46 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
       const turns = (((Math.round(slot.yaw / (Math.PI / 2)) % 4) + 4) % 4) as 0 | 1 | 2 | 3;
       const vScale = arch ? propVerticalScale(sp.shape, arch) : 1;
       const hollowAppliance = (sp.shape === 'fridge' || sp.shape === 'stove') && (bp.kit === 'modern' || bp.kit === 'solarpunk');
-      const raw = scalePropParts(buildCustomWorkProp(sp.shape, sw, sd, bp, rm.kind, hollowAppliance ? { omitDoor: true } : undefined), 1, vScale, 1);
+      const hasThrowPillow = sp.shape === 'sofa' || sp.shape === 'armchair';
+      const raw = scalePropParts(
+        buildCustomWorkProp(sp.shape, sw, sd, bp, rm.kind, hollowAppliance ? { omitDoor: true } : hasThrowPillow ? { omitPillow: true } : undefined),
+        1,
+        vScale,
+        1,
+      );
       const turned = turnParts(raw, turns);
       let topH = 0;
       for (const p of turned) {
         topH = Math.max(topH, p.y + p.h);
         const placed: PropPart = { ...p, x: p.x + slot.x, y: p.y + mountY, z: p.z + slot.z, houseLayer: layer };
         parts.push(placed);
+      }
+      if (hasThrowPillow) {
+        const spinT = (x: number, z: number, t: number): [number, number] => (t === 1 ? [z, -x] : t === 2 ? [-x, -z] : t === 3 ? [-z, x] : [x, z]);
+        const inner = sw - 0.36;
+        const lpx = sp.shape === 'sofa' ? -inner / 2 + 0.18 : -inner / 2 + 0.16;
+        const lpz = sp.shape === 'sofa' ? -sd / 2 + 0.36 : -sd / 2 + 0.34;
+        const totalTurns = ((turns + (flip ? 2 : 0)) % 4) as 0 | 1 | 2 | 3;
+        const [rx, rz] = spinT(lpx, lpz, turns);
+        const rLocalX = slot.x + rx;
+        const rLocalZ = slot.z + rz;
+        throwPillows.push({
+          propX: worldX + (flip ? -slot.x : slot.x),
+          propY: groundY + yOff,
+          propZ: worldZ + (flip ? -slot.z : slot.z),
+          restX: worldX + (flip ? -rLocalX : rLocalX),
+          restY: groundY + yOff + 0.47 * vScale,
+          restZ: worldZ + (flip ? -rLocalZ : rLocalZ),
+          w: 0.32,
+          h: 0.28 * vScale,
+          d: 0.12,
+          color: propColorsFor(roomTemplateFor(rm.kind), bp.kit === 'modern' ? undefined : bp.kit).accent,
+          turns: totalTurns,
+          seatKind: sp.shape === 'sofa' ? 'sofa' : 'armchair',
+          propW: sw,
+          propD: sd,
+          storey: rm.storey,
+        });
       }
       if (hollowAppliance) {
         const spinT = (x: number, z: number, t: number): [number, number] => (t === 1 ? [z, -x] : t === 2 ? [-x, -z] : t === 3 ? [-z, x] : [x, z]);
@@ -3300,6 +3336,7 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
     surfaces,
     workProps,
     applianceDoors,
+    throwPillows,
     placedAABBs,
     doorsByRoom,
     pews: bp.rooms.flatMap((rm) => thingsIn(rm.id, 'pew').map(({ id: _, ...b }) => ({ ...b, roomId: rm.id }))),

@@ -16,6 +16,7 @@ import {
   toggleBedBlanket,
 } from '@lifesim/bundled';
 import { Game, loadMods, type Place, type RoomDef } from '@lifesim/engine';
+import { buildProp, computeThrowPillowPos, type ThrowPillowSpec } from '../src/lib/world/prop-parts';
 import { actProps } from '../src/lib/world/act-props';
 import { buildRoomActivityStations } from '../src/lib/world/activity-stations';
 import { LiveStation3DProps, compute2DStationHotspots } from '../src/lib/world/live-station-raycast';
@@ -121,5 +122,37 @@ describe('Slice 10 — home live 3D/2D props, hotspots, and room stations', () =
     const living = buildRoomActivityStations(place as Place, makeRoom('living', 'living'), zone);
     expect(living.some((s) => s.kind === 'couch')).toBe(true);
     expect(living.some((s) => s.kind === 'tidy')).toBe(true);
+  });
+
+  it('slides sofa throw pillows to the free end and sets armchair pillows aside while seated', () => {
+    const sofaParts = buildProp('sofa', 1.85, 0.82);
+    const sofaPartsNoPillow = buildProp('sofa', 1.85, 0.82, undefined, 1, { omitPillow: true });
+    expect(sofaParts.length).toBe(sofaPartsNoPillow.length + 1);
+
+    const sofaSpec: ThrowPillowSpec = {
+      propX: 0,
+      propY: 0,
+      propZ: 0,
+      restX: -0.56,
+      restY: 0.47,
+      restZ: -0.05,
+      w: 0.32,
+      h: 0.28,
+      d: 0.12,
+      color: '#d9803f',
+      turns: 0,
+      seatKind: 'sofa',
+      propW: 1.85,
+      propD: 0.82,
+    };
+    expect(computeThrowPillowPos(sofaSpec, [])).toEqual({ x: -0.56, y: 0.47, z: -0.05, yaw: 0 });
+    expect(computeThrowPillowPos(sofaSpec, [{ x: -0.4, y: 0, z: 0.1 }]).x).toBeGreaterThan(0.5);
+    expect(computeThrowPillowPos(sofaSpec, [{ x: 0.4, y: 0, z: 0.1 }]).x).toBeLessThan(-0.5);
+
+    const chairSpec: ThrowPillowSpec = { ...sofaSpec, seatKind: 'armchair', propW: 0.8, propD: 0.8, restX: -0.06 };
+    const aside = computeThrowPillowPos(chairSpec, [{ x: 0, y: 0, z: 0.1 }]);
+    expect(aside.x).toBeLessThan(-0.5);
+    expect(aside.y).toBe(0);
+    expect(computeThrowPillowPos(chairSpec, [])).toEqual({ x: -0.06, y: 0.47, z: -0.05, yaw: 0 });
   });
 });

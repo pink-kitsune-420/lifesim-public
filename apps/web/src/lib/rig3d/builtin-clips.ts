@@ -528,8 +528,8 @@ const BUILTIN_CLIP_LIST: readonly AnimationClip[] = [
     wingEnergy: 0.18,
     tracks: {
       hips: [
-        { t: 0.0, pos: [0, -0.38, 0], rot: [-0.14, 0, 0], ease: 'quintic' },
-        { t: 3.0, pos: [0, -0.38, 0], rot: [-0.14, 0.015, 0.012], ease: 'quintic' },
+        { t: 0.0, pos: [0, -0.37, 0.06], rot: [-0.14, 0, 0], ease: 'quintic' },
+        { t: 3.0, pos: [0, -0.37, 0.06], rot: [-0.14, 0.015, 0.012], ease: 'quintic' },
       ],
       spine: [
         { t: 0.0, rot: [-0.08, 0, 0], ease: 'quintic' },
@@ -540,14 +540,14 @@ const BUILTIN_CLIP_LIST: readonly AnimationClip[] = [
         { t: 0.0, rot: [0.14, 0.0, 0.0], ease: 'quintic' },
         { t: 3.0, rot: [0.14, 0.06, 0.02], ease: 'quintic' },
       ],
-      lThigh: [{ t: 0.0, rot: [-1.32, 0.04, 0.05] }],
-      rThigh: [{ t: 0.0, rot: [-1.26, -0.04, -0.05] }],
-      lShin: [{ t: 0.0, rot: [1.26, 0, 0] }],
-      rShin: [{ t: 0.0, rot: [1.34, 0, 0] }],
-      lUpperArm: [{ t: 0.0, rot: [-0.04, -0.04, -0.44] }],
-      rUpperArm: [{ t: 0.0, rot: [-0.04, 0.04, 0.44] }],
-      lForearm: [{ t: 0.0, rot: [-0.46, 0, 0] }],
-      rForearm: [{ t: 0.0, rot: [-0.46, 0, 0] }],
+      lThigh: [{ t: 0.0, rot: [-1.36, 0.04, 0.04] }],
+      rThigh: [{ t: 0.0, rot: [-1.34, -0.04, -0.04] }],
+      lShin: [{ t: 0.0, rot: [1.32, 0, 0] }],
+      rShin: [{ t: 0.0, rot: [1.38, 0, 0] }],
+      lUpperArm: [{ t: 0.0, rot: [-0.14, 0.06, -0.14] }],
+      rUpperArm: [{ t: 0.0, rot: [-0.14, -0.06, 0.14] }],
+      lForearm: [{ t: 0.0, rot: [-0.58, -0.22, -0.06] }],
+      rForearm: [{ t: 0.0, rot: [-0.58, 0.22, 0.06] }],
     },
   },
   {

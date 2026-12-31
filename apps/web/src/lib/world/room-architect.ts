@@ -9,12 +9,14 @@ import {
   buildApplianceDoorParts,
   buildDoorLeafParts,
   buildProp,
+  computeThrowPillowPos,
   hashText,
   propEraForKit,
   seededRandom,
   shade,
   turnParts,
   type PropPart,
+  type ThrowPillowSpec,
 } from './prop-parts';
 import { flagstones, floorKind, isPanelled, resolveRoomTemplateKind, roomTheme, wallMarks, type RoomThemePalette } from './room-themes';
 import { paintWindowSky, type HeavenlySky } from './heavens';
@@ -47,6 +49,7 @@ export interface BuiltArchitecturalRoom {
   applyScreenTexture: (tex: THREE.Texture | null) => void;
   updateProps: (dt: number, elapsed: number, actors?: readonly { x: number; z: number }[]) => void;
   updateApplianceDoors: (openTarget: { x: number; z: number; kind: 'fridge' | 'oven' } | null, dt: number) => void;
+  updateThrowPillows: (sitters: readonly { x: number; y: number; z: number }[], dt: number) => void;
   dispose: () => void;
 }
 
@@ -476,9 +479,44 @@ export function buildArchitecturalRoom(opts: {
     axis: 'y' | 'x';
     angle: number;
   }[] = [];
+  const throwPillows: { spec: ThrowPillowSpec; root: THREE.Group }[] = [];
   const soft: PlacedParts[] = props
     .filter((p) => !p.wall)
     .map((p) => {
+      if (p.kind === 'sofa' || p.kind === 'armchair') {
+        const colors = propColorsFor(templateKind, kit);
+        const baseParts = turnParts(buildProp(p.kind, p.w, p.d, colors, 1, { omitPillow: true }), p.turns);
+        const inner = p.w - 0.36;
+        const lpx = p.kind === 'sofa' ? -inner / 2 + 0.18 : -inner / 2 + 0.16;
+        const lpz = p.kind === 'sofa' ? -p.d / 2 + 0.36 : -p.d / 2 + 0.34;
+        const t = ((p.turns % 4) + 4) % 4;
+        const [rx, rz] = t === 1 ? [lpz, -lpx] : t === 2 ? [-lpx, -lpz] : t === 3 ? [-lpz, lpx] : [lpx, lpz];
+        const spec: ThrowPillowSpec = {
+          propX: p.x,
+          propY: p.y,
+          propZ: p.z,
+          restX: p.x + rx,
+          restY: p.y + 0.47,
+          restZ: p.z + rz,
+          w: 0.32,
+          h: 0.28,
+          d: 0.12,
+          color: colors.accent,
+          turns: t,
+          seatKind: p.kind,
+          propW: p.w,
+          propD: p.d,
+        };
+        const root = new THREE.Group();
+        root.name = `throw-pillow:${p.kind}`;
+        root.position.set(spec.restX, spec.restY, spec.restZ);
+        root.rotation.y = (t * Math.PI) / 2;
+        const pParts: PropPart[] = [{ s: 'box', x: 0, y: 0, z: 0, w: spec.w, h: spec.h, d: spec.d, c: spec.color }];
+        root.add(buildPartsMesh([{ x: 0, y: 0, z: 0, parts: pParts }], mats, { shadows: false }));
+        group.add(root);
+        throwPillows.push({ spec, root });
+        return { x: p.x, y: p.y, z: p.z, parts: baseParts };
+      }
       if (!useHollowAppliances || (p.kind !== 'fridge' && p.kind !== 'stove')) return p;
       const appKind: 'fridge' | 'oven' = p.kind === 'fridge' ? 'fridge' : 'oven';
       const baseParts = turnParts(buildProp(p.kind, p.w, p.d, propColorsFor(templateKind, kit), 1, { omitDoor: true }), p.turns);
@@ -791,6 +829,16 @@ export function buildArchitecturalRoom(opts: {
           if (ad.axis === 'y') ad.root.rotation.y = ad.angle;
           else ad.pivot.rotation.x = ad.angle;
         }
+      }
+    },
+    updateThrowPillows: (sitters, dt) => {
+      const k = Math.min(1, Math.max(0.08, dt * 8.0));
+      for (const tp of throwPillows) {
+        const dst = computeThrowPillowPos(tp.spec, sitters);
+        tp.root.position.x += (dst.x - tp.root.position.x) * k;
+        tp.root.position.y += (dst.y - tp.root.position.y) * k;
+        tp.root.position.z += (dst.z - tp.root.position.z) * k;
+        tp.root.rotation.y = dst.yaw;
       }
     },
     dispose: () => {
