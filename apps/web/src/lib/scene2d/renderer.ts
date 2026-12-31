@@ -58,6 +58,22 @@ export function removeMatte(img: HTMLImageElement, threshold: number) {
 
 type Actor = { rig: Rig3DInstance; palette: RigPalette; signature: string; last: number; track: string };
 type Pose = { frame: Rig2DActorFrame; matrix: DOMMatrix; actor: Actor };
+export function scenePalette(l: Layer) {
+  const layerCaps = speciesCapabilitiesFor(l.species);
+  const natural = l.speciesColors && speciesColorsByDefault(l.species);
+  const palette = rigPaletteFromVisualSpec(
+    { speciesModel: l.species, hairStyle: l.hair, skin: l.tone, coatColor: natural ? 'species-palette' : undefined, topStyle: 'long-sleeve' },
+    { actorId: 'scene-' + l.id, age: 30, dressState: 'clothed', bodyFrame: 'neutral' },
+  );
+  palette.top = l.tint;
+  palette.hair = l.hairColor;
+  if (layerCaps.humanUpperSkinSplit) {
+    palette.upperSkin = { skin: palette.skin, skinShade: palette.skinShade };
+    palette.skin = l.coat;
+    palette.coatColor = 'chestnut-bay';
+  }
+  return palette;
+}
 export class SceneRenderer {
   private isolated?: HTMLCanvasElement;
   private keyLight = new T.DirectionalLight(0xffe4cb, 2.1);
@@ -111,19 +127,7 @@ export class SceneRenderer {
     let a = this.actors.get(l.id);
     if (!a || a.signature !== signature) {
       a?.rig.dispose();
-      const layerCaps = speciesCapabilitiesFor(l.species);
-      const natural = l.speciesColors && speciesColorsByDefault(l.species);
-      const palette = rigPaletteFromVisualSpec(
-        { speciesModel: l.species, hairStyle: l.hair, skin: l.tone, coatColor: natural ? 'species-palette' : undefined, topStyle: 'long-sleeve' },
-        { actorId: 'scene-' + l.id, age: 30, dressState: 'clothed', bodyFrame: 'neutral' },
-      );
-      palette.top = l.tint;
-      palette.hair = l.hairColor;
-      if (layerCaps.humanUpperSkinSplit) {
-        palette.upperSkin = { skin: palette.skin, skinShade: palette.skinShade };
-        palette.skin = l.coat;
-        palette.coatColor = 'chestnut-bay';
-      }
+      const palette = scenePalette(l);
       const rig = buildProceduralAnimeRig(palette, render, {
         detailPreset: { ...getActiveAnatomyDetail(), regionSubdivision: 0, adaptiveNearCamera: false },
       });

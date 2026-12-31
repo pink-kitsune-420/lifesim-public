@@ -1,10 +1,11 @@
 /** Pure types and utility helpers extracted from AnimationLab.svelte (Phase 5). */
 
-export type LabTab = 'character' | 'poses' | 'interactions' | 'scene' | 'debug';
+export type LabTab = 'puppet' | 'character' | 'poses' | 'interactions' | 'scene' | 'debug';
 
 export const LAB_PRIMARY_TABS: ReadonlyArray<{ id: LabTab; label: string; devOnly?: boolean }> = [
   { id: 'character', label: 'Character' },
   { id: 'poses', label: 'Poses & Motion' },
+  { id: 'puppet', label: '2D Puppet Animator' },
   { id: 'interactions', label: 'Interactions' },
   { id: 'scene', label: 'Scene & Pair' },
   { id: 'debug', label: 'Debug', devOnly: true },

@@ -324,7 +324,10 @@ export async function bakeSpriteSourceFrames(
   return { frames, meta, cellWidth, cellHeight };
 }
 
-export async function spriteZip({ canvas, meta }: SpriteSheet, extraMeta?: Record<string, unknown>) {
+export async function spriteZip<T extends { image: string }>(
+  { canvas, meta }: { canvas: HTMLCanvasElement; meta: T },
+  extraMeta?: Record<string, unknown>,
+) {
   const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
   if (!png) throw new Error('Could not encode sprite sheet.');
   const manifest = extraMeta ? { ...meta, ...extraMeta } : meta;

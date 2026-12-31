@@ -1,4 +1,14 @@
 <script lang="ts">
+  import PuppetAnimator from './PuppetAnimator.svelte';
+  import { newKey, type PuppetKey } from '../lib/scene2d/puppet-timeline';
+  let puppetCanvas = $state<HTMLCanvasElement>();
+  let puppetKeys = $state<PuppetKey[]>([newKey(), { ...newKey(), pose: 'squat-stand', yaw: 24, face: 'happy', mouth: 'E' }]);
+
+  import { resolveArtStyle } from '@lifesim/bundled';
+  import { scenePalette } from '../lib/scene2d/renderer';
+  let puppetDialog: HTMLDialogElement;
+  let puppetOpen = $state(false);
+
   import '../lib/scene2d/studio.css';
   import { onMount, onDestroy } from 'svelte';
   import { modelShapes, styleLibrary, packSetting, fromSetting, type StylePack } from '@lifesim/images';
@@ -89,6 +99,7 @@
     progress = $state(0);
   let revision = $state(0);
   let current = $derived(p.layers.find((l) => l.id === selected));
+  const puppetLayer = $derived(current?.type === 'rig' ? current : p.layers.find((l) => l.type === 'rig'));
   const canZoom = $derived(current?.type === 'rig' && !current.hidden && (current.mode === 'model' || vectorMode(current.mode)));
   const closeup = $derived(canZoom && zoom);
   let keys = $derived(current?.keys ?? p.camera);
@@ -561,6 +572,17 @@
       <details bind:this={menu}>
         <summary>{@render icon('out')} Export</summary>
         <div class="popup">
+          <button
+            disabled={!puppetLayer}
+            onclick={() => {
+              play = false;
+              menu.open = false;
+              puppetOpen = true;
+              puppetDialog.showModal();
+            }}
+          >
+            2D Puppet Animator
+          </button>
           <button onclick={() => output('still')}>Current frame · PNG</button>
           <button onclick={() => output('all')}>Scene sheets · ZIP</button>
           <button disabled={!current || current.hidden} onclick={() => output('layer')}>Layer sheets · ZIP</button>
@@ -960,6 +982,21 @@
       </div>
     </div>{/if}
 </main>
+<dialog bind:this={puppetDialog} onclose={() => (puppetOpen = false)} aria-label="Puppet animation">
+  <button class="puppet-close" onclick={() => puppetDialog.close()}>Close</button>
+  {#if puppetOpen && puppetLayer}
+    <div class="puppet-view">
+      <canvas class="puppet-stage" data-testid="puppet-stage" width="640" height="800" aria-label="Puppet preview" bind:this={puppetCanvas}></canvas>
+      <PuppetAnimator
+        canvas={puppetCanvas}
+        bind:keys={puppetKeys}
+        name={puppetLayer.name}
+        palette={scenePalette(puppetLayer)}
+        style={resolveArtStyle(p.style)}
+      />
+    </div>
+  {/if}
+</dialog>
 {#snippet track(ks: Key[], id: number)}
   <button
     class="seek"
@@ -984,3 +1021,54 @@
   {/each}
   <i class="cursor" style:left={percent + '%'}></i>
 {/snippet}
+
+<style>
+  .puppet-stage {
+    display: block;
+    margin: auto;
+    width: 100%;
+    height: min(68dvh, 740px);
+    object-fit: contain;
+    min-width: 0;
+    background: radial-gradient(ellipse at center, #414e65, #181e2a);
+    border-radius: 1rem;
+  }
+  @media (max-width: 960px) {
+    .puppet-stage {
+      height: 34dvh;
+    }
+  }
+  dialog {
+    width: min(980px, 96vw);
+    max-height: 94dvh;
+    overflow: auto;
+    padding: 1rem;
+    background: #151a23;
+    color: #fafafa;
+    border: 1px solid #484f66;
+    border-radius: 1rem;
+  }
+  dialog::backdrop {
+    background: #05070bc9;
+  }
+  .puppet-view {
+    display: grid;
+    grid-template-columns: 1fr minmax(340px, 48%);
+    gap: 0.6rem;
+  }
+  .puppet-close {
+    display: block;
+    margin-left: auto;
+    background: #252c3b;
+    color: white;
+    border: 1px solid #64718a;
+    border-radius: 0.5rem;
+    padding: 0.45rem 0.9rem;
+    cursor: pointer;
+  }
+  @media (max-width: 760px) {
+    .puppet-view {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

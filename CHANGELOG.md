@@ -6,6 +6,12 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+## [0.12.6-alpha] - 2026-12-31
+
+- Animate a character or mirrored pair in the 2D Puppet Animator, available in Animation Lab and the Scene Studio export menu.
+- Scrub and edit poses, expressions, visemes, clothing and camera angles at 24, 30 or 60 fps. Save WebM video, numbered PNGs or sprite sheets with timing data.
+- Export the current actor as a grouped Live2D PSD or a cutout rig with separate artwork, a texture atlas, Blender setup and Spine and DragonBones skeletons.
+
 ## [0.12.5-alpha] - 2026-12-31
 
 - Export characters with shape keys, animated bones, selected motion clips and optional internal layers.

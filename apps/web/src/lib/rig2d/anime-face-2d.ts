@@ -41,7 +41,14 @@ export function drawAnimeHeadAndFace(
   skinFill: string | CanvasPattern,
   style: ArtStylePreset,
   surface?: SurfaceLight,
+  featureLayer?: (name: string) => CanvasRenderingContext2D,
 ): void {
+  const base = ctx;
+  function select(name: string) {
+    if (!featureLayer) return;
+    ctx = featureLayer(name);
+    ctx.setTransform(base.getTransform());
+  }
   const h = frame.joints.head;
   const r = frame.headRadiusPx;
   const f = frame.face;
@@ -98,6 +105,7 @@ export function drawAnimeHeadAndFace(
     }
     // Earrings
     if (palette.earrings && palette.earrings !== 'none') {
+      select('Accessories');
       ctx.beginPath();
       ctx.arc(ex + earSide * r * 0.03, ey + r * 0.24, r * 0.08, 0, Math.PI * 2);
       ctx.fillStyle = '#f5d061';
@@ -105,6 +113,7 @@ export function drawAnimeHeadAndFace(
       ctx.strokeStyle = '#926c15';
       ctx.lineWidth = 0.45 * zScale;
       ctx.stroke();
+      ctx = base;
     }
   };
 
@@ -313,6 +322,7 @@ export function drawAnimeHeadAndFace(
   }
 
   // Eyes
+  select('Eyes_R');
   if (isProfile) {
     drawAnimeEye(ctx, dir * r * 0.42, eyeY, eyeW, eyeH, dir, f.blinkR, frame, palette, style, skinInk, outlineW, true, zScale);
   } else {
@@ -321,15 +331,18 @@ export function drawAnimeHeadAndFace(
     const rScale = sinYaw >= 0 ? nearScale : farScale;
     const lScale = sinYaw >= 0 ? farScale : nearScale;
     drawAnimeEye(ctx, faceShiftX - eyeSpan, eyeY, eyeW * rScale, eyeH, -1, f.blinkR, frame, palette, style, skinInk, outlineW, false, zScale);
+    select('Eyes_L');
     drawAnimeEye(ctx, faceShiftX + eyeSpan, eyeY, eyeW * lScale, eyeH, 1, f.blinkL, frame, palette, style, skinInk, outlineW, false, zScale);
   }
 
+  ctx = base;
   drawAnimeBrows(ctx, frame, palette, style, faceLayout, faceInk);
 
   const headMorph2d = resolveBodyPlanDescriptor(palette).headMorph;
   const muzzle2d = muzzleSpecOf(palette, headMorph2d);
   const beaked2d = headMorph2d === 'beak-avian';
   if (muzzle2d || beaked2d) {
+    select('Mouth');
     // Non-human snouts & beaks replace the human nose and pink human lips cleanly.
     ctx.save();
     ctx.scale((dir * r) / 100, r / 100);
@@ -352,10 +365,12 @@ export function drawAnimeHeadAndFace(
     // Mouth
     const mx = isProfile ? dir * r * 0.72 : faceShiftX * 1.04;
     const my = eyeY + r * lerp(0.5, 0.35, under) * lerp(1.0, 1.1, over);
+    select('Mouth');
     drawAnimeMouth(ctx, mx, my, r, frame, palette, style, skinInk, outlineW, isProfile, zScale);
   }
   const mx = isProfile ? dir * r * 0.72 : faceShiftX * 1.04;
 
+  ctx = base;
   // Subtle facial hair (stubble / goatee / beard)
   if (palette.facialHair && palette.facialHair !== 'none' && palette.facialHair !== 'clean') {
     ctx.fillStyle = rgbaOf(palette.hair, palette.facialHair === 'stubble' ? 0.18 : 0.46);
@@ -364,6 +379,7 @@ export function drawAnimeHeadAndFace(
     ctx.fill();
   }
 
+  select('Accessories');
   // Glasses
   if ((palette.glasses || (palette.glassesStyle && palette.glassesStyle !== 'none')) && !isProfile) {
     ctx.strokeStyle = '#252936';
@@ -381,6 +397,7 @@ export function drawAnimeHeadAndFace(
     ctx.stroke();
   }
 
+  ctx = base;
   // Adhesive cheek bandage when injured/sore (`palette.bandage`)
   if (palette.bandage && frame.showVitalsFx) {
     ctx.save();
