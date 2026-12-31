@@ -16,6 +16,7 @@ import { visibleMarks, type SkinMark } from './skin-marks';
 // smooth keyframe interpolation, character palette syncing, and exact OpenPose PNG/SVG
 // pose-template export for ComfyUI ControlNet OpenPose / DWpose & external AI pipelines.
 
+import { resolveUnderwearHex } from './character-model/clothing-comfort';
 import { mixHex } from './character-model/shading-palette';
 import { ADULT_AGE, type Character, type Game, type Id } from '@lifesim/engine';
 import { armourOn } from '@lifesim/mod-combat';
@@ -238,6 +239,9 @@ export interface RigPalette extends CharacterOptions, BoneMaterials, Partial<Rec
   topStyle?: string;
   bottomStyle?: string;
   shoeStyle?: string;
+  underwearTop?: string;
+  underwearBottom?: string;
+  underwearColor?: string;
   dressState?: 'clothed' | 'basewear' | string;
   customBodyLayers?: RigBodyLayer[];
   expression?: ActorExpression | string;
@@ -1406,6 +1410,9 @@ export function rigPaletteFromVisualSpec(
     bottomStyle: spec.bottomStyle || 'jeans',
     bottomShade: pal.bottomShade,
     shoeStyle: spec.shoeStyle || 'sneakers',
+    ...(spec.underwearTop ? { underwearTop: spec.underwearTop } : {}),
+    ...(spec.underwearBottom ? { underwearBottom: spec.underwearBottom } : {}),
+    ...(spec.underwearColor ? { underwearColor: resolveUnderwearHex(spec.underwearColor) } : {}),
     dressState,
     expression: opts.expression ?? spec.expression ?? 'calm',
     headphones: !!opts.headphones,

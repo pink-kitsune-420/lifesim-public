@@ -1,6 +1,7 @@
 export * from './character-options';
 export * from './character-passport';
 export * from './skin-marks';
+export * from './character-model/clothing-comfort';
 // The mods that ship with the game. A future loader adds user mods from disk next to these.
 import { visualRequestDirector } from './visual-bible';
 import type { ModDefinition } from '@lifesim/engine';
@@ -2669,6 +2670,8 @@ export {
   startBedLive,
   setBedMode,
   setBedAlarm,
+  toggleBedBlanket,
+  setBedAttire,
   setHomeRestPose,
   adjustHomeRestPosition,
   tickPassiveHomeRest,
@@ -2691,6 +2694,7 @@ export {
   registerHomeLive,
   type HomeDomain,
   type BedMode,
+  type BedAttireMode,
   type SeatFurnitureKind,
   type RestPoseId,
   type GroomingActivity,

@@ -600,6 +600,10 @@ export interface CharacterVisualSpec extends CharacterOptions, SkinLook, BoneMat
   bottomColor?: string;
   shoeStyle?: string;
   shoeColor?: string;
+  /** Optional everyday underlayer fields (backward-compatible for legacy saves). */
+  underwearTop?: string;
+  underwearBottom?: string;
+  underwearColor?: string;
   // v2 Modular Face Geometry
   faceArchetype?: FaceArchetypeId;
   faceShape?: FaceShapeId;
@@ -1074,6 +1078,7 @@ export const CHARACTER_BODY_OPTIONS: Record<
       { id: 'sweater', label: 'Knit Sweater' },
       { id: 'tank', label: 'Athletic Tank' },
       { id: 'button-up', label: 'Button-Up Shirt' },
+      { id: 'pajamas', label: 'Pajama Top (Cotton)' },
       { id: 'dress', label: 'Midi Dress' },
       { id: 'blazer', label: 'Open Wool Coat + Tee' },
       { id: 'parka', label: 'Storm Parka + Tee' },
@@ -1087,6 +1092,7 @@ export const CHARACTER_BODY_OPTIONS: Record<
     { id: 'joggers', label: 'Cuffed Joggers' },
     { id: 'chinos', label: 'Relaxed Chinos' },
     { id: 'shorts', label: 'Casual Shorts' },
+    { id: 'pajama-pants', label: 'Pajama Pants (Cotton)' },
     { id: 'skirt', label: 'Pleated Skirt' },
   ],
   bottomColor: [
@@ -2129,6 +2135,9 @@ export function visualSpecFromCharacter(c: {
     bottomColor,
     shoeStyle,
     shoeColor,
+    ...(typeof saved?.underwearTop === 'string' && saved.underwearTop ? { underwearTop: saved.underwearTop } : {}),
+    ...(typeof saved?.underwearBottom === 'string' && saved.underwearBottom ? { underwearBottom: saved.underwearBottom } : {}),
+    ...(typeof saved?.underwearColor === 'string' && saved.underwearColor ? { underwearColor: saved.underwearColor } : {}),
     faceArchetype,
     faceShape,
     eyeShape,
