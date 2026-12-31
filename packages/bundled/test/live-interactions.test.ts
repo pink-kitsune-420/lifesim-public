@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ADULT_AGE, Game, loadMods, type SaveFile } from '@lifesim/engine';
 import {
   activeLiveInteractionsOf,
+  adjustHomeRestPosition,
   advanceLiveInteraction,
   BED_REST_POSES,
   BUNDLED_MODS,
@@ -21,10 +22,13 @@ import {
   setHomeRestPose,
   setInteractionMode,
   settingScenarios,
+  SHOWER_REST_POSES,
   startBedLive,
   startCouchLive,
+  startGroomingLive,
   startLiveInteraction,
   terrainDeltaAt,
+  tickPassiveHomeRest,
   worldToTerrainCell,
 } from '../src/index';
 
@@ -147,6 +151,41 @@ describe('Live interactions state machine & Phase 1 polish', () => {
     expect(JSON.stringify(game.rng)).toBe(rngBefore);
     const replayed = Game.replay(content, game.log);
     expect(homeLiveOf(replayed.world, pid)?.restPose).toBe('seated');
+
+    cancelHomeLive(game, pid);
+    cancelLiveInteraction(game, pid);
+  });
+
+  it('Slice 12f: supports direct chair/sofa/bed/shower poses, slot/nudge/yaw adjust, passive regen & quick-wash', () => {
+    const { content, game } = bootSetting('city', 712);
+    const pid = game.player.id;
+    const rngBefore = JSON.stringify(game.rng);
+
+    expect(SHOWER_REST_POSES.length).toBeGreaterThanOrEqual(4);
+
+    // Multi-seat sofa fine adjust & passive regen
+    startCouchLive(game, pid, { x: 2.0, z: -1.5, seatKind: 'sofa' });
+    const adj = adjustHomeRestPosition(game, pid, { seatSlot: 2, nudgeDx: 0.25, nudgeDz: -0.9, yawDeltaDeg: 405 });
+    expect(adj?.seatSlot).toBe(2);
+    expect(adj?.nudgeX).toBe(0.25);
+    expect(adj?.nudgeZ).toBe(-0.45);
+    expect(adj?.yawOffsetDeg).toBe(45);
+    expect(tickPassiveHomeRest(game, pid, 2.5)).toBe(true);
+    expect(adjustHomeRestPosition(game, pid, { reset: true })?.yawOffsetDeg).toBe(0);
+    cancelHomeLive(game, pid);
+    cancelLiveInteraction(game, pid);
+
+    // Shower live poses, passive regen & quick wash (stays inside stall!)
+    const shower = startGroomingLive(game, pid, { activity: 'shower', seatKind: 'shower', x: 1.0, z: -1.0 });
+    expect(shower.restPose).toBe('idle');
+    expect(setHomeRestPose(game, pid, 'stretching')?.restPose).toBe('stretching');
+    expect(tickPassiveHomeRest(game, pid, 2.5)).toBe(true);
+    expect(passTimeResting(game, pid, 'quick-wash').ok).toBe(true);
+    expect(homeLiveOf(game.world, pid)?.groomingActivity).toBe('shower');
+
+    expect(JSON.stringify(game.rng)).toBe(rngBefore);
+    const replayed = Game.replay(content, game.log);
+    expect(homeLiveOf(replayed.world, pid)?.restPose).toBe('stretching');
 
     cancelHomeLive(game, pid);
     cancelLiveInteraction(game, pid);

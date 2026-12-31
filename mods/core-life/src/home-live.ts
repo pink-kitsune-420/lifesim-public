@@ -16,7 +16,9 @@ export const ROOM_CLUTTER_FLAG = 'roomClutter';
 
 export type HomeDomain = 'bed' | 'grooming' | 'wardrobe' | 'laundry' | 'tidy' | 'couch';
 export type BedMode = 'nap' | 'sleep' | 'breathe';
-export type RestPoseId = 'seated' | 'lounging' | 'leaning' | 'lying' | 'lying-reclined' | 'sleeping' | 'kneeling' | 'stretching';
+export type SeatFurnitureKind = 'chair' | 'armchair' | 'sofa' | 'bench' | 'stool' | 'bed' | 'shower' | 'bath';
+export type RestPoseId =
+  'idle' | 'seated' | 'lounging' | 'leaning' | 'lying' | 'lying-reclined' | 'sleeping' | 'kneeling' | 'stretching' | 'reaching';
 export type GroomingActivity = 'mirror' | 'shower' | 'bath' | 'toilet';
 export type LaundryStage = 'hamper' | 'wash' | 'fold';
 export type CouchPropKind = 'none' | 'tv' | 'mug' | 'book' | 'phone';
@@ -35,6 +37,14 @@ export const COUCH_REST_POSES: readonly { id: RestPoseId; label: string }[] = [
   { id: 'leaning', label: 'Lean' },
   { id: 'lying-reclined', label: 'Lie Across' },
   { id: 'kneeling', label: 'Kneel' },
+];
+
+export const SHOWER_REST_POSES: readonly { id: RestPoseId; label: string }[] = [
+  { id: 'idle', label: 'Stand' },
+  { id: 'stretching', label: 'Rinse' },
+  { id: 'reaching', label: 'Scrub' },
+  { id: 'leaning', label: 'Relax' },
+  { id: 'lying-reclined', label: 'Soak' },
 ];
 
 export interface HomeEraLabels {
@@ -78,6 +88,13 @@ export interface HomeLiveState {
   step: number;
   bedMode?: BedMode;
   restPose?: RestPoseId;
+  seatKind?: SeatFurnitureKind;
+  seatSlot?: number;
+  nudgeX?: number;
+  nudgeZ?: number;
+  yawOffsetDeg?: number;
+  targetX?: number;
+  targetZ?: number;
   alarmHour?: number;
   groomingActivity?: GroomingActivity;
   doorOpen?: boolean;
@@ -401,7 +418,7 @@ function bedStepsFor(mode: BedMode, labels: HomeEraLabels): LiveInteractionStep[
 export function startBedLive(
   game: Game,
   actorId: Id = game.player.id,
-  opts: HomeStartCoords & { mode?: BedMode; alarmHour?: number } = {},
+  opts: HomeStartCoords & { mode?: BedMode; alarmHour?: number; seatKind?: SeatFurnitureKind } = {},
 ): HomeLiveState {
   const actor = game.world.characters[actorId];
   const placeId = actor?.location ?? game.player.location;
@@ -418,6 +435,13 @@ export function startBedLive(
     step: 0,
     bedMode: mode,
     restPose: mode === 'sleep' ? 'sleeping' : 'lying-reclined',
+    seatKind: opts.seatKind ?? 'bed',
+    seatSlot: 0,
+    nudgeX: 0,
+    nudgeZ: 0,
+    yawOffsetDeg: 0,
+    ...(opts.x !== undefined ? { targetX: opts.x } : {}),
+    ...(opts.z !== undefined ? { targetZ: opts.z } : {}),
     alarmHour,
   };
   writeState(game, state);
@@ -561,13 +585,14 @@ function groomingStepsFor(activity: GroomingActivity, labels: HomeEraLabels): Li
 export function startGroomingLive(
   game: Game,
   actorId: Id = game.player.id,
-  opts: HomeStartCoords & { activity?: GroomingActivity } = {},
+  opts: HomeStartCoords & { activity?: GroomingActivity; seatKind?: SeatFurnitureKind } = {},
 ): HomeLiveState {
   const actor = game.world.characters[actorId];
   const placeId = actor?.location ?? game.player.location;
   const labels = homeEraLabelsOf(game.world);
   const activity: GroomingActivity = opts.activity ?? 'mirror';
   const roomId = currentRoomIdOf(game, actorId, opts.roomId);
+  const inStall = activity === 'shower' || activity === 'bath';
   const state: HomeLiveState = {
     actorId,
     placeId,
@@ -576,6 +601,18 @@ export function startGroomingLive(
     startedAt: game.world.time,
     step: 0,
     groomingActivity: activity,
+    ...(inStall
+      ? {
+          restPose: activity === 'bath' ? 'lying-reclined' : 'idle',
+          seatKind: opts.seatKind ?? activity,
+          seatSlot: 0,
+          nudgeX: 0,
+          nudgeZ: 0,
+          yawOffsetDeg: 0,
+          ...(opts.x !== undefined ? { targetX: opts.x } : {}),
+          ...(opts.z !== undefined ? { targetZ: opts.z } : {}),
+        }
+      : {}),
   };
   writeState(game, state);
   const label = activity === 'mirror' ? labels.mirror : activity === 'bath' ? labels.bath : activity === 'toilet' ? 'Restroom' : labels.shower;
@@ -913,7 +950,7 @@ function couchStepsFor(prop: CouchPropKind, labels: HomeEraLabels): LiveInteract
 export function startCouchLive(
   game: Game,
   actorId: Id = game.player.id,
-  opts: HomeStartCoords & { prop?: CouchPropKind; companionIds?: readonly Id[] } = {},
+  opts: HomeStartCoords & { prop?: CouchPropKind; companionIds?: readonly Id[]; seatKind?: SeatFurnitureKind } = {},
 ): HomeLiveState {
   const actor = game.world.characters[actorId];
   const placeId = actor?.location ?? game.player.location;
@@ -928,6 +965,13 @@ export function startCouchLive(
     startedAt: game.world.time,
     step: 0,
     restPose: 'lounging',
+    seatKind: opts.seatKind ?? 'sofa',
+    seatSlot: 0,
+    nudgeX: 0,
+    nudgeZ: 0,
+    yawOffsetDeg: 0,
+    ...(opts.x !== undefined ? { targetX: opts.x } : {}),
+    ...(opts.z !== undefined ? { targetZ: opts.z } : {}),
     couchProp: prop,
   };
   writeState(game, state);
@@ -1004,25 +1048,84 @@ export function stepCouchLive(game: Game, actorId: Id = game.player.id, _opts?: 
   return { done: true, state: null, message };
 }
 
-/** Switch the actor's live sitting/resting animation pose without restarting or forcing a minigame. */
+/** Switch the actor's live sitting/resting/showering animation pose without restarting or forcing a minigame. */
 export function setHomeRestPose(game: Game, actorId: Id, pose: RestPoseId): HomeLiveState | null {
   const cur = homeLiveOf(game.world, actorId);
-  if (!cur || (cur.domain !== 'bed' && cur.domain !== 'couch')) return null;
+  if (!cur) return null;
+  const isStall = cur.domain === 'grooming' && (cur.groomingActivity === 'shower' || cur.groomingActivity === 'bath');
+  if (cur.domain !== 'bed' && cur.domain !== 'couch' && !isStall) return null;
   const next: HomeLiveState = { ...cur, restPose: pose };
   writeState(game, next);
   return next;
 }
 
-/** Pass restful time on a bed or couch while staying comfortably in place until the player chooses to stand up. */
+/** Fine-adjust seat cushion/side of bed, nudge offset (±0.45m), or yaw facing while resting/showering. */
+export function adjustHomeRestPosition(
+  game: Game,
+  actorId: Id,
+  patch: { seatSlot?: number; nudgeDx?: number; nudgeDz?: number; yawDeltaDeg?: number; reset?: boolean },
+): HomeLiveState | null {
+  const cur = homeLiveOf(game.world, actorId);
+  if (!cur) return null;
+  const isStall = cur.domain === 'grooming' && (cur.groomingActivity === 'shower' || cur.groomingActivity === 'bath');
+  if (cur.domain !== 'bed' && cur.domain !== 'couch' && !isStall) return null;
+  const clampN = (v: number) => Math.max(-0.45, Math.min(0.45, Math.round(v * 100) / 100));
+  const next: HomeLiveState = patch.reset
+    ? { ...cur, nudgeX: 0, nudgeZ: 0, yawOffsetDeg: 0 }
+    : {
+        ...cur,
+        ...(patch.seatSlot !== undefined ? { seatSlot: Math.max(0, Math.floor(patch.seatSlot)) } : {}),
+        nudgeX: clampN((cur.nudgeX ?? 0) + (patch.nudgeDx ?? 0)),
+        nudgeZ: clampN((cur.nudgeZ ?? 0) + (patch.nudgeDz ?? 0)),
+        yawOffsetDeg: ((((cur.yawOffsetDeg ?? 0) + (patch.yawDeltaDeg ?? 0)) % 360) + 360) % 360,
+      };
+  writeState(game, next);
+  return next;
+}
+
+/** Gentle real-time need regeneration while relaxing on a seat/sofa, resting in bed, or standing in a warm shower/tub. */
+export function tickPassiveHomeRest(game: Game, actorId: Id, dtSec = 2.5): boolean {
+  const cur = homeLiveOf(game.world, actorId);
+  if (!cur || dtSec <= 0) return false;
+  const scale = Math.min(4, dtSec / 2.5);
+  if (cur.domain === 'bed') {
+    game.addStats(actorId, { 'need.energy': round1Home(0.8 * scale), 'need.fun': round1Home(0.2 * scale) });
+    return true;
+  }
+  if (cur.domain === 'couch') {
+    game.addStats(actorId, { 'need.energy': round1Home(0.4 * scale), 'need.fun': round1Home(0.7 * scale) });
+    return true;
+  }
+  if (cur.domain === 'grooming' && (cur.groomingActivity === 'shower' || cur.groomingActivity === 'bath')) {
+    game.addStats(actorId, {
+      'need.hygiene': round1Home(1.8 * scale),
+      'need.energy': round1Home(0.3 * scale),
+      'need.fun': round1Home(0.3 * scale),
+    });
+    return true;
+  }
+  return false;
+}
+
+const round1Home = (n: number) => Math.round(n * 10) / 10;
+
+/** Pass restful or wash time on a bed, couch, or shower/tub while staying comfortably in place until standing/stepping out. */
 export function passTimeResting(
   game: Game,
   actorId: Id,
-  kind: 'rest-15m' | 'nap-1h' | 'sleep-alarm' | 'unwind-15m',
+  kind: 'rest-15m' | 'nap-1h' | 'sleep-alarm' | 'unwind-15m' | 'quick-wash',
 ): { ok: boolean; message: string } {
   const cur = homeLiveOf(game.world, actorId);
-  if (!cur || (cur.domain !== 'bed' && cur.domain !== 'couch')) return { ok: false, message: 'Sit or lie down first.' };
+  const isStall = Boolean(cur && cur.domain === 'grooming' && (cur.groomingActivity === 'shower' || cur.groomingActivity === 'bath'));
+  if (!cur || (cur.domain !== 'bed' && cur.domain !== 'couch' && !isStall))
+    return { ok: false, message: 'Sit, lie down, or step in the shower first.' };
   const live = liveInteractionOf(game.world, actorId);
   const hasCompany = Boolean(live?.companionIds?.length);
+  if (kind === 'quick-wash') {
+    game.advance(10);
+    game.addStats(actorId, { 'need.hygiene': 45, 'need.fun': 6 });
+    return { ok: true, message: cur.groomingActivity === 'bath' ? 'Soaked clean and refreshed.' : 'Showered clean and refreshed.' };
+  }
   if (kind === 'nap-1h') {
     game.advance(60);
     game.addStats(actorId, { 'need.energy': 32 });
