@@ -40,6 +40,7 @@
     resolveWorldProfile,
     roomsOfPlace,
     shaveHairZones,
+    snapshotCharacterCard,
     trimHairZones,
     waxHairZones,
     type ArtStylePreset,
@@ -274,9 +275,33 @@
       furnitureAndProps.push(actProps3D.group);
     }
 
-    const characters: Array<{ name: string; root: THREE.Object3D }> = [];
+    const safePassport = (actorId: string): Record<string, unknown> | null => {
+      if (!g || !Object.hasOwn(g.world.characters, actorId)) return null;
+      try {
+        return snapshotCharacterCard(g, actorId, { includeWriting: true, includePortrait: false }) as unknown as Record<string, unknown>;
+      } catch {
+        return null;
+      }
+    };
+
+    const characters: Array<{
+      id: string;
+      name: string;
+      root: THREE.Object3D;
+      isPlayer: boolean;
+      roleLabel: string;
+      passport: Record<string, unknown> | null;
+    }> = [];
     if (playerRig?.root.visible) {
-      characters.push({ name: g?.player.name || 'player', root: playerRig.root });
+      const pid = g?.player.id ?? 'player';
+      characters.push({
+        id: pid,
+        name: g?.player.name || 'player',
+        root: playerRig.root,
+        isPlayer: true,
+        roleLabel: 'You',
+        passport: safePassport(pid),
+      });
     }
     for (const [id, entry] of actorRigs.entries()) {
       if (!entry.rig.root.visible) continue;
@@ -285,8 +310,18 @@
       } else if (fallbackRadiusM) {
         if (Math.hypot(entry.x - me.x, entry.z - me.z) > fallbackRadiusM) continue;
       }
-      const actorName = g?.world.characters[id]?.name || id;
-      characters.push({ name: actorName, root: entry.rig.root });
+      const actor = g?.world.characters[id];
+      const actorName = actor?.name || id;
+      const roleFlag = actor?.flags?.role;
+      const roleLabel = typeof roleFlag === 'string' && roleFlag.trim() ? roleFlag.trim() : actor ? 'Resident' : 'Passerby';
+      characters.push({
+        id,
+        name: actorName,
+        root: entry.rig.root,
+        isPlayer: false,
+        roleLabel,
+        passport: safePassport(id),
+      });
     }
     const activeCam = cameraMode === 'isometric-25d' ? orthoCam : perspCam;
     const lights: THREE.Light[] = [];

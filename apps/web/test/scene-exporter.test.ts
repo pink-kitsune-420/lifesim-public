@@ -34,6 +34,7 @@ import { zipEntries } from '@lifesim/bundled';
 import {
   SCENE_COLLECTION_NAMES,
   bakePortableMaterial,
+  buildCharacterPassportsBundle,
   buildExportSceneRoot,
   exportSceneToBlenderZip,
   exportSceneToGlb,
@@ -272,5 +273,88 @@ describe('Export Slice 1 — 3D Scene Exporter & Blender Bundle Pipeline', () =>
     });
     expect(script).toContain('USE_TOON_SHADING = False');
     expect(script).toContain('GLB_FILENAME = "bob-s-cafe.glb"');
+  });
+
+  it('resets posed bones to neutral bind pose without mutating the live skeleton and spaces cast lineups along X', () => {
+    const { root: a } = makeSkinnedDummy('Alice');
+    const { root: b } = makeSkinnedDummy('Bob');
+    a.position.set(4, 0, -3);
+    a.rotation.y = 0.8;
+    b.position.set(-2, 0, 5);
+
+    const liveSpine = a.getObjectByName('Spine') as THREE.Bone;
+    expect(liveSpine.rotation.z).toBeCloseTo(Math.PI / 6, 4);
+
+    const built = buildExportSceneRoot(
+      {
+        characters: [
+          { id: 'a', name: 'Alice', root: a },
+          { id: 'b', name: 'Bob', root: b },
+        ],
+      },
+      { name: 'Cast Lineup', rigMode: 'rigged', poseMode: 'bind-pose', castLineupSpacingM: 1.5 },
+    );
+
+    try {
+      const col = built.exportScene.getObjectByName(SCENE_COLLECTION_NAMES.characters)!;
+      expect(col.children).toHaveLength(2);
+      expect(col.children[0]!.position.x).toBeCloseTo(-0.75, 4);
+      expect(col.children[1]!.position.x).toBeCloseTo(0.75, 4);
+      expect(col.children[0]!.rotation.y).toBeCloseTo(0, 4);
+
+      const clonedSpine = col.children[0]!.getObjectByName('Spine') as THREE.Bone;
+      expect(Math.abs(clonedSpine.rotation.z)).toBeLessThan(1e-4);
+      // Live rig must remain untouched in its active pose!
+      expect(liveSpine.rotation.z).toBeCloseTo(Math.PI / 6, 4);
+    } finally {
+      built.dispose();
+    }
+  });
+
+  it('bundles OC Passport JSONs inside Blender Character ZIPs and builds standalone passport payloads', async () => {
+    const { root: player } = makeSkinnedDummy('Alex');
+    const { root: npc } = makeSkinnedDummy('Sam');
+    const pCard = { format: 'lifesim-character', version: 1, player: { name: 'Alex', age: 24, pronouns: 'they' } };
+    const sCard = { format: 'lifesim-character', version: 1, player: { name: 'Sam', age: 27, pronouns: 'she' } };
+
+    const singleZip = await exportSceneToBlenderZip(
+      { characters: [{ id: 'player', name: 'Alex', root: player, isPlayer: true, passport: pCard }] },
+      { name: 'Alex Bind', poseMode: 'bind-pose', includePassports: true },
+    );
+    const singleNames = zipEntries(new Uint8Array(await singleZip.blob.arrayBuffer()))
+      .map((e) => e.name)
+      .sort();
+    expect(singleNames).toEqual(['LICENSE-EXPORT.txt', 'alex-bind.glb', 'alex-passport.json', 'manifest.json', 'setup_in_blender.py']);
+    expect(singleZip.manifest.poseMode).toBe('bind-pose');
+
+    const castZip = await exportSceneToBlenderZip(
+      {
+        characters: [
+          { id: 'player', name: 'Alex', root: player, passport: pCard },
+          { id: 'sam', name: 'Sam', root: npc, passport: sCard },
+        ],
+      },
+      { name: 'Cast Export', poseMode: 'bind-pose', includePassports: true },
+    );
+    const castEntries = zipEntries(new Uint8Array(await castZip.blob.arrayBuffer()));
+    const castNames = castEntries.map((e) => e.name).sort();
+    expect(castNames).toEqual([
+      'LICENSE-EXPORT.txt',
+      'cast-export.glb',
+      'manifest.json',
+      'passports/alex-passport.json',
+      'passports/sam-passport.json',
+      'setup_in_blender.py',
+    ]);
+
+    const standalone = buildCharacterPassportsBundle([{ id: 'player', name: 'Alex', root: player, passport: pCard }]);
+    expect(standalone?.filename).toBe('alex-passport.json');
+    expect(standalone?.count).toBe(1);
+    const castBundle = buildCharacterPassportsBundle([
+      { id: 'player', name: 'Alex', root: player, passport: pCard },
+      { id: 'sam', name: 'Sam', root: npc, passport: sCard },
+    ]);
+    expect(castBundle?.filename).toBe('lifesim-cast-passports.json');
+    expect(castBundle?.count).toBe(2);
   });
 });

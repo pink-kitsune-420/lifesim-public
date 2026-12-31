@@ -59,10 +59,13 @@
   let marking = $state(false);
   import StudioStage3D from './StudioStage3D.svelte';
   import { EDITOR_FRAMINGS } from '../lib/studio/framing';
+  import { exportSceneToBlenderZip, exportSceneToGlb, triggerBlobDownload } from '../lib/export/scene-exporter';
 
   let { onClose, who = undefined }: { onClose: () => void; who?: string } = $props();
 
   let stageExpanded = $state(false);
+  let studioStageRef = $state<{ getExportRoot: () => import('three').Object3D | null } | null>(null);
+  let exportBusy = $state(false);
 
   const snapshot = untrack(() => {
     const g = session.game!;
@@ -136,6 +139,40 @@
     if (!g) return;
     const card = snapshotCharacterCard(g, snapshot.targetId, { includeWriting: true, includePortrait: true });
     downloadJson(`${snapshot.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'character'}-passport.json`, JSON.stringify(card, null, 2));
+  }
+  async function exportStudioCharacter(format: 'glb' | 'blender-zip') {
+    if (exportBusy) return;
+    const g = session.game;
+    const root = studioStageRef?.getExportRoot() ?? null;
+    if (!g || !root) {
+      passportNotice = '3D preview is not ready yet — wait a moment and try again.';
+      return;
+    }
+    exportBusy = true;
+    try {
+      const card = snapshotCharacterCard(g, snapshot.targetId, { includeWriting: true, includePortrait: false }) as unknown as Record<
+        string,
+        unknown
+      >;
+      const opts = {
+        name: snapshot.name || 'character',
+        rigMode: 'rigged' as const,
+        poseMode: 'current-pose' as const,
+        includePassports: true,
+        useToonShading: true,
+        worldName: g.world.scenario ?? 'LifeSim World',
+      };
+      const inputs = {
+        characters: [{ id: snapshot.targetId, name: snapshot.name || 'character', root, isPlayer: snapshot.isPlayer, passport: card }],
+      };
+      const res = format === 'blender-zip' ? await exportSceneToBlenderZip(inputs, opts) : await exportSceneToGlb(inputs, opts);
+      triggerBlobDownload(res.blob, res.filename);
+      passportNotice = `Exported ${res.filename} (${res.manifest.stats.triangleCount.toLocaleString()} tris · ${res.manifest.stats.boneCount} bones).`;
+    } catch (err) {
+      passportNotice = `Export failed: ${(err as Error).message || String(err)}`;
+    } finally {
+      exportBusy = false;
+    }
   }
 
   let visualLook = $state<CharacterVisualSpec>({ ...snapshot.spec });
@@ -370,6 +407,24 @@
       <div class="head-btns">
         <button type="button" class="seg-btn" onclick={saveStudioPassport}>Save Passport</button>
         <button type="button" class="seg-btn" onclick={downloadStudioPassport}>Download JSON</button>
+        <button
+          type="button"
+          class="seg-btn"
+          disabled={exportBusy}
+          data-testid="look-export-glb-btn"
+          onclick={() => void exportStudioCharacter('glb')}
+        >
+          Export 3D (.glb)
+        </button>
+        <button
+          type="button"
+          class="seg-btn"
+          disabled={exportBusy}
+          data-testid="look-export-blender-btn"
+          onclick={() => void exportStudioCharacter('blender-zip')}
+        >
+          Blender Bundle (.zip)
+        </button>
         {#if passports.entries.length}
           <select
             class="passport-select"
@@ -409,6 +464,7 @@
             <button type="button" class="seg-btn" onclick={resetLook}>Reset</button>
           </div>
           <StudioStage3D
+            bind:this={studioStageRef}
             allowSculpt={!comparing}
             onSkinPoint={marking && !comparing && markTool ? (point) => markTool?.place(point) : undefined}
             palette={comparing ? originalRigPalette : liveRigPalette}

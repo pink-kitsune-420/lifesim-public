@@ -1,8 +1,11 @@
 <script lang="ts">
   import {
+    buildCharacterPassportsBundle,
     exportScene,
     triggerBlobDownload,
+    type CharacterPoseExportMode,
     type CharacterRigExportMode,
+    type SceneExportCharacterInput,
     type SceneExportFormat,
     type SceneExportInputs,
     type SceneExportLayer,
@@ -34,6 +37,9 @@
   type TabId = 'scene' | 'characters' | 'buildings' | 'props' | 'world';
   let activeTab = $state<TabId>('scene');
   let rigMode = $state<CharacterRigExportMode>('rigged');
+  let poseMode = $state<CharacterPoseExportMode>('current-pose');
+  let includePassports = $state(true);
+  let selectedCharKeys = $state<Record<string, boolean>>({});
   let radiusM = $state<20 | 40 | 80>(40);
   let recenterToOrigin = $state(true);
   let useToonShading = $state(true);
@@ -50,12 +56,63 @@
 
   const snapshot = $derived.by(() => (open ? collectScene() : null));
 
+  function charKey(ch: SceneExportCharacterInput, idx: number): string {
+    return ch.id || `${ch.name}-${idx}`;
+  }
+
+  function isCharSelected(ch: SceneExportCharacterInput, idx: number): boolean {
+    const key = charKey(ch, idx);
+    if (key in selectedCharKeys) return Boolean(selectedCharKeys[key]);
+    return ch.isPlayer ?? idx === 0;
+  }
+
+  function toggleChar(ch: SceneExportCharacterInput, idx: number) {
+    const key = charKey(ch, idx);
+    selectedCharKeys = { ...selectedCharKeys, [key]: !isCharSelected(ch, idx) };
+  }
+
+  function selectAllChars(chars: readonly SceneExportCharacterInput[]) {
+    const next: Record<string, boolean> = {};
+    chars.forEach((ch, idx) => {
+      next[charKey(ch, idx)] = true;
+    });
+    selectedCharKeys = next;
+  }
+
+  function selectPlayerOnly(chars: readonly SceneExportCharacterInput[]) {
+    const next: Record<string, boolean> = {};
+    chars.forEach((ch, idx) => {
+      next[charKey(ch, idx)] = Boolean(ch.isPlayer ?? idx === 0);
+    });
+    selectedCharKeys = next;
+  }
+
+  const selectedCastCount = $derived.by(() => {
+    const chars = snapshot?.inputs.characters ?? [];
+    return chars.filter((ch, idx) => isCharSelected(ch, idx)).length;
+  });
+
   function onWindowKey(e: KeyboardEvent) {
     if (open && e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
       onClose();
     }
+  }
+
+  function downloadSelectedPassports() {
+    const snap = collectScene();
+    const chars = snap?.inputs.characters ?? [];
+    const chosen = chars.filter((ch, idx) => isCharSelected(ch, idx));
+    const bundle = buildCharacterPassportsBundle(chosen);
+    if (!bundle) {
+      statusTone = 'warn';
+      statusText = 'No OC Passport data is available for the selected character(s).';
+      return;
+    }
+    triggerBlobDownload(new Blob([bundle.json], { type: 'application/json' }), bundle.filename);
+    statusTone = 'ok';
+    statusText = `Downloaded ${bundle.filename} (${bundle.count} OC passport${bundle.count === 1 ? '' : 's'}).`;
   }
 
   async function runExport(format: SceneExportFormat, characterOnly = false) {
@@ -66,20 +123,31 @@
       statusText = 'No 3D scene is ready yet. Open a 3D view and try again.';
       return;
     }
+    const chosenChars = characterOnly ? (snap.inputs.characters ?? []).filter((ch, idx) => isCharSelected(ch, idx)) : (snap.inputs.characters ?? []);
+    if (characterOnly && chosenChars.length === 0) {
+      statusTone = 'warn';
+      statusText = 'Select at least one character to export.';
+      return;
+    }
     busy = true;
     statusTone = 'ok';
     statusText = format === 'blender-zip' ? 'Packing Blender bundle…' : `Exporting .${format}…`;
     try {
       const baseName = characterOnly
-        ? `${snap.inputs.characters?.[0]?.name || 'character'}-pose`
+        ? chosenChars.length === 1
+          ? `${chosenChars[0]?.name || 'character'}-${poseMode === 'bind-pose' ? 'rig' : 'pose'}`
+          : `${snap.summary.placeName}-cast-${chosenChars.length}`
         : snap.summary.roomName
           ? `${snap.summary.placeName}-${snap.summary.roomName}`
           : snap.summary.placeName;
-      const res = await exportScene(snap.inputs, {
+      const inputs: SceneExportInputs = characterOnly ? { characters: chosenChars } : snap.inputs;
+      const res = await exportScene(inputs, {
         ...snap.defaults,
         name: baseName,
         format,
         rigMode,
+        poseMode: characterOnly ? poseMode : 'current-pose',
+        includePassports,
         recenterToOrigin,
         useToonShading,
         ...(snap.isOutdoors && !characterOnly ? { radiusM } : {}),
@@ -88,7 +156,7 @@
       triggerBlobDownload(res.blob, res.filename);
       const kb = (res.byteLength / 1024).toFixed(res.byteLength >= 1024 * 1024 ? 0 : 1);
       const sizeLabel = res.byteLength >= 1024 * 1024 ? `${(res.byteLength / (1024 * 1024)).toFixed(2)} MB` : `${kb} KB`;
-      statusText = `Exported ${res.filename} (${sizeLabel} · ${res.manifest.stats.triangleCount.toLocaleString()} tris · ${res.manifest.stats.meshCount} meshes)`;
+      statusText = `Exported ${res.filename} (${sizeLabel} · ${res.manifest.stats.triangleCount.toLocaleString()} tris · ${res.manifest.stats.meshCount} meshes${characterOnly ? ` · ${res.manifest.stats.boneCount} bones` : ''})`;
     } catch (err) {
       statusTone = 'warn';
       statusText = `Export failed: ${(err as Error).message || String(err)}`;
@@ -222,25 +290,118 @@
             <p class="ce-empty">Open a 3D World scene to export the active room, characters, lighting, and camera.</p>
           {/if}
         {:else if activeTab === 'characters'}
-          <p class="ce-empty">
-            Quick-export the active player character right now. Cast batch export, T-pose toggle, and OC Passport pairing arrive in Export Slice 2.
-          </p>
-          <div class="ce-pills" role="group" aria-label="Character rig mode">
-            <button type="button" class="ce-chip" class:active={rigMode === 'rigged'} onclick={() => (rigMode = 'rigged')}>Rigged Armature</button>
-            <button type="button" class="ce-chip" class:active={rigMode === 'baked-pose'} onclick={() => (rigMode = 'baked-pose')}>
-              Baked Static Mesh
-            </button>
-          </div>
-          <div class="ce-actions">
-            <button type="button" class="ce-card-btn primary" disabled={busy || !snapshot} onclick={() => void runExport('glb', true)}>
-              <strong>Export Player (.glb)</strong>
-              <small>Standard PBR + current pose</small>
-            </button>
-            <button type="button" class="ce-card-btn" disabled={busy || !snapshot} onclick={() => void runExport('stl', true)}>
-              <strong>Export Player (.stl)</strong>
-              <small>3D printable figurine mesh</small>
-            </button>
-          </div>
+          {#if snapshot && (snapshot.inputs.characters?.length ?? 0) > 0}
+            {@const chars = snapshot.inputs.characters ?? []}
+            <div class="ce-section">
+              <div class="ce-section-head">
+                <span class="ce-label">Select Cast ({selectedCastCount} / {chars.length})</span>
+                <div class="ce-pills">
+                  <button type="button" class="ce-chip ce-chip-sm" onclick={() => selectAllChars(chars)}>Select All</button>
+                  <button type="button" class="ce-chip ce-chip-sm" onclick={() => selectPlayerOnly(chars)}>Player Only</button>
+                </div>
+              </div>
+              <div class="ce-cast-list" role="group" aria-label="Characters to export" data-testid="export-cast-list">
+                {#each chars as ch, idx (charKey(ch, idx))}
+                  <label class="ce-cast-row">
+                    <input type="checkbox" checked={isCharSelected(ch, idx)} onchange={() => toggleChar(ch, idx)} />
+                    <span class="ce-cast-name">{ch.name}</span>
+                    <span class="ce-badge">{ch.isPlayer ? 'You' : ch.roleLabel || 'NPC'}</span>
+                    {#if ch.passport}
+                      <span class="ce-badge ok">Passport Ready</span>
+                    {/if}
+                  </label>
+                {/each}
+              </div>
+            </div>
+
+            <div class="ce-section">
+              <span class="ce-label">Rig Mode</span>
+              <div class="ce-pills" role="group" aria-label="Character rig mode">
+                <button type="button" class="ce-chip" class:active={rigMode === 'rigged'} onclick={() => (rigMode = 'rigged')}>
+                  Rigged Armature
+                </button>
+                <button type="button" class="ce-chip" class:active={rigMode === 'baked-pose'} onclick={() => (rigMode = 'baked-pose')}>
+                  Baked Static Mesh
+                </button>
+              </div>
+            </div>
+
+            <div class="ce-section">
+              <span class="ce-label">Pose Mode</span>
+              <div class="ce-pills" role="group" aria-label="Character pose mode">
+                <button
+                  type="button"
+                  class="ce-chip"
+                  class:active={poseMode === 'current-pose'}
+                  data-testid="export-pose-current"
+                  onclick={() => (poseMode = 'current-pose')}
+                >
+                  Current Pose
+                </button>
+                <button
+                  type="button"
+                  class="ce-chip"
+                  class:active={poseMode === 'bind-pose'}
+                  data-testid="export-pose-bind"
+                  onclick={() => (poseMode = 'bind-pose')}
+                >
+                  Neutral Bind Pose (T/A)
+                </button>
+              </div>
+            </div>
+
+            <div class="ce-checks">
+              <label><input type="checkbox" bind:checked={includePassports} /> Include OC Passport JSON in bundle</label>
+              <label><input type="checkbox" bind:checked={useToonShading} /> Toon/Cel shader in Blender script</label>
+            </div>
+
+            <div class="ce-actions">
+              <button
+                type="button"
+                class="ce-card-btn primary"
+                disabled={busy || selectedCastCount === 0}
+                data-testid="export-char-blender-zip-btn"
+                onclick={() => void runExport('blender-zip', true)}
+              >
+                <strong>Blender Character Bundle (.zip)</strong>
+                <small>.glb + setup script + Passport JSON</small>
+              </button>
+              <button
+                type="button"
+                class="ce-card-btn"
+                disabled={busy || selectedCastCount === 0}
+                data-testid="export-char-glb-btn"
+                onclick={() => void runExport('glb', true)}
+              >
+                <strong>Universal Character (.glb)</strong>
+                <small>{poseMode === 'bind-pose' ? 'Neutral rest lineup' : 'Current scene pose'}</small>
+              </button>
+              <button
+                type="button"
+                class="ce-card-btn"
+                disabled={busy || selectedCastCount === 0}
+                data-testid="export-char-stl-btn"
+                onclick={() => void runExport('stl', true)}
+              >
+                <strong>3D Print Figurine (.stl)</strong>
+                <small>Static watertight print mesh</small>
+              </button>
+            </div>
+
+            <div class="ce-secondary-row">
+              <button
+                type="button"
+                class="ce-chip"
+                disabled={busy || selectedCastCount === 0}
+                data-testid="export-char-passport-btn"
+                onclick={downloadSelectedPassports}
+              >
+                Download OC Passport (.json)
+              </button>
+            </div>
+          {:else}
+            <p class="ce-empty">Open a 3D World scene with visible characters to export individual rigs, cast lineups, or OC Passports.</p>
+          {/if}
         {:else if activeTab === 'buildings'}
           <p class="ce-empty">
             Dedicated building blueprints (<code>.lifesim-building.json</code>) and HouseBoard round-trip export arrive in Export Slice 3. Meanwhile,
@@ -384,6 +545,67 @@
   .ce-section {
     display: grid;
     gap: 0.34rem;
+  }
+  .ce-section-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  .ce-chip-sm {
+    min-height: 26px;
+    padding: 0.14rem 0.52rem;
+    font-size: 0.7rem;
+  }
+  .ce-cast-list {
+    display: grid;
+    gap: 0.28rem;
+    max-height: 9.5rem;
+    overflow-y: auto;
+    padding: 0.38rem;
+    border-radius: var(--r-md);
+    border: 1px solid var(--glass-border);
+    background: rgb(255 255 255 / 0.03);
+  }
+  .ce-cast-row {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.24rem 0.4rem;
+    border-radius: var(--r-sm);
+    cursor: pointer;
+  }
+  .ce-cast-row:hover {
+    background: rgb(255 255 255 / 0.05);
+  }
+  .ce-cast-name {
+    font-weight: 600;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ce-badge {
+    padding: 0.1rem 0.44rem;
+    border-radius: var(--r-pill);
+    border: 1px solid var(--glass-border);
+    background: rgb(255 255 255 / 0.06);
+    font-size: 0.66rem;
+    font-weight: 650;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .ce-badge.ok {
+    border-color: color-mix(in srgb, var(--good) 48%, transparent);
+    background: color-mix(in srgb, var(--good) 14%, transparent);
+    color: var(--paper);
+  }
+  .ce-secondary-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
   }
   .ce-label {
     font-size: 0.68rem;

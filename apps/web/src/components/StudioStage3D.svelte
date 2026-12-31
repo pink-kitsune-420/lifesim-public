@@ -834,6 +834,9 @@
   export function hasReviewMesh() {
     return !is2DFallback && !importedBuffer && passMode !== 'openpose';
   }
+  export function getExportRoot(): THREE.Object3D | null {
+    return rigCtrl.rig?.root ?? null;
+  }
   export function scanSkin() {
     const rig = rigCtrl.rig;
     if (!rig || pendingInput || !hasReviewMesh() || rigCtrl.scheduler.busy || !rigCtrl.sameRigInputs() || rig.getDetailState?.()?.override)

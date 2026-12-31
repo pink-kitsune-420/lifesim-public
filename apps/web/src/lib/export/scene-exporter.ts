@@ -12,6 +12,7 @@ import { buildExportLicenseNotice, generateBlenderSetupScript } from './blender-
 export type SceneExportLayer = 'characters' | 'furniture' | 'architecture' | 'vehicles' | 'cameraAndLights';
 export type SceneExportFormat = 'glb' | 'blender-zip' | 'stl';
 export type CharacterRigExportMode = 'rigged' | 'baked-pose';
+export type CharacterPoseExportMode = 'current-pose' | 'bind-pose';
 
 export const SCENE_COLLECTION_NAMES = {
   characters: '01_Characters',
@@ -22,8 +23,12 @@ export const SCENE_COLLECTION_NAMES = {
 } as const;
 
 export interface SceneExportCharacterInput {
+  id?: string;
   name: string;
   root: THREE.Object3D;
+  isPlayer?: boolean;
+  roleLabel?: string;
+  passport?: Record<string, unknown> | null;
 }
 
 export interface SceneExportInputs {
@@ -39,6 +44,9 @@ export interface SceneExportOptions {
   name: string;
   format?: SceneExportFormat;
   rigMode?: CharacterRigExportMode;
+  poseMode?: CharacterPoseExportMode;
+  castLineupSpacingM?: number;
+  includePassports?: boolean;
   layers?: Partial<Record<SceneExportLayer, boolean>>;
   radiusM?: number;
   origin?: { x: number; y: number; z: number };
@@ -72,6 +80,7 @@ export interface SceneExportManifest {
   sceneName: string;
   exportFormat: SceneExportFormat;
   rigMode: CharacterRigExportMode;
+  poseMode: CharacterPoseExportMode;
   worldName?: string;
   placeName?: string;
   roomName?: string | null;
@@ -333,6 +342,7 @@ export function buildExportSceneRoot(inputs: SceneExportInputs, opts: SceneExpor
     cameraAndLights: opts.layers?.cameraAndLights ?? opts.format !== 'stl',
   };
   const rigMode: CharacterRigExportMode = opts.format === 'stl' ? 'baked-pose' : (opts.rigMode ?? 'rigged');
+  const poseMode: CharacterPoseExportMode = opts.poseMode ?? 'current-pose';
   const recenter = opts.recenterToOrigin ?? true;
   const originVec = opts.origin ? new THREE.Vector3(opts.origin.x, opts.origin.y, opts.origin.z) : null;
 
@@ -344,10 +354,10 @@ export function buildExportSceneRoot(inputs: SceneExportInputs, opts: SceneExpor
   const createdGeometries: THREE.BufferGeometry[] = [];
   const collections: string[] = [];
 
-  const attachCollection = (name: string): THREE.Group => {
+  const attachCollection = (name: string, skipRecenter = false): THREE.Group => {
     const group = new THREE.Group();
     group.name = name;
-    if (recenter && originVec) group.position.set(-originVec.x, -originVec.y, -originVec.z);
+    if (recenter && originVec && !skipRecenter) group.position.set(-originVec.x, -originVec.y, -originVec.z);
     exportScene.add(group);
     collections.push(name);
     return group;
@@ -355,21 +365,48 @@ export function buildExportSceneRoot(inputs: SceneExportInputs, opts: SceneExpor
 
   let characterCount = 0;
   if (layers.characters && inputs.characters?.length) {
-    const col = attachCollection(SCENE_COLLECTION_NAMES.characters);
+    const eligible: SceneExportCharacterInput[] = [];
     const chPos = new THREE.Vector3();
     for (let i = 0; i < inputs.characters.length; i++) {
       const ch = inputs.characters[i]!;
       if (shouldSkipObject(ch.root)) continue;
       ch.root.updateWorldMatrix(true, true);
-      if (i > 0 && opts.radiusM && opts.radiusM > 0 && originVec) {
+      if (poseMode !== 'bind-pose' && i > 0 && opts.radiusM && opts.radiusM > 0 && originVec) {
         ch.root.getWorldPosition(chPos);
         if (Math.hypot(chPos.x - originVec.x, chPos.z - originVec.z) > opts.radiusM) continue;
       }
-      const clone = rigMode === 'rigged' ? cloneSkinned(ch.root) : ch.root.clone(true);
-      clone.name = slugifyExportName(ch.name || 'character');
-      stripAndBakeTree(clone, rigMode, materialCache, createdMaterials, createdGeometries);
-      col.add(clone);
-      characterCount += 1;
+      eligible.push(ch);
+    }
+
+    if (eligible.length > 0) {
+      const isLineup = poseMode === 'bind-pose';
+      const col = attachCollection(SCENE_COLLECTION_NAMES.characters, isLineup);
+      const spacing = opts.castLineupSpacingM ?? 1.35;
+      const startX = eligible.length > 1 ? -((eligible.length - 1) * spacing) / 2 : 0;
+
+      for (let i = 0; i < eligible.length; i++) {
+        const ch = eligible[i]!;
+        const needsSkeletonClone = rigMode === 'rigged' || poseMode === 'bind-pose';
+        const clone = needsSkeletonClone ? cloneSkinned(ch.root) : ch.root.clone(true);
+        clone.name = slugifyExportName(ch.name || 'character');
+
+        if (poseMode === 'bind-pose') {
+          const resetSkeletons = new Set<THREE.Skeleton>();
+          clone.traverse((obj) => {
+            if (obj instanceof THREE.SkinnedMesh && obj.skeleton && !resetSkeletons.has(obj.skeleton)) {
+              resetSkeletons.add(obj.skeleton);
+              obj.skeleton.pose();
+            }
+          });
+          clone.position.set(startX + i * spacing, 0, 0);
+          clone.rotation.set(0, 0, 0);
+          clone.updateMatrixWorld(true);
+        }
+
+        stripAndBakeTree(clone, rigMode, materialCache, createdMaterials, createdGeometries);
+        col.add(clone);
+        characterCount += 1;
+      }
     }
   }
 
@@ -444,6 +481,7 @@ function buildManifest(opts: SceneExportOptions, format: SceneExportFormat, stat
     sceneName: opts.name || 'LifeSim Scene',
     exportFormat: format,
     rigMode: format === 'stl' ? 'baked-pose' : (opts.rigMode ?? 'rigged'),
+    poseMode: opts.poseMode ?? 'current-pose',
     ...(opts.worldName ? { worldName: opts.worldName } : {}),
     ...(opts.placeName ? { placeName: opts.placeName } : {}),
     ...(opts.roomName !== undefined ? { roomName: opts.roomName } : {}),
@@ -454,6 +492,42 @@ function buildManifest(opts: SceneExportOptions, format: SceneExportFormat, stat
     stats,
     files,
     exportedAt: new Date().toISOString(),
+  };
+}
+
+/** Build a standalone JSON export payload for one or more OC Passports (`lifesim-character` cards). */
+export function buildCharacterPassportsBundle(characters: readonly SceneExportCharacterInput[]): {
+  filename: string;
+  json: string;
+  count: number;
+} | null {
+  const withPassports = characters.filter((c): c is SceneExportCharacterInput & { passport: Record<string, unknown> } => Boolean(c.passport));
+  if (withPassports.length === 0) return null;
+  if (withPassports.length === 1) {
+    const only = withPassports[0]!;
+    return {
+      filename: `${slugifyExportName(only.name || 'character')}-passport.json`,
+      json: JSON.stringify(only.passport, null, 2),
+      count: 1,
+    };
+  }
+  return {
+    filename: `lifesim-cast-passports.json`,
+    json: JSON.stringify(
+      {
+        format: 'lifesim-cast-passports',
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        characters: withPassports.map((c) => ({
+          id: c.id ?? slugifyExportName(c.name),
+          name: c.name,
+          passport: c.passport,
+        })),
+      },
+      null,
+      2,
+    ),
+    count: withPassports.length,
   };
 }
 
@@ -528,13 +602,33 @@ export async function exportSceneToBlenderZip(inputs: SceneExportInputs, opts: S
     artStyleId: opts.artStyleId,
   });
 
-  const files = [glbFilename, 'setup_in_blender.py', 'manifest.json', 'LICENSE-EXPORT.txt'];
+  const passportEntries: Array<{ name: string; data: string }> = [];
+  if (opts.includePassports !== false && (opts.layers?.characters ?? true) && inputs.characters?.length) {
+    const withPassports = inputs.characters.filter(
+      (c): c is SceneExportCharacterInput & { passport: Record<string, unknown> } => !shouldSkipObject(c.root) && Boolean(c.passport),
+    );
+    const usedNames = new Set<string>();
+    for (const ch of withPassports) {
+      let base = slugifyExportName(ch.name || 'character');
+      if (usedNames.has(base)) {
+        let n = 2;
+        while (usedNames.has(`${base}-${n}`)) n += 1;
+        base = `${base}-${n}`;
+      }
+      usedNames.add(base);
+      const entryName = withPassports.length === 1 ? `${base}-passport.json` : `passports/${base}-passport.json`;
+      passportEntries.push({ name: entryName, data: JSON.stringify(ch.passport, null, 2) });
+    }
+  }
+
+  const files = [glbFilename, 'setup_in_blender.py', ...passportEntries.map((p) => p.name), 'manifest.json', 'LICENSE-EXPORT.txt'];
   const manifest = buildManifest(opts, 'blender-zip', glbResult.manifest.stats, files);
   const license = buildExportLicenseNotice({ appVersion: opts.appVersion, worldName: opts.worldName, placeName: opts.placeName });
 
   const blob = createZipBlob([
     { name: glbFilename, data: glbBytes },
     { name: 'setup_in_blender.py', data: blenderScript },
+    ...passportEntries,
     { name: 'manifest.json', data: JSON.stringify(manifest, null, 2) },
     { name: 'LICENSE-EXPORT.txt', data: license },
   ]);
