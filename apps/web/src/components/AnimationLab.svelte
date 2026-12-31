@@ -1,8 +1,8 @@
 <script lang="ts">
   import PuppetAnimator from './PuppetAnimator.svelte';
-  import { newKey, type PuppetKey } from '../lib/scene2d/puppet-timeline';
+  import { defaultPuppetKeys, type PuppetKey } from '../lib/scene2d/puppet-timeline';
   let puppetCanvas = $state<HTMLCanvasElement>();
-  let puppetKeys = $state<PuppetKey[]>([newKey(), { ...newKey(), pose: 'squat-stand', yaw: 24, face: 'happy', mouth: 'E' }]);
+  let puppetKeys = $state<PuppetKey[]>(defaultPuppetKeys());
 
   import * as THREE from 'three';
   import { readSequence, writeSequence, readSceneTrack, validDuration, maxSteps } from '../lib/rig3d/scene-file';
@@ -18,11 +18,13 @@
     SPECIES_COAT_TYPES,
     activeEditionAddon,
     anatomyExtensionsOf,
+    artStyleForCharacter,
     editionAddonsOf,
     identityAnatomyOf,
     isAdultHooksAllowed,
     isEditionAddonEnabled,
     onEditionChange,
+    resolveCharacterStyle,
     resolveModularHair,
     rigPaletteFromVisualSpec,
     setEditionAddonEnabled,
@@ -2625,7 +2627,18 @@
       </div>
       <div class="tab-panel" data-studio-scroll role="tabpanel" id="lab-panel" aria-labelledby={'lab-group-' + activeTab} bind:this={tabPanel}>
         {#if activeTab === 'puppet'}
-          <PuppetAnimator canvas={puppetCanvas} bind:keys={puppetKeys} {palette} style={art} />
+          {@const playerId = session.game?.player.id}
+          {@const savedStyle = session.game && playerId ? resolveCharacterStyle(session.game, playerId) : null}
+          {@const puppetArt = session.game && playerId ? artStyleForCharacter(session.game, playerId, art) : art}
+          <PuppetAnimator
+            canvas={puppetCanvas}
+            bind:keys={puppetKeys}
+            name={session.game?.player.name ?? 'Puppet'}
+            {palette}
+            style={puppetArt}
+            regularDesign={savedStyle?.regular2D ?? null}
+            chibiLook={savedStyle?.chibi2D ?? null}
+          />
         {:else if activeTab === 'poses'}
           <LabPosesTab
             bind:drawers

@@ -87,7 +87,29 @@ export function illustrator(
   zoom = 1,
   sheet: TorsoSheet | null = null,
   garb: GarbDrawing | null = null,
+  split?: (name: string) => CanvasRenderingContext2D,
 ) {
+  function onLayer(name: string | null, fn: () => void) {
+    if (!split || !name) {
+      fn();
+      return;
+    }
+    const prev = c;
+    const next = split(name);
+    next.save();
+    if (typeof prev.getTransform === 'function' && typeof next.setTransform === 'function') {
+      next.setTransform(prev.getTransform());
+    }
+    next.lineCap = prev.lineCap;
+    next.lineJoin = prev.lineJoin;
+    c = next;
+    try {
+      fn();
+    } finally {
+      next.restore();
+      c = prev;
+    }
+  }
   const explicitParts = parts !== undefined;
   const resolvedParts: VectorParts = parts ?? ensembles.Original;
   const rawTop = (p.topStyle ?? 'tee').toLowerCase();
@@ -216,7 +238,7 @@ export function illustrator(
     }
     c.restore();
   }
-  function arm(side: Side) {
+  function armPart(side: Side, part: 'upper' | 'lower' | 'hand' | 'all') {
     const a = j[side === 'l' ? 'lShoulder' : 'rShoulder'],
       b = j[side === 'l' ? 'lElbow' : 'rElbow'],
       e = j[side === 'l' ? 'lWrist' : 'rWrist'];
@@ -224,165 +246,206 @@ export function illustrator(
     const baseColor = garb && !under ? limbSkin : under ? under : isTank ? limbSkin : side === near ? lit(top, 0.045) : shade(top, 0.34);
     const bareColor = side === near ? lit(limbSkin, 0.04) : shade(limbSkin, 0.24);
     const w = f.bones[side + 'UpperArm']!.radiusStart / unit;
-    if (vector) {
-      const startPt = sheet ? sleeveStart(f, side) : a;
-      const paintArmMark = coatMarking
-        ? (ctx: CanvasRenderingContext2D) =>
-            paintLimbCoatMarkings2D(ctx, coatMarking, {
-              ax: startPt.x,
-              ay: startPt.y,
-              bx: b.x,
-              by: b.y,
-              ex: e.x,
-              ey: e.y,
-              radius: w * unit,
-              isLeg: false,
-              side,
-              yaw,
-            })
-        : undefined;
-      if (isShortSleeve) {
-        // Draw bare arm first, then cap the upper half with a contoured short T-shirt / dress sleeve.
-        contourLimb(c, startPt, b, e, unit, w, bareColor, ink, rim, outline, r, shape, false, paint, true, paintArmMark);
-        const sleeveEnd: Rig2DPoint = {
-          x: startPt.x + (b.x - startPt.x) * 0.56,
-          y: startPt.y + (b.y - startPt.y) * 0.56,
-          z: startPt.z + (b.z - startPt.z) * 0.56,
-        };
-        const sleeveCol = side === near ? lit(top, 0.045) : shade(top, 0.34);
-        const len = Math.max(0.15, Math.hypot(sleeveEnd.x - startPt.x, sleeveEnd.y - startPt.y) / unit);
-        const rw = w * 1.18,
-          rv = w * 0.96;
-        place(startPt.x, startPt.y, Math.atan2(startPt.x - sleeveEnd.x, sleeveEnd.y - startPt.y));
-        const sd = `M${-rw} 0 C${-rw} ${-0.9 * rw} ${rw} ${-0.9 * rw} ${rw} 0 L${rv} ${len} Q0 ${len + 1.2 * rv} ${-rv} ${len} Z`;
-        path(sd, wash(sleeveCol, -rw, 0, rw, len * 0.15), outline * 0.66, shade(sleeveCol, 0.82));
-        c.restore();
+    if (part === 'upper' || part === 'lower' || part === 'all') {
+      const seg = part === 'all' ? 'both' : part;
+      if (vector) {
+        const startPt = sheet ? sleeveStart(f, side) : a;
+        const paintArmMark = coatMarking
+          ? (ctx: CanvasRenderingContext2D) =>
+              paintLimbCoatMarkings2D(ctx, coatMarking, {
+                ax: startPt.x,
+                ay: startPt.y,
+                bx: b.x,
+                by: b.y,
+                ex: e.x,
+                ey: e.y,
+                radius: w * unit,
+                isLeg: false,
+                side,
+                yaw,
+              })
+          : undefined;
+        if (isShortSleeve) {
+          contourLimb(c, startPt, b, e, unit, w, bareColor, ink, rim, outline, r, shape, false, paint, true, paintArmMark, seg);
+          if (part !== 'lower') {
+            const sleeveEnd: Rig2DPoint = {
+              x: startPt.x + (b.x - startPt.x) * 0.56,
+              y: startPt.y + (b.y - startPt.y) * 0.56,
+              z: startPt.z + (b.z - startPt.z) * 0.56,
+            };
+            const sleeveCol = side === near ? lit(top, 0.045) : shade(top, 0.34);
+            const len = Math.max(0.15, Math.hypot(sleeveEnd.x - startPt.x, sleeveEnd.y - startPt.y) / unit);
+            const rw = w * 1.18,
+              rv = w * 0.96;
+            place(startPt.x, startPt.y, Math.atan2(startPt.x - sleeveEnd.x, sleeveEnd.y - startPt.y));
+            const sd = `M${-rw} 0 C${-rw} ${-0.9 * rw} ${rw} ${-0.9 * rw} ${rw} 0 L${rv} ${len} Q0 ${len + 1.2 * rv} ${-rv} ${len} Z`;
+            path(sd, wash(sleeveCol, -rw, 0, rw, len * 0.15), outline * 0.66, shade(sleeveCol, 0.82));
+            c.restore();
+          }
+        } else {
+          contourLimb(
+            c,
+            startPt,
+            b,
+            e,
+            unit,
+            w,
+            baseColor,
+            ink,
+            rim,
+            outline,
+            r,
+            shape,
+            false,
+            paint,
+            isTank,
+            isTank ? paintArmMark : undefined,
+            seg,
+          );
+          if (part !== 'upper') {
+            garb?.arm(side, startPt, b, e, w, (color, k, on) =>
+              contourLimb(c, startPt, b, e, unit, w * k, color, ink, rim, outline, r, shape, false, paint, false, on, seg),
+            );
+          } else {
+            garb?.arm(side, startPt, b, e, w, (color, k, on) =>
+              contourLimb(c, startPt, b, e, unit, w * k, color, ink, rim, outline, r, shape, false, paint, false, on, 'upper'),
+            );
+          }
+        }
       } else {
-        contourLimb(c, startPt, b, e, unit, w, baseColor, ink, rim, outline, r, shape, false, paint, isTank, isTank ? paintArmMark : undefined);
-        garb?.arm(side, startPt, b, e, w, (color, k, on) =>
-          contourLimb(c, startPt, b, e, unit, w * k, color, ink, rim, outline, r, shape, false, paint, false, on),
+        if (isShortSleeve) {
+          if (part !== 'lower') {
+            segment(a, b, w * 1.31, w * 0.99, bareColor, false, true);
+            const sleeveEnd: Rig2DPoint = {
+              x: a.x + (b.x - a.x) * 0.56,
+              y: a.y + (b.y - a.y) * 0.56,
+              z: a.z + (b.z - a.z) * 0.56,
+            };
+            segment(a, sleeveEnd, w * 1.36, w * 1.12, side === near ? lit(top, 0.045) : shade(top, 0.34), false);
+          }
+          if (part !== 'upper') {
+            segment(b, e, w, w * 0.68, bareColor, false, true);
+          }
+        } else {
+          if (part !== 'lower') segment(a, b, w * 1.31, w * 0.99, baseColor, false, isTank);
+          if (part !== 'upper') segment(b, e, w, w * 0.68, baseColor, !isTank, isTank);
+          garb?.arm(side, a, b, e, w, (color, k, on) => {
+            if (part !== 'lower') segment(a, b, w * 1.31 * k, w * 0.99 * k, color, false);
+            if (part !== 'upper') segment(b, e, w * k, w * 0.68 * k, color, false);
+            on();
+          });
+        }
+      }
+    }
+    if (part === 'hand' || part === 'all') {
+      place(e.x, e.y, Math.atan2(b.x - e.x, e.y - b.y));
+      c.scale(side === 'l' ? 1 : -1, 1);
+      const hasGlove = Boolean(garb?.glove(side));
+      const baseHand = hasGlove ? garb!.glove(side)! : side === near ? lit(limbSkin, 0.04) : shade(limbSkin, 0.16);
+      const handFill: Fill = paper
+        ? baseHand
+        : hasGlove
+          ? wash(baseHand, -3.5, 5, 4.5, 5)
+          : (() => {
+              const g = c.createLinearGradient(-3.5, 5, 4.5, 5);
+              g.addColorStop(0, mix(baseHand, rim, 0.14 * r.rimLight));
+              g.addColorStop(0.55, baseHand);
+              g.addColorStop(1, mix(baseHand, ink, 0.14 * r.shading));
+              return g;
+            })();
+      const handStroke = hasGlove ? ink : mix(baseHand, ink, 0.68);
+      const creaseStroke = alpha(hasGlove ? ink : mix(baseHand, ink, 0.72), 0.3);
+      if (paper) path('M-2.6 -1 L2.8 -1 5 4 3.1 5.2 2 9 -1 11 -3.2 6Z', hasGlove ? baseHand : skin);
+      else if (vector && resolvedParts.hands !== 'Relaxed') {
+        const def = handDrawings[resolvedParts.hands],
+          glove = resolvedParts.hands === 'Gloves';
+        path(def.contour, glove ? wash(shade(top, 0.64), -3.5, 5, 4.5, 5) : handFill, outline * 0.66, glove ? ink : handStroke);
+        line(def.seams, glove ? alpha(rim, 0.54) : creaseStroke, 0.38 * zScale);
+        if (glove) path('M-3.6 -1 H3.6 L3 1.5 H-3Z', accent, outline * 0.52);
+      } else {
+        path(
+          'M-2.6 -1 C-2.1 1 -3.8 3 -3.4 5 L-2.6 9.5 Q-2.1 11 -1.6 10.2 L-1 11.9 Q-.6 12.6 .1 11.9 Q1.3 12.1 1.4 10.7 Q2.4 10.8 2.6 9 L2.8 4.9 L4.4 6.9 Q5.8 7.5 5.3 5.8 Q4.1 2.1 2.4 1 L2.4 -1 Z',
+          handFill,
+          outline * 0.64,
+          handStroke,
         );
+        line('M-2.1 6.4 L-1.6 10.2 M-.5 6.7 L.1 11.9 M1.2 6.6 L1.4 10.7 M2.8 4.9 Q1.2 3.4 1.6 2.4', creaseStroke, 0.35 * zScale);
       }
-    } else {
-      if (isShortSleeve) {
-        segment(a, b, w * 1.31, w * 0.99, bareColor, false, true);
-        segment(b, e, w, w * 0.68, bareColor, false, true);
-        const sleeveEnd: Rig2DPoint = {
-          x: a.x + (b.x - a.x) * 0.56,
-          y: a.y + (b.y - a.y) * 0.56,
-          z: a.z + (b.z - a.z) * 0.56,
-        };
-        segment(a, sleeveEnd, w * 1.36, w * 1.12, side === near ? lit(top, 0.045) : shade(top, 0.34), false);
-      } else {
-        segment(a, b, w * 1.31, w * 0.99, baseColor, false, isTank);
-        segment(b, e, w, w * 0.68, baseColor, !isTank, isTank);
-        garb?.arm(side, a, b, e, w, (color, k, on) => {
-          segment(a, b, w * 1.31 * k, w * 0.99 * k, color, false);
-          segment(b, e, w * k, w * 0.68 * k, color, false);
-          on();
-        });
-      }
+      c.restore();
     }
-    place(e.x, e.y, Math.atan2(b.x - e.x, e.y - b.y));
-    c.scale(side === 'l' ? 1 : -1, 1);
-    const hasGlove = Boolean(garb?.glove(side));
-    const baseHand = hasGlove ? garb!.glove(side)! : side === near ? lit(limbSkin, 0.04) : shade(limbSkin, 0.16);
-    const handFill: Fill = paper
-      ? baseHand
-      : hasGlove
-        ? wash(baseHand, -3.5, 5, 4.5, 5)
-        : (() => {
-            const g = c.createLinearGradient(-3.5, 5, 4.5, 5);
-            g.addColorStop(0, mix(baseHand, rim, 0.14 * r.rimLight));
-            g.addColorStop(0.55, baseHand);
-            g.addColorStop(1, mix(baseHand, ink, 0.14 * r.shading));
-            return g;
-          })();
-    const handStroke = hasGlove ? ink : mix(baseHand, ink, 0.68);
-    const creaseStroke = alpha(hasGlove ? ink : mix(baseHand, ink, 0.72), 0.3);
-    if (paper) path('M-2.6 -1 L2.8 -1 5 4 3.1 5.2 2 9 -1 11 -3.2 6Z', hasGlove ? baseHand : skin);
-    else if (vector && resolvedParts.hands !== 'Relaxed') {
-      const def = handDrawings[resolvedParts.hands],
-        glove = resolvedParts.hands === 'Gloves';
-      path(def.contour, glove ? wash(shade(top, 0.64), -3.5, 5, 4.5, 5) : handFill, outline * 0.66, glove ? ink : handStroke);
-      line(def.seams, glove ? alpha(rim, 0.54) : creaseStroke, 0.38 * zScale);
-      if (glove) path('M-3.6 -1 H3.6 L3 1.5 H-3Z', accent, outline * 0.52);
-    } else {
-      path(
-        'M-2.6 -1 C-2.1 1 -3.8 3 -3.4 5 L-2.6 9.5 Q-2.1 11 -1.6 10.2 L-1 11.9 Q-.6 12.6 .1 11.9 Q1.3 12.1 1.4 10.7 Q2.4 10.8 2.6 9 L2.8 4.9 L4.4 6.9 Q5.8 7.5 5.3 5.8 Q4.1 2.1 2.4 1 L2.4 -1 Z',
-        handFill,
-        outline * 0.64,
-        handStroke,
-      );
-      line('M-2.1 6.4 L-1.6 10.2 M-.5 6.7 L.1 11.9 M1.2 6.6 L1.4 10.7 M2.8 4.9 Q1.2 3.4 1.6 2.4', creaseStroke, 0.35 * zScale);
-    }
-    c.restore();
   }
-  function leg(side: Side) {
+  const arm = (side: Side) => armPart(side, 'all');
+  function legPart(side: Side, part: 'upper' | 'lower' | 'foot' | 'all') {
     const hip = j[side === 'l' ? 'lHip' : 'rHip'],
       knee = j[side === 'l' ? 'lKnee' : 'rKnee'],
       foot = j[side === 'l' ? 'lAnkle' : 'rAnkle'];
     const legCol =
       isSkirt || isShorts ? (side === near ? lit(limbSkin, 0.04) : shade(limbSkin, 0.24)) : side === near ? lit(pants, 0.08) : shade(pants, 0.36);
     const w = f.bones[side + 'Thigh']!.radiusStart / unit;
-    if (vector) {
-      const bareLeg = isSkirt || isShorts;
-      const paintLegMark =
-        bareLeg && coatMarking
-          ? (ctx: CanvasRenderingContext2D) =>
-              paintLimbCoatMarkings2D(ctx, coatMarking, {
-                ax: hip.x,
-                ay: hip.y,
-                bx: knee.x,
-                by: knee.y,
-                ex: foot.x,
-                ey: foot.y,
-                radius: w * unit,
-                isLeg: true,
-                side,
-                yaw,
-              })
-          : undefined;
-      contourLimb(c, hip, knee, foot, unit, w, legCol, ink, rim, outline, r, shape, true, paint, bareLeg, paintLegMark);
-      garb?.leg(side, hip, knee, foot, w, (color, k, on) =>
-        contourLimb(c, hip, knee, foot, unit, w * k, color, ink, rim, outline, r, shape, true, paint, false, on),
-      );
-      if (isShorts) {
-        const shortEnd: Rig2DPoint = {
-          x: hip.x + (knee.x - hip.x) * 0.5,
-          y: hip.y + (knee.y - hip.y) * 0.5,
-          z: hip.z + (knee.z - hip.z) * 0.5,
-        };
-        const shortCol = side === near ? lit(pants, 0.08) : shade(pants, 0.36);
-        const len = Math.max(0.15, Math.hypot(shortEnd.x - hip.x, shortEnd.y - hip.y) / unit);
-        const rw = w * (1.18 + shape.taper * 0.16),
-          rv = w * 0.96;
-        const crown = rw * 1.34;
-        place(hip.x, hip.y, Math.atan2(hip.x - shortEnd.x, shortEnd.y - hip.y));
-        const sd = `M${-rw} 0 C${-rw} ${-crown} ${rw} ${-crown} ${rw} 0 L${rv} ${len} Q0 ${len + 0.9 * rv} ${-rv} ${len} Z`;
-        path(sd, wash(shortCol, -rw, 0, rw, len * 0.15), outline * 0.66, shade(shortCol, 0.82));
-        c.restore();
+    if (part === 'upper' || part === 'lower' || part === 'all') {
+      const seg = part === 'all' ? 'both' : part;
+      if (vector) {
+        const bareLeg = isSkirt || isShorts;
+        const paintLegMark =
+          bareLeg && coatMarking
+            ? (ctx: CanvasRenderingContext2D) =>
+                paintLimbCoatMarkings2D(ctx, coatMarking, {
+                  ax: hip.x,
+                  ay: hip.y,
+                  bx: knee.x,
+                  by: knee.y,
+                  ex: foot.x,
+                  ey: foot.y,
+                  radius: w * unit,
+                  isLeg: true,
+                  side,
+                  yaw,
+                })
+            : undefined;
+        contourLimb(c, hip, knee, foot, unit, w, legCol, ink, rim, outline, r, shape, true, paint, bareLeg, paintLegMark, seg);
+        garb?.leg(side, hip, knee, foot, w, (color, k, on) =>
+          contourLimb(c, hip, knee, foot, unit, w * k, color, ink, rim, outline, r, shape, true, paint, false, on, seg),
+        );
+        if (isShorts && part !== 'lower') {
+          const shortEnd: Rig2DPoint = {
+            x: hip.x + (knee.x - hip.x) * 0.5,
+            y: hip.y + (knee.y - hip.y) * 0.5,
+            z: hip.z + (knee.z - hip.z) * 0.5,
+          };
+          const shortCol = side === near ? lit(pants, 0.08) : shade(pants, 0.36);
+          const len = Math.max(0.15, Math.hypot(shortEnd.x - hip.x, shortEnd.y - hip.y) / unit);
+          const rw = w * (1.18 + shape.taper * 0.16),
+            rv = w * 0.96;
+          const crown = rw * 1.34;
+          place(hip.x, hip.y, Math.atan2(hip.x - shortEnd.x, shortEnd.y - hip.y));
+          const sd = `M${-rw} 0 C${-rw} ${-crown} ${rw} ${-crown} ${rw} 0 L${rv} ${len} Q0 ${len + 0.9 * rv} ${-rv} ${len} Z`;
+          path(sd, wash(shortCol, -rw, 0, rw, len * 0.15), outline * 0.66, shade(shortCol, 0.82));
+          c.restore();
+        }
+      } else {
+        const bareLeg = isSkirt || isShorts;
+        if (part !== 'lower') segment(hip, knee, w * 1.11, w * 0.77, legCol, false, bareLeg);
+        if (part !== 'upper') segment(knee, foot, w * 0.78, w * 0.52, legCol, !bareLeg, bareLeg);
+        if (part !== 'upper') {
+          garb?.leg(side, hip, knee, foot, w, (color, k, on) => {
+            segment(knee, foot, w * 0.78 * k, w * 0.52 * k, color, false);
+            on();
+          });
+        }
+        if (isShorts && part !== 'lower') {
+          const shortEnd: Rig2DPoint = {
+            x: hip.x + (knee.x - hip.x) * 0.5,
+            y: hip.y + (knee.y - hip.y) * 0.5,
+            z: hip.z + (knee.z - hip.z) * 0.5,
+          };
+          segment(hip, shortEnd, w * 1.16, w * 0.92, side === near ? lit(pants, 0.08) : shade(pants, 0.36), false);
+        }
       }
-    } else {
-      const bareLeg = isSkirt || isShorts;
-      segment(hip, knee, w * 1.11, w * 0.77, legCol, false, bareLeg);
-      segment(knee, foot, w * 0.78, w * 0.52, legCol, !bareLeg, bareLeg);
-      garb?.leg(side, hip, knee, foot, w, (color, k, on) => {
-        segment(knee, foot, w * 0.78 * k, w * 0.52 * k, color, false);
-        on();
-      });
-      if (isShorts) {
-        const shortEnd: Rig2DPoint = {
-          x: hip.x + (knee.x - hip.x) * 0.5,
-          y: hip.y + (knee.y - hip.y) * 0.5,
-          z: hip.z + (knee.z - hip.z) * 0.5,
-        };
-        segment(hip, shortEnd, w * 1.16, w * 0.92, side === near ? lit(pants, 0.08) : shade(pants, 0.36), false);
+      if (paper && part !== 'upper' && !isSkirt && !isShorts) {
+        line(`M${knee.x - 1.4 * unit} ${knee.y} L${knee.x + 1.4 * unit} ${knee.y - 0.5 * unit}`, alpha(ink, 0.24), 0.75 * zScale);
       }
     }
-    if (paper && !isSkirt && !isShorts) {
-      line(`M${knee.x - 1.4 * unit} ${knee.y} L${knee.x + 1.4 * unit} ${knee.y - 0.5 * unit}`, alpha(ink, 0.24), 0.75 * zScale);
-    }
+    if (part !== 'foot' && part !== 'all') return;
     const trunkAngle = Math.atan2(j.neck.x - j.hips.x, j.hips.y - j.neck.y);
     place(foot.x, foot.y, footAngleForShin(knee, foot, trunkAngle));
     c.scale(Math.abs(yaw) < 0.1 ? (side === 'l' ? 1 : -1) : dir * (0.55 + 0.58 * Math.abs(yaw)), 1);
@@ -437,6 +500,7 @@ export function illustrator(
     }
     c.restore();
   }
+  const leg = (side: Side) => legPart(side, 'all');
   /**
    * A garment shell from the model sheet, in the body() frame: origin at the shoulder midpoint, rotated so +y runs
    * to the hips, scaled sx per x unit and sy per y unit (in `unit`s). The neckline and shoulder slope stay drawn.
@@ -757,7 +821,7 @@ export function illustrator(
     }
     c.restore();
   }
-  if (vector) return { arm, leg, body, ...portrait(c, f, p, style, shape, kind, resolvedParts, zoom) };
+  if (vector) return { arm, leg, armPart, legPart, body, ...portrait(c, f, p, style, shape, kind, resolvedParts, zoom, split) };
   const hs = p.hairStyle;
   const long = hs === 'long' || hs === 'wavy' || hs === 'braids' || hs === 'curly';
   const radius = f.headRadiusPx * (paint ? 0.94 : paper ? 1.09 : 1.06);
@@ -863,16 +927,22 @@ export function illustrator(
           blush.addColorStop(1, alpha('#e9675a', 0));
           oval(ex, 31, 28, 22, blush);
         } else oval(ex, 32, 15, 10, alpha('#de634a', 0.47));
-        eye(ex, 4, s, physical === 1 ? f.face.blinkL : f.face.blinkR, size * (s > 0 ? 1 - turn * 0.54 : 1));
+        onLayer(physical === 1 ? 'Eyes_L' : 'Eyes_R', () => {
+          eye(ex, 4, s, physical === 1 ? f.face.blinkL : f.face.blinkR, size * (s > 0 ? 1 - turn * 0.54 : 1));
+        });
       }
       if (!profile) path(`M${x} 9 l9 23 -13 -1Z`, shade(skin, 0.29));
       const smile = f.face.smile - f.face.frown;
       const open = clamp(f.face.jawOpen + f.face.lipPart * 0.48, 0, 1);
-      c.translate(profile ? 66 : x, 56);
-      c.scale(profile ? 0.63 : 1, 1);
-      const lip = `M-19 ${-smile * 7} Q-1 ${3 + smile * 11} 19 ${-smile * 7}`;
-      if (open > 0.06) path(lip + ` Q0 ${open * 38 + 5} -19 ${-smile * 7}Z`, '#75293d');
-      line(lip, mix(ink, '#ac4352', paint ? 0.6 : 0.32), paint ? 4.6 : 3.8);
+      onLayer('Mouth', () => {
+        c.save();
+        c.translate(profile ? 66 : x, 56);
+        c.scale(profile ? 0.63 : 1, 1);
+        const lip = `M-19 ${-smile * 7} Q-1 ${3 + smile * 11} 19 ${-smile * 7}`;
+        if (open > 0.06) path(lip + ` Q0 ${open * 38 + 5} -19 ${-smile * 7}Z`, '#75293d');
+        line(lip, mix(ink, '#ac4352', paint ? 0.6 : 0.32), paint ? 4.6 : 3.8);
+        c.restore();
+      });
       c.restore();
       if (!hidesHumanEars(resolveBodyPlanDescriptor(p).headMorph)) {
         const ear = profile ? -11 : -80;
@@ -882,31 +952,33 @@ export function illustrator(
     }
     if (back) oval(0, -7, 101, 107, wash(hair, -64, -88, 88, 79));
     else {
-      const short = hs === 'buzz' || hs === 'short';
-      const fall = short ? 37 : hs === 'bob' ? 116 : 164;
-      const fringe = paper
-        ? 'M-102 -5 L-76 -86 -14 -116 63 -95 94 -47 86 -13 43 -43 24 -26 1 -54 -32 5 -48 85 -95 58Z'
-        : hs === 'buzz'
-          ? 'M-96 17 Q-109 -114 5 -105 Q89 -108 87 -30 Q55 -68 -19 -57 L-59 13Z'
-          : cel
-            ? `M-95 61 Q-140 -47 -66 -90 L-82 -111 -17 -101 Q77 -121 98 -17 L68 -39 80 -12 Q54 -20 28 -54 L39 -16 3 -40 -18 -3 -21 -22 -51 ${fall} Q-82 87 -78 15Z`
-            : `M-94 38 C-130 -85 -45 -118 19 -108 Q88 -97 90 -16 Q62 -31 47 -57 Q56 -30 78 -12 Q34 -24 21 -66 Q-19 -59 -32 -16 Q-30 -21 -32 -27 Q-74 28 -48 ${fall} Q-106 64 -94 38Z`;
-      const fringeTilt = tilt * Math.sqrt(1 - turn * turn);
-      c.translate(0, 60 * fringeTilt);
-      c.scale(1, 1 + 0.55 * fringeTilt);
-      const mass = path(fringe, wash(hair, -68, -103, 35, 20), headOutline * 0.85);
-      c.save();
-      c.clip(mass);
-      if (!paper) {
-        line('M-107 -45 Q-51 -97 56 -73', alpha(lit(hair, 0.63), r.hairSheen * 0.64), cel ? 13 : 9);
-        for (let n = 0; n < r.hairStrands; n++) {
-          const x = -86 + n * 18;
-          line(`M${x} 58 Q${x - 22} -62 15 -99`, alpha(rim, 0.29 * r.hairSheen), paint ? 1.6 : 3.2);
-        }
-      } else path('M-80 -72 L-10 -101 -47 -52 -96 -30Z', lit(hair, 0.24));
-      c.restore();
+      onLayer('Hair_Front', () => {
+        const short = hs === 'buzz' || hs === 'short';
+        const fall = short ? 37 : hs === 'bob' ? 116 : 164;
+        const fringe = paper
+          ? 'M-102 -5 L-76 -86 -14 -116 63 -95 94 -47 86 -13 43 -43 24 -26 1 -54 -32 5 -48 85 -95 58Z'
+          : hs === 'buzz'
+            ? 'M-96 17 Q-109 -114 5 -105 Q89 -108 87 -30 Q55 -68 -19 -57 L-59 13Z'
+            : cel
+              ? `M-95 61 Q-140 -47 -66 -90 L-82 -111 -17 -101 Q77 -121 98 -17 L68 -39 80 -12 Q54 -20 28 -54 L39 -16 3 -40 -18 -3 -21 -22 -51 ${fall} Q-82 87 -78 15Z`
+              : `M-94 38 C-130 -85 -45 -118 19 -108 Q88 -97 90 -16 Q62 -31 47 -57 Q56 -30 78 -12 Q34 -24 21 -66 Q-19 -59 -32 -16 Q-30 -21 -32 -27 Q-74 28 -48 ${fall} Q-106 64 -94 38Z`;
+        const fringeTilt = tilt * Math.sqrt(1 - turn * turn);
+        c.translate(0, 60 * fringeTilt);
+        c.scale(1, 1 + 0.55 * fringeTilt);
+        const mass = path(fringe, wash(hair, -68, -103, 35, 20), headOutline * 0.85);
+        c.save();
+        c.clip(mass);
+        if (!paper) {
+          line('M-107 -45 Q-51 -97 56 -73', alpha(lit(hair, 0.63), r.hairSheen * 0.64), cel ? 13 : 9);
+          for (let n = 0; n < r.hairStrands; n++) {
+            const x = -86 + n * 18;
+            line(`M${x} 58 Q${x - 22} -62 15 -99`, alpha(rim, 0.29 * r.hairSheen), paint ? 1.6 : 3.2);
+          }
+        } else path('M-80 -72 L-10 -101 -47 -52 -96 -30Z', lit(hair, 0.24));
+        c.restore();
+      });
     }
     c.restore();
   }
-  return { arm, leg, body, head, backHair };
+  return { arm, leg, armPart, legPart, body, head, backHair };
 }

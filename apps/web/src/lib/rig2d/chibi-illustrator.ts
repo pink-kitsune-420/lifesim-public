@@ -8,7 +8,34 @@ const clamp = (x: number) => Math.min(1, Math.max(0, x)),
   mix = (a: number, b: number, t: number) => a + (b - a) * t;
 
 /** Draw in local bone space. A metre is 480 drawing units, so the same art fits the editor and either stage. */
-export function chibiIllustrator(c: CanvasRenderingContext2D, frame: Rig2DActorFrame, pal: RigPalette, rig: ChibiRig) {
+export function chibiIllustrator(
+  c: CanvasRenderingContext2D,
+  frame: Rig2DActorFrame,
+  pal: RigPalette,
+  rig: ChibiRig,
+  split?: (name: string) => CanvasRenderingContext2D,
+) {
+  function onLayer(name: string | null, fn: () => void) {
+    if (!split || !name) {
+      fn();
+      return;
+    }
+    const prev = c;
+    const next = split(name);
+    next.save();
+    if (typeof prev.getTransform === 'function' && typeof next.setTransform === 'function') {
+      next.setTransform(prev.getTransform());
+    }
+    next.lineCap = prev.lineCap;
+    next.lineJoin = prev.lineJoin;
+    c = next;
+    try {
+      fn();
+    } finally {
+      next.restore();
+      c = prev;
+    }
+  }
   const { shape } = rig.look,
     k = shape.compact / 100,
     j = frame.joints,
@@ -95,36 +122,40 @@ export function chibiIllustrator(c: CanvasRenderingContext2D, frame: Rig2DActorF
     c.restore();
   }
 
-  function leg(s: Side) {
+  function legPart(s: Side, part: 'upper' | 'lower' | 'foot' | 'all') {
     const root = j[`${s}Hip`],
       knee = j[`${s}Knee`],
       ankle = j[`${s}Ankle`];
-    start(root);
-    const x = (knee.x - root.x) / unit,
-      y = (knee.y - root.y) / unit,
-      u = (ankle.x - root.x) / unit,
-      v = (ankle.y - root.y) / unit;
-    const half = ((28 + 7 * k) * shape.width) / 100;
-    // Round joins leave the knee unsegmented even during short strides.
-    const limb = `M0 0 L${x} ${y} L${u} ${v}`;
-    line(limb, ink, half * 2 + 4.5);
-    line(limb, shortLegs ? skin : pants, half * 2);
-    if (shortLegs) {
-      const length = Math.hypot(x, y);
-      c.save();
-      c.rotate(Math.atan2(-x, y));
-      path(`M${-half - 1} -6 H${half + 1} V${length * 0.74} Q0 ${length * 0.74 + 4} ${-half - 1} ${length * 0.74}Z`, pants, ink, 2.2);
+    if (part !== 'foot') {
+      start(root);
+      const x = (knee.x - root.x) / unit,
+        y = (knee.y - root.y) / unit,
+        u = (ankle.x - root.x) / unit,
+        v = (ankle.y - root.y) / unit;
+      const half = ((28 + 7 * k) * shape.width) / 100;
+      const limb = part === 'upper' ? `M0 0 L${x} ${y}` : part === 'lower' ? `M${x} ${y} L${u} ${v}` : `M0 0 L${x} ${y} L${u} ${v}`;
+      line(limb, ink, half * 2 + 4.5);
+      line(limb, shortLegs ? skin : pants, half * 2);
+      if (shortLegs) {
+        if (part !== 'lower') {
+          const length = Math.hypot(x, y);
+          c.save();
+          c.rotate(Math.atan2(-x, y));
+          path(`M${-half - 1} -6 H${half + 1} V${length * 0.74} Q0 ${length * 0.74 + 4} ${-half - 1} ${length * 0.74}Z`, pants, ink, 2.2);
+          c.restore();
+        }
+      } else if (part !== 'upper') {
+        line(`M${x + half * 0.69} ${y} L${u + half * 0.69} ${v}`, fold, half * 0.48);
+        c.translate(u, v - 9 - 10 * k);
+        c.rotate(Math.atan2(x - u, v - y));
+        path(`M${-half - 2} -11 Q0 -7 ${half + 2} -11 L${half + 3} 4 Q0 10 ${-half - 3} 4Z`, fold, ink, 2.3);
+      }
       c.restore();
-    } else {
-      line(`M${x + half * 0.69} ${y} L${u + half * 0.69} ${v}`, fold, half * 0.48);
-      c.translate(u, v - 9 - 10 * k);
-      c.rotate(Math.atan2(x - u, v - y));
-      path(`M${-half - 2} -11 Q0 -7 ${half + 2} -11 L${half + 3} 4 Q0 10 ${-half - 3} 4Z`, fold, ink, 2.3);
     }
-    c.restore();
-    foot((s === 'l' ? 1 : -1) * mirror, ankle, knee);
+    if (part === 'foot' || part === 'all') foot((s === 'l' ? 1 : -1) * mirror, ankle, knee);
   }
-  function arm(s: Side) {
+  const leg = (s: Side) => legPart(s, 'all');
+  function armPart(s: Side, part: 'upper' | 'lower' | 'hand' | 'all') {
     const sh = j[`${s}Shoulder`],
       el = j[`${s}Elbow`],
       wr = j[`${s}Wrist`];
@@ -134,29 +165,42 @@ export function chibiIllustrator(c: CanvasRenderingContext2D, frame: Rig2DActorF
       v = (wr.y - sh.y) / unit;
     const width = 15 + 3 * k;
     start(sh);
-    const bend = `M0 0 Q${x} ${y} ${x * 0.75 + u * 0.25} ${y * 0.75 + v * 0.25} L${u} ${v}`;
-    line(bend, ink, 2 * width + 5);
-    line(bend, longSleeves ? shirt : skin, 2 * width);
-    const hand = oval(u, v + 3, 16 + 5 * k, 19 + 5 * k, skin, ink, 2.5);
-    clip(hand, () => path(`M${u - 25} ${v + 15} Q${u + 6} ${v + 17} ${u + 22} ${v - 7} v40 h-52Z`, shade));
-    if (!back) oval(u - ((s === 'l' ? 1 : -1) * C - S * mirror) * 6, v + 4, 6.9 + k, 9.5 + k, skin, mixHexColors(skin, ink, 0.53), 1.9);
-    if (longSleeves) {
-      c.translate(u, v);
-      c.rotate(Math.atan2(x - u, v - y));
-      path(`M${-width - 3} -30 H${width + 3} v12 Q0 -12 ${-width - 3} -18Z`, low, ink, 2);
-      c.restore();
-      return;
+    if (part !== 'hand') {
+      const bend =
+        part === 'upper'
+          ? `M0 0 L${x} ${y}`
+          : part === 'lower'
+            ? `M${x} ${y} L${u} ${v}`
+            : `M0 0 Q${x} ${y} ${x * 0.75 + u * 0.25} ${y * 0.75 + v * 0.25} L${u} ${v}`;
+      line(bend, ink, 2 * width + 5);
+      line(bend, longSleeves ? shirt : skin, 2 * width);
+      if (longSleeves && part !== 'upper') {
+        c.save();
+        c.translate(u, v);
+        c.rotate(Math.atan2(x - u, v - y));
+        path(`M${-width - 3} -30 H${width + 3} v12 Q0 -12 ${-width - 3} -18Z`, low, ink, 2);
+        c.restore();
+      } else if (!longSleeves && part !== 'lower') {
+        const len = Math.hypot(x, y) * 0.8;
+        c.save();
+        c.rotate(Math.atan2(-x, y));
+        const r = 23 + 4 * k;
+        const sleeve = path(`M${-r} 4 C${-r} -24 ${r} -24 ${r} 4 L${r + 1} ${len} Q0 ${len + 7} ${-r - 1} ${len}Z`, shirt, ink, 2.6);
+        clip(sleeve, () => {
+          path(`M-32 ${len - 4} Q14 ${len - 5} 25 ${len - 27} V${len + 18} H-32Z`, low);
+          line(`M${-r} ${len - 6} Q0 ${len} ${r} ${len - 6}`, low, 2);
+        });
+        c.restore();
+      }
     }
-    const len = Math.hypot(x, y) * 0.8;
-    c.rotate(Math.atan2(-x, y));
-    const r = 23 + 4 * k;
-    const sleeve = path(`M${-r} 4 C${-r} -24 ${r} -24 ${r} 4 L${r + 1} ${len} Q0 ${len + 7} ${-r - 1} ${len}Z`, shirt, ink, 2.6);
-    clip(sleeve, () => {
-      path(`M-32 ${len - 4} Q14 ${len - 5} 25 ${len - 27} V${len + 18} H-32Z`, low);
-      line(`M${-r} ${len - 6} Q0 ${len} ${r} ${len - 6}`, low, 2);
-    });
+    if (part === 'hand' || part === 'all') {
+      const hand = oval(u, v + 3, 16 + 5 * k, 19 + 5 * k, skin, ink, 2.5);
+      clip(hand, () => path(`M${u - 25} ${v + 15} Q${u + 6} ${v + 17} ${u + 22} ${v - 7} v40 h-52Z`, shade));
+      if (!back) oval(u - ((s === 'l' ? 1 : -1) * C - S * mirror) * 6, v + 4, 6.9 + k, 9.5 + k, skin, mixHexColors(skin, ink, 0.53), 1.9);
+    }
     c.restore();
   }
+  const arm = (s: Side) => armPart(s, 'all');
   function body() {
     start(j.hips, Math.atan2(j.neck.x - j.hips.x, j.hips.y - j.neck.y));
     c.scale(mirror, 1);
@@ -227,7 +271,9 @@ export function chibiIllustrator(c: CanvasRenderingContext2D, frame: Rig2DActorF
       ? 'M-144 -1 C-144 -70 -86 -124 -5 -124 Q42 -128 83 -99 L103 -104 L98 -90 Q144 -56 143 6 Q143 44 121 68 L118 49 L105 83 Q44 123 -61 105 Q-108 90 -117 61 L-119 77 Q-148 49 -144 -1Z'
       : 'M-151 8 C-151 -75 -95 -124 -5 -124 C78 -127 143 -79 149 4 Q155 72 100 109 L82 116 L77 106 L58 119 L44 109 Q3 122 -50 111 L-68 120 L-81 109 L-95 116 Q-154 80 -151 8Z';
 
-    path(bob, hair, ink, 3.2);
+    onLayer('Hair_Back', () => {
+      path(bob, hair, ink, 3.2);
+    });
 
     if (!back) {
       const head = path(
@@ -241,27 +287,29 @@ export function chibiIllustrator(c: CanvasRenderingContext2D, frame: Rig2DActorF
         path('M-149 -18 Q-48 85 118 -9 V-100 H-149Z', mixHexColors(skin, '#fff8d8', 0.16));
         function eye(x: number, s: number, ratio: number) {
           if (ratio < 0.06) return;
-          c.save();
-          c.translate(x, 34);
-          c.scale((ratio * shape.eyes) / 100, shape.eyes / 100);
-          c.rotate(-s * 0.05);
-          if ((s > 0 ? frame.face.blinkR : frame.face.blinkL) > 0.65) {
-            line('M-19 0 Q0 11 19 0', dark, 4);
+          onLayer(s * mirror > 0 ? 'Eyes_R' : 'Eyes_L', () => {
+            c.save();
+            c.translate(x, 34);
+            c.scale((ratio * shape.eyes) / 100, shape.eyes / 100);
+            c.rotate(-s * 0.05);
+            if ((s > 0 ? frame.face.blinkR : frame.face.blinkL) > 0.65) {
+              line('M-19 0 Q0 11 19 0', dark, 4);
+              c.restore();
+              return;
+            }
+            line('M-14 -40 Q1 -48 14 -42', dark, 4.8);
+            const p = oval(0, 3, 24, 33, '#fffdf9', '#926465', 1.9);
+            clip(p, () => {
+              oval(S * 6, 3, 20, 31, mixHexColors(iris, ink, 0.52));
+              oval(S * 6, 13, 18, 21, iris);
+              oval(S * 6, 23, 16, 11, mixHexColors(iris, '#ffffff', 0.52));
+              oval(S * 6, -2, 10.5, 18, dark);
+              oval(-6, -8, 6.2, 9, '#fffefa');
+              oval(8, 14, 3.6, 5, '#fffefa');
+            });
+            path('M-26 2 Q-22 -30 -2 -32 Q17 -34 25 -8 L29 -14 Q25 -4 25 3 C20 -27 -16 -38 -26 2Z', dark, dark, 1.8);
             c.restore();
-            return;
-          }
-          line('M-14 -40 Q1 -48 14 -42', dark, 4.8);
-          const p = oval(0, 3, 24, 33, '#fffdf9', '#926465', 1.9);
-          clip(p, () => {
-            oval(S * 6, 3, 20, 31, mixHexColors(iris, ink, 0.52));
-            oval(S * 6, 13, 18, 21, iris);
-            oval(S * 6, 23, 16, 11, mixHexColors(iris, '#ffffff', 0.52));
-            oval(S * 6, -2, 10.5, 18, dark);
-            oval(-6, -8, 6.2, 9, '#fffefa');
-            oval(8, 14, 3.6, 5, '#fffefa');
           });
-          path('M-26 2 Q-22 -30 -2 -32 Q17 -34 25 -8 L29 -14 Q25 -4 25 3 C20 -27 -16 -38 -26 2Z', dark, dark, 1.8);
-          c.restore();
         }
         const nearX = -54 * side + 113 * S,
           farX = 54 * side + 104 * S;
@@ -279,53 +327,59 @@ export function chibiIllustrator(c: CanvasRenderingContext2D, frame: Rig2DActorF
         c.translate(S * 128, 75);
         c.scale(1 - 0.69 * S * S, 1);
         if (S < 0.94) oval(0, -14, 3, 2, '#e79a77');
-        if (frame.face.frown > frame.face.smile + 0.1) line('M-11 4 Q0 -5 11 4', ink, 2.5);
-        else path('M-12 0 Q0 2 12 0 Q1 20 -12 0Z', '#d75858', '#bd5357', 2);
+        onLayer('Mouth', () => {
+          if (frame.face.frown > frame.face.smile + 0.1) line('M-11 4 Q0 -5 11 4', ink, 2.5);
+          else path('M-12 0 Q0 2 12 0 Q1 20 -12 0Z', '#d75858', '#bd5357', 2);
+        });
         c.restore();
       });
     }
     // A short bob with the part rotating across the brow.
 
-    const shell = new Path2D(bob);
-    clip(shell, () => {
-      if (back) {
-        path(bob, hair);
-        for (const i of [-1, 1]) line(`M${52 * i} -105 Q${145 * i} -18 ${77 * i} 112`, dark, 2.1);
-      } else {
-        const part = 115 * S + (pal.hairStyle === 'side-part' ? 32 * side : 0),
-          cut = -115 + 181 * S ** 1.62;
-        const fringe = path(
-          cropped
-            ? `M-155 -4 Q-107 -165 4 -145 Q169 -154 160 25 L155 122 L${117 + 26 * S} 104 Q${121 + 24 * S} 49 ${109 + 28 * S} 19 Q${part + 28} -9 ${part + 19} -44 L${part + 10} -27 L${part - 6} -51 Q${part - 39} -7 ${cut + 7} 23 L${cut + 22} 6 Q${cut + 13} 34 ${cut + 5} 52 L${cut - 6} 30 Q${cut - 22} 68 ${cut - 35} 81 L${cut - 36} 69 L${cut - 73} 124 L-161 124Z`
-            : `M-163 17 Q-111 -190 13 -164 Q168 -172 165 2 L155 128 L${102 + 40 * S} 125 Q${132 + 21 * S} 69 ${121 + 28 * S} 26 Q${part + 28} -25 ${part + 14} -43 Q${part + 9} -39 ${part - 1} -51 Q${mix(-55, 116, S)} -4 ${cut} 28 Q${cut + 5} 65 ${cut + 13} 117 L${cut - 7} 106 L${cut - 26} 119 L-160 144Z`,
-          hair,
-          ink,
-          2.7,
+    onLayer('Hair_Front', () => {
+      const shell = new Path2D(bob);
+      clip(shell, () => {
+        if (back) {
+          path(bob, hair);
+          for (const i of [-1, 1]) line(`M${52 * i} -105 Q${145 * i} -18 ${77 * i} 112`, dark, 2.1);
+        } else {
+          const part = 115 * S + (pal.hairStyle === 'side-part' ? 32 * side : 0),
+            cut = -115 + 181 * S ** 1.62;
+          const fringe = path(
+            cropped
+              ? `M-155 -4 Q-107 -165 4 -145 Q169 -154 160 25 L155 122 L${117 + 26 * S} 104 Q${121 + 24 * S} 49 ${109 + 28 * S} 19 Q${part + 28} -9 ${part + 19} -44 L${part + 10} -27 L${part - 6} -51 Q${part - 39} -7 ${cut + 7} 23 L${cut + 22} 6 Q${cut + 13} 34 ${cut + 5} 52 L${cut - 6} 30 Q${cut - 22} 68 ${cut - 35} 81 L${cut - 36} 69 L${cut - 73} 124 L-161 124Z`
+              : `M-163 17 Q-111 -190 13 -164 Q168 -172 165 2 L155 128 L${102 + 40 * S} 125 Q${132 + 21 * S} 69 ${121 + 28 * S} 26 Q${part + 28} -25 ${part + 14} -43 Q${part + 9} -39 ${part - 1} -51 Q${mix(-55, 116, S)} -4 ${cut} 28 Q${cut + 5} 65 ${cut + 13} 117 L${cut - 7} 106 L${cut - 26} 119 L-160 144Z`,
+            hair,
+            ink,
+            2.7,
+          );
+          clip(fringe, () => {
+            path(`M${cut} 1 Q${cut - 13} 61 ${cut - 47} 110 L${cut + 25} 124Z`, dark);
+            line(`M${part - 15} -119 Q${cut - 38} -62 ${cut - 11} 112`, dark, 2.1);
+            line(`M${part + 19} -116 Q${part + 62} -90 143 11`, dark, 2.1);
+          });
+        }
+        if (!back) {
+          const part = 115 * S;
+          line(`M${part - 12} -114 Q${part - 28} -69 ${part - 88} -28`, dark, 2.2);
+          line(`M${part + 2} -110 Q${part + 5} -75 ${part + 40} -44`, dark, 2.4);
+        }
+        path(
+          'M-116 -56 Q-78 -99 -24 -93 L-33 -87 Q-8 -90 12 -86 L-7 -79 L-2 -85 Q-67 -82 -104 -49 L-96 -63Z M38 -88 L78 -76 L67 -75 L84 -62 L52 -77 L60 -77Z',
+          mixHexColors(hair, '#ffe0e9', 0.3),
         );
-        clip(fringe, () => {
-          path(`M${cut} 1 Q${cut - 13} 61 ${cut - 47} 110 L${cut + 25} 124Z`, dark);
-          line(`M${part - 15} -119 Q${cut - 38} -62 ${cut - 11} 112`, dark, 2.1);
-          line(`M${part + 19} -116 Q${part + 62} -90 143 11`, dark, 2.1);
-        });
-      }
-      if (!back) {
-        const part = 115 * S;
-        line(`M${part - 12} -114 Q${part - 28} -69 ${part - 88} -28`, dark, 2.2);
-        line(`M${part + 2} -110 Q${part + 5} -75 ${part + 40} -44`, dark, 2.4);
-      }
-      path(
-        'M-116 -56 Q-78 -99 -24 -93 L-33 -87 Q-8 -90 12 -86 L-7 -79 L-2 -85 Q-67 -82 -104 -49 L-96 -63Z M38 -88 L78 -76 L67 -75 L84 -62 L52 -77 L60 -77Z',
-        mixHexColors(hair, '#ffe0e9', 0.3),
-      );
-    });
-    if (!cropped) line('M-95 116 Q-154 80 -151 8 C-151 -75 -95 -124 -5 -124 C78 -127 143 -79 149 4 Q155 72 100 109', ink, 3);
+      });
+      if (!cropped) line('M-95 116 Q-154 80 -151 8 C-151 -75 -95 -124 -5 -124 C78 -127 143 -79 149 4 Q155 72 100 109', ink, 3);
 
-    if (pal.hairStyle === 'bun') oval(-84, -93, 48, 41, hair, ink);
+      if (pal.hairStyle === 'bun') oval(-84, -93, 48, 41, hair, ink);
+    });
     if (!back && pal.glassesStyle && pal.glassesStyle !== 'none' && S < 0.65) {
-      for (const x of [-54 * side + 113 * S, 54 * side + 104 * S]) oval(x, 38, 29, 32, '#ffffff17', ink, 3);
-      line(`M${-54 * side + 113 * S + 28} 32 Q${109 * S} 24 ${54 * side + 104 * S - 28} 32`, ink, 3);
+      onLayer('Accessories', () => {
+        for (const x of [-54 * side + 113 * S, 54 * side + 104 * S]) oval(x, 38, 29, 32, '#ffffff17', ink, 3);
+        line(`M${-54 * side + 113 * S + 28} 32 Q${109 * S} 24 ${54 * side + 104 * S - 28} 32`, ink, 3);
+      });
     }
     c.restore();
   }
-  return { head, backHair, leg, arm, body };
+  return { head, backHair, leg, arm, legPart, armPart, body };
 }

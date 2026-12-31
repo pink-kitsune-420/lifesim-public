@@ -21,6 +21,7 @@ export function contourLimb(
   paint: boolean,
   bare = false,
   paintMarkings?: (c: CanvasRenderingContext2D) => void,
+  segment: 'both' | 'upper' | 'lower' = 'both',
 ) {
   const t = shape.taper;
   const shoulder = w * (leg ? 1.05 : 1.21) + w * t * 0.16,
@@ -59,8 +60,8 @@ export function contourLimb(
     );
     return { m, h };
   }
-  half(a, b, shoulder, joint, false);
-  const { m, h } = half(b, e, joint, tip, true);
+  if (segment !== 'lower') half(a, b, shoulder, joint, false);
+  const lower = segment !== 'upper' ? half(b, e, joint, tip, true) : null;
   c.save();
   c.lineJoin = 'round';
   c.lineCap = 'round';
@@ -83,8 +84,9 @@ export function contourLimb(
   c.fill(shadow);
   c.fillStyle = alpha(rim, r.rimLight * (bare ? 0.28 : 0.5));
   c.fill(gloss);
-  c.transform(m.a, m.b, m.c, m.d, m.e, m.f);
-  if (!bare && h > 9) {
+  if (lower && !bare && lower.h > 9) {
+    const { m, h } = lower;
+    c.transform(m.a, m.b, m.c, m.d, m.e, m.f);
     c.fillStyle = alpha(ink, r.shading * 0.55);
     c.fill(new Path2D(`M${-joint} -1 Q${-joint * 0.6} 3 ${joint * 0.48} 3 L${-joint} 1 M${-joint} 7 Q0 5 ${joint * 0.28} 5 L${-joint} 9Z`));
     c.translate(0, h);

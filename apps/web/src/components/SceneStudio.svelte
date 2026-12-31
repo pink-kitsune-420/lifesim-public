@@ -1,8 +1,48 @@
 <script lang="ts">
   import PuppetAnimator from './PuppetAnimator.svelte';
-  import { newKey, type PuppetKey } from '../lib/scene2d/puppet-timeline';
+  import { defaultPuppetKeys, newKey, expressions, type PuppetKey } from '../lib/scene2d/puppet-timeline';
   let puppetCanvas = $state<HTMLCanvasElement>();
-  let puppetKeys = $state<PuppetKey[]>([newKey(), { ...newKey(), pose: 'squat-stand', yaw: 24, face: 'happy', mouth: 'E' }]);
+  let puppetKeys = $state<PuppetKey[]>(defaultPuppetKeys());
+
+  function mapSceneActionToPose(action: string): string {
+    if (action.includes('walk') || action.includes('run') || action.includes('jog')) return 'sprint-left';
+    if (action.includes('sit') || action.includes('chair') || action.includes('cafe')) return 'sit-cafe-idle';
+    if (action.includes('squat') || action.includes('crouch')) return 'squat-stand';
+    if (action.includes('wave') || action.includes('paint')) return 'stand-paint-stroke';
+    if (action.includes('inhale') || action.includes('cheer')) return 'flow-inhale';
+    if (action.includes('kick')) return 'combat-kick';
+    if (action.includes('punch') || action.includes('jab')) return 'combat-jab';
+    return 'studio-stand';
+  }
+
+  function mapSceneFace(face: string): keyof typeof expressions {
+    if (face in expressions) return face as keyof typeof expressions;
+    if (face.includes('smile') || face.includes('joy') || face.includes('laugh')) return 'happy';
+    if (face.includes('frown') || face.includes('upset')) return 'sad';
+    if (face.includes('shock') || face.includes('wow')) return 'surprised';
+    if (face.includes('blush') || face.includes('fluster')) return 'shy';
+    return 'neutral';
+  }
+
+  function seedPuppetKeysFromLayer(target: Layer): PuppetKey[] {
+    if (!target.keys.length) return defaultPuppetKeys();
+    const sorted = [...target.keys].sort((a, b) => a.frame - b.frame);
+    const seeded: PuppetKey[] = sorted.map((k, idx) => {
+      const next = sorted[idx + 1];
+      const dur = next ? Math.max(4, Math.min(120, next.frame - k.frame)) : Math.max(12, Math.min(60, Math.max(12, p.frames - k.frame)));
+      return {
+        ...newKey(),
+        pose: mapSceneActionToPose(k.action),
+        yaw: target.yaw,
+        face: mapSceneFace(k.face),
+        frames: dur,
+      };
+    });
+    if (seeded.length === 1) {
+      seeded.push({ ...seeded[0]!, pose: 'stand-paint-stroke', face: 'happy', mouth: 'E', frames: 14 });
+    }
+    return seeded;
+  }
 
   import { resolveArtStyle } from '@lifesim/bundled';
   import { scenePalette } from '../lib/scene2d/renderer';
@@ -577,6 +617,7 @@
             onclick={() => {
               play = false;
               menu.open = false;
+              if (puppetLayer) puppetKeys = seedPuppetKeysFromLayer(puppetLayer);
               puppetOpen = true;
               puppetDialog.showModal();
             }}
@@ -985,6 +1026,7 @@
 <dialog bind:this={puppetDialog} onclose={() => (puppetOpen = false)} aria-label="Puppet animation">
   <button class="puppet-close" onclick={() => puppetDialog.close()}>Close</button>
   {#if puppetOpen && puppetLayer}
+    {@const puppetPack = actorStyle(puppetLayer) ?? p.pack}
     <div class="puppet-view">
       <canvas class="puppet-stage" data-testid="puppet-stage" width="640" height="800" aria-label="Puppet preview" bind:this={puppetCanvas}></canvas>
       <PuppetAnimator
@@ -992,7 +1034,11 @@
         bind:keys={puppetKeys}
         name={puppetLayer.name}
         palette={scenePalette(puppetLayer)}
-        style={resolveArtStyle(p.style)}
+        style={resolveArtStyle(puppetPack ? packSetting(puppetPack) : p.style)}
+        initialLook={puppetLayer.mode === 'model' ? 'auto' : puppetLayer.mode}
+        shape={puppetPack?.shape ?? p.pack?.shape}
+        parts={puppetLayer.parts}
+        sceneBackdropSrc={p.backdrop !== 'none' ? p.backdrop : null}
       />
     </div>
   {/if}
