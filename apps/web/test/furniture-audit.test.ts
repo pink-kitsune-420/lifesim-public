@@ -186,6 +186,12 @@ describe('comprehensive furniture animation & position audit', () => {
       expect(water!.y).toBeGreaterThan(0.3);
       expect(water!.y).toBeLessThan(0.5);
     }
+    const medievalParts = buildProp('bath', 1.6, 0.78, { ...colors, kit: 'medieval' });
+    expect(medievalParts.find((p) => !p.glass && p.w > 1.2 && p.d > 0.5 && p.y + p.h > 0.2 && p.y < 0.3)).toBeUndefined();
+    const medWater = medievalParts.find((p) => p.glass && p.w > 1.2 && p.d > 0.4);
+    expect(medWater).toBeDefined();
+    expect(medWater!.y).toBeGreaterThan(0.3);
+    expect(medWater!.y).toBeLessThan(0.5);
   });
 
   it('keeps open-world player inside the bathroom room when cancelling a live station act', () => {
@@ -203,12 +209,27 @@ describe('comprehensive furniture animation & position audit', () => {
     expect(startRoom?.room.roomId).toBe('bathroom');
     const startY = p0.y;
 
-    ctrl.setAct(actPlaceFor('toilet-seat'));
-    ctrl.setAct(null);
+    const assertStillInBathroom = (stepLabel: string) => {
+      const p = ctrl.getPlayer();
+      const rm = ctrl.getOpenWorld().buildingAt(p.x, p.z, p.y);
+      expect(rm?.room.roomId, `${stepLabel}: room`).toBe('bathroom');
+      expect(p.y, `${stepLabel}: elevation`).toBe(startY);
+    };
 
-    const p1 = ctrl.getPlayer();
-    const afterRoom = ctrl.getOpenWorld().buildingAt(p1.x, p1.z, p1.y);
-    expect(afterRoom?.room.roomId).toBe('bathroom');
-    expect(p1.y).toBe(startY);
+    ctrl.setAct(actPlaceFor('shower-booth'));
+    for (let i = 0; i < 60; i++) ctrl.step(0.05, {});
+    assertStillInBathroom('shower-active');
+    ctrl.setAct(null);
+    assertStillInBathroom('shower-cancel');
+
+    ctrl.setAct(actPlaceFor('toilet-seat'));
+    for (let i = 0; i < 60; i++) ctrl.step(0.05, {});
+    assertStillInBathroom('toilet-active');
+    ctrl.setAct(null);
+    assertStillInBathroom('toilet-cancel');
+
+    ctrl.setAct(actPlaceFor('mirror-vanity'));
+    for (let i = 0; i < 60; i++) ctrl.step(0.05, {});
+    assertStillInBathroom('mirror-active');
   });
 });

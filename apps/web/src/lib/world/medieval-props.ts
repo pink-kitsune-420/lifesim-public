@@ -382,15 +382,23 @@ export function medievalVersion(kind: PropKind, w: number, d: number, colors: Pr
         cyl(0, 0.47, 0.06, 0.27, 0.03, '#2b2522'),
         box(0, 0.49, -d / 2 + 0.04, w + 0.1, 0.5, 0.05, OAK),
       ];
-    case 'bath':
+    case 'bath': {
+      const wt = 0.08;
+      const innerW = Math.max(0.4, w - wt * 2);
+      const innerD = Math.max(0.3, d - wt * 2);
       return [
-        cyl(0, 0, 0, d, 0.62, OAK, 1.1),
-        cyl(0, 0.14, 0, d * 1.05, 0.05, IRON),
-        cyl(0, 0.46, 0, d * 1.1, 0.05, IRON),
-        cyl(0, 0.56, 0, d * 1.0, 0.03, WATER),
-        cyl(d * 0.76, 0, 0.06, 0.32, 0.34, OAK, 1.15),
-        box(-d * 0.76, 0, 0, 0.36, 0.22, 0.3, OAK),
+        box(0, 0, 0, w, 0.08, d, OAK),
+        box(0, 0.08, -d / 2 + wt / 2, w, 0.48, wt, OAK),
+        box(0, 0.08, d / 2 - wt / 2, w, 0.48, wt, OAK),
+        box(-w / 2 + wt / 2, 0.08, 0, wt, 0.48, innerD, OAK),
+        box(w / 2 - wt / 2, 0.08, 0, wt, 0.48, innerD, OAK),
+        box(0, 0.48, -d / 2 + wt / 2, w + 0.02, 0.04, wt + 0.02, IRON),
+        box(0, 0.48, d / 2 - wt / 2, w + 0.02, 0.04, wt + 0.02, IRON),
+        box(-w / 2 + wt / 2, 0.48, 0, wt + 0.02, 0.04, innerD + 0.02, IRON),
+        box(w / 2 - wt / 2, 0.48, 0, wt + 0.02, 0.04, innerD + 0.02, IRON),
+        { ...box(0, 0.39, 0, innerW, 0.02, innerD, WATER), glass: true as const },
       ];
+    }
     case 'shower':
       return [
         box(-w / 2 + 0.04, 0, -d / 2 + 0.05, 0.07, 1.9, 0.07, OAK),

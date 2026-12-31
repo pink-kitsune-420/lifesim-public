@@ -1840,6 +1840,14 @@ export class WorldController {
     const { stepped, player, outside } = this;
     const same = stepped.zone === this.zone.zoneId || (stepped.zone.startsWith('outside:') && outside.active);
     if (same && Math.hypot(stepped.x - player.x, stepped.z - player.z) < 0.5) return;
+    if (outside.active) {
+      const elevated = outside.open.floorAt(player.x, player.z, player.y);
+      if (Math.abs(elevated - player.y) < 0.6) {
+        this.height.place(elevated);
+        this.showHeight();
+        return;
+      }
+    }
     this.height.place(this.restAt(player.x, player.z));
   }
 
@@ -2840,6 +2848,8 @@ export class WorldController {
         : this.outside.open.nearestFree(perch.x, perch.z, 0.3, 'foot', this.player.y);
       Object.assign(this.player, { x: landed.x, z: landed.z, posture: 'stand' as const });
       Object.assign(this.outside, { x: this.player.x, z: this.player.z });
+      this.height.place(this.outside.open.floorAt(this.player.x, this.player.z, this.player.y));
+      this.showHeight();
     } else {
       Object.assign(this.player, this.zone.clampPosition(perch.x, perch.z), { posture: 'stand' as const });
       this.noteInside();
