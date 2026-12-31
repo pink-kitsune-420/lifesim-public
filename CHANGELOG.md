@@ -6,6 +6,22 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+## [0.12.2-alpha] - 2026-12-31
+
+### Added
+
+- Added a clickable **Food / Energy / Hygiene** vitals pill in the top bar that jumps straight to the matching home station, plus a collapsible 3D **View & Pose** menu, cleaner mobile HUD stacking, and an accented `[E]` world interaction badge.
+- Upgraded the live **Kitchen & Wardrobe** loop: automatic starter grocery unpacking on first cook, a flattened **`All (N)`** pantry/fridge picker with source tags and `Picked | Clear` bar, a 5-step meal progress bar, emphasized **`Eat & Wash Plate`**, 1-click **Quick Dress** (`Outfit` / `Loungewear` + age-gated `Uncensored (18+)`), and consistent `Done (Esc)` controls across live docks.
+- Added **Nearby Places** and **Nearby People** quick-action chips across 3D and 2D spatial views, direct click-to-talk / `[E]` inline `WorldChat` conversation launching, a **`Starting conversation…`** pending indicator when AI dialogue is connecting, and live venue staff positioned behind espresso and shop counters (e.g., Mara and Jonas at Bean & Bloom) with clickable counter shop stations.
+- Added **Shift Progress** tracking, hourly pay badges, `Quick Finish` on café shifts, consistent `Done (Esc)` exits across all live work domains, 1-click `Go to Work` / `Start Shift` guide chips, **alarm-aware evening/night sleep** waking cleanly at your chosen alarm hour, and a non-blocking **Morning Daily Summary** banner on day transitions showing balance, yesterday's ledger earnings/spend, job/rent reminders, and a 1-click CTA.
+- Added a dedicated **Bathroom Sink** grooming station (`Wash Hands`, `Wash Face`, `Brush Teeth`, `Floss`, `Mouthwash`, `Full Oral Care`, `Facial Cleanser`, `Acne Spot Care` that fades/clears acne skin marks, `Moisturizer`, and `Rag Wash` with basewear/18+ attire toggles), era-adapted sink labels (`Pitcher & Bowl` through `Purification Basin`), 8 buyable toiletries stocked at Corner Market (plus Day-1 starter soap and toothbrush), dental toothache relief, and quick **`Wash Hands (2m)`** on the kitchen sink.
+
+### Fixed
+
+- Fixed harsh cloth-like gradient shading on bare 2D hands in `illustration.ts` so skin-toned bare hands render cleanly with soft shading.
+- Fixed clicking a bathroom sink routing players to the shower by wiring bathroom sinks to the dedicated `'sink'` grooming station anchored directly at the sink/mirror in both 3D and 2D.
+- Fixed Cook Planner overlap below the top guide bar and lifted the mobile seating/resting pill above the bottom action dock with 36px touch targets and a collapsible `More / Adjust` drawer.
+
 ## [0.12.1-alpha] - 2026-12-31
 
 ### Added
