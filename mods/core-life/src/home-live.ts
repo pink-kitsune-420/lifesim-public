@@ -16,9 +16,26 @@ export const ROOM_CLUTTER_FLAG = 'roomClutter';
 
 export type HomeDomain = 'bed' | 'grooming' | 'wardrobe' | 'laundry' | 'tidy' | 'couch';
 export type BedMode = 'nap' | 'sleep' | 'breathe';
+export type RestPoseId = 'seated' | 'lounging' | 'leaning' | 'lying' | 'lying-reclined' | 'sleeping' | 'kneeling' | 'stretching';
 export type GroomingActivity = 'mirror' | 'shower' | 'bath' | 'toilet';
 export type LaundryStage = 'hamper' | 'wash' | 'fold';
-export type CouchPropKind = 'tv' | 'mug' | 'book' | 'phone';
+export type CouchPropKind = 'none' | 'tv' | 'mug' | 'book' | 'phone';
+
+export const BED_REST_POSES: readonly { id: RestPoseId; label: string }[] = [
+  { id: 'seated', label: 'Sit on Edge' },
+  { id: 'lying-reclined', label: 'Recline' },
+  { id: 'lying', label: 'Lie Flat' },
+  { id: 'sleeping', label: 'Sleep' },
+  { id: 'stretching', label: 'Stretch' },
+];
+
+export const COUCH_REST_POSES: readonly { id: RestPoseId; label: string }[] = [
+  { id: 'seated', label: 'Sit Upright' },
+  { id: 'lounging', label: 'Lounge Back' },
+  { id: 'leaning', label: 'Lean' },
+  { id: 'lying-reclined', label: 'Lie Across' },
+  { id: 'kneeling', label: 'Kneel' },
+];
 
 export interface HomeEraLabels {
   bed: string;
@@ -60,6 +77,7 @@ export interface HomeLiveState {
   startedAt: number;
   step: number;
   bedMode?: BedMode;
+  restPose?: RestPoseId;
   alarmHour?: number;
   groomingActivity?: GroomingActivity;
   doorOpen?: boolean;
@@ -399,6 +417,7 @@ export function startBedLive(
     startedAt: game.world.time,
     step: 0,
     bedMode: mode,
+    restPose: mode === 'sleep' ? 'sleeping' : 'lying-reclined',
     alarmHour,
   };
   writeState(game, state);
@@ -868,16 +887,27 @@ export function stepTidyLive(game: Game, actorId: Id = game.player.id, opts?: { 
 
 function couchStepsFor(prop: CouchPropKind, labels: HomeEraLabels): LiveInteractionStep[] {
   const label =
-    prop === 'tv'
-      ? `Watch ${labels.tv}`
-      : prop === 'mug'
-        ? `Sip ${labels.mug.toLowerCase()}`
-        : prop === 'book'
-          ? `Read ${labels.book.toLowerCase()}`
-          : `Check ${labels.phone.toLowerCase()}`;
+    prop === 'none'
+      ? `Sit & rest on ${labels.couch.toLowerCase()}`
+      : prop === 'tv'
+        ? `Watch ${labels.tv}`
+        : prop === 'mug'
+          ? `Sip ${labels.mug.toLowerCase()}`
+          : prop === 'book'
+            ? `Read ${labels.book.toLowerCase()}`
+            : `Check ${labels.phone.toLowerCase()}`;
   const clip = prop === 'mug' ? 'lounge-sip' : prop === 'phone' ? 'type-desk' : 'sit-lean';
   const propKind = prop === 'tv' ? 'lounge-tv' : prop === 'mug' ? 'lounge-mug' : prop === 'phone' ? 'lounge-phone' : 'couch-lounge';
-  return [{ id: 'relax', label, clip, propKind, foley: prop === 'mug' ? 'clink' : 'complete', vfx: prop === 'mug' ? 'steam' : 'none', minutes: 15 }];
+  return [
+    {
+      id: 'relax',
+      label,
+      clip,
+      propKind,
+      ...(prop === 'mug' ? { foley: 'clink' as const, vfx: 'steam' as const } : { vfx: 'none' as const }),
+      minutes: 15,
+    },
+  ];
 }
 
 export function startCouchLive(
@@ -888,7 +918,7 @@ export function startCouchLive(
   const actor = game.world.characters[actorId];
   const placeId = actor?.location ?? game.player.location;
   const labels = homeEraLabelsOf(game.world);
-  const prop: CouchPropKind = opts.prop ?? 'tv';
+  const prop: CouchPropKind = opts.prop ?? 'none';
   const roomId = currentRoomIdOf(game, actorId, opts.roomId);
   const state: HomeLiveState = {
     actorId,
@@ -897,6 +927,7 @@ export function startCouchLive(
     domain: 'couch',
     startedAt: game.world.time,
     step: 0,
+    restPose: 'lounging',
     couchProp: prop,
   };
   writeState(game, state);
@@ -971,6 +1002,48 @@ export function stepCouchLive(game: Game, actorId: Id = game.player.id, _opts?: 
   game.narrate(message, 'info');
   finishDomain(game, actorId);
   return { done: true, state: null, message };
+}
+
+/** Switch the actor's live sitting/resting animation pose without restarting or forcing a minigame. */
+export function setHomeRestPose(game: Game, actorId: Id, pose: RestPoseId): HomeLiveState | null {
+  const cur = homeLiveOf(game.world, actorId);
+  if (!cur || (cur.domain !== 'bed' && cur.domain !== 'couch')) return null;
+  const next: HomeLiveState = { ...cur, restPose: pose };
+  writeState(game, next);
+  return next;
+}
+
+/** Pass restful time on a bed or couch while staying comfortably in place until the player chooses to stand up. */
+export function passTimeResting(
+  game: Game,
+  actorId: Id,
+  kind: 'rest-15m' | 'nap-1h' | 'sleep-alarm' | 'unwind-15m',
+): { ok: boolean; message: string } {
+  const cur = homeLiveOf(game.world, actorId);
+  if (!cur || (cur.domain !== 'bed' && cur.domain !== 'couch')) return { ok: false, message: 'Sit or lie down first.' };
+  const live = liveInteractionOf(game.world, actorId);
+  const hasCompany = Boolean(live?.companionIds?.length);
+  if (kind === 'nap-1h') {
+    game.advance(60);
+    game.addStats(actorId, { 'need.energy': 32 });
+    writeState(game, { ...cur, restPose: 'seated' });
+    return { ok: true, message: 'Rested for an hour and sat up refreshed.' };
+  }
+  if (kind === 'sleep-alarm') {
+    game.advance(420);
+    game.addStats(actorId, { 'need.energy': 75 });
+    addConditionIfRegistered(game, actorId, 'well-rested', 10);
+    writeState(game, { ...cur, restPose: 'seated' });
+    const alarmStr = `${String(cur.alarmHour ?? 7).padStart(2, '0')}:00`;
+    return { ok: true, message: `Slept soundly until your ${alarmStr} alarm.` };
+  }
+  game.advance(15);
+  game.addStats(actorId, {
+    'need.energy': 10,
+    'need.fun': 12,
+    ...(hasCompany ? { 'need.social': 6 } : {}),
+  });
+  return { ok: true, message: kind === 'rest-15m' ? 'Wound down peacefully for 15 minutes.' : 'Relaxed comfortably for 15 minutes.' };
 }
 
 /** Cancel and prune an actor's active live home state cleanly. */

@@ -3,17 +3,26 @@ import { ADULT_AGE, Game, loadMods, type SaveFile } from '@lifesim/engine';
 import {
   activeLiveInteractionsOf,
   advanceLiveInteraction,
+  BED_REST_POSES,
   BUNDLED_MODS,
+  cancelHomeLive,
   cancelLiveInteraction,
+  COUCH_REST_POSES,
   DEFAULT_MODS,
+  homeLiveOf,
   interactionModeOf,
   LIVE_INTERACTIONS_FLAG,
   liveInteractionOf,
   modsForSetting,
   operateDeckMachine,
+  passTimeResting,
   paveTerrainAt,
+  setCouchProp,
+  setHomeRestPose,
   setInteractionMode,
   settingScenarios,
+  startBedLive,
+  startCouchLive,
   startLiveInteraction,
   terrainDeltaAt,
   worldToTerrainCell,
@@ -104,5 +113,42 @@ describe('Live interactions state machine & Phase 1 polish', () => {
     expect(res.ok).toBe(true);
     const c2 = worldToTerrainCell(18, 14);
     expect(terrainDeltaAt(game.world, c2.cx, c2.cy, c2.gx, c2.gz, 0)?.material).toBe('concrete');
+  });
+
+  it('Slice 12e: normalizes sitting & resting with live RestPoseId switching, optional couch prop & zero RNG drift', () => {
+    const { content, game } = bootSetting('city', 612);
+    const pid = game.player.id;
+    const rngBefore = JSON.stringify(game.rng);
+
+    expect(BED_REST_POSES.length).toBeGreaterThanOrEqual(4);
+    expect(COUCH_REST_POSES.length).toBeGreaterThanOrEqual(4);
+
+    // Couch starts with calm lounging & NO forced prop
+    const couch = startCouchLive(game, pid);
+    expect(couch.restPose).toBe('lounging');
+    expect(couch.couchProp).toBe('none');
+    expect(setHomeRestPose(game, pid, 'lying-reclined')?.restPose).toBe('lying-reclined');
+    expect(setHomeRestPose(game, pid, 'seated')?.restPose).toBe('seated');
+    expect(setCouchProp(game, pid, 'book')?.couchProp).toBe('book');
+    expect(passTimeResting(game, pid, 'unwind-15m').ok).toBe(true);
+    // Actor stays comfortably seated after resting — never kicked out by a minigame!
+    expect(homeLiveOf(game.world, pid)?.domain).toBe('couch');
+    cancelHomeLive(game, pid);
+    cancelLiveInteraction(game, pid);
+
+    // Bed starts reclined/sleeping, switches pose live, and naps without ending rest
+    const bed = startBedLive(game, pid, { mode: 'nap' });
+    expect(bed.restPose).toBe('lying-reclined');
+    expect(setHomeRestPose(game, pid, 'sleeping')?.restPose).toBe('sleeping');
+    expect(passTimeResting(game, pid, 'nap-1h').ok).toBe(true);
+    expect(homeLiveOf(game.world, pid)?.restPose).toBe('seated');
+
+    // Zero RNG drift & exact replay parity
+    expect(JSON.stringify(game.rng)).toBe(rngBefore);
+    const replayed = Game.replay(content, game.log);
+    expect(homeLiveOf(replayed.world, pid)?.restPose).toBe('seated');
+
+    cancelHomeLive(game, pid);
+    cancelLiveInteraction(game, pid);
   });
 });
