@@ -16,6 +16,7 @@ export const ROOM_CLUTTER_FLAG = 'roomClutter';
 
 export type HomeDomain = 'bed' | 'grooming' | 'wardrobe' | 'laundry' | 'tidy' | 'couch';
 export type BedMode = 'nap' | 'sleep' | 'breathe';
+export type BedAttireMode = 'outfit' | 'pajamas' | 'underwear';
 export type SeatFurnitureKind = 'chair' | 'armchair' | 'sofa' | 'bench' | 'stool' | 'bed' | 'shower' | 'bath';
 export type RestPoseId =
   'idle' | 'seated' | 'lounging' | 'leaning' | 'lying' | 'lying-reclined' | 'sleeping' | 'kneeling' | 'stretching' | 'reaching';
@@ -87,6 +88,9 @@ export interface HomeLiveState {
   startedAt: number;
   step: number;
   bedMode?: BedMode;
+  blanketOn?: boolean;
+  bedAttire?: BedAttireMode;
+  bedComfortMul?: number;
   restPose?: RestPoseId;
   seatKind?: SeatFurnitureKind;
   seatSlot?: number;
@@ -424,7 +428,7 @@ export function startBedLive(
   const actor = game.world.characters[actorId];
   const placeId = actor?.location ?? game.player.location;
   const labels = homeEraLabelsOf(game.world);
-  const mode: BedMode = opts.mode ?? 'sleep';
+  const mode: BedMode = opts.mode ?? 'nap';
   const alarmHour = Math.max(5, Math.min(10, Math.round(opts.alarmHour ?? 7)));
   const roomId = currentRoomIdOf(game, actorId, opts.roomId);
   const state: HomeLiveState = {
@@ -435,6 +439,9 @@ export function startBedLive(
     startedAt: game.world.time,
     step: 0,
     bedMode: mode,
+    blanketOn: false,
+    bedAttire: 'outfit',
+    bedComfortMul: 1.0,
     restPose: mode === 'sleep' ? 'sleeping' : 'lying-reclined',
     seatKind: opts.seatKind ?? 'bed',
     seatSlot: 0,
@@ -498,6 +505,30 @@ export function setBedAlarm(game: Game, actorId: Id, alarmHour: number): HomeLiv
   if (!cur || cur.domain !== 'bed') return null;
   const clamped = Math.max(5, Math.min(10, Math.round(alarmHour)));
   const next: HomeLiveState = { ...cur, alarmHour: clamped };
+  writeState(game, next);
+  return next;
+}
+
+/** Toggle the optional soft blanket draped over the character on the real bed (zero RNG mutation). */
+export function toggleBedBlanket(game: Game, actorId: Id, on?: boolean): HomeLiveState | null {
+  const cur = homeLiveOf(game.world, actorId);
+  if (!cur || cur.domain !== 'bed') return null;
+  const next: HomeLiveState = { ...cur, blanketOn: on ?? !cur.blanketOn };
+  writeState(game, next);
+  return next;
+}
+
+const BED_ATTIRE_COMFORT: Readonly<Record<BedAttireMode, number>> = {
+  outfit: 1.0,
+  underwear: 1.12,
+  pajamas: 1.18,
+};
+
+/** Switch bedtime attire (`outfit` | `pajamas` | `underwear`) and apply fabric comfort bonus (zero RNG mutation). */
+export function setBedAttire(game: Game, actorId: Id, attire: BedAttireMode): HomeLiveState | null {
+  const cur = homeLiveOf(game.world, actorId);
+  if (!cur || cur.domain !== 'bed') return null;
+  const next: HomeLiveState = { ...cur, bedAttire: attire, bedComfortMul: BED_ATTIRE_COMFORT[attire] ?? 1.0 };
   writeState(game, next);
   return next;
 }
@@ -1091,7 +1122,8 @@ export function tickPassiveHomeRest(game: Game, actorId: Id, dtSec = 2.5): boole
   if (!cur || dtSec <= 0) return false;
   const scale = Math.min(4, dtSec / 2.5);
   if (cur.domain === 'bed') {
-    game.addStats(actorId, { 'need.energy': round1Home(0.8 * scale), 'need.fun': round1Home(0.2 * scale) });
+    const mul = cur.bedComfortMul ?? 1.0;
+    game.addStats(actorId, { 'need.energy': round1Home(0.8 * scale * mul), 'need.fun': round1Home(0.2 * scale) });
     return true;
   }
   if (cur.domain === 'couch') {
@@ -1129,22 +1161,27 @@ export function passTimeResting(
     return { ok: true, message: cur.groomingActivity === 'bath' ? 'Soaked clean and refreshed.' : 'Showered clean and refreshed.' };
   }
   if (kind === 'nap-1h') {
+    const mul = cur.domain === 'bed' ? (cur.bedComfortMul ?? 1.0) : 1.0;
+    const bonusNote = cur.bedAttire === 'pajamas' ? ' (cozy pajamas +18%)' : cur.bedAttire === 'underwear' ? ' (breathable +12%)' : '';
     game.advance(60);
-    game.addStats(actorId, { 'need.energy': 32 });
+    game.addStats(actorId, { 'need.energy': Math.round(32 * mul) });
     writeState(game, { ...cur, restPose: 'seated' });
-    return { ok: true, message: 'Rested for an hour and sat up refreshed.' };
+    return { ok: true, message: `Rested for an hour and sat up refreshed${bonusNote}.` };
   }
   if (kind === 'sleep-alarm') {
+    const mul = cur.domain === 'bed' ? (cur.bedComfortMul ?? 1.0) : 1.0;
+    const bonusNote = cur.bedAttire === 'pajamas' ? ' (cozy pajamas +18%)' : cur.bedAttire === 'underwear' ? ' (breathable +12%)' : '';
     game.advance(420);
-    game.addStats(actorId, { 'need.energy': 75 });
+    game.addStats(actorId, { 'need.energy': Math.round(75 * mul) });
     addConditionIfRegistered(game, actorId, 'well-rested', 10);
     writeState(game, { ...cur, restPose: 'seated' });
     const alarmStr = `${String(cur.alarmHour ?? 7).padStart(2, '0')}:00`;
-    return { ok: true, message: `Slept soundly until your ${alarmStr} alarm.` };
+    return { ok: true, message: `Slept soundly until your ${alarmStr} alarm${bonusNote}.` };
   }
+  const restMul = cur.domain === 'bed' ? (cur.bedComfortMul ?? 1.0) : 1.0;
   game.advance(15);
   game.addStats(actorId, {
-    'need.energy': 10,
+    'need.energy': Math.round(10 * restMul),
     'need.fun': 12,
     ...(hasCompany ? { 'need.social': 6 } : {}),
   });

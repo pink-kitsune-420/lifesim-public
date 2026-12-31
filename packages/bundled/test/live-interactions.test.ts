@@ -8,6 +8,7 @@ import {
   BUNDLED_MODS,
   cancelHomeLive,
   cancelLiveInteraction,
+  clothingComfortOf,
   COUCH_REST_POSES,
   DEFAULT_MODS,
   homeLiveOf,
@@ -18,6 +19,8 @@ import {
   operateDeckMachine,
   passTimeResting,
   paveTerrainAt,
+  registerUnderwearStyle,
+  setBedAttire,
   setCouchProp,
   setHomeRestPose,
   setInteractionMode,
@@ -29,6 +32,8 @@ import {
   startLiveInteraction,
   terrainDeltaAt,
   tickPassiveHomeRest,
+  toggleBedBlanket,
+  underwearStylesFor,
   worldToTerrainCell,
 } from '../src/index';
 
@@ -187,6 +192,50 @@ describe('Live interactions state machine & Phase 1 polish', () => {
     expect(JSON.stringify(game.rng)).toBe(rngBefore);
     const replayed = Game.replay(content, game.log);
     expect(homeLiveOf(replayed.world, pid)?.restPose).toBe('stretching');
+
+    cancelHomeLive(game, pid);
+    cancelLiveInteraction(game, pid);
+  });
+
+  it('Slice 12g: defaults bed to recline, supports blanket toggle, pajamas/underwear comfort bonuses & extension underwear hook', () => {
+    const { content, game } = bootSetting('city', 812);
+    const pid = game.player.id;
+    const rngBefore = JSON.stringify(game.rng);
+
+    const bed = startBedLive(game, pid);
+    expect(bed.restPose).toBe('lying-reclined');
+    expect(bed.blanketOn).toBe(false);
+    expect(bed.bedAttire).toBe('outfit');
+
+    expect(toggleBedBlanket(game, pid)?.blanketOn).toBe(true);
+    expect(setBedAttire(game, pid, 'pajamas')?.bedComfortMul).toBeCloseTo(1.18, 2);
+    const pjNap = passTimeResting(game, pid, 'nap-1h');
+    expect(pjNap.ok).toBe(true);
+    expect(pjNap.message).toMatch(/pajamas/i);
+
+    expect(setBedAttire(game, pid, 'underwear')?.bedComfortMul).toBeCloseTo(1.12, 2);
+    expect(JSON.stringify(game.rng)).toBe(rngBefore);
+    const replayed = Game.replay(content, game.log);
+    expect(homeLiveOf(replayed.world, pid)?.blanketOn).toBe(true);
+    expect(homeLiveOf(replayed.world, pid)?.bedAttire).toBe('underwear');
+
+    // Comfort profiles & extension underwear registry hook
+    expect(clothingComfortOf({ bedAttire: 'pajamas' }).bonusPct).toBe(18);
+    expect(clothingComfortOf({ bedAttire: 'underwear' }).bonusPct).toBe(12);
+    expect(clothingComfortOf({ topStyle: 'parka', bottomStyle: 'jeans', shoeLayer: 'worn' }).bonusPct).toBe(-8);
+
+    const unreg = registerUnderwearStyle({
+      id: 'ext-satin-set',
+      slot: 'bottom',
+      label: 'Satin Extension Bottom',
+      fabric: 'silk',
+      breathability01: 0.92,
+      adultOnly: true,
+    });
+    expect(underwearStylesFor('bottom').some((s) => s.id === 'ext-satin-set')).toBe(false);
+    expect(underwearStylesFor('bottom', { includeAdult: true }).some((s) => s.id === 'ext-satin-set')).toBe(true);
+    unreg();
+    expect(underwearStylesFor('bottom', { includeAdult: true }).some((s) => s.id === 'ext-satin-set')).toBe(false);
 
     cancelHomeLive(game, pid);
     cancelLiveInteraction(game, pid);
