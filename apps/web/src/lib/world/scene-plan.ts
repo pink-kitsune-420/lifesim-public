@@ -316,15 +316,15 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
   };
 
   /** Place it as near to a spot as the room allows. */
-  const fitNear = (kind: PropKind, x: number, z: number, w: number, d: number): PlacedProp | null => {
+  const fitNear = (kind: PropKind, x: number, z: number, w: number, d: number, o?: Parameters<typeof make>[5]): PlacedProp | null => {
     let best: PlacedProp | null = null;
     let least = Infinity;
     for (let pz = minZ + d / 2 + 0.3; pz <= maxZ - d / 2 - 0.1; pz += 0.2)
       for (let px = minX + w / 2 + 0.3; px <= maxX - w / 2 - 0.3; px += 0.2) {
         const far = Math.hypot(px - x, pz - z);
         if (far >= least) continue;
-        const p = make(kind, px, pz, w, d);
-        if (clear(p)) [best, least] = [p, far];
+        const p = make(kind, px, pz, w, d, o);
+        if (clear(p, o?.stationId)) [best, least] = [p, far];
       }
     if (best) props.push(best);
     return best;
@@ -383,6 +383,12 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
       case 'stove':
         add('stove', s.x, backZ(0.64), 0.66, 0.64, o);
         break;
+      case 'fridge': {
+        const existing = props.find((p) => p.kind === 'fridge' && !p.stationId);
+        if (existing) existing.stationId = s.id;
+        else fitNear('fridge', s.x, backZ(0.68), 0.78, 0.68, o);
+        break;
+      }
       case 'sink':
         if (templateKind === 'bathroom') {
           add('vanity', s.x, backZ(0.5), 1.1, 0.5, o);
@@ -391,13 +397,16 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
         break;
       case 'counter': {
         const kind = templateKind === 'bar' ? 'bar-counter' : templateKind === 'cafe' ? 'cafe-counter' : 'shop-counter';
-        add(kind, s.x, Math.max(minZ + 1.05, s.z - 0.72), Math.min(2.9, W * 0.5), 0.62, o);
+        const cz = Math.max(minZ + 1.05, s.z - 0.72);
+        const existing = props.find((p) => p.kind === kind && Math.abs(p.z - cz) < 0.8);
+        if (existing) add(kind, s.x, existing.z, 0.36, 0.3, { ...o, y: existing.h, solid: false });
+        else add(kind, s.x, cz, Math.min(2.9, W * 0.5), 0.62, o);
         break;
       }
       case 'desk':
         if (templateKind === 'clinic') add('exam-bed', s.x + 1.1, Math.max(minZ + 1.05, s.z - 0.3), 0.75, 1.9, o);
         else {
-          add('desk', s.x, Math.max(minZ + 0.36, s.z - 0.66), 1.3, 0.62, o);
+          fitNear('desk', s.x, Math.max(minZ + 0.36, s.z - 0.66), 1.3, 0.62, o);
           if (s.posture === 'sit') add('chair', s.x, s.z, 0.44, 0.44, { turns: 2, solid: false });
         }
         break;
@@ -531,7 +540,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     } else if (place.kind === 'mill') side('sacks', 'left', 0.7, 1.2, 0.8) ?? back('sacks', 0.5, 1.2, 0.8);
   };
   if (kitchen) {
-    fit('fridge', maxX - 0.42, backZ(0.7), 0.76, 0.7);
+    if (!props.some((p) => p.kind === 'fridge')) fit('fridge', maxX - 0.42, backZ(0.7), 0.76, 0.7);
     // Fill every free stretch of the back wall with cupboards.
     const taken = props.filter((p) => p.y === 0 && !p.wall && p.z - p.d / 2 < minZ + 0.2).map((p) => [p.x - p.w / 2, p.x + p.w / 2] as const);
     let x = minX + 0.02;

@@ -931,10 +931,17 @@ export function createBodyAnimationController(opts: {
         addLocalEuler('rThigh', -1.42, -0.04, -0.04);
         addLocalEuler('lShin', 1.45, 0, 0);
         addLocalEuler('rShin', 1.45, 0, 0);
-        addLocalEuler('lUpperArm', -0.1, -0.04, -rollL);
-        addLocalEuler('rUpperArm', -0.1, 0.04, rollR);
-        restForearmOnLap(6, 1, 0.28, 0.42, 0.86);
-        restForearmOnLap(10, -1, 0.28, 0.42, 0.86);
+        if (opts.furnitureFit?.anchor) {
+          addLocalEuler('lUpperArm', -0.18, 0.06, -0.44);
+          addLocalEuler('rUpperArm', -0.18, -0.06, 0.44);
+          addLocalEuler('lForearm', -0.72, -0.24, 0);
+          addLocalEuler('rForearm', -0.72, 0.24, 0);
+        } else {
+          addLocalEuler('lUpperArm', -0.1, -0.04, -rollL);
+          addLocalEuler('rUpperArm', -0.1, 0.04, rollR);
+          restForearmOnLap(6, 1, 0.28, 0.42, 0.86);
+          restForearmOnLap(10, -1, 0.28, 0.42, 0.86);
+        }
       } else if (loop === 'lying') {
         isLying = true;
         bones[0]!.position.y = 0.16;

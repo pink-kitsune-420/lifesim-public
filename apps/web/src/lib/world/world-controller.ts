@@ -1829,7 +1829,8 @@ export class WorldController {
     outside.flying = height.flying;
     outside.deep = height.diving ? Math.max(0, ground - AFLOAT - height.y) : 0;
     // Still in it while climbing out, or on the way under — never inside dry dug pits or underground tunnels.
-    player.water = outside.active && height.y < ground - 0.04 && outside.open.depthAt(player.x, player.z) > 0.04 ? ground : undefined;
+    const inDugPit = Boolean(this.game.world.flags.terrainDeltas && outside.open.isUnderground(player.x, player.z, height.y));
+    player.water = outside.active && height.y < ground - 0.04 && !inDugPit ? ground : undefined;
     this.stepped = { zone: this.zone.zoneId, x: player.x, z: player.z };
   }
 

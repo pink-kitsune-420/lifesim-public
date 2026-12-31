@@ -601,7 +601,8 @@ export function findNearestActivityStation(stations: readonly ActivityStation[],
   let bestDist = maxDistM;
   for (const s of stations) {
     const dist = Math.hypot(s.x - x, s.z - z);
-    if (dist <= Math.min(maxDistM, s.radiusM + 0.25) && dist < bestDist) {
+    const tied = best !== null && Math.abs(dist - bestDist) < 1e-4 && best.kind === 'couch' && s.kind !== 'couch';
+    if (dist <= Math.min(maxDistM, s.radiusM + 0.25) && (dist < bestDist - 1e-4 || tied)) {
       bestDist = dist;
       best = s;
     }

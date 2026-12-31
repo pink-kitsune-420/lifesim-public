@@ -2194,7 +2194,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     seenIds.add(item.id);
     // Strict indoor/outdoor prompt isolation: standing inside a walkable building hides street/utility prompts outside walls.
     if (inWalkableHouse && outdoorOnlyKinds.has(item.kind)) return false;
-    const pairKey = `${item.kind}|${item.label}|${item.verb}`;
+    const pairKey = everything && item.kind === 'station' ? item.id : `${item.kind}|${item.label}|${item.verb}`;
     if (seenPairs.has(pairKey)) return false;
     seenPairs.add(pairKey);
     return true;

@@ -219,7 +219,7 @@ describe('Cross-pack passport snapshot, summon, replay & host safety', () => {
 describe('Live sandbox roleplay rules', () => {
   it('defaults off and leaves standard shop prices and need drains unchanged', () => {
     const game = startCity();
-    expect(sandboxRulesOf(game)).toEqual({ freezeNeeds: false, freeShopping: false });
+    expect(sandboxRulesOf(game)).toEqual({ freezeNeeds: false, freeShopping: false, freeEdit: false });
     const shop = Object.values(game.world.places).find((p) => p.tags.includes('shop:cafe')) ?? Object.values(game.world.places)[0]!;
     const item = game.content.items.all().find((i) => (i.price ?? 0) > 0)!;
     expect(effectiveItemPrice(game, shop.id, item)).toBeGreaterThan(0);

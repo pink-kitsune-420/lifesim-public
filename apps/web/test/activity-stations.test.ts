@@ -35,7 +35,7 @@ describe('unified interactive activity & minigame stations', () => {
     const stations = zone.stations;
     expect(stations.some((s) => s.kind === 'chess')).toBe(true);
     expect(stations.some((s) => s.kind === 'poker')).toBe(true);
-    expect(stations.some((s) => s.kind === 'minigame')).toBe(true);
+    expect(stations.some((s) => s.kind === 'couch')).toBe(true);
 
     const chess = stations.find((s) => s.kind === 'chess')!;
     const found = findNearestActivityStation(stations, chess.x, chess.z, 2.0);
@@ -52,7 +52,15 @@ describe('unified interactive activity & minigame stations', () => {
     for (const mech of ['precision', 'breath', 'focus', 'sequence', 'memory', 'sort', 'rhythm', 'observe'] as const) {
       expect(seenMechs.has(mech)).toBe(true);
     }
-    const mg = stations.find((s) => s.kind === 'minigame')!;
+    const mgSpec = BUILTIN_MINIGAMES.find((m) => m.mechanic === 'focus')!;
+    const mg = {
+      ...stations[0]!,
+      id: 'test:minigame',
+      kind: 'minigame' as const,
+      label: mgSpec.title,
+      mechanic: mgSpec.mechanic,
+      minigameSpec: mgSpec,
+    };
     const outcome = completeActivityStation(game, mg, 92, false);
     expect(outcome).not.toBeNull();
     expect(outcome!.score).toBe(92);

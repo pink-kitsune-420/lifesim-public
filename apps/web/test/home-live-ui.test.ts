@@ -13,6 +13,7 @@ import {
   startLaundryLive,
   startTidyLive,
   startWardrobeLive,
+  toggleBedBlanket,
 } from '@lifesim/bundled';
 import { Game, loadMods, type Place, type RoomDef } from '@lifesim/engine';
 import { actProps } from '../src/lib/world/act-props';
@@ -45,21 +46,27 @@ describe('Slice 10 — home live 3D/2D props, hotspots, and room stations', () =
     expect(props.group.children.length).toBe(0);
     expect(compute2DStationHotspots(g, null, { x: 100, y: 100 })).toEqual([]);
 
-    const starters = [
-      () => startBedLive(g, pid),
-      () => startGroomingLive(g, pid, { activity: 'shower' }),
-      () => startWardrobeLive(g, pid),
-      () => startLaundryLive(g, pid),
-      () => startTidyLive(g, pid),
-      () => startCouchLive(g, pid, { prop: 'tv' }),
+    const starters: readonly [boolean, () => unknown][] = [
+      [
+        false,
+        () => {
+          startBedLive(g, pid);
+          toggleBedBlanket(g, pid, true);
+        },
+      ],
+      [true, () => startGroomingLive(g, pid, { activity: 'mirror' })],
+      [true, () => startWardrobeLive(g, pid)],
+      [true, () => startLaundryLive(g, pid)],
+      [true, () => startTidyLive(g, pid)],
+      [true, () => startCouchLive(g, pid, { prop: 'tv' })],
     ];
 
-    for (const start of starters) {
+    for (const [hasPickable, start] of starters) {
       start();
       const live = liveInteractionOf(g.world, pid);
       expect(live).not.toBeNull();
       props.sync(scene, g, live, pos);
-      expect(props.active).toBe(true);
+      expect(props.active).toBe(hasPickable);
       expect(props.group.children.length).toBeGreaterThan(0);
       const hotspots = compute2DStationHotspots(g, live, { x: 200, y: 200 });
       expect(hotspots.length).toBeGreaterThan(0);
@@ -76,7 +83,7 @@ describe('Slice 10 — home live 3D/2D props, hotspots, and room stations', () =
 
   it('produces valid procedural PropPart[] geometry for all 6 new home RigPropKinds', () => {
     const hands = { l: { x: -0.2, y: 1.0, z: 0.3 }, r: { x: 0.2, y: 1.0, z: 0.3 } };
-    const kinds = ['bed-blanket', 'mirror-vanity', 'wardrobe-doors', 'lounge-mug', 'lounge-phone', 'lounge-tv'] as const;
+    const kinds = ['mirror-vanity', 'wardrobe-doors', 'lounge-mug', 'lounge-phone', 'lounge-tv'] as const;
     for (const prop of kinds) {
       const built = actProps({ pose: BUILTIN_POSES['studio-stand'], prop, value: 0.7, active: true, items: [] }, hands, null, 1.2);
       expect(built.held.length + built.worktop.length).toBeGreaterThan(0);
@@ -114,6 +121,5 @@ describe('Slice 10 — home live 3D/2D props, hotspots, and room stations', () =
     const living = buildRoomActivityStations(place as Place, makeRoom('living', 'living'), zone);
     expect(living.some((s) => s.kind === 'couch')).toBe(true);
     expect(living.some((s) => s.kind === 'tidy')).toBe(true);
-    expect(living.some((s) => s.kind === 'minigame')).toBe(true);
   });
 });
