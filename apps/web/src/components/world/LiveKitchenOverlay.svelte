@@ -1091,10 +1091,10 @@
   .ko-card.ko-planner {
     left: 50%;
     right: auto;
-    top: 50%;
+    top: calc(50% + 1.6rem);
     transform: translate(-50%, -50%);
     width: min(94vw, 32.5rem);
-    max-height: min(82dvh, 42rem);
+    max-height: min(74dvh, 37rem);
     border-color: rgba(240, 196, 106, 0.55);
     box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
   }

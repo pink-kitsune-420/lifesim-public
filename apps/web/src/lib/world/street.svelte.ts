@@ -21,6 +21,7 @@ import {
   bondOf,
   brawlOf,
   callRepairService,
+  currentRoomOf,
   discoverPlace,
   digTerrainAt,
   enterRoom,
@@ -34,6 +35,8 @@ import {
   paveTerrainAt,
   putOnSurface,
   repairStructure,
+  residentDoing,
+  roomsOfPlace,
   shoreTerrainAt,
   type DamageTargetKind,
   STREET,
@@ -109,6 +112,23 @@ export interface RideChoice {
   thing?: LooseThing;
   /** Your own one's id. */
   uid?: string;
+}
+
+export interface NearbyPlaceChip {
+  placeId: string;
+  label: string;
+  distM: number;
+  x: number;
+  z: number;
+  isHome: boolean;
+}
+
+export interface NearbyPersonChip {
+  id: string;
+  label: string;
+  distM: number;
+  x: number;
+  z: number;
 }
 
 /** One thing to do with the animal you're with. */
@@ -190,6 +210,10 @@ export class StreetState {
   area = $state<string | null>(null);
   /** Everything in reach, most relevant first. */
   reach = $state.raw<Interactable[]>([]);
+  nearbyPlaces = $state.raw<readonly NearbyPlaceChip[]>([]);
+  nearbyPeople = $state.raw<readonly NearbyPersonChip[]>([]);
+  private nearbyPlacesKey = '';
+  private nearbyPeopleKey = '';
   rides = $state.raw<RideChoice[]>([]);
   riding = $state<string | null>(null);
   /** What they ride is a boat. */
@@ -398,6 +422,83 @@ export class StreetState {
       if (key !== this.reachKey) {
         this.reachKey = key;
         this.reach = reach;
+      }
+      const places: NearbyPlaceChip[] = [];
+      if (ctrl.isOutside && !this.insideBuilding && !this.riding && !this.area && !this.everything) {
+        const seen = new Map<string, NearbyPlaceChip>();
+        for (const d of ctrl.getOpenWorld().doorsNear(me.x, me.z, 220)) {
+          if (d.wild) continue;
+          const place = game.world.places[d.placeId];
+          if (place?.hidden) continue;
+          const distM = Math.max(0, Math.round(Math.hypot(d.x - me.x, d.z - me.z)));
+          const prev = seen.get(d.placeId);
+          if (!prev || distM < prev.distM) {
+            seen.set(d.placeId, {
+              placeId: d.placeId,
+              label: d.label,
+              distM,
+              x: d.x,
+              z: d.z,
+              isHome: d.placeId === game.player.homeId,
+            });
+          }
+        }
+        places.push(...[...seen.values()].sort((a, b) => a.distM - b.distM).slice(0, 4));
+      }
+      const placesKey = places.map((p) => `${p.placeId}|${p.label}|${p.distM}|${p.isHome ? 1 : 0}`).join('\n');
+      if (placesKey !== this.nearbyPlacesKey) {
+        this.nearbyPlacesKey = placesKey;
+        this.nearbyPlaces = places;
+      }
+      const people: NearbyPersonChip[] = [];
+      if (!this.riding) {
+        const seenIds = new Set<string>();
+        const fromWorld = ctrl
+          .getNpcsPresent()
+          .filter((n) => n.kind === 'npc' && !!game.world.characters[n.id] && Math.abs((n.y ?? 0) - me.y) < 2.2)
+          .map((n) => ({
+            n,
+            dist: Math.hypot(n.x - me.x, n.z - me.z),
+          }))
+          .filter((entry) => entry.dist <= 18)
+          .sort((a, b) => a.dist - b.dist);
+        for (const { n, dist } of fromWorld) {
+          seenIds.add(n.id);
+          people.push({
+            id: n.id,
+            label: shortActorLabel(n.name, !!game.rel(game.player.id, n.id).flags.knowsName),
+            distM: Math.max(0, Math.round(dist)),
+            x: n.x,
+            z: n.z,
+          });
+        }
+        if (!ctrl.isOutside || this.insideBuilding) {
+          const placeId = this.insidePlaceId ?? game.player.location;
+          const place = game.world.places[placeId];
+          const activeRoomId = this.insideBuilding ? this.insideRoomId : currentRoomOf(game, placeId)?.id;
+          const multiRoom = place ? roomsOfPlace(place).length > 1 : false;
+          for (const c of game.presentAt(placeId, game.player.id)) {
+            if (seenIds.has(c.id)) continue;
+            if (multiRoom && activeRoomId) {
+              const doing = residentDoing(game, c.id);
+              if (doing && doing.room.id !== activeRoomId) continue;
+            }
+            seenIds.add(c.id);
+            people.push({
+              id: c.id,
+              label: shortActorLabel(game.displayName(game.player.id, c.id), !!game.rel(game.player.id, c.id).flags.knowsName),
+              distM: 2,
+              x: me.x,
+              z: me.z,
+            });
+          }
+        }
+        people.splice(3);
+      }
+      const peopleKey = people.map((p) => `${p.id}|${p.label}|${p.distM}`).join('\n');
+      if (peopleKey !== this.nearbyPeopleKey) {
+        this.nearbyPeopleKey = peopleKey;
+        this.nearbyPeople = people;
       }
       const water = ctrl.angling ? [waterId(ctrl.angling.spot)] : [];
       const gale = !this.everything && ctrl.isOutside && !ctrl.aloft && isStormy(game.world) ? galeTrees(game, ctrl.getOpenWorld(), me) : [];
@@ -1248,6 +1349,43 @@ export class StreetState {
     } finally {
       this.busy = false;
     }
+  }
+
+  /** Walk toward an outdoor venue door, or step right inside when already nearby. */
+  walkOrEnterPlace(placeId: string): void {
+    const ctrl = this.ctrl;
+    const game = session.game;
+    if (!ctrl || !game || this.busy || session.timedActivity) return;
+    const door = ctrl.getOpenWorld().doorOf(placeId) ?? this.nearbyPlaces.find((p) => p.placeId === placeId);
+    if (!door) {
+      void this.enter(placeId);
+      return;
+    }
+    const me = ctrl.getPlayer();
+    if (Math.hypot(door.x - me.x, door.z - me.z) <= 4.5) {
+      void this.enter(placeId);
+      return;
+    }
+    ctrl.setWalkTarget(door.x, door.z);
+    this.notice = `Walking to ${door.label}…`;
+  }
+
+  /** Walk up to a nearby resident and launch inline in-world conversation when available. */
+  async approachAndTalk(npcId: string): Promise<void> {
+    const ctrl = this.ctrl;
+    const game = session.game;
+    if (!ctrl || !game || this.busy || session.timedActivity) return;
+    this.greet(npcId);
+    const me = ctrl.getPlayer();
+    const npc = ctrl.getNpcsPresent().find((n) => n.id === npcId);
+    if (npc && Math.hypot(npc.x - me.x, npc.z - me.z) > 1.8) ctrl.setWalkTarget(npc.x, npc.z);
+    const talkOpt = game.options(game.player.id).find((o) => o.enabled && o.actionId === 'talk.start' && o.target === npcId);
+    if (talkOpt) {
+      const res = await session.perform(talkOpt.key);
+      if (!res.ok && res.reason) this.notice = res.reason;
+      return;
+    }
+    ui.open('person', null, { id: npcId });
   }
 
   private updateTense(ctrl: WorldController): void {

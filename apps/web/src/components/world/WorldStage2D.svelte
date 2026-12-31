@@ -3998,6 +3998,39 @@
           {/each}
         </div>
       {/if}
+      {#if street.inOpenStreet && !street.area && !street.riding && street.nearbyPlaces.length > 0}
+        <div class="pill-row" role="group" aria-label="Nearby places" data-testid="world-nearby-places">
+          {#each street.nearbyPlaces as p (p.placeId)}
+            <button
+              type="button"
+              class:active={p.distM <= 4}
+              title={p.distM <= 4 ? `Enter ${p.label}` : `Walk to ${p.label} (${p.distM}m)`}
+              onclick={() => {
+                street.walkOrEnterPlace(p.placeId);
+                dirty = true;
+              }}
+            >
+              {p.distM <= 4 ? `Enter ${p.label}` : `${p.label} · ${p.distM}m`}
+            </button>
+          {/each}
+        </div>
+      {/if}
+      {#if !street.riding && street.nearbyPeople.length > 0}
+        <div class="pill-row" role="group" aria-label="People nearby" data-testid="world-nearby-people">
+          {#each street.nearbyPeople as person (person.id)}
+            <button
+              type="button"
+              title={`Talk to ${person.label}`}
+              onclick={() => {
+                void street.approachAndTalk(person.id);
+                dirty = true;
+              }}
+            >
+              Talk: {person.label}
+            </button>
+          {/each}
+        </div>
+      {/if}
     </div>
     <div class="hud-right">
       {#if choreoActiveLabel}

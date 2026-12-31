@@ -3182,6 +3182,29 @@
               {/each}
             </div>
           {/if}
+          {#if street.inOpenStreet && !street.area && !street.riding && street.nearbyPlaces.length > 0}
+            <div class="pill-group" role="group" aria-label="Nearby places" data-testid="world-nearby-places">
+              {#each street.nearbyPlaces as p (p.placeId)}
+                <button
+                  type="button"
+                  class:active={p.distM <= 4}
+                  title={p.distM <= 4 ? `Enter ${p.label}` : `Walk to ${p.label} (${p.distM}m)`}
+                  onclick={() => street.walkOrEnterPlace(p.placeId)}
+                >
+                  {p.distM <= 4 ? `Enter ${p.label}` : `${p.label} · ${p.distM}m`}
+                </button>
+              {/each}
+            </div>
+          {/if}
+          {#if !street.riding && street.nearbyPeople.length > 0}
+            <div class="pill-group" role="group" aria-label="People nearby" data-testid="world-nearby-people">
+              {#each street.nearbyPeople as person (person.id)}
+                <button type="button" title={`Talk to ${person.label}`} onclick={() => void street.approachAndTalk(person.id)}>
+                  Talk: {person.label}
+                </button>
+              {/each}
+            </div>
+          {/if}
           <button
             type="button"
             class="hud-btn hud-controls-toggle"
