@@ -105,10 +105,7 @@
           <button type="button" disabled={going} title="Get the drawing here off the wall" onclick={() => street.wall.scrub()}>Scrub off</button>
         {/if}
       {/if}
-      {#if !street.riding && !street.flying && !street.swimming && !street.adrift && !street.drone && street.treeM === null}
-        {#if street.insideBuilding && !street.held}
-          <button type="button" onclick={() => street.goOutside()}>Go outside</button>
-        {/if}
+      {#if !street.riding && !street.flying && !street.swimming && !street.adrift && !street.drone && street.treeM === null && street.inOpenStreet}
         <button type="button" disabled={!!street.air.jump} title={street.air.jump ?? 'Jump (Space)'} onclick={() => keys.tapJump()}>Jump</button>
       {/if}
       {#if street.drone}
@@ -145,7 +142,7 @@
         <button type="button" title="Hold to go deeper (C)" {...held(-1)}>Down</button>
       {:else if street.swimming}
         <button type="button" title="Hold to dive (C)" {...held(-1)}>Dive</button>
-      {:else if !street.outside}
+      {:else if !street.inOpenStreet}
         {#if !street.held}<button type="button" onclick={() => street.goOutside()}>Go outside</button>{/if}
       {:else if street.riding}
         <span class="speed">
@@ -252,7 +249,7 @@
     position: absolute;
     left: 0.65rem;
     right: 0.65rem;
-    bottom: 3rem;
+    bottom: 3.35rem;
     z-index: 5;
     display: flex;
     flex-direction: column;
@@ -281,13 +278,14 @@
     align-items: center;
     gap: 0.7rem;
     max-width: 100%;
-    padding: 0.45rem 0.75rem;
-    border: 1px solid color-mix(in srgb, var(--sodium) 85%, white);
-    border-radius: 10px;
-    background: color-mix(in srgb, var(--sunken) 94%, transparent);
+    padding: 0.42rem 0.72rem;
+    border: 1px solid var(--glass-border-accent);
+    border-radius: var(--r-md);
+    background: var(--glass-bg-strong);
+    backdrop-filter: var(--glass-blur);
     color: var(--paper);
     font-size: 0.82rem;
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34);
+    box-shadow: var(--glass-shadow);
     transition:
       transform 0.12s ease,
       border-color 0.12s ease;
@@ -312,22 +310,27 @@
   }
   .notice {
     order: -1;
-    padding: 0.3rem 0.65rem;
-    border: 1px solid var(--line);
-    border-radius: 7px;
-    background: color-mix(in srgb, var(--sunken) 92%, transparent);
+    padding: 0.3rem 0.68rem;
+    border: 1px solid var(--glass-border);
+    border-radius: var(--r-pill);
+    background: var(--glass-bg-strong);
+    backdrop-filter: var(--glass-blur);
     color: var(--paper);
     font-size: 0.76rem;
+    box-shadow: var(--glass-pill-shadow);
   }
   .breath {
     display: flex;
     align-items: center;
     gap: 0.35rem;
-    padding: 0.3rem 0.55rem;
-    border-radius: 7px;
-    background: color-mix(in srgb, var(--sunken) 92%, transparent);
+    padding: 0.3rem 0.58rem;
+    border: 1px solid var(--glass-border);
+    border-radius: var(--r-pill);
+    background: var(--glass-bg-strong);
+    backdrop-filter: var(--glass-blur);
     color: var(--paper);
     font-size: 0.74rem;
+    box-shadow: var(--glass-pill-shadow);
   }
   .breath i {
     width: 5.5rem;
@@ -361,13 +364,24 @@
   }
   button,
   .speed {
-    padding: 0.3rem 0.6rem;
-    border: 1px solid rgba(255, 255, 255, 0.22);
-    border-radius: 7px;
-    background: rgba(15, 23, 42, 0.8);
-    color: #f1f5f9;
-    font-size: 0.74rem;
+    min-height: 36px;
+    padding: 0.28rem 0.68rem;
+    border: 1px solid var(--glass-border);
+    border-radius: var(--r-pill);
+    background: var(--glass-bg-strong);
+    backdrop-filter: var(--glass-blur);
+    color: var(--paper);
+    font-size: 0.76rem;
+    font-weight: 600;
     white-space: nowrap;
+    box-shadow: var(--glass-pill-shadow);
+    transition:
+      background 0.14s ease,
+      border-color 0.14s ease;
+  }
+  button:hover:enabled {
+    background: var(--glass-bg-hover);
+    border-color: var(--sodium);
   }
   button {
     cursor: pointer;
@@ -381,6 +395,10 @@
     background: var(--sodium);
     color: var(--ink-on-accent);
     font-weight: 700;
+  }
+  button.primary:hover:enabled {
+    background: color-mix(in srgb, var(--sodium) 90%, white);
+    border-color: transparent;
   }
   @media (pointer: coarse) {
     .kbd {
@@ -401,6 +419,9 @@
       align-items: flex-end;
       left: 6.25rem;
       bottom: 3.6rem;
+    }
+    button {
+      min-height: var(--hud-touch-mobile);
     }
     .prompts {
       flex-direction: column;

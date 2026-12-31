@@ -1047,11 +1047,23 @@
     right: 0.65rem;
     z-index: var(--z-float);
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     justify-content: flex-end;
-    gap: 0.28rem;
+    align-items: center;
+    gap: 0.16rem;
+    padding: 0.22rem;
+    border-radius: var(--r-pill);
+    border: 1px solid var(--glass-border);
+    background: var(--glass-bg-strong);
+    backdrop-filter: var(--glass-blur);
+    box-shadow: var(--glass-pill-shadow);
     pointer-events: auto;
-    max-width: calc(100% - 6rem);
+    max-width: calc(100% - 1.3rem);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .visual-mode-utilities::-webkit-scrollbar {
+    display: none;
   }
   .visual-mode-utilities.vn-pos {
     bottom: auto;
@@ -1068,20 +1080,31 @@
       bottom: auto;
       top: 5.7rem;
       right: 0.45rem;
-      max-width: none;
+      max-width: calc(100% - 0.9rem);
     }
   }
   .vm-btn {
-    min-height: 32px;
-    padding: 0.22rem 0.58rem;
-    border-radius: var(--r-md);
-    border: 1px solid var(--line);
-    background: color-mix(in srgb, var(--sunken) 88%, transparent);
+    flex: none;
+    min-height: 34px;
+    padding: 0.22rem 0.68rem;
+    border-radius: var(--r-pill);
+    border: 1px solid transparent;
+    background: transparent;
     color: var(--paper);
     font-size: var(--t-xs);
     font-weight: 650;
     cursor: pointer;
-    backdrop-filter: blur(6px);
+    white-space: nowrap;
+    transition:
+      background 0.14s ease,
+      border-color 0.14s ease,
+      color 0.14s ease;
+  }
+  @media (max-width: 640px) {
+    .vm-btn {
+      min-height: var(--hud-touch-mobile);
+      padding: 0.22rem 0.56rem;
+    }
   }
   @media (pointer: coarse) {
     .vm-btn {
@@ -1090,15 +1113,18 @@
     }
   }
   .vm-btn:hover {
-    border-color: var(--sodium);
+    background: var(--glass-bg-hover);
+    border-color: var(--glass-border);
   }
   .vm-btn.active {
     background: var(--sodium);
     color: var(--ink-on-accent);
     border-color: transparent;
+    font-weight: 700;
   }
   .vm-btn.badge-btn {
-    border-color: var(--sodium);
+    border-color: var(--glass-border-accent);
+    color: var(--sodium);
   }
   .stage-drawer {
     position: absolute;

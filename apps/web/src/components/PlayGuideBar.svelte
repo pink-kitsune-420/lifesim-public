@@ -3,6 +3,7 @@
   import {
     dirtyDishesAt,
     interactionModeOf,
+    liveInteractionOf,
     openKitchenPickerLive,
     placeVenueKind,
     startBedLive,
@@ -17,6 +18,9 @@
   import { session } from '../lib/session.svelte';
   import { isWalkableWorldMode, ui } from '../lib/ui.svelte';
   import { isOnStreet } from '../lib/world/world-controller';
+
+  const isVisualWorld = $derived(ui.worldViewMode !== 'text');
+  const liveActive = $derived(Boolean(session.version >= 0 && session.game && liveInteractionOf(session.game.world, session.game.player.id)));
 
   interface Suggestion {
     id: string;
@@ -216,20 +220,25 @@
   });
 </script>
 
-{#if info && info.dayNum <= 3 && !ui.guideDismissed}
-  <section class="guide-bar" data-testid="play-guide-bar" aria-label="Quick guide and suggested next steps">
+{#if info && info.dayNum <= 3 && !ui.guideDismissed && !(isVisualWorld && liveActive)}
+  <section
+    class="guide-bar"
+    class:floating={isVisualWorld}
+    data-testid="play-guide-bar"
+    aria-label={isVisualWorld ? 'Suggested next goal' : 'Quick guide and suggested next steps'}
+  >
     <div class="gb-top">
       <div class="gb-chips">
-        <span class="gb-kicker">Day {info.dayNum} Guide</span>
-        {#each info.suggestions as s (s.id)}
-          <button type="button" class="gb-chip" onclick={(e) => s.run(e.currentTarget)}>
+        <span class="gb-kicker">{isVisualWorld ? `Day ${info.dayNum}` : `Day ${info.dayNum} Guide`}</span>
+        {#each info.suggestions as s, idx (s.id)}
+          <button type="button" class="gb-chip" class:secondary={isVisualWorld && idx > 0} onclick={(e) => s.run(e.currentTarget)}>
             <strong>{s.label}</strong>
             <span>{s.hint}</span>
           </button>
         {/each}
       </div>
       <button type="button" class="gb-dismiss" data-testid="play-guide-dismiss" onclick={() => ui.dismissGuide()} aria-label="Hide quick guide">
-        Hide
+        {isVisualWorld ? '×' : 'Hide'}
       </button>
     </div>
   </section>
@@ -242,6 +251,19 @@
     border-bottom: 1px solid color-mix(in srgb, var(--sodium) 24%, var(--line));
     background: color-mix(in srgb, var(--raised) 88%, var(--sunken));
   }
+  .guide-bar.floating {
+    position: fixed;
+    bottom: 0.65rem;
+    left: 0.65rem;
+    z-index: var(--z-float);
+    max-width: min(30rem, calc(100vw - 26rem));
+    padding: 0.24rem 0.34rem 0.24rem 0.65rem;
+    border: 1px solid var(--glass-border-accent);
+    border-radius: var(--r-pill);
+    background: var(--glass-bg-strong);
+    backdrop-filter: var(--glass-blur);
+    box-shadow: var(--glass-pill-shadow);
+  }
   .gb-top {
     display: flex;
     align-items: center;
@@ -249,11 +271,20 @@
     gap: 0.45rem;
     flex-wrap: wrap;
   }
+  .guide-bar.floating .gb-top {
+    flex-wrap: nowrap;
+    gap: 0.32rem;
+  }
   .gb-chips {
     display: flex;
     align-items: center;
     gap: 0.38rem;
     flex-wrap: wrap;
+  }
+  .guide-bar.floating .gb-chips {
+    flex-wrap: nowrap;
+    min-width: 0;
+    gap: 0.3rem;
   }
   .gb-kicker {
     font-size: 0.7rem;
@@ -262,6 +293,7 @@
     letter-spacing: 0.06em;
     color: var(--sodium);
     margin-right: 0.15rem;
+    white-space: nowrap;
   }
   .gb-chip {
     display: inline-flex;
@@ -275,6 +307,20 @@
     color: var(--paper);
     font-size: 0.76rem;
     cursor: pointer;
+    transition:
+      background 0.14s ease,
+      border-color 0.14s ease;
+  }
+  .guide-bar.floating .gb-chip {
+    border-color: var(--glass-border);
+    background: rgb(255 255 255 / 0.06);
+    white-space: nowrap;
+    min-height: 32px;
+    padding: 0.18rem 0.58rem;
+  }
+  .guide-bar.floating .gb-chip:hover {
+    background: var(--glass-bg-hover);
+    border-color: var(--sodium);
   }
   .gb-chip:hover {
     border-color: var(--sodium);
@@ -296,33 +342,69 @@
     font-size: 0.72rem;
     cursor: pointer;
   }
+  .guide-bar.floating .gb-dismiss {
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
+    border-radius: var(--r-pill);
+    border-color: transparent;
+    font-size: 0.95rem;
+    line-height: 1;
+    display: inline-grid;
+    place-items: center;
+  }
   .gb-dismiss:hover {
     color: var(--paper);
     border-color: var(--paper);
   }
+  .guide-bar.floating .gb-dismiss:hover {
+    background: var(--glass-bg-hover);
+    border-color: transparent;
+  }
+  @media (max-width: 1024px) {
+    .guide-bar.floating {
+      max-width: calc(100vw - 1.2rem);
+    }
+    .guide-bar.floating .gb-chip.secondary {
+      display: none;
+    }
+  }
   @media (max-width: 860px) {
-    .guide-bar {
+    .guide-bar:not(.floating) {
       padding: 0.22rem 0.5rem;
       margin: 0;
     }
-    .gb-top {
+    .guide-bar:not(.floating) .gb-top {
       flex-wrap: nowrap;
     }
-    .gb-chips {
+    .guide-bar:not(.floating) .gb-chips {
       flex: 1;
       min-width: 0;
       flex-wrap: nowrap;
       overflow-x: auto;
       scrollbar-width: none;
     }
-    .gb-chips::-webkit-scrollbar {
+    .guide-bar:not(.floating) .gb-chips::-webkit-scrollbar {
       display: none;
     }
-    .gb-chip,
-    .gb-dismiss {
+    .guide-bar:not(.floating) .gb-chip,
+    .guide-bar:not(.floating) .gb-dismiss {
       flex: none;
       white-space: nowrap;
       min-height: 36px;
+    }
+    .guide-bar.floating {
+      bottom: 6.05rem;
+      left: 0.5rem;
+      max-width: calc(100vw - 1rem);
+      padding: 0.2rem 0.28rem 0.2rem 0.65rem;
+    }
+    .guide-bar.floating .gb-chip,
+    .guide-bar.floating .gb-dismiss {
+      min-height: var(--hud-touch-mobile);
+    }
+    .guide-bar.floating .gb-dismiss {
+      min-width: var(--hud-touch-mobile);
     }
   }
   @media (max-height: 440px) {

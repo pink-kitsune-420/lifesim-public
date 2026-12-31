@@ -158,6 +158,7 @@
 
 <header
   class="top"
+  class:visual-mode={ui.worldViewMode !== 'text'}
   class:recording={observer.enabled}
   bind:this={headerEl}
   style:--sky-top={v.sky.top}
@@ -355,7 +356,7 @@
     {#if !statsOpenOnDesktop}
       <button
         type="button"
-        class="status-control"
+        class="status-control stats-btn-compact"
         aria-expanded={ui.narrow ? ui.pop?.kind === 'stats' : false}
         onclick={(e) => (ui.narrow ? ui.open('stats', e.currentTarget) : workspace.update('life.stats', { open: true }))}
       >
@@ -584,11 +585,12 @@
     align-items: center;
     justify-content: space-between;
     flex-wrap: nowrap;
-    gap: 0.45rem 0.7rem;
-    min-height: 3rem;
-    padding: 0.34rem 0.9rem;
+    gap: 0.35rem 0.55rem;
+    min-height: 2.75rem;
+    padding: 0.28rem 0.75rem;
     color: var(--sky-ink);
     background: linear-gradient(180deg, var(--sky-top), var(--sky-horizon));
+    border-bottom: 1px solid color-mix(in srgb, var(--ink-on-accent) 16%, transparent);
     transition: background 1.2s ease;
   }
   .when {
@@ -762,13 +764,16 @@
   .end {
     display: flex;
     align-items: center;
-    gap: 0.4rem;
+    gap: 0.36rem;
     margin-left: auto;
     flex: 0 0 auto;
   }
   .wallet {
     font-weight: 700;
-    font-size: 0.95rem;
+    font-size: 0.9rem;
+    padding: 0.14rem 0.48rem;
+    border-radius: var(--r-pill);
+    background: rgb(0 0 0 / 0.14);
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }
@@ -817,10 +822,11 @@
     min-width: 13.5rem;
     padding: 0.55rem;
     border-radius: var(--r-md);
-    border: 1px solid var(--line);
-    background: var(--raised);
+    border: 1px solid var(--glass-border);
+    background: var(--glass-bg-strong);
+    backdrop-filter: var(--glass-blur);
     color: var(--paper);
-    box-shadow: var(--modal-shadow);
+    box-shadow: var(--glass-shadow);
     display: flex;
     flex-direction: column;
     gap: 0.42rem;
@@ -944,6 +950,29 @@
   @media (min-width: 1121px) {
     .menu-sep,
     .mp-item {
+      display: none;
+    }
+  }
+
+  /* On wide desktop, the clickable vitals pill already opens Stats. */
+  @media (min-width: 1081px) {
+    .stats-btn-compact {
+      display: none;
+    }
+  }
+
+  /* Keep the visual-mode top bar crisp and uncrowded around 1280px. */
+  @media (max-width: 1480px) {
+    .top.visual-mode .weather {
+      display: none;
+    }
+    .state:has(.chip + .chip) .mood {
+      display: none;
+    }
+  }
+
+  @media (max-width: 1360px) {
+    .top.visual-mode .mood {
       display: none;
     }
   }

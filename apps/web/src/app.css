@@ -38,6 +38,15 @@
   --r-md: 10px;
   --r-lg: 14px;
   --r-pill: 999px;
+  --glass-bg: color-mix(in srgb, #141822 76%, transparent);
+  --glass-bg-strong: color-mix(in srgb, #141822 88%, transparent);
+  --glass-bg-hover: color-mix(in srgb, #232a3b 88%, transparent);
+  --glass-border: rgb(255 255 255 / 0.14);
+  --glass-border-accent: color-mix(in srgb, var(--sodium) 58%, rgb(255 255 255 / 0.24));
+  --glass-blur: blur(12px) saturate(135%);
+  --glass-shadow: 0 10px 28px rgb(0 0 0 / 0.36), inset 0 1px 0 rgb(255 255 255 / 0.08);
+  --glass-pill-shadow: 0 4px 14px rgb(0 0 0 / 0.28), inset 0 1px 0 rgb(255 255 255 / 0.08);
+  --hud-touch-mobile: 2.5rem;
   --modal-backdrop: rgb(8 11 19 / 0.86);
   --scrim: var(--modal-backdrop);
   --modal-shadow: 0 26px 68px rgb(0 0 0 / 0.72);
@@ -105,6 +114,11 @@ html[data-contrast='high'] {
   --bad: #f49585;
   --info: #8ec9f5;
   --violet: #c7b2f8;
+  --glass-bg: #12151d;
+  --glass-bg-strong: #0e1118;
+  --glass-bg-hover: #222734;
+  --glass-border: #838ea6;
+  --glass-blur: none;
 }
 
 html,
