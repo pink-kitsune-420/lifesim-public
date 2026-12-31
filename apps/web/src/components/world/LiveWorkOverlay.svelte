@@ -28,6 +28,7 @@
   import { session } from '../../lib/session.svelte';
   import { ui } from '../../lib/ui.svelte';
   import { atmosphereAudio } from '../../lib/world/atmosphere-audio';
+  import WorldStationCard from './WorldStationCard.svelte';
 
   const PLAY_MODES: readonly { id: WorldVerbPlayMode; label: string }[] = [
     { id: 'hands-on', label: 'Hands-On' },
@@ -201,206 +202,194 @@
 <svelte:window onkeydown={onWorkKeyDown} />
 
 {#if view}
-  <aside class="work-dock" class:collapsed={dockCollapsed} aria-label={view.domainTitle} data-testid="live-work-overlay">
-    <div class="wd-head">
-      <button type="button" class="wd-toggle" onclick={() => (dockCollapsed = !dockCollapsed)} aria-expanded={!dockCollapsed}>
-        <strong>{view.domainTitle}</strong>
-        <span>{dockCollapsed ? 'Expand' : 'Hide'}</span>
-      </button>
+  <WorldStationCard title={view.domainTitle} bind:collapsed={dockCollapsed} testId="live-work-overlay" onClose={exitWork}>
+    {#snippet headerMeta()}
+      {#if view.payBadge && view.work.domain !== 'workout'}
+        <strong class="wd-pay">{view.payBadge}</strong>
+      {/if}
+    {/snippet}
+
+    <div class="wd-progress-head" data-testid="work-progress-bar">
+      <span>{view.work.domain === 'workout' ? 'Set' : 'Step'} {view.stepNum}/{view.totalSteps}</span>
+      <span>{view.pct}%</span>
+    </div>
+    <div class="wd-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={view.pct}>
+      <i style="width:{view.pct}%"></i>
+    </div>
+    <div class="wsc-section-label">Work Style</div>
+    <div class="wsc-pills" role="group" aria-label="Work style">
+      {#each PLAY_MODES as pm}
+        <button type="button" class="wsc-pill" class:active={view.work.playMode === pm.id} onclick={() => pickPlayMode(pm.id)}>
+          {pm.label}
+        </button>
+      {/each}
     </div>
 
-    {#if !dockCollapsed}
-      <div class="wd-body">
-        <div class="wd-progress-head" data-testid="work-progress-bar">
-          <span>{view.work.domain === 'workout' ? 'Set' : 'Step'} {view.stepNum}/{view.totalSteps}</span>
-          {#if view.payBadge && view.work.domain !== 'workout'}
-            <strong class="wd-pay">{view.payBadge}</strong>
-          {/if}
-        </div>
-        <div class="wd-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={view.pct}>
-          <i style="width:{view.pct}%"></i>
-        </div>
-        <div class="wd-pills" role="group" aria-label="WorldVerb play mode">
-          {#each PLAY_MODES as pm}
-            <button type="button" class:active={view.work.playMode === pm.id} onclick={() => pickPlayMode(pm.id)}>{pm.label}</button>
+    {#if view.roles.length > 0 && view.work.domain !== 'workout'}
+      <label class="wd-row">
+        <span>Role</span>
+        <select value={view.work.roleId ?? view.activeRole?.id ?? ''} onchange={pickRole} aria-label="Job role">
+          {#each view.roles as r}
+            <option value={r.id}>{r.title} (€{r.wagePerHour}/h)</option>
           {/each}
-        </div>
+        </select>
+      </label>
+    {/if}
 
-        {#if view.roles.length > 0 && view.work.domain !== 'workout'}
-          <label class="wd-row">
-            <span>Role</span>
-            <select value={view.work.roleId ?? view.activeRole?.id ?? ''} onchange={pickRole} aria-label="Job role">
-              {#each view.roles as r}
-                <option value={r.id}>{r.title} (€{r.wagePerHour}/h)</option>
-              {/each}
-            </select>
-          </label>
+    {#if view.work.domain === 'workstation'}
+      <label class="wd-row">
+        <span>Station</span>
+        <select value={view.work.workstationDefId ?? ''} onchange={pickWs} aria-label="Workstation">
+          {#each view.workstations as ws}
+            <option value={ws.id}>{ws.label}</option>
+          {/each}
+        </select>
+      </label>
+      {#if view.processes.length > 0}
+        <label class="wd-row">
+          <span>Batch</span>
+          <select value={view.work.processId ?? ''} onchange={pickProc} aria-label="Process batch">
+            {#each view.processes as p}
+              <option value={p.id}>{p.label}</option>
+            {/each}
+          </select>
+        </label>
+      {/if}
+      <div class="wd-meta">
+        Stock: {view.work.stockStaged ? 'Staged on bench' : 'Ready to stage'} · Batches: {view.work.batchesDone}
+      </div>
+      <div class="wsc-tiles">
+        <button type="button" class="wsc-tile primary" onclick={() => advanceWs(false)}>
+          <span class="wsc-tile-head">
+            {view.work.playMode === 'managed'
+              ? 'Run Shift'
+              : view.work.playMode === 'queued'
+                ? 'Queue Batch'
+                : view.work.step >= 2
+                  ? 'Collect Batch'
+                  : 'Work Step'}
+          </span>
+          <span class="wsc-tile-sub">Step {view.stepNum}/{view.totalSteps}</span>
+        </button>
+        {#if !view.work.stockStaged && view.work.playMode === 'hands-on'}
+          <button type="button" class="wsc-tile" onclick={doStageStock}>
+            <span class="wsc-tile-head">Stage Stock</span>
+            <span class="wsc-tile-sub">Prepare bench</span>
+          </button>
         {/if}
-
-        {#if view.work.domain === 'workstation'}
-          <label class="wd-row">
-            <span>Station</span>
-            <select value={view.work.workstationDefId ?? ''} onchange={pickWs} aria-label="Workstation">
-              {#each view.workstations as ws}
-                <option value={ws.id}>{ws.label}</option>
-              {/each}
-            </select>
-          </label>
-          {#if view.processes.length > 0}
-            <label class="wd-row">
-              <span>Batch</span>
-              <select value={view.work.processId ?? ''} onchange={pickProc} aria-label="Process batch">
-                {#each view.processes as p}
-                  <option value={p.id}>{p.label}</option>
-                {/each}
-              </select>
-            </label>
-          {/if}
-          <div class="wd-meta">
-            Stock: {view.work.stockStaged ? 'Staged on bench' : 'Ready to stage'} · Batches: {view.work.batchesDone}
-          </div>
-          <div class="wd-actions">
-            {#if !view.work.stockStaged && view.work.playMode === 'hands-on'}
-              <button type="button" onclick={doStageStock}>Stage Stock</button>
-            {/if}
-            <button type="button" class="primary" onclick={() => advanceWs(false)}>
-              {view.work.playMode === 'managed'
-                ? 'Run Shift'
-                : view.work.playMode === 'queued'
-                  ? 'Queue Batch'
-                  : view.work.step >= 2
-                    ? 'Collect Batch'
-                    : 'Work Step'}
-            </button>
-            <button type="button" onclick={() => advanceWs(true)}>Finish</button>
-            <button type="button" data-testid="work-live-done-btn" onclick={exitWork}>Done (Esc)</button>
-          </div>
-        {:else if view.work.domain === 'cafe-bar'}
-          <div class="wd-pills" role="group" aria-label="Counter mode">
-            <button type="button" class:active={view.work.cafeMode === 'barista'} onclick={() => pickCafeMode('barista')}>Barista Pour</button>
-            <button type="button" class:active={view.work.cafeMode === 'shop-clerk'} onclick={() => pickCafeMode('shop-clerk')}>Shop Clerk</button>
-          </div>
-          <div class="wd-meta">{view.work.drinkKind ?? view.labels.drink}</div>
-          <div class="wd-actions">
-            <button type="button" class="primary" onclick={() => advanceCafe(false)}>
-              {view.work.playMode === 'managed'
-                ? 'Run Shift'
-                : view.work.step === 0
-                  ? view.work.cafeMode === 'shop-clerk'
-                    ? 'Restock'
-                    : 'Pour Drink'
-                  : view.work.step === 1
-                    ? 'Serve Patron'
-                    : 'Ring Up Till'}
-            </button>
-            <button type="button" data-testid="work-quick-finish-btn" onclick={() => advanceCafe(true)}>Quick Finish</button>
-            <button type="button" onclick={() => ui.open('shop', null)}>Shop Menu</button>
-            <button type="button" data-testid="work-live-done-btn" onclick={exitWork}>Done (Esc)</button>
-          </div>
-        {:else if view.work.domain === 'desk'}
-          <div class="wd-pills" role="group" aria-label="Desk activity">
-            <button type="button" class:active={view.work.deskMode === 'computer'} onclick={() => pickDeskMode('computer')}>Computer</button>
-            <button type="button" class:active={view.work.deskMode === 'study'} onclick={() => pickDeskMode('study')}>Study</button>
-            <button type="button" class:active={view.work.deskMode === 'ledger'} onclick={() => pickDeskMode('ledger')}>Ledger</button>
-          </div>
-          <div class="wd-meta">
-            {#if view.work.deskMode === 'study'}
-              Skill focus: {(view.work.studySkillId ?? 'skill.making').replace(/^skill\./, '')}
-            {:else if view.work.deskMode === 'ledger'}
-              Balance books &amp; accounts
-            {:else}
-              Remote freelance work block
-            {/if}
-          </div>
-          <div class="wd-actions">
-            <button type="button" class="primary" onclick={() => advanceDesk(false)}>
-              {view.work.step >= 1 ? 'Complete Block' : 'Work Step'}
-            </button>
-            <button type="button" onclick={() => advanceDesk(true)}>Finish</button>
-            <button type="button" data-testid="work-live-done-btn" onclick={exitWork}>Done (Esc)</button>
-          </div>
-        {:else if view.work.domain === 'workout'}
-          <div class="wd-pills" role="group" aria-label="Training mode">
-            <button type="button" class:active={view.work.workoutMode === 'weights'} onclick={() => pickWorkoutMode('weights')}>
-              {view.labels.weights}
-            </button>
-            <button type="button" class:active={view.work.workoutMode === 'yoga'} onclick={() => pickWorkoutMode('yoga')}>{view.labels.yoga}</button>
-            <button type="button" class:active={view.work.workoutMode === 'sparring'} onclick={() => pickWorkoutMode('sparring')}>
-              {view.labels.sparring}
-            </button>
-          </div>
-          <div class="wd-meta">Reps completed: {view.work.repsDone ?? 0}</div>
-          <div class="wd-actions">
-            <button type="button" class="primary" onclick={() => advanceWorkout(false)}>
-              {view.work.step >= 1 ? 'Finish Set' : 'Next Set'}
-            </button>
-            <button type="button" onclick={() => ui.open('train', null)}>Workout Planner</button>
-            <button type="button" data-testid="work-live-done-btn" onclick={exitWork}>Done (Esc)</button>
-          </div>
-        {/if}
-
-        {#if notice}
-          <p class="wd-notice" aria-live="polite">{notice}</p>
+        <button type="button" class="wsc-tile" onclick={() => advanceWs(true)}>
+          <span class="wsc-tile-head">Finish</span>
+          <span class="wsc-tile-sub">Complete batch</span>
+        </button>
+      </div>
+      <div class="wsc-footer">
+        <button type="button" class="wsc-pill" data-testid="work-live-done-btn" onclick={exitWork}>Done (Esc)</button>
+      </div>
+    {:else if view.work.domain === 'cafe-bar'}
+      <div class="wsc-pills" role="group" aria-label="Counter mode">
+        <button type="button" class="wsc-pill" class:active={view.work.cafeMode === 'barista'} onclick={() => pickCafeMode('barista')}>
+          Barista Pour
+        </button>
+        <button type="button" class="wsc-pill" class:active={view.work.cafeMode === 'shop-clerk'} onclick={() => pickCafeMode('shop-clerk')}>
+          Shop Clerk
+        </button>
+      </div>
+      <div class="wd-meta">{view.work.drinkKind ?? view.labels.drink}</div>
+      <div class="wsc-tiles">
+        <button type="button" class="wsc-tile primary" onclick={() => advanceCafe(false)}>
+          <span class="wsc-tile-head">
+            {view.work.playMode === 'managed'
+              ? 'Run Shift'
+              : view.work.step === 0
+                ? view.work.cafeMode === 'shop-clerk'
+                  ? 'Restock'
+                  : 'Pour Drink'
+                : view.work.step === 1
+                  ? 'Serve Patron'
+                  : 'Ring Up Till'}
+          </span>
+          <span class="wsc-tile-sub">Step {view.stepNum}/{view.totalSteps}</span>
+        </button>
+        <button type="button" class="wsc-tile" data-testid="work-quick-finish-btn" onclick={() => advanceCafe(true)}>
+          <span class="wsc-tile-head">Quick Finish</span>
+          <span class="wsc-tile-sub">Complete order</span>
+        </button>
+        <button type="button" class="wsc-tile span-2" onclick={() => ui.open('shop', null)}>
+          <span class="wsc-tile-head">Shop Menu</span>
+          <span class="wsc-tile-sub">Browse counter catalog</span>
+        </button>
+      </div>
+      <div class="wsc-footer">
+        <button type="button" class="wsc-pill" data-testid="work-live-done-btn" onclick={exitWork}>Done (Esc)</button>
+      </div>
+    {:else if view.work.domain === 'desk'}
+      <div class="wsc-pills" role="group" aria-label="Desk activity">
+        <button type="button" class="wsc-pill" class:active={view.work.deskMode === 'computer'} onclick={() => pickDeskMode('computer')}>
+          Computer
+        </button>
+        <button type="button" class="wsc-pill" class:active={view.work.deskMode === 'study'} onclick={() => pickDeskMode('study')}> Study </button>
+        <button type="button" class="wsc-pill" class:active={view.work.deskMode === 'ledger'} onclick={() => pickDeskMode('ledger')}> Ledger </button>
+      </div>
+      <div class="wd-meta">
+        {#if view.work.deskMode === 'study'}
+          Skill focus: {(view.work.studySkillId ?? 'skill.making').replace(/^skill\./, '')}
+        {:else if view.work.deskMode === 'ledger'}
+          Balance books &amp; accounts
+        {:else}
+          Remote freelance work block
         {/if}
       </div>
+      <div class="wsc-tiles">
+        <button type="button" class="wsc-tile primary" onclick={() => advanceDesk(false)}>
+          <span class="wsc-tile-head">{view.work.step >= 1 ? 'Complete Block' : 'Work Step'}</span>
+          <span class="wsc-tile-sub">Step {view.stepNum}/{view.totalSteps}</span>
+        </button>
+        <button type="button" class="wsc-tile" onclick={() => advanceDesk(true)}>
+          <span class="wsc-tile-head">Finish</span>
+          <span class="wsc-tile-sub">Wrap up session</span>
+        </button>
+      </div>
+      <div class="wsc-footer">
+        <button type="button" class="wsc-pill" data-testid="work-live-done-btn" onclick={exitWork}>Done (Esc)</button>
+      </div>
+    {:else if view.work.domain === 'workout'}
+      <div class="wsc-pills" role="group" aria-label="Training mode">
+        <button type="button" class="wsc-pill" class:active={view.work.workoutMode === 'weights'} onclick={() => pickWorkoutMode('weights')}>
+          {view.labels.weights}
+        </button>
+        <button type="button" class="wsc-pill" class:active={view.work.workoutMode === 'yoga'} onclick={() => pickWorkoutMode('yoga')}>
+          {view.labels.yoga}
+        </button>
+        <button type="button" class="wsc-pill" class:active={view.work.workoutMode === 'sparring'} onclick={() => pickWorkoutMode('sparring')}>
+          {view.labels.sparring}
+        </button>
+      </div>
+      <div class="wd-meta">Reps completed: {view.work.repsDone ?? 0}</div>
+      <div class="wsc-tiles">
+        <button type="button" class="wsc-tile primary" onclick={() => advanceWorkout(false)}>
+          <span class="wsc-tile-head">{view.work.step >= 1 ? 'Finish Set' : 'Next Set'}</span>
+          <span class="wsc-tile-sub">Set {view.stepNum}/{view.totalSteps}</span>
+        </button>
+        <button type="button" class="wsc-tile" onclick={() => ui.open('train', null)}>
+          <span class="wsc-tile-head">Workout Planner</span>
+          <span class="wsc-tile-sub">Routines &amp; goals</span>
+        </button>
+      </div>
+      <div class="wsc-footer">
+        <button type="button" class="wsc-pill" data-testid="work-live-done-btn" onclick={exitWork}>Done (Esc)</button>
+      </div>
     {/if}
-  </aside>
+
+    {#if notice}
+      <p class="wd-notice" aria-live="polite">{notice}</p>
+    {/if}
+  </WorldStationCard>
 {/if}
 
 <style>
-  .work-dock {
-    position: fixed;
-    top: 9rem;
-    right: 0.9rem;
-    z-index: 36;
-    width: min(296px, calc(100vw - 1.5rem));
-    max-height: calc(100vh - 14.5rem);
-    overflow-y: auto;
-    border-radius: 12px;
-    border: 1px solid rgba(240, 196, 106, 0.55);
-    background: rgba(15, 23, 42, 0.9);
-    backdrop-filter: blur(8px);
-    color: #f1f5f9;
-    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.42);
-    pointer-events: auto;
-  }
-  .work-dock.collapsed {
-    width: auto;
-    max-width: 15rem;
-    overflow: hidden;
-  }
-  .wd-head {
-    padding: 0.42rem 0.65rem;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-  }
-  .work-dock.collapsed .wd-head {
-    border-bottom: none;
-  }
-  .wd-toggle {
-    width: 100%;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 0.65rem;
-    background: none;
-    border: none;
-    color: inherit;
-    font-size: 0.8rem;
-    padding: 0;
-    cursor: pointer;
-  }
-  .wd-toggle span {
-    font-size: 0.68rem;
-    color: #f0c46a;
-  }
-  .wd-body {
-    padding: 0.55rem 0.65rem 0.68rem;
-    display: grid;
-    gap: 0.45rem;
-  }
   .wd-meta {
     font-size: 0.72rem;
-    color: #cbd5e1;
+    color: var(--muted);
   }
   .wd-progress-head {
     display: flex;
@@ -408,23 +397,24 @@
     align-items: center;
     gap: 0.45rem;
     font-size: 0.71rem;
-    color: #cbd5e1;
+    color: var(--muted);
   }
   .wd-pay {
-    color: #86efac;
+    color: var(--good);
+    font-size: 0.72rem;
     font-weight: 700;
   }
   .wd-progress {
     height: 6px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.14);
+    background: rgb(255 255 255 / 0.12);
     overflow: hidden;
   }
   .wd-progress i {
     display: block;
     height: 100%;
     border-radius: inherit;
-    background: linear-gradient(90deg, #f0c46a, #38bdf8);
+    background: linear-gradient(90deg, var(--sodium), var(--info));
     transition: width 180ms ease;
   }
   @media (prefers-reduced-motion: reduce) {
@@ -432,62 +422,29 @@
       transition: none;
     }
   }
-  .wd-pills {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.3rem;
-  }
-  .wd-pills button,
-  .wd-actions button,
-  .wd-row select {
-    border-radius: 7px;
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    background: rgba(255, 255, 255, 0.07);
-    color: #f1f5f9;
-    font-size: 0.72rem;
-    padding: 0.24rem 0.5rem;
-    cursor: pointer;
-  }
-  .wd-pills button.active {
-    border-color: #38bdf8;
-    background: rgba(56, 189, 248, 0.22);
-    color: #e0f2fe;
-    font-weight: 700;
-  }
-  .wd-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.35rem;
-  }
-  .wd-actions button.primary {
-    border-color: transparent;
-    background: var(--sodium, #f0c46a);
-    color: #111827;
-    font-weight: 700;
-  }
   .wd-row {
     display: grid;
     grid-template-columns: 3.4rem minmax(0, 1fr);
     align-items: center;
     gap: 0.4rem;
     font-size: 0.72rem;
+    color: var(--muted);
   }
   .wd-row select {
     width: 100%;
     min-width: 0;
+    min-height: 30px;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--glass-border);
+    background: color-mix(in srgb, var(--sunken) 85%, transparent);
+    color: var(--paper);
+    font-size: 0.72rem;
+    padding: 0.2rem 0.45rem;
+    cursor: pointer;
   }
   .wd-notice {
     margin: 0;
     font-size: 0.7rem;
-    color: #fde68a;
-  }
-  @media (max-width: 640px) {
-    .work-dock {
-      top: auto;
-      bottom: 8.6rem;
-      right: 0.6rem;
-      width: min(264px, calc(100vw - 1.2rem));
-      max-height: 46vh;
-    }
+    color: var(--warn);
   }
 </style>

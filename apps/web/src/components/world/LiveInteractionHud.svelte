@@ -124,6 +124,11 @@
     const g = session.game;
     return g ? homeLiveOf(g.world, g.player.id) : null;
   });
+  const workLive = $derived.by(() => {
+    session.version;
+    const g = session.game;
+    return g ? workLiveOf(g.world, g.player.id) : null;
+  });
   const isMinimalHomeRest = $derived(
     Boolean(
       homeLive &&
@@ -826,7 +831,7 @@
     <LiveKitchenOverlay />
     <LiveTabletopOverlay />
   {/if}
-  {#if kitchenLive?.stage !== 'picker' && !isMinimalHomeRest}
+  {#if !homeLive && !kitchenLive && !workLive}
     <div class="live-hud" role="region" aria-label="Active station interaction" data-testid="live-interaction-hud">
       <div class="live-top">
         <div class="live-title">
@@ -1019,12 +1024,13 @@
     align-items: center;
     gap: 0.38rem;
     padding: 0.34rem 0.62rem;
-    border-radius: 999px;
-    border: 1px solid rgba(251, 191, 36, 0.55);
-    background: color-mix(in srgb, var(--sunken, #0f172a) 95%, transparent);
-    color: #f8fafc;
+    border-radius: var(--r-pill);
+    border: 1px solid var(--glass-border-accent);
+    background: var(--glass-bg-strong);
+    backdrop-filter: var(--glass-blur);
+    color: var(--paper);
     font-size: 0.72rem;
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+    box-shadow: var(--glass-pill-shadow);
     cursor: pointer;
   }
   .kft-pill.ready {

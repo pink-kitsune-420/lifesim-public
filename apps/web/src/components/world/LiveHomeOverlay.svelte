@@ -43,6 +43,7 @@
   } from '@lifesim/bundled';
   import { session } from '../../lib/session.svelte';
   import { ui } from '../../lib/ui.svelte';
+  import WorldStationCard from './WorldStationCard.svelte';
   import { atmosphereAudio } from '../../lib/world/atmosphere-audio';
   import { peekLiveSessionHooks } from './world-station-dispatch';
   import { readSavedDressState, safeWorldDressState, setSavedDressState, type WorldDressState } from './world-stage-state';
@@ -487,291 +488,401 @@
       {#if notice}<span class="rp-notice" aria-live="polite">{notice}</span>{/if}
     </div>
   {:else}
-    <aside class="home-dock" class:collapsed={dockCollapsed} aria-label={view.domainTitle} data-testid="live-home-overlay">
-      <div class="hd-head">
-        <button type="button" class="hd-toggle" onclick={() => (dockCollapsed = !dockCollapsed)} aria-expanded={!dockCollapsed}>
-          <strong>{view.domainTitle}</strong>
-          <span>{dockCollapsed ? 'Expand' : 'Hide'}</span>
-        </button>
-      </div>
+    <WorldStationCard title={view.domainTitle} bind:collapsed={dockCollapsed} testId="live-home-overlay" onClose={standUp}>
+      {#if view.fit.tradition !== 'standard' && !/standard home fit/i.test(view.fit.note)}
+        <div class="hd-fit" title="Ergonomic furniture fit for your character">
+          {view.fit.note}
+        </div>
+      {/if}
 
-      {#if !dockCollapsed}
-        <div class="hd-body">
-          <div class="hd-fit" title="Ergonomic furniture fit for your character">
-            {view.fit.note}
-          </div>
-
-          {#if view.home.domain === 'bed'}
-            <div class="hd-meta">Position / Animation</div>
-            <div class="hd-pills" role="group" aria-label="Bed position and animation">
-              {#each BED_REST_POSES as p (p.id)}
+      {#if view.home.domain === 'bed'}
+        <div class="wsc-section-label">Position / Animation</div>
+        <div class="wsc-pills" role="group" aria-label="Bed position and animation">
+          {#each BED_REST_POSES as p (p.id)}
+            <button
+              type="button"
+              class="wsc-pill"
+              class:active={(view.home.restPose ?? 'lying-reclined') === p.id}
+              data-testid="rest-pose-{p.id}"
+              onclick={() => pickRestPose(p.id)}
+            >
+              {p.label}
+            </button>
+          {/each}
+        </div>
+        <label class="hd-row">
+          <span>{view.labels.alarm}</span>
+          <select value={view.home.alarmHour ?? 7} onchange={pickAlarm} aria-label="Alarm hour">
+            {#each ALARM_HOURS as hr}
+              <option value={hr}>{String(hr).padStart(2, '0')}:00</option>
+            {/each}
+          </select>
+        </label>
+        <div class="wsc-tiles">
+          <button type="button" class="wsc-tile primary span-2" onclick={() => doPassRest('sleep-alarm')}>
+            <span class="wsc-tile-head">Sleep Until {String(view.home.alarmHour ?? 7).padStart(2, '0')}:00</span>
+            <span class="wsc-tile-sub">Alarm-aware full rest</span>
+          </button>
+          <button type="button" class="wsc-tile" onclick={() => doPassRest('rest-15m')}>
+            <span class="wsc-tile-head">Wind Down</span>
+            <span class="wsc-tile-sub">15m</span>
+          </button>
+          <button type="button" class="wsc-tile" onclick={() => doPassRest('nap-1h')}>
+            <span class="wsc-tile-head">Nap</span>
+            <span class="wsc-tile-sub">1h</span>
+          </button>
+        </div>
+        <div class="wsc-footer">
+          <button type="button" class="wsc-pill" data-testid="rest-stand-up-btn" onclick={standUp}>Stand Up (Esc)</button>
+        </div>
+      {:else if view.home.domain === 'grooming'}
+        <div class="wsc-pills" role="group" aria-label="Bathroom activity">
+          <button type="button" class="wsc-pill" class:active={view.home.groomingActivity === 'sink'} onclick={() => pickGroom('sink')}>Sink</button>
+          <button type="button" class="wsc-pill" class:active={view.home.groomingActivity === 'mirror'} onclick={() => pickGroom('mirror')}>
+            Mirror
+          </button>
+          <button type="button" class="wsc-pill" class:active={view.home.groomingActivity === 'shower'} onclick={() => pickGroom('shower')}>
+            Shower
+          </button>
+          <button type="button" class="wsc-pill" class:active={view.home.groomingActivity === 'bath'} onclick={() => pickGroom('bath')}>Bath</button>
+          <button type="button" class="wsc-pill" class:active={view.home.groomingActivity === 'toilet'} onclick={() => pickGroom('toilet')}>
+            Toilet
+          </button>
+        </div>
+        {#if view.home.groomingActivity === 'sink'}
+          <div class="hd-sink-dock" data-testid="bathroom-sink-dock">
+            <div class="hd-sink-stats">
+              <span>Oral: <strong>{view.selfCare.oralCount}/3</strong></span>
+              <span>Skin: <strong>{view.selfCare.skinCount}/3</strong></span>
+              {#if view.selfCare.acneCount > 0}
+                <span class="hd-acne-pill">Acne: {view.selfCare.acneCount}</span>
+              {/if}
+            </div>
+            <div class="wsc-section-label">Quick Wash</div>
+            <div class="wsc-tiles">
+              <button
+                type="button"
+                class="wsc-tile"
+                class:done={view.selfCare.has.soap}
+                data-testid="sink-wash-hands"
+                onclick={() => doSinkCare('wash-hands')}
+              >
+                <span class="wsc-tile-head">
+                  Wash Hands{#if view.selfCare.has.soap}<span class="wsc-tile-check">✓</span>{/if}
+                </span>
+                <span class="wsc-tile-sub">2m · Fresh &amp; clean</span>
+              </button>
+              <button type="button" class="wsc-tile" data-testid="sink-wash-face" onclick={() => doSinkCare('wash-face')}>
+                <span class="wsc-tile-head">Wash Face</span>
+                <span class="wsc-tile-sub">3m · Cool rinse</span>
+              </button>
+            </div>
+            <div class="wsc-section-label">Dental Care</div>
+            <div class="wsc-tiles">
+              <button
+                type="button"
+                class="wsc-tile"
+                class:done={view.selfCare.oralDone.has('brush')}
+                data-testid="sink-brush"
+                onclick={() => doSinkCare('brush-teeth')}
+              >
+                <span class="wsc-tile-head">
+                  Brush Teeth{#if view.selfCare.oralDone.has('brush')}<span class="wsc-tile-check">✓</span>{/if}
+                </span>
+                <span class="wsc-tile-sub">3m</span>
+              </button>
+              <button
+                type="button"
+                class="wsc-tile"
+                class:done={view.selfCare.oralDone.has('floss')}
+                data-testid="sink-floss"
+                onclick={() => doSinkCare('floss')}
+              >
+                <span class="wsc-tile-head">
+                  Floss{#if view.selfCare.oralDone.has('floss')}<span class="wsc-tile-check">✓</span>{/if}
+                </span>
+                <span class="wsc-tile-sub">2m</span>
+              </button>
+              <button
+                type="button"
+                class="wsc-tile"
+                class:done={view.selfCare.oralDone.has('mouthwash')}
+                data-testid="sink-mouthwash"
+                onclick={() => doSinkCare('mouthwash')}
+              >
+                <span class="wsc-tile-head">
+                  Mouthwash{#if view.selfCare.oralDone.has('mouthwash')}<span class="wsc-tile-check">✓</span>{/if}
+                </span>
+                <span class="wsc-tile-sub">1m</span>
+              </button>
+              <button type="button" class="wsc-tile primary" data-testid="sink-full-oral" onclick={() => doSinkCare('full-oral')}>
+                <span class="wsc-tile-head">Full Oral Care</span>
+                <span class="wsc-tile-sub">5m · Brush, floss &amp; rinse</span>
+              </button>
+            </div>
+            <div class="wsc-section-label">Skincare</div>
+            <div class="wsc-tiles">
+              <button
+                type="button"
+                class="wsc-tile"
+                class:done={view.selfCare.skinDone.has('cleanser')}
+                data-testid="sink-cleanser"
+                onclick={() => doSinkCare('cleanser')}
+              >
+                <span class="wsc-tile-head">
+                  Cleanser{#if view.selfCare.has.cleanser}<span class="wsc-tile-check">✓</span>{/if}
+                </span>
+                <span class="wsc-tile-sub">{view.selfCare.has.cleanser ? 'Owned' : 'Basic rinse'}</span>
+              </button>
+              <button
+                type="button"
+                class="wsc-tile"
+                class:done={view.selfCare.skinDone.has('acne-spot')}
+                data-testid="sink-acne-spot"
+                onclick={() => doSinkCare('acne-spot')}
+              >
+                <span class="wsc-tile-head">
+                  Acne Spot{#if view.selfCare.has.acneGel}<span class="wsc-tile-check">✓</span>{/if}
+                </span>
+                <span class="wsc-tile-sub">{view.selfCare.acneCount > 0 ? `Fades ${view.selfCare.acneCount} mark(s)` : 'Clear skin'}</span>
+              </button>
+              <button
+                type="button"
+                class="wsc-tile span-2"
+                class:done={view.selfCare.skinDone.has('moisturizer')}
+                data-testid="sink-moisturizer"
+                onclick={() => doSinkCare('moisturizer')}
+              >
+                <span class="wsc-tile-head">
+                  Moisturizer{#if view.selfCare.has.moisturizer}<span class="wsc-tile-check">✓</span>{/if}
+                </span>
+                <span class="wsc-tile-sub">{view.selfCare.has.moisturizer ? 'Hydrating balm' : 'Light care'}</span>
+              </button>
+            </div>
+            <div class="wsc-section-label">Sink Wash (Rag / Washcloth)</div>
+            <div class="wsc-tiles">
+              <button type="button" class="wsc-tile primary span-2" data-testid="sink-rag-wash" onclick={() => doSinkCare('rag-wash')}>
+                <span class="wsc-tile-head">
+                  Rag Wash{#if view.selfCare.has.washcloth}<span class="wsc-tile-check">✓</span>{/if}
+                </span>
+                <span class="wsc-tile-sub">8m · Wash up at the basin</span>
+              </button>
+            </div>
+            <div class="wsc-pills">
+              <button
+                type="button"
+                class="wsc-pill"
+                class:active={(view.home.sinkAttire ?? 'clothed') === 'clothed'}
+                onclick={() => pickSinkAttire('clothed')}
+              >
+                Clothed
+              </button>
+              <button type="button" class="wsc-pill" class:active={view.home.sinkAttire === 'basewear'} onclick={() => pickSinkAttire('basewear')}>
+                Loungewear
+              </button>
+              {#if view.adultAllowed}
                 <button
                   type="button"
-                  class:active={(view.home.restPose ?? 'lying-reclined') === p.id}
-                  data-testid="rest-pose-{p.id}"
-                  onclick={() => pickRestPose(p.id)}
+                  class="wsc-pill"
+                  class:active={view.home.sinkAttire === 'uncensored'}
+                  onclick={() => pickSinkAttire('uncensored')}
                 >
-                  {p.label}
-                </button>
-              {/each}
-            </div>
-            <label class="hd-row">
-              <span>{view.labels.alarm}</span>
-              <select value={view.home.alarmHour ?? 7} onchange={pickAlarm} aria-label="Alarm hour">
-                {#each ALARM_HOURS as hr}
-                  <option value={hr}>{String(hr).padStart(2, '0')}:00</option>
-                {/each}
-              </select>
-            </label>
-            <div class="hd-actions">
-              <button type="button" onclick={() => doPassRest('rest-15m')}>Wind Down (15m)</button>
-              <button type="button" onclick={() => doPassRest('nap-1h')}>Nap (1h)</button>
-              <button type="button" class="primary" onclick={() => doPassRest('sleep-alarm')}>
-                Sleep Until {String(view.home.alarmHour ?? 7).padStart(2, '0')}:00
-              </button>
-              <button type="button" data-testid="rest-stand-up-btn" onclick={standUp}>Stand Up (Esc)</button>
-            </div>
-          {:else if view.home.domain === 'grooming'}
-            <div class="hd-pills" role="group" aria-label="Bathroom activity">
-              <button type="button" class:active={view.home.groomingActivity === 'sink'} onclick={() => pickGroom('sink')}>Sink</button>
-              <button type="button" class:active={view.home.groomingActivity === 'mirror'} onclick={() => pickGroom('mirror')}>Mirror</button>
-              <button type="button" class:active={view.home.groomingActivity === 'shower'} onclick={() => pickGroom('shower')}>Shower</button>
-              <button type="button" class:active={view.home.groomingActivity === 'bath'} onclick={() => pickGroom('bath')}>Bath</button>
-              <button type="button" class:active={view.home.groomingActivity === 'toilet'} onclick={() => pickGroom('toilet')}>Toilet</button>
-            </div>
-            {#if view.home.groomingActivity === 'sink'}
-              <div class="hd-sink-dock" data-testid="bathroom-sink-dock">
-                <div class="hd-sink-stats">
-                  <span>Oral: <strong>{view.selfCare.oralCount}/3</strong></span>
-                  <span>Skin: <strong>{view.selfCare.skinCount}/3</strong></span>
-                  {#if view.selfCare.acneCount > 0}
-                    <span class="hd-acne-pill">Acne: {view.selfCare.acneCount}</span>
-                  {/if}
-                </div>
-                <div class="hd-meta">Quick Wash</div>
-                <div class="hd-pills">
-                  <button type="button" class:active={view.selfCare.has.soap} data-testid="sink-wash-hands" onclick={() => doSinkCare('wash-hands')}>
-                    Hands (2m)
-                  </button>
-                  <button type="button" data-testid="sink-wash-face" onclick={() => doSinkCare('wash-face')}>Face (3m)</button>
-                </div>
-                <div class="hd-meta">Dental Care</div>
-                <div class="hd-pills">
-                  <button
-                    type="button"
-                    class:active={view.selfCare.oralDone.has('brush')}
-                    data-testid="sink-brush"
-                    onclick={() => doSinkCare('brush-teeth')}
-                  >
-                    Brush (3m)
-                  </button>
-                  <button
-                    type="button"
-                    class:active={view.selfCare.oralDone.has('floss')}
-                    data-testid="sink-floss"
-                    onclick={() => doSinkCare('floss')}
-                  >
-                    Floss (2m)
-                  </button>
-                  <button
-                    type="button"
-                    class:active={view.selfCare.oralDone.has('mouthwash')}
-                    data-testid="sink-mouthwash"
-                    onclick={() => doSinkCare('mouthwash')}
-                  >
-                    Mouthwash (1m)
-                  </button>
-                  <button type="button" class="primary" data-testid="sink-full-oral" onclick={() => doSinkCare('full-oral')}>
-                    Full Oral Care (5m)
-                  </button>
-                </div>
-                <div class="hd-meta">Skincare</div>
-                <div class="hd-pills">
-                  <button
-                    type="button"
-                    class:active={view.selfCare.skinDone.has('cleanser')}
-                    data-testid="sink-cleanser"
-                    onclick={() => doSinkCare('cleanser')}
-                  >
-                    Cleanser{view.selfCare.has.cleanser ? ' ✓' : ''}
-                  </button>
-                  <button
-                    type="button"
-                    class:active={view.selfCare.skinDone.has('acne-spot')}
-                    data-testid="sink-acne-spot"
-                    onclick={() => doSinkCare('acne-spot')}
-                  >
-                    Acne Spot{view.selfCare.has.acneGel ? ' ✓' : ''}
-                  </button>
-                  <button
-                    type="button"
-                    class:active={view.selfCare.skinDone.has('moisturizer')}
-                    data-testid="sink-moisturizer"
-                    onclick={() => doSinkCare('moisturizer')}
-                  >
-                    Moisturizer{view.selfCare.has.moisturizer ? ' ✓' : ''}
-                  </button>
-                </div>
-                <div class="hd-meta">Sink Wash (Rag / Washcloth)</div>
-                <div class="hd-pills">
-                  <button type="button" class="primary" data-testid="sink-rag-wash" onclick={() => doSinkCare('rag-wash')}>
-                    Rag Wash (8m){view.selfCare.has.washcloth ? ' ✓' : ''}
-                  </button>
-                  <button type="button" class:active={(view.home.sinkAttire ?? 'clothed') === 'clothed'} onclick={() => pickSinkAttire('clothed')}>
-                    Clothed
-                  </button>
-                  <button type="button" class:active={view.home.sinkAttire === 'basewear'} onclick={() => pickSinkAttire('basewear')}>
-                    Loungewear
-                  </button>
-                  {#if view.adultAllowed}
-                    <button type="button" class:active={view.home.sinkAttire === 'uncensored'} onclick={() => pickSinkAttire('uncensored')}>
-                      Uncensored (18+)
-                    </button>
-                  {/if}
-                </div>
-                <div class="hd-actions">
-                  {#if view.hasHairHook}
-                    <button type="button" onclick={openHairCare}>Hair &amp; Razor</button>
-                  {/if}
-                  <button type="button" data-testid="home-live-done-btn" onclick={standUp}>Done (Esc)</button>
-                </div>
-              </div>
-            {:else}
-              <div class="hd-meta">
-                {#if view.home.groomingActivity === 'shower' || view.home.groomingActivity === 'bath'}
-                  Rising steam &amp; warm water
-                {:else if view.home.groomingActivity === 'toilet'}
-                  Quick freshen up
-                {:else}
-                  Face wash, brush &amp; mirror check
-                {/if}
-              </div>
-              <div class="hd-actions">
-                <button type="button" class="primary" onclick={() => advanceGroom(false)}>
-                  {view.home.step >= 1 ? 'Finish' : 'Next Step'}
-                </button>
-                {#if view.hasHairHook}
-                  <button type="button" onclick={openHairCare}>Hair &amp; Razor</button>
-                {/if}
-                <button type="button" data-testid="home-live-done-btn" onclick={standUp}>Done (Esc)</button>
-              </div>
-            {/if}
-          {:else if view.home.domain === 'wardrobe'}
-            <div class="hd-meta">Quick Dress</div>
-            <div class="hd-pills" role="group" aria-label="Quick dress mode" data-testid="wardrobe-quick-dress">
-              <button type="button" class:active={view.activeDress === 'clothed'} onclick={() => setDressMode('clothed')}>Outfit</button>
-              <button type="button" class:active={view.activeDress === 'basewear'} onclick={() => setDressMode('basewear')}>Loungewear</button>
-              {#if view.adultAllowed}
-                <button type="button" class:active={view.activeDress === 'uncensored'} onclick={() => setDressMode('uncensored')}>
                   Uncensored (18+)
                 </button>
               {/if}
             </div>
-            <div class="hd-actions">
-              <button type="button" class="primary" onclick={toggleDoors}>
-                {view.home.doorOpen !== false ? 'Close Doors' : 'Open Doors'}
-              </button>
-              <button type="button" onclick={() => ui.open('storage', null, { id: 'closet' })}>Closet Storage</button>
-              <button type="button" data-testid="home-live-done-btn" onclick={standUp}>Done (Esc)</button>
+            <div class="wsc-footer">
+              {#if view.hasHairHook}
+                <button type="button" class="wsc-pill" onclick={openHairCare}>Hair &amp; Razor</button>
+              {/if}
+              <button type="button" class="wsc-pill" data-testid="home-live-done-btn" onclick={standUp}>Done (Esc)</button>
             </div>
-            {#if view.home.doorOpen !== false}
-              <ul class="hd-closet" aria-label="Hanging garments">
-                {#each view.closet as item}
-                  <li>
-                    <span class="hd-swatch" style="background:{item.colorHex};border-color:{item.accentHex}" aria-hidden="true"></span>
-                    <div class="hd-item-info">
-                      <strong>{item.label}</strong>
-                      <small>{item.slot}</small>
-                    </div>
-                    <button type="button" class:active={item.worn} onclick={() => equipGarment(item.id, item.slot)}>
-                      {item.worn ? 'Wearing' : 'Wear'}
-                    </button>
-                  </li>
-                {/each}
-              </ul>
+          </div>
+        {:else}
+          <div class="hd-meta">
+            {#if view.home.groomingActivity === 'shower' || view.home.groomingActivity === 'bath'}
+              Rising steam &amp; warm water
+            {:else if view.home.groomingActivity === 'toilet'}
+              Quick freshen up
             {:else}
-              <p class="hd-meta">Doors closed — open the wardrobe to browse outfits.</p>
+              Face wash, brush &amp; mirror check
             {/if}
-          {:else if view.home.domain === 'laundry'}
-            <div class="hd-pills" role="status" aria-label="Laundry stage">
-              {#each LAUNDRY_STAGES as st}
-                <span class="hd-stage" class:active={view.home.laundryStage === st.id}>{st.label}</span>
-              {/each}
-            </div>
-            <div class="hd-actions">
-              <button type="button" class="primary" onclick={() => advanceLaundry(false)}>
-                {view.home.laundryStage === 'fold' ? 'Finish Laundry' : 'Next Laundry Step'}
-              </button>
-              <button type="button" onclick={() => advanceLaundry(true)}>Quick Finish</button>
-              <button type="button" data-testid="home-live-done-btn" onclick={standUp}>Done (Esc)</button>
-            </div>
-          {:else if view.home.domain === 'tidy'}
-            <div class="hd-row">
-              <span>Room clutter</span>
-              <strong>{view.clutter}%</strong>
-            </div>
-            <div class="hd-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={view.clutter}>
-              <i style="width:{view.clutter}%"></i>
-            </div>
-            <div class="hd-actions">
-              <button type="button" class="primary" onclick={() => sweepRoom(false)}>Sweep Floor</button>
-              <button type="button" onclick={() => sweepRoom(true)}>Tidy All</button>
-              <button type="button" data-testid="home-live-done-btn" onclick={standUp}>Done (Esc)</button>
-            </div>
-          {:else if view.home.domain === 'couch'}
-            <div class="hd-meta">Position / Animation</div>
-            <div class="hd-pills" role="group" aria-label="Sitting position and animation">
-              {#each COUCH_REST_POSES as p (p.id)}
-                <button
-                  type="button"
-                  class:active={(view.home.restPose ?? 'seated') === p.id}
-                  data-testid="rest-pose-{p.id}"
-                  onclick={() => pickRestPose(p.id)}
-                >
-                  {p.label}
-                </button>
-              {/each}
-            </div>
-            <div class="hd-meta">Optional Prop</div>
-            <div class="hd-pills" role="group" aria-label="Lounge prop">
-              <button
-                type="button"
-                class:active={(view.home.couchProp ?? 'none') === 'none'}
-                data-testid="couch-prop-none"
-                onclick={() => pickCouchProp('none')}
-              >
-                None
-              </button>
-              <button type="button" class:active={view.home.couchProp === 'tv'} data-testid="couch-prop-tv" onclick={() => pickCouchProp('tv')}>
-                {view.labels.tv}
-              </button>
-              <button type="button" class:active={view.home.couchProp === 'mug'} data-testid="couch-prop-mug" onclick={() => pickCouchProp('mug')}>
-                {view.labels.mug}
-              </button>
-              <button type="button" class:active={view.home.couchProp === 'book'} data-testid="couch-prop-book" onclick={() => pickCouchProp('book')}>
-                {view.labels.book}
-              </button>
-              <button
-                type="button"
-                class:active={view.home.couchProp === 'phone'}
-                data-testid="couch-prop-phone"
-                onclick={() => pickCouchProp('phone')}
-              >
-                {view.labels.phone}
-              </button>
-            </div>
-            <div class="hd-actions">
-              <button type="button" class="primary" onclick={() => doPassRest('unwind-15m')}>Relax (15m)</button>
-              <button type="button" data-testid="rest-stand-up-btn" onclick={standUp}>Stand Up (Esc)</button>
-            </div>
-          {/if}
-
-          {#if notice}
-            <p class="hd-notice" aria-live="polite">{notice}</p>
+          </div>
+          <div class="wsc-tiles">
+            <button type="button" class="wsc-tile primary span-2" onclick={() => advanceGroom(false)}>
+              <span class="wsc-tile-head">{view.home.step >= 1 ? 'Finish' : 'Next Step'}</span>
+              <span class="wsc-tile-sub">Freshen up</span>
+            </button>
+          </div>
+          <div class="wsc-footer">
+            {#if view.hasHairHook}
+              <button type="button" class="wsc-pill" onclick={openHairCare}>Hair &amp; Razor</button>
+            {/if}
+            <button type="button" class="wsc-pill" data-testid="home-live-done-btn" onclick={standUp}>Done (Esc)</button>
+          </div>
+        {/if}
+      {:else if view.home.domain === 'wardrobe'}
+        <div class="wsc-section-label">Quick Dress</div>
+        <div class="wsc-pills" role="group" aria-label="Quick dress mode" data-testid="wardrobe-quick-dress">
+          <button type="button" class="wsc-pill" class:active={view.activeDress === 'clothed'} onclick={() => setDressMode('clothed')}>Outfit</button>
+          <button type="button" class="wsc-pill" class:active={view.activeDress === 'basewear'} onclick={() => setDressMode('basewear')}>
+            Loungewear
+          </button>
+          {#if view.adultAllowed}
+            <button type="button" class="wsc-pill" class:active={view.activeDress === 'uncensored'} onclick={() => setDressMode('uncensored')}>
+              Uncensored (18+)
+            </button>
           {/if}
         </div>
+        <div class="wsc-tiles">
+          <button type="button" class="wsc-tile primary" onclick={toggleDoors}>
+            <span class="wsc-tile-head">{view.home.doorOpen !== false ? 'Close Doors' : 'Open Doors'}</span>
+            <span class="wsc-tile-sub">{view.home.doorOpen !== false ? 'Tidy up closet' : 'Browse outfits'}</span>
+          </button>
+          <button type="button" class="wsc-tile" onclick={() => ui.open('storage', null, { id: 'closet' })}>
+            <span class="wsc-tile-head">Closet Storage</span>
+            <span class="wsc-tile-sub">Full wardrobe</span>
+          </button>
+        </div>
+        {#if view.home.doorOpen !== false}
+          <ul class="hd-closet" aria-label="Hanging garments">
+            {#each view.closet as item}
+              <li>
+                <span class="hd-swatch" style="background:{item.colorHex};border-color:{item.accentHex}" aria-hidden="true"></span>
+                <div class="hd-item-info">
+                  <strong>{item.label}</strong>
+                  <small>{item.slot}</small>
+                </div>
+                <button type="button" class:active={item.worn} onclick={() => equipGarment(item.id, item.slot)}>
+                  {item.worn ? 'Wearing' : 'Wear'}
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p class="hd-meta">Doors closed — open the wardrobe to browse outfits.</p>
+        {/if}
+        <div class="wsc-footer">
+          <button type="button" class="wsc-pill" data-testid="home-live-done-btn" onclick={standUp}>Done (Esc)</button>
+        </div>
+      {:else if view.home.domain === 'laundry'}
+        <div class="wsc-pills" role="status" aria-label="Laundry stage">
+          {#each LAUNDRY_STAGES as st}
+            <span class="hd-stage" class:active={view.home.laundryStage === st.id}>{st.label}</span>
+          {/each}
+        </div>
+        <div class="wsc-tiles">
+          <button type="button" class="wsc-tile primary" onclick={() => advanceLaundry(false)}>
+            <span class="wsc-tile-head">{view.home.laundryStage === 'fold' ? 'Finish Laundry' : 'Next Step'}</span>
+            <span class="wsc-tile-sub">Continue cycle</span>
+          </button>
+          <button type="button" class="wsc-tile" onclick={() => advanceLaundry(true)}>
+            <span class="wsc-tile-head">Quick Finish</span>
+            <span class="wsc-tile-sub">Complete all</span>
+          </button>
+        </div>
+        <div class="wsc-footer">
+          <button type="button" class="wsc-pill" data-testid="home-live-done-btn" onclick={standUp}>Done (Esc)</button>
+        </div>
+      {:else if view.home.domain === 'tidy'}
+        <div class="hd-row">
+          <span>Room clutter</span>
+          <strong>{view.clutter}%</strong>
+        </div>
+        <div class="hd-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={view.clutter}>
+          <i style="width:{view.clutter}%"></i>
+        </div>
+        <div class="wsc-tiles">
+          <button type="button" class="wsc-tile primary" onclick={() => sweepRoom(false)}>
+            <span class="wsc-tile-head">Sweep Floor</span>
+            <span class="wsc-tile-sub">Tidy area</span>
+          </button>
+          <button type="button" class="wsc-tile" onclick={() => sweepRoom(true)}>
+            <span class="wsc-tile-head">Tidy All</span>
+            <span class="wsc-tile-sub">Spotless room</span>
+          </button>
+        </div>
+        <div class="wsc-footer">
+          <button type="button" class="wsc-pill" data-testid="home-live-done-btn" onclick={standUp}>Done (Esc)</button>
+        </div>
+      {:else if view.home.domain === 'couch'}
+        <div class="wsc-section-label">Position / Animation</div>
+        <div class="wsc-pills" role="group" aria-label="Sitting position and animation">
+          {#each COUCH_REST_POSES as p (p.id)}
+            <button
+              type="button"
+              class="wsc-pill"
+              class:active={(view.home.restPose ?? 'seated') === p.id}
+              data-testid="rest-pose-{p.id}"
+              onclick={() => pickRestPose(p.id)}
+            >
+              {p.label}
+            </button>
+          {/each}
+        </div>
+        <div class="wsc-section-label">Optional Prop</div>
+        <div class="wsc-pills" role="group" aria-label="Lounge prop">
+          <button
+            type="button"
+            class="wsc-pill"
+            class:active={(view.home.couchProp ?? 'none') === 'none'}
+            data-testid="couch-prop-none"
+            onclick={() => pickCouchProp('none')}
+          >
+            None
+          </button>
+          <button
+            type="button"
+            class="wsc-pill"
+            class:active={view.home.couchProp === 'tv'}
+            data-testid="couch-prop-tv"
+            onclick={() => pickCouchProp('tv')}
+          >
+            {view.labels.tv}
+          </button>
+          <button
+            type="button"
+            class="wsc-pill"
+            class:active={view.home.couchProp === 'mug'}
+            data-testid="couch-prop-mug"
+            onclick={() => pickCouchProp('mug')}
+          >
+            {view.labels.mug}
+          </button>
+          <button
+            type="button"
+            class="wsc-pill"
+            class:active={view.home.couchProp === 'book'}
+            data-testid="couch-prop-book"
+            onclick={() => pickCouchProp('book')}
+          >
+            {view.labels.book}
+          </button>
+          <button
+            type="button"
+            class="wsc-pill"
+            class:active={view.home.couchProp === 'phone'}
+            data-testid="couch-prop-phone"
+            onclick={() => pickCouchProp('phone')}
+          >
+            {view.labels.phone}
+          </button>
+        </div>
+        <div class="wsc-tiles">
+          <button type="button" class="wsc-tile primary span-2" onclick={() => doPassRest('unwind-15m')}>
+            <span class="wsc-tile-head">Relax</span>
+            <span class="wsc-tile-sub">15m</span>
+          </button>
+        </div>
+        <div class="wsc-footer">
+          <button type="button" class="wsc-pill" data-testid="rest-stand-up-btn" onclick={standUp}>Stand Up (Esc)</button>
+        </div>
       {/if}
-    </aside>
+
+      {#if notice}
+        <p class="hd-notice" aria-live="polite">{notice}</p>
+      {/if}
+    </WorldStationCard>
   {/if}
 {/if}
 
@@ -853,108 +964,37 @@
     color: #e2e8f0;
     font-size: 0.7rem;
   }
-  .home-dock {
-    position: fixed;
-    top: 9rem;
-    right: 0.9rem;
-    z-index: 36;
-    width: min(286px, calc(100vw - 1.5rem));
-    max-height: calc(100vh - 14.5rem);
-    overflow-y: auto;
-    border-radius: 12px;
-    border: 1px solid rgba(240, 196, 106, 0.55);
-    background: rgba(15, 23, 42, 0.9);
-    backdrop-filter: blur(8px);
-    color: #f1f5f9;
-    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.42);
-    pointer-events: auto;
-  }
-  .home-dock.collapsed {
-    width: auto;
-    max-width: 15rem;
-    overflow: hidden;
-  }
-  .hd-head {
-    padding: 0.42rem 0.65rem;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-  }
-  .home-dock.collapsed .hd-head {
-    border-bottom: none;
-  }
-  .hd-toggle {
-    width: 100%;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 0.65rem;
-    background: none;
-    border: none;
-    color: inherit;
-    font-size: 0.8rem;
-    padding: 0;
-    cursor: pointer;
-  }
-  .hd-toggle span {
-    font-size: 0.68rem;
-    color: #f0c46a;
-  }
-  .hd-body {
-    padding: 0.55rem 0.65rem 0.68rem;
-    display: grid;
-    gap: 0.45rem;
-  }
   .hd-fit {
     font-size: 0.68rem;
-    color: #cbd5e1;
+    color: var(--muted);
     padding: 0.22rem 0.45rem;
     border-radius: 6px;
-    background: rgba(255, 255, 255, 0.06);
+    background: rgb(255 255 255 / 0.06);
   }
   .hd-meta {
     margin: 0;
     font-size: 0.72rem;
-    color: #94a3b8;
+    color: var(--muted);
   }
-  .hd-pills {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.3rem;
-  }
-  .hd-pills button,
   .hd-stage,
-  .hd-actions button,
   .hd-closet button,
   .hd-row select {
     border-radius: 7px;
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    background: rgba(255, 255, 255, 0.07);
-    color: #f1f5f9;
+    border: 1px solid var(--glass-border);
+    background: rgb(255 255 255 / 0.07);
+    color: var(--paper);
     font-size: 0.72rem;
     padding: 0.24rem 0.5rem;
   }
-  .hd-pills button,
-  .hd-actions button,
   .hd-closet button,
   .hd-row select {
     cursor: pointer;
   }
-  .hd-pills button.active,
   .hd-stage.active,
   .hd-closet button.active {
-    border-color: #38bdf8;
-    background: rgba(56, 189, 248, 0.22);
-    color: #e0f2fe;
-    font-weight: 700;
-  }
-  .hd-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.35rem;
-  }
-  .hd-actions button.primary {
-    border-color: transparent;
-    background: var(--sodium, #f0c46a);
-    color: #111827;
+    border-color: var(--sodium);
+    background: color-mix(in srgb, var(--sodium) 22%, transparent);
+    color: var(--paper);
     font-weight: 700;
   }
   .hd-row {
@@ -1091,13 +1131,6 @@
       flex-wrap: wrap;
       gap: 0.25rem;
       width: 100%;
-    }
-    .home-dock {
-      top: auto;
-      bottom: 8.6rem;
-      right: 0.6rem;
-      width: min(260px, calc(100vw - 1.2rem));
-      max-height: 46vh;
     }
   }
   @media (prefers-reduced-motion: reduce) {
