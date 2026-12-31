@@ -1028,12 +1028,18 @@
 
       stations = zone.stations;
       const homeNow2d = session.game ? homeLiveOf(session.game.world, session.game.player.id) : null;
+      const liveForAct2d = session.game ? liveInteractionOf(session.game.world, session.game.player.id) : null;
+      const kitchenForAct2d = session.game ? kitchenLiveOf(session.game.world, session.game.player.id) : null;
       const isRestAdjust2d = Boolean(
         homeNow2d &&
         (homeNow2d.domain === 'bed' ||
           homeNow2d.domain === 'couch' ||
           (homeNow2d.domain === 'grooming' && (homeNow2d.groomingActivity === 'shower' || homeNow2d.groomingActivity === 'bath'))),
       );
+      const eatTarget2d =
+        kitchenForAct2d?.stage === 'eat' && liveForAct2d && (liveForAct2d.x !== 0 || liveForAct2d.z !== 0)
+          ? { target: { x: liveForAct2d.x, z: liveForAct2d.z } }
+          : undefined;
       worldCtrl.setAct(
         playerAct.now ? actPlaceFor(playerAct.now.prop) : null,
         isRestAdjust2d && homeNow2d
@@ -1044,7 +1050,7 @@
               slotIndex: homeNow2d.seatSlot ?? 0,
               nudge: { x: homeNow2d.nudgeX ?? 0, z: homeNow2d.nudgeZ ?? 0, yawRad: ((homeNow2d.yawOffsetDeg ?? 0) * Math.PI) / 180 },
             }
-          : undefined,
+          : eatTarget2d,
       );
       worldCtrl.setTalk(talkingWith);
 

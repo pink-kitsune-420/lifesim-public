@@ -1884,12 +1884,18 @@
       const zone = worldCtrl.getZone();
       const outdoors = zone.kind === 'exterior';
       const homeNow = session.game ? homeLiveOf(session.game.world, session.game.player.id) : null;
+      const liveForAct = session.game ? liveInteractionOf(session.game.world, session.game.player.id) : null;
+      const kitchenForAct = session.game ? kitchenLiveOf(session.game.world, session.game.player.id) : null;
       const isRestAdjust = Boolean(
         homeNow &&
         (homeNow.domain === 'bed' ||
           homeNow.domain === 'couch' ||
           (homeNow.domain === 'grooming' && (homeNow.groomingActivity === 'shower' || homeNow.groomingActivity === 'bath'))),
       );
+      const eatTarget =
+        kitchenForAct?.stage === 'eat' && liveForAct && (liveForAct.x !== 0 || liveForAct.z !== 0)
+          ? { target: { x: liveForAct.x, z: liveForAct.z } }
+          : undefined;
       worldCtrl.setAct(
         playerAct.now ? actPlaceFor(playerAct.now.prop) : null,
         isRestAdjust && homeNow
@@ -1898,7 +1904,7 @@
               slotIndex: homeNow.seatSlot ?? 0,
               nudge: { x: homeNow.nudgeX ?? 0, z: homeNow.nudgeZ ?? 0, yawRad: ((homeNow.yawOffsetDeg ?? 0) * Math.PI) / 180 },
             }
-          : undefined,
+          : eatTarget,
       );
       worldCtrl.setTalk(talkingWith);
       if (scene.fog instanceof THREE.Fog) {

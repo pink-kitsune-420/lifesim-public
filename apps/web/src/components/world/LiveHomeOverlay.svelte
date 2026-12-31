@@ -109,7 +109,7 @@
   }
 
   function cycleCouchProp() {
-    const order: readonly CouchPropKind[] = ['none', 'tv', 'mug', 'book', 'phone'];
+    const order: readonly CouchPropKind[] = ['none', ...(view?.home.availableProps ?? [])];
     const cur = view?.home.couchProp ?? 'none';
     const next = order[(order.indexOf(cur) + 1) % order.length]!;
     pickCouchProp(next);
@@ -243,9 +243,11 @@
           <button type="button" onclick={() => doPassRest('quick-wash')}>Quick Wash</button>
         {:else}
           <button type="button" onclick={() => doPassRest('unwind-15m')}>Relax 15m</button>
-          <button type="button" onclick={cycleCouchProp}>
-            Prop: {(view.home.couchProp ?? 'none') === 'none' ? 'None' : view.home.couchProp!.toUpperCase()}
-          </button>
+          {#if (view.home.availableProps?.length ?? 0) > 0}
+            <button type="button" onclick={cycleCouchProp}>
+              Prop: {(view.home.couchProp ?? 'none') === 'none' ? 'None' : view.home.couchProp!.toUpperCase()}
+            </button>
+          {/if}
         {/if}
         <button type="button" class:active={adjustOpen} data-testid="rest-adjust-toggle" onclick={() => (adjustOpen = !adjustOpen)}> Adjust </button>
         <button type="button" class="primary" data-testid="rest-stand-up-btn" onclick={standUp}>

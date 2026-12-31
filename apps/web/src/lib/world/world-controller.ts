@@ -139,7 +139,7 @@ import { actPerch, type ActPerchOptions, type Perch } from './perches';
 import { roomForAct, type ActPlace } from './player-act';
 import { Residents } from './residents';
 import { resolveRoomTemplateKind, roomTheme } from './room-themes';
-import { BLOCKAGE, buildScenePlan, propColorsFor, type ScenePlan } from './scene-plan';
+import { BLOCKAGE, buildScenePlan, propColorsFor, type PlacedProp, type ScenePlan } from './scene-plan';
 import { surfacesOf, tableGames } from './surfaces';
 import {
   cargoRideSpec,
@@ -3372,6 +3372,18 @@ export class WorldController {
 
   getZone(): InteriorZone {
     return this.zone;
+  }
+
+  /** Props currently placed in the room the player is inside (modular building OR classic interior). */
+  getCurrentRoomProps(): readonly PlacedProp[] {
+    if (this.outside.active) {
+      const bAt = this.outside.open.buildingAt(this.player.x, this.player.z, this.player.y);
+      if (bAt?.obj?.lod?.interiorBuilder) {
+        return bAt.obj.lod.interiorBuilder().workProps.filter((p) => p.roomId === bAt.room.roomId);
+      }
+      return [];
+    }
+    return this.zone.plan?.props ?? [];
   }
 
   /** Current physical occupant profile for the player (kept constant across districts). */

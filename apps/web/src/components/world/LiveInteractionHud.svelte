@@ -489,13 +489,15 @@
         } else if (hState.domain === 'couch') {
           clip = hState.couchProp === 'mug' ? 'lounge-sip' : hState.couchProp === 'phone' ? 'type-desk' : 'sit-lean';
           effectiveProp =
-            hState.couchProp === 'tv'
-              ? 'lounge-tv'
-              : hState.couchProp === 'mug'
-                ? 'lounge-mug'
-                : hState.couchProp === 'phone'
-                  ? 'lounge-phone'
-                  : 'couch-lounge';
+            !hState.couchProp || hState.couchProp === 'none'
+              ? 'seat-idle'
+              : hState.couchProp === 'tv'
+                ? 'lounge-tv'
+                : hState.couchProp === 'mug'
+                  ? 'lounge-mug'
+                  : hState.couchProp === 'phone'
+                    ? 'lounge-phone'
+                    : 'couch-lounge';
         }
       }
       if (wState) {

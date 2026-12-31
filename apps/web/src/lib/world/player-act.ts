@@ -27,6 +27,7 @@ export type RigPropKind =
   | 'desk'
   | 'desk-study'
   | 'couch-lounge'
+  | 'seat-idle'
   | 'laundry-station'
   | 'broom'
   | 'selfcare-aura'
@@ -81,6 +82,13 @@ const FLOOR: ActPlace = { tags: ['workout', 'fitness'], kinds: [], side: 'on', p
 const DESK: ActPlace = { tags: ['desk', 'study'], kinds: ['chair', 'stool'], side: 'on', posture: 'sit', motion: 'working' };
 const ANYWHERE: ActPlace = { tags: [], kinds: [], side: 'on', posture: 'stand', motion: 'idle' };
 
+const SEAT: ActPlace = {
+  tags: ['sofa', 'sit'],
+  kinds: ['sofa', 'armchair', 'bench', 'chair', 'stool'],
+  side: 'on',
+  posture: 'sit',
+  motion: 'lounging',
+};
 const PLACES: Partial<Record<RigPropKind, ActPlace>> = {
   skillet: KITCHEN,
   'spatula-pan': KITCHEN,
@@ -101,7 +109,8 @@ const PLACES: Partial<Record<RigPropKind, ActPlace>> = {
   'desk-study': DESK,
   'cafe-table': { ...DESK, tags: ['sit'], motion: 'eating-drinking' },
   'cafe-bar': { tags: ['work'], kinds: ['cafe-counter', 'bar-counter'], side: 'behind', posture: 'stand', motion: 'working' },
-  'couch-lounge': { tags: ['sofa', 'sit'], kinds: ['sofa', 'armchair', 'bench', 'chair'], side: 'on', posture: 'sit', motion: 'lounging' },
+  'couch-lounge': SEAT,
+  'seat-idle': SEAT,
   'laundry-station': { tags: ['laundry'], kinds: ['washer'], side: 'front', posture: 'stand', motion: 'folding' },
   'shower-booth': { tags: ['shower'], kinds: ['shower', 'bath'], side: 'on', posture: 'stand', motion: 'reaching' },
   'fridge-door': { tags: ['cook', 'fridge'], kinds: ['fridge', 'kitchen-unit'], side: 'front', posture: 'stand', motion: 'reaching' },
@@ -110,9 +119,9 @@ const PLACES: Partial<Record<RigPropKind, ActPlace>> = {
   'bed-blanket': { tags: ['bed', 'sleep'], kinds: ['bed'], side: 'on', posture: 'lie', motion: 'sleeping' },
   'mirror-vanity': { tags: ['vanity', 'groom', 'hygiene', 'shower'], kinds: ['sink'], side: 'front', posture: 'stand', motion: 'reaching' },
   'wardrobe-doors': { tags: ['clothes', 'wardrobe'], kinds: ['wardrobe'], side: 'front', posture: 'stand', motion: 'reaching' },
-  'lounge-mug': { tags: ['sofa', 'sit'], kinds: ['sofa', 'armchair', 'bench', 'chair'], side: 'on', posture: 'sit', motion: 'eating-drinking' },
-  'lounge-phone': { tags: ['sofa', 'sit'], kinds: ['sofa', 'armchair', 'bench', 'chair'], side: 'on', posture: 'sit', motion: 'lounging' },
-  'lounge-tv': { tags: ['sofa', 'tv', 'sit'], kinds: ['sofa', 'armchair', 'bench', 'chair'], side: 'on', posture: 'sit', motion: 'lounging' },
+  'lounge-mug': { ...SEAT, motion: 'eating-drinking' },
+  'lounge-phone': SEAT,
+  'lounge-tv': SEAT,
   'workstation-forge': { tags: ['work', 'craft'], kinds: ['table', 'desk'], side: 'front', posture: 'stand', motion: 'working' },
   'espresso-bar': { tags: ['work', 'cafe'], kinds: ['cafe-counter', 'bar-counter'], side: 'behind', posture: 'stand', motion: 'working' },
   'desk-terminal': { ...DESK, tags: ['desk', 'study', 'work'], motion: 'working' },

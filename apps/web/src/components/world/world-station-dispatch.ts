@@ -1,5 +1,7 @@
 import {
   activeCookSlotsAt,
+  carriedPlateOf,
+  carryWalkedPlateToTable,
   clearActiveTabletopGame,
   dirtyDishesAt,
   interactionModeOf,
@@ -7,6 +9,7 @@ import {
   kitchenLiveOf,
   openFridgeLive,
   openKitchenPickerLive,
+  resolveWorldProfile,
   resumeKitchenCookSlot,
   startBedLive,
   startCafeBarLive,
@@ -25,6 +28,7 @@ import {
   stepTidyLive,
   stepWorkstationLive,
   washKitchenDishes,
+  type CouchPropKind,
   type LiveStationKind,
   type SeatFurnitureKind,
   type TabletopGameKind,
@@ -266,6 +270,30 @@ export function dispatchWorldStation(worldCtrl: WorldController | null, station:
                 : station.kind === 'sleep'
                   ? 'bed'
                   : 'sofa';
+    // If carrying a plate and clicking any dining chair/seat, sit IN THAT chair with the plate on the table in front of you!
+    if (station.kind === 'couch' && carriedPlateOf(g.world, g.player.id)) {
+      session.mutate((game) => {
+        carryWalkedPlateToTable(game, game.player.id, { x: station.x, z: station.z });
+      });
+      opts.onNotice?.(`Sat at ${station.label} with your meal.`);
+      return;
+    }
+    const roomProps = worldCtrl.getCurrentRoomProps();
+    const invEntries = Object.entries(g.player.inventory).filter(([, qty]) => qty > 0);
+    const hasBookItem = invEntries.some(([id]) => {
+      const def = g.content.items.get(id);
+      return Boolean(def?.tags?.includes('book') || /book|novel|journal/i.test(id) || (def?.label && /book|novel|journal/i.test(def.label)));
+    });
+    const hasDrinkItem = invEntries.some(([id]) => {
+      const def = g.content.items.get(id);
+      return Boolean(def?.tags?.includes('drink') || /mug|coffee|tea|cup|drink/i.test(id) || (def?.label && /mug|coffee|tea|drink/i.test(def.label)));
+    });
+    const era = resolveWorldProfile(g.world).eraFamily;
+    const availableProps: CouchPropKind[] = [];
+    if (roomProps.some((p) => p.kind === 'tv')) availableProps.push('tv');
+    if (hasBookItem || roomProps.some((p) => p.kind === 'bookcase')) availableProps.push('book');
+    if (hasDrinkItem) availableProps.push('mug');
+    if (era === 'modern' || era === 'scifi') availableProps.push('phone');
     session.mutate((game) => {
       if (station.kind === 'sleep') startBedLive(game, game.player.id, { ...coords, seatKind: 'bed' });
       else if (station.kind === 'wash') {
@@ -276,7 +304,7 @@ export function dispatchWorldStation(worldCtrl: WorldController | null, station:
       else if (station.kind === 'wardrobe') startWardrobeLive(game, game.player.id, coords);
       else if (station.kind === 'laundry') startLaundryLive(game, game.player.id, coords);
       else if (station.kind === 'tidy') startTidyLive(game, game.player.id, coords);
-      else if (station.kind === 'couch') startCouchLive(game, game.player.id, { ...coords, seatKind: inferredSeatKind });
+      else if (station.kind === 'couch') startCouchLive(game, game.player.id, { ...coords, seatKind: inferredSeatKind, availableProps });
     });
     const started = g.world.flags.liveInteractions as Record<string, { id: string }> | undefined;
     const liveId = started?.[g.player.id]?.id;

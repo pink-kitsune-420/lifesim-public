@@ -622,4 +622,37 @@ describe('Slice 12 — render audit fixes, 13-pack live sweep & MP parity', () =
     expect(p2.x).not.toBeCloseTo(p0.x, 1);
     expect(p2.yaw).toBeCloseTo(p0.yaw + Math.PI / 4, 2);
   });
+
+  it('Slice 12f-polish: clicking dining chair never jumps to sofa, faces inward toward dining table, and seat-idle renders zero phantom book', () => {
+    const sofaProp = { id: 'living-sofa', kind: 'sofa' as const, x: -2.0, y: 0, z: 0, w: 2.2, d: 0.9, h: 0.45, turns: 0, solid: true, parts: [] };
+    const tableProp = { id: 'dining-table', kind: 'table' as const, x: 2.0, y: 0, z: 0, w: 1.6, d: 0.9, h: 0.75, turns: 0, solid: true, parts: [] };
+    const chairProp = {
+      id: 'dining-chair',
+      kind: 'chair' as const,
+      x: 2.0,
+      y: 0,
+      z: 0.75,
+      w: 0.44,
+      d: 0.44,
+      h: 0.45,
+      turns: 0,
+      solid: false,
+      parts: [],
+    };
+
+    const perch = actPerch(actPlaceFor('seat-idle'), { x: 0, z: 0 }, [sofaProp, tableProp, chairProp], [], (x, z) => ({ x, z }), false, {
+      target: { x: 2.0, z: 0.75 },
+    });
+    // Must land on the dining chair (x ≈ 2.0), NOT teleport to the sofa (x = -2.0)
+    expect(perch.x).toBeCloseTo(2.0, 1);
+    expect(perch.z).toBeCloseTo(0.75, 1);
+    // Must face inward toward the dining table (z: 0.75 -> 0.0 => yaw ≈ Math.PI)
+    expect(Math.abs(Math.cos(perch.yaw) - -1)).toBeLessThan(0.05);
+
+    // seat-idle must emit ZERO held props (no phantom floating book!)
+    const hands = { l: { x: -0.2, y: 1.0, z: 0.3 }, r: { x: 0.2, y: 1.0, z: 0.3 } };
+    const pose = Object.values(BUILTIN_POSES)[0]!;
+    const emptySeat = actProps({ pose, prop: 'seat-idle', value: 0.5, active: true, items: [] }, hands, null, 0);
+    expect(emptySeat.held).toHaveLength(0);
+  });
 });

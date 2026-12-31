@@ -101,10 +101,22 @@ export function actPerch(
   const { posture, side } = place;
   const pickAt = opts?.target ?? at;
   const nudge = opts?.nudge;
-  for (const kind of place.kinds) {
-    const spot = nearest([kind], side, pickAt, props, taken, opts?.slotIndex);
+  // When an explicit furniture target was clicked, search ALL matching kinds together so a chair never jumps to a sofa!
+  const groups: (readonly PropKind[])[] = opts?.target ? [place.kinds] : place.kinds.map((k) => [k]);
+  for (const kinds of groups) {
+    const spot = nearest(kinds, side, pickAt, props, taken, opts?.slotIndex);
     if (!spot) continue;
-    const { prop, yaw } = spot;
+    const { prop } = spot;
+    let yaw = spot.yaw;
+    // Smart inward facing: chairs and stools beside a dining table or desk face the table/desk cleanly.
+    if (side === 'on' && (prop.kind === 'chair' || prop.kind === 'stool')) {
+      const nearTable = props
+        .filter((p) => (p.kind === 'table' || p.kind === 'desk') && !p.wall)
+        .map((p) => ({ p, d: Math.hypot(p.x - spot.x, p.z - spot.z) }))
+        .filter((e) => e.d > 0.15 && e.d <= 1.25)
+        .sort((a, b) => a.d - b.d)[0];
+      if (nearTable) yaw = Math.atan2(nearTable.p.x - spot.x, nearTable.p.z - spot.z);
+    }
     const nYaw = nudge?.yawRad ?? 0;
     const nx = nudge ? Math.cos(yaw) * nudge.x + Math.sin(yaw) * nudge.z : 0;
     const nz = nudge ? -Math.sin(yaw) * nudge.x + Math.cos(yaw) * nudge.z : 0;
@@ -120,7 +132,7 @@ export function actPerch(
       return {
         x: pos.x,
         z: pos.z,
-        yaw: (place.sideways && kind === 'mat' ? Math.PI / 2 : yaw) + nYaw,
+        yaw: (place.sideways && prop.kind === 'mat' ? Math.PI / 2 : yaw) + nYaw,
         posture,
         on,
         seatSlots: spot.seatSlots,
