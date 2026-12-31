@@ -86,7 +86,18 @@ export function frameCraft(e: Extent2D, width: number, height: number, streetAt:
  * How big-headed characters are drawn, 0 to 1. Seen from above, a big head is what you can recognise; from the side
  * or close up there is room for the real figure.
  */
-export const chibiAt = (tilt: number, zoom: number): number => smooth(0.55, 0.95, tilt) * (1 - smooth(1.25, 1.8, zoom));
+export const chibiAt = (tilt: number, zoom: number): number => smooth(0.55, 0.95, tilt) * (1 - smooth(1.02, 1.38, zoom));
+
+/**
+ * Adaptive chibi amount in 2D: big-headed only when zoomed out and looking down from above;
+ * fades cleanly to regular proportions as you zoom in or when an indoor figure is already large on screen.
+ */
+export function adaptiveChibi2D(tilt: number, zoom: number, figureH: number, outside: boolean): number {
+  const base = chibiAt(tilt, zoom);
+  if (base <= 0) return 0;
+  const scaleFade = outside ? 1 - smooth(195, 250, figureH) : 1 - smooth(145, 195, figureH);
+  return base * scaleFade;
+}
 
 /** One step toward `to` that starts and stops gently. Returns the new value and speed. */
 export function glide(at: number, to: number, speed: number, dt: number, quick = 11): { at: number; speed: number } {

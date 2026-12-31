@@ -14,6 +14,7 @@ import {
 import { buildProp, turnParts, type PropPart } from '../src/lib/world/prop-parts';
 import { orderFrom, spinAbout, spun, spunBox } from '../src/components/world/paint-spin-2d';
 import {
+  adaptiveChibi2D,
   chibiAt,
   EIGHTH,
   figureYawDeg,
@@ -159,6 +160,13 @@ describe('moving the camera', () => {
     expect(chibiAt(1, 2)).toBe(0);
     // No jumps on the way down.
     for (let t = 0; t < 1; t += 0.02) expect(Math.abs(chibiAt(t + 0.02, 1) - chibiAt(t, 1))).toBeLessThan(0.1);
+  });
+
+  it('fades adaptive chibi cleanly when zoomed in or when indoor figures are large on screen', () => {
+    expect(adaptiveChibi2D(1, 1, 120, true)).toBe(1);
+    expect(adaptiveChibi2D(1, 1.4, 120, true)).toBe(0);
+    expect(adaptiveChibi2D(1, 1, 210, false)).toBe(0);
+    expect(adaptiveChibi2D(1, 1, 120, false)).toBe(1);
   });
 
   it('tilts without a jerk and settles without overshooting', () => {

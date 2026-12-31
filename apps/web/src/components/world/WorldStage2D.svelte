@@ -145,7 +145,7 @@
     type Projection2D,
   } from './prop-paint-2d';
   import {
-    chibiAt,
+    adaptiveChibi2D,
     figureYawDeg,
     frameScale,
     framingAt,
@@ -204,6 +204,28 @@
   /** Chibi in every view. Somebody's choice of body type comes first, as in 3D. */
   const chibiStyle = $derived(!!activeRenderStyle.bodyShape.chibiMode && !art.render.body);
   let cadenceOverride = $state<CadenceOverride>('auto');
+  type Figure2DMode = 'auto' | 'regular' | 'chibi';
+  const FIGURE_2D_STORAGE_KEY = 'lifesim.world.figure2d';
+  let figure2dMode = $state<Figure2DMode>(
+    (() => {
+      try {
+        const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(FIGURE_2D_STORAGE_KEY) : null;
+        return saved === 'regular' || saved === 'chibi' || saved === 'auto' ? saved : 'auto';
+      } catch {
+        return 'auto';
+      }
+    })(),
+  );
+  function setFigure2dMode(next: Figure2DMode) {
+    figure2dMode = next;
+    try {
+      localStorage.setItem(FIGURE_2D_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage restrictions.
+    }
+    dirty = true;
+    lastSig = '';
+  }
   const effectiveMotionPolicy = $derived(resolveEffectiveCadencePolicy(activeRenderStyle.motion, cadenceOverride));
   const effectiveCadence = $derived(effectiveMotionPolicy.cadence);
   const motionStepper = createMotionCadenceStepper();
@@ -1274,6 +1296,7 @@
         zone.zoneId,
         activeRenderStyle.id,
         effectiveCadence,
+        figure2dMode,
         activeWear,
         cw,
         ch,
@@ -1492,8 +1515,9 @@
         return now;
       };
 
-      const chibi = chibiStyle ? 1 : chibiAt(tilted, zoom) * (1 - closeUp);
       const figureH = cfg.figureM * s;
+      const chibi =
+        figure2dMode === 'regular' ? 0 : figure2dMode === 'chibi' || chibiStyle ? 1 : adaptiveChibi2D(tilted, zoom, figureH, outside) * (1 - closeUp);
       /** From their feet to the top of their head: a chibi is a good quarter shorter. */
       const defaultTall = figureH * (1 - 0.25 * chibi);
       const playerForLook = snap.actors.find((a) => a.isPlayer);
@@ -1799,6 +1823,7 @@
           const restFacing = perch?.on ? (perch.on.turns * Math.PI) / 2 : 0;
           const couchLieYawDeg = ((((((actor.yawRad + (spin?.a ?? 0) + Math.PI / 2) * 180) / Math.PI) % 360) + 540) % 360) - 180;
           const camPitchDeg = (Math.atan2(kz, Math.max(0.01, ky)) * 180) / Math.PI;
+          const restPitchDeg = couchLie2dTop ? camPitchDeg : isRestLive2dTop ? Math.min(28, Math.max(6, camPitchDeg * 0.45)) : undefined;
           const effectiveYawDegTop = couchLie2dTop ? couchLieYawDeg : yawDeg;
           const shaped = (joints: JointWorldMap) =>
             custom ? chibiPose(joints, custom, !!gait) : regular ? regularPose(joints, regular.body, !!gait) : reshapeJoints(joints, body2D);
@@ -1829,7 +1854,7 @@
               groundY: gy,
               figureHeightPx: actorFigureH,
               yawDeg: effectiveYawDegTop,
-              pitchDeg: couchLie2dTop ? camPitchDeg : undefined,
+              pitchDeg: restPitchDeg,
               representationMode: actorRepMode,
               showVitalsFx: true,
               elapsedSeconds: animElapsed,
@@ -1880,7 +1905,7 @@
             chibi: actorChibi,
             bodyLoop,
             seatLegs: actor.isPlayer ? (homeRest2dTop?.seatLegs ?? 'relaxed') : 'relaxed',
-            pitchDeg: couchLie2dTop ? camPitchDeg : undefined,
+            pitchDeg: restPitchDeg,
             couchLying: couchLie2dTop,
             restSeatFacingRad: isRestLive2dTop && perch?.on ? restFacing : undefined,
             illustration: actorIllustration,
@@ -3301,6 +3326,11 @@
         const couchLie2d = Boolean(actor.isPlayer && homeRest2d?.domain === 'couch' && (bodyLoop === 'couch-side' || bodyLoop === 'couch-sprawl'));
         const couchLieYawDegFallback = ((((((actor.yawRad + (spin?.a ?? 0) + Math.PI / 2) * 180) / Math.PI) % 360) + 540) % 360) - 180;
         const camPitchDegFallback = (Math.atan2(kz, Math.max(0.01, ky)) * 180) / Math.PI;
+        const restPitchDegFallback = couchLie2d
+          ? camPitchDegFallback
+          : isRestLive2d
+            ? Math.min(28, Math.max(6, camPitchDegFallback * 0.45))
+            : undefined;
         const shaped = (joints: JointWorldMap) =>
           custom ? chibiPose(joints, custom, !!gait) : regular ? regularPose(joints, regular.body, !!gait) : reshapeJoints(joints, body2D);
         const posed =
@@ -3332,7 +3362,7 @@
             groundY,
             figureHeightPx: actorFigureH,
             yawDeg: couchLie2d ? couchLieYawDegFallback : yawDeg,
-            pitchDeg: couchLie2d ? camPitchDegFallback : undefined,
+            pitchDeg: restPitchDegFallback,
             representationMode: actorRepMode,
             showVitalsFx: true,
             elapsedSeconds: animElapsed,
@@ -3927,6 +3957,16 @@
         {#each MOTION_CADENCE_OPTIONS as opt (opt.id)}
           <option value={opt.id}>{opt.shortLabel}</option>
         {/each}
+      </select>
+      <select
+        class="hud-select"
+        aria-label="Figure style"
+        value={figure2dMode}
+        onchange={(e) => setFigure2dMode(e.currentTarget.value as Figure2DMode)}
+      >
+        <option value="auto">Figure: Auto</option>
+        <option value="regular">Figure: Regular</option>
+        <option value="chibi">Figure: Chibi</option>
       </select>
       {#if adultAllowed}
         <select

@@ -126,7 +126,7 @@ function buildCacheKey(e: ActorBillboardEntry, dpr: number): string {
   const pose: SkeletonPose = e.actor.pose;
   const isIdle = !e.isMoving && e.actor.locomotion === 'idle' && !e.projected && !e.actor.fight && !hasTool(e.actor.motion);
   const yawBucket = e.couchLying ? Math.round(e.yawDeg / 3) * 3 : isIdle ? Math.round(e.yawDeg / 5) * 5 : Math.round(e.yawDeg);
-  const pitchBucket = e.couchLying ? Math.round((e.pitchDeg ?? 0) / 3) * 3 : 0;
+  const pitchBucket = e.pitchDeg !== undefined ? Math.round(e.pitchDeg / 3) * 3 : 0;
   const hBucket = Math.round(e.figureH / 4) * 4;
   const animKey = isIdle ? Math.floor(e.animElapsed * 0.5) : drawingNow(e.actor.id, e.animElapsed, e.figureH);
   const poseKey = `${e.actor.posture}:${Math.round((pose.rWrist?.x ?? 0) * 50)},${Math.round((pose.rWrist?.y ?? 0) * 50)},${Math.round((pose.lAnkle?.x ?? 0) * 50)}`;
@@ -136,7 +136,7 @@ function buildCacheKey(e: ActorBillboardEntry, dpr: number): string {
     e.styleId,
     e.frame.chibiRig?.key ?? '',
     pal.dressState ?? 'clothed',
-    e.chibi > 0.5 ? 1 : 0,
+    Math.round(e.chibi * 10),
     e.actor.ducking ? 'd' : '',
     e.bodyLoop,
     e.seatLegs ?? 'relaxed',
@@ -384,7 +384,7 @@ export class ActorBillboards2D {
       slot.shadow.position.set(e.x, e.floorY + 0.02, e.z);
       slot.shadow.scale.set(sx, 1, sz);
 
-      const showRing = e.selected || (e.actor.isPlayer && tilted > 0.25);
+      const showRing = e.selected || (e.actor.isPlayer && tilted > 0.25 && !e.couchLying && e.restSeatFacingRad === undefined);
       slot.ring.visible = showRing;
       if (showRing) {
         slot.ring.material = e.selected ? this.selectedRingMat : this.playerRingMat;
