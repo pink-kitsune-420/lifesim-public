@@ -510,6 +510,17 @@ export function createBodyAnimationController(opts: {
     const l = axis.copy(hand.position).normalize();
     forearm.quaternion.setFromUnitVectors(l, u);
   }
+  function restForearmOnLap(i: number, sign: number, inward: number, down: number, forward: number) {
+    const upper = bones[i]!,
+      forearm = bones[i + 1]!,
+      hand = bones[i + 2]!;
+    const u = tmpElbow
+      .set(-inward * sign, -down, forward)
+      .normalize()
+      .applyQuaternion(tmpQ.copy(upper.quaternion).invert());
+    const l = tmpLocalDir.copy(hand.position).normalize();
+    forearm.quaternion.setFromUnitVectors(l, u);
+  }
   let seatedPose = false;
   const capturePose = (support = 0, seat = 0, tucked = false) => {
     seatedPose = tucked || (seat > 0 && support > 0);
@@ -881,6 +892,10 @@ export function createBodyAnimationController(opts: {
           hipDropScale: motion.hipDropScale,
           motionStyle: opts.motionStyle,
         });
+        if (loop === 'lounging') {
+          restForearmOnLap(6, 1, 0.16, 0.46, 0.86);
+          restForearmOnLap(10, -1, 0.16, 0.46, 0.86);
+        }
         if (loop === 'eating-drinking' && (!ctx.propActive || !ctx.propHandHeld)) {
           const sipLift = gestureProgress(0.5 + 0.5 * Math.sin(t * 1.8), opts.motionStyle);
           addLocalEuler('rUpperArm', -0.55 - sipLift * 0.35, -0.25, -0.18);
@@ -912,14 +927,14 @@ export function createBodyAnimationController(opts: {
         addLocalEuler('spine', 0.06 + driveLean + breathWave * 0.016, 0, -settle * 0.4);
         addLocalEuler('chest', -0.04 - breathWave * 0.022, Math.sin(t * 0.45) * 0.025, 0);
         addLocalEuler('head', -breathWave * 0.01, Math.sin(t * 0.5) * 0.05, settle);
-        addLocalEuler('lThigh', -1.42, 0.12, 0.12);
-        addLocalEuler('rThigh', -1.42, -0.12, -0.12);
-        addLocalEuler('lShin', 1.46, 0, 0);
-        addLocalEuler('rShin', 1.46, 0, 0);
-        addLocalEuler('lUpperArm', -0.18, 0.06, -0.44);
-        addLocalEuler('rUpperArm', -0.18, -0.06, 0.44);
-        addLocalEuler('lForearm', -0.72, -0.24, 0);
-        addLocalEuler('rForearm', -0.72, 0.24, 0);
+        addLocalEuler('lThigh', -1.42, 0.04, 0.04);
+        addLocalEuler('rThigh', -1.42, -0.04, -0.04);
+        addLocalEuler('lShin', 1.45, 0, 0);
+        addLocalEuler('rShin', 1.45, 0, 0);
+        addLocalEuler('lUpperArm', -0.1, -0.04, -rollL);
+        addLocalEuler('rUpperArm', -0.1, 0.04, rollR);
+        restForearmOnLap(6, 1, 0.28, 0.42, 0.86);
+        restForearmOnLap(10, -1, 0.28, 0.42, 0.86);
       } else if (loop === 'lying') {
         isLying = true;
         bones[0]!.position.y = 0.16;
@@ -928,10 +943,10 @@ export function createBodyAnimationController(opts: {
         addLocalEuler('chest', -0.06 - breathWave * 0.024, 0, 0);
         addLocalEuler('neck', 0.18, 0, 0);
         addLocalEuler('head', 0.16, Math.sin(t * 0.5) * 0.07 * expressionGain, 0);
-        addLocalEuler('lUpperArm', 0.32, 0, -0.46);
-        addLocalEuler('rUpperArm', 0.32, 0, 0.46);
-        addLocalEuler('lForearm', -0.1, 0, 0);
-        addLocalEuler('rForearm', -0.1, 0, 0);
+        addLocalEuler('lUpperArm', 0.18, 0, -rollL);
+        addLocalEuler('rUpperArm', 0.18, 0, rollR);
+        addLocalEuler('lForearm', -0.14, 0, 0);
+        addLocalEuler('rForearm', -0.14, 0, 0);
       } else if (loop === 'kneeling') {
         const sway = Math.sin(t * 0.72) * 0.03 * expressionGain;
         bones[0]!.position.y = restWorldPositions[0]!.y - 0.38;
@@ -982,14 +997,14 @@ export function createBodyAnimationController(opts: {
         addLocalEuler('neck', -0.14, 0, 0);
         addLocalEuler('head', -0.12, Math.sin(t * 0.45) * 0.04 * expressionGain, 0);
         const flexion = ctx.restFootHeight && !ctx.soleHeight && !ctx.roomStride ? -1.2 : -0.82;
-        addLocalEuler('lThigh', flexion, 0.2, 0.42);
-        addLocalEuler('rThigh', flexion, -0.2, -0.42);
+        addLocalEuler('lThigh', flexion, 0.1, 0.18);
+        addLocalEuler('rThigh', flexion, -0.1, -0.18);
         addLocalEuler('lShin', 1.32, 0, 0);
         addLocalEuler('rShin', 1.32, 0, 0);
-        addLocalEuler('lUpperArm', -0.22, 0.08, -0.56);
-        addLocalEuler('rUpperArm', -0.22, -0.08, 0.56);
-        addLocalEuler('lForearm', -0.62, 0, 0);
-        addLocalEuler('rForearm', -0.62, 0, 0);
+        addLocalEuler('lUpperArm', -0.12, 0.04, -rollL);
+        addLocalEuler('rUpperArm', -0.12, -0.04, rollR);
+        addLocalEuler('lForearm', -0.42, 0, 0);
+        addLocalEuler('rForearm', -0.42, 0, 0);
       } else if (onKnees) {
         isLying = true;
         // Turn the whole body over the fitted hip sockets. Leave the

@@ -210,6 +210,14 @@
   }
   let activePosture = $state<WorldPosture>('stand');
   let postureVariant = $state<BodyAnimationId | null>(null);
+  const isMinimalHomeRest = $derived.by(() => {
+    session.version;
+    const h = session.game ? homeLiveOf(session.game.world, session.game.player.id) : null;
+    if (!h) return false;
+    return (
+      h.domain === 'bed' || h.domain === 'couch' || (h.domain === 'grooming' && (h.groomingActivity === 'shower' || h.groomingActivity === 'bath'))
+    );
+  });
   let activeRoomId = $state('');
   /** What other players know this room or street by. */
   let sharedRoom = $state('');
@@ -830,8 +838,12 @@
   }
   function liftOntoSeat(rig: Rig3DInstance, bodyLoop: string, floorY: number, isChibi: boolean, localSeatH?: number) {
     if (!isChibi) {
-      if (localSeatH !== undefined && localSeatH < 0.42 && (bodyLoop === 'seated' || bodyLoop === 'lounging')) {
-        sitAtHeight(rig, floorY + localSeatH + 0.09);
+      if (
+        localSeatH !== undefined &&
+        (localSeatH < 0.42 || localSeatH > 0.49) &&
+        (bodyLoop === 'seated' || bodyLoop === 'lounging' || bodyLoop === 'leaning')
+      ) {
+        sitAtHeight(rig, floorY + localSeatH + (localSeatH > 0.49 ? 0.08 : 0.09));
       }
       return;
     }
@@ -2135,7 +2147,7 @@
                   ? homeForRest!.groomingActivity === 'bath'
                     ? 'lying-reclined'
                     : 'idle'
-                  : 'lounging')) as BodyAnimationId)
+                  : 'seated')) as BodyAnimationId)
           : null;
         const isLyingAct = Boolean(
           (act && perch?.posture === 'lie' && !isRestLive) ||
@@ -2200,6 +2212,7 @@
         else if (fighting && !playerRig.applyJoints) setDown(playerRig, fighting.pose, player);
         else if (fighting || flat) handled = true;
         else if (swim) floatAt(playerRig, player, animDt);
+        else if (isLyingAct && perch?.on) sitAtHeight(playerRig, player.y + perch.on.surface + 0.09);
         else if (!air) {
           const furnSeatH = act && perch?.posture === 'sit' && perch.on ? perch.on.surface : undefined;
           const localSeatH = furnSeatH ?? worldCtrl.localSeatHeightAt(player.x, player.z, player.y, player.rides);
@@ -3054,7 +3067,7 @@
             </button>
           {/each}
         </div>
-        {#if activePosture !== 'stand'}
+        {#if activePosture !== 'stand' && !isMinimalHomeRest}
           {@const styles =
             activePosture === 'sit'
               ? ([

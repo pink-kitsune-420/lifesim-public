@@ -3136,7 +3136,7 @@
                   ? homeRest2d!.groomingActivity === 'bath'
                     ? 'lying-reclined'
                     : 'idle'
-                  : 'lounging')) as typeof stance)
+                  : 'seated')) as typeof stance)
           : isLyingAct
             ? ('sleeping' as const)
             : on?.prop === 'bike'

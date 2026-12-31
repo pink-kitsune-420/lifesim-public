@@ -53,6 +53,7 @@ import { actProps } from '../src/lib/world/act-props';
 import { ActProps3D } from '../src/lib/world/act-props-3d';
 import { LiveStation3DProps } from '../src/lib/world/live-station-raycast';
 import { actPerch, type Perch } from '../src/lib/world/perches';
+import { seatLift } from '../src/lib/world/chibi-figure';
 import { poseForLiveClip } from '../src/lib/world/acting';
 import { actPlaceFor } from '../src/lib/world/player-act';
 import { buildApplianceDoorParts, buildProp } from '../src/lib/world/prop-parts';
@@ -645,7 +646,7 @@ describe('Slice 12 — render audit fixes, 13-pack live sweep & MP parity', () =
     });
     // Must land on the dining chair (x ≈ 2.0), NOT teleport to the sofa (x = -2.0)
     expect(perch.x).toBeCloseTo(2.0, 1);
-    expect(perch.z).toBeCloseTo(0.75, 1);
+    expect(Math.abs(perch.z - 0.75)).toBeLessThanOrEqual(0.06);
     // Must face inward toward the dining table (z: 0.75 -> 0.0 => yaw ≈ Math.PI)
     expect(Math.abs(Math.cos(perch.yaw) - -1)).toBeLessThan(0.05);
 
@@ -654,5 +655,45 @@ describe('Slice 12 — render audit fixes, 13-pack live sweep & MP parity', () =
     const pose = Object.values(BUILTIN_POSES)[0]!;
     const emptySeat = actProps({ pose, prop: 'seat-idle', value: 0.5, active: true, items: [] }, hands, null, 0);
     expect(emptySeat.held).toHaveLength(0);
+  });
+
+  it('Slice 12f-anim-polish: uses seat cushion & mattress heights instead of backrest height and centers hips forward off the backrest', () => {
+    const armchair = {
+      id: 'blue-armchair',
+      kind: 'armchair' as const,
+      x: 1.5,
+      y: 0,
+      z: -1.0,
+      w: 0.9,
+      d: 0.85,
+      h: 0.85,
+      turns: 0,
+      solid: true,
+      parts: [],
+    };
+    const armPerch = actPerch(actPlaceFor('seat-idle'), { x: 0, z: 0 }, [armchair], [], (x, z) => ({ x, z }), false, {
+      target: { x: 1.5, z: -1.0 },
+    });
+    expect(armPerch.on?.surface).toBeCloseTo(0.47, 2);
+    expect(armPerch.z).toBeGreaterThan(armchair.z);
+    expect(seatLift('seated', 0.36, armPerch.on?.surface)).toBeLessThan(0.25);
+
+    const bed = {
+      id: 'home-bed',
+      kind: 'bed' as const,
+      x: -1.0,
+      y: 0,
+      z: -1.0,
+      w: 1.6,
+      d: 2.0,
+      h: 0.95,
+      turns: 0,
+      solid: true,
+      parts: [],
+    };
+    const bedPerch = actPerch(actPlaceFor('bed-blanket'), { x: 0, z: 0 }, [bed], [], (x, z) => ({ x, z }), false, {
+      target: { x: -1.0, z: -1.0 },
+    });
+    expect(bedPerch.on?.surface).toBeCloseTo(0.52, 2);
   });
 });

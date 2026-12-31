@@ -207,7 +207,7 @@
           : COUCH_REST_POSES.filter((p) => (seatKind !== 'chair' && seatKind !== 'stool' && seatKind !== 'armchair') || p.id !== 'lying-reclined')}
     {@const curPose =
       view.home.restPose ??
-      (view.home.domain === 'bed' ? 'lying-reclined' : isStall ? (view.home.groomingActivity === 'bath' ? 'lying-reclined' : 'idle') : 'lounging')}
+      (view.home.domain === 'bed' ? 'lying-reclined' : isStall ? (view.home.groomingActivity === 'bath' ? 'lying-reclined' : 'idle') : 'seated')}
     {@const slotLabels = view.home.domain === 'bed' ? ['Left Side', 'Right Side'] : ['Left', 'Center', 'Right']}
     {@const showSlots = seatKind === 'sofa' || seatKind === 'bench' || seatKind === 'bed'}
     <div class="rest-pill-wrap" role="region" aria-label={view.domainTitle} data-testid="rest-pill-bar">
@@ -380,7 +380,7 @@
               {#each COUCH_REST_POSES as p (p.id)}
                 <button
                   type="button"
-                  class:active={(view.home.restPose ?? 'lounging') === p.id}
+                  class:active={(view.home.restPose ?? 'seated') === p.id}
                   data-testid="rest-pose-{p.id}"
                   onclick={() => pickRestPose(p.id)}
                 >
@@ -441,7 +441,7 @@
     display: grid;
     justify-items: center;
     gap: 0.32rem;
-    max-width: min(96vw, 56rem);
+    max-width: min(98vw, 68rem);
     pointer-events: none;
   }
   .rest-pill-bar,
@@ -451,8 +451,8 @@
     flex-wrap: wrap;
     justify-content: center;
     align-items: center;
-    gap: 0.28rem;
-    padding: 0.36rem 0.56rem;
+    gap: 0.22rem;
+    padding: 0.3rem 0.48rem;
     border-radius: 999px;
     border: 1px solid rgba(255, 255, 255, 0.2);
     background: color-mix(in srgb, var(--sunken, #0f172a) 88%, transparent);
@@ -466,7 +466,8 @@
     background: rgba(255, 255, 255, 0.08);
     color: #f1f5f9;
     font-size: 0.72rem;
-    padding: 0.22rem 0.58rem;
+    padding: 0.2rem 0.48rem;
+    white-space: nowrap;
     cursor: pointer;
   }
   .rest-pill-bar button.active,
