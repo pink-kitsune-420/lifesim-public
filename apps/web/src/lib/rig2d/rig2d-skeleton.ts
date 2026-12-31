@@ -587,36 +587,40 @@ function evaluateBodyLoopOffsets(
       break;
     }
     case 'couch-side': {
-      out.hipsDy = -0.3;
-      out.torsoPitch = -0.82;
-      out.torsoRoll = 0.32;
-      out.headPitch = 0.24;
-      out.lHipPitch = 0.68;
-      out.rHipPitch = 0.8;
-      out.lHipSpread = 0.06;
-      out.rHipSpread = 0.06;
-      out.lKneeBend = 0.96;
-      out.rKneeBend = 1.08;
-      out.lArmPitch = 0.85;
-      out.rArmPitch = 0.34;
-      out.lElbowBend = 1.15;
-      out.rElbowBend = 0.72;
+      out.hipsDy = 0;
+      out.torsoPitch = 0.04;
+      out.torsoRoll = 0.08;
+      out.headPitch = 0.06;
+      out.lHipPitch = 0.42;
+      out.rHipPitch = 0.52;
+      out.lHipSpread = 0.04;
+      out.rHipSpread = 0.04;
+      out.lKneeBend = 0.58;
+      out.rKneeBend = 0.72;
+      out.lArmSpread = 0.08;
+      out.rArmSpread = 0.08;
+      out.lArmPitch = 0.34;
+      out.rArmPitch = 0.56;
+      out.lElbowBend = 0.85;
+      out.rElbowBend = 1.02;
       break;
     }
     case 'couch-sprawl': {
-      out.hipsDy = -0.28;
-      out.torsoPitch = -0.78;
-      out.headPitch = 0.26;
-      out.lHipPitch = 0.16;
-      out.rHipPitch = 0.24;
-      out.lHipSpread = 0.05;
-      out.rHipSpread = -0.06;
-      out.lKneeBend = 0.24;
-      out.rKneeBend = 0.36;
-      out.lArmPitch = 1.12;
+      out.hipsDy = 0;
+      out.torsoPitch = -0.04;
+      out.headPitch = 0.08;
+      out.lHipPitch = 0.1;
+      out.rHipPitch = 0.16;
+      out.lHipSpread = 0.03;
+      out.rHipSpread = -0.04;
+      out.lKneeBend = 0.14;
+      out.rKneeBend = 0.24;
+      out.lArmSpread = 0.14;
+      out.rArmSpread = 0.08;
+      out.lArmPitch = 0.82;
       out.rArmPitch = 0.18;
-      out.lElbowBend = 1.18;
-      out.rElbowBend = 0.82;
+      out.lElbowBend = 1.05;
+      out.rElbowBend = 0.72;
       break;
     }
     case 'lying':
@@ -854,17 +858,17 @@ function evaluateBodyLoopOffsets(
 
   if (bodyLoop === 'seated' || bodyLoop === 'lounging' || bodyLoop === 'seated-lean') {
     if (seatLegs === 'crossed') {
-      out.rHipPitch += 0.22;
-      out.rHipSpread -= 0.18;
-      out.rKneeBend += 0.26;
-      out.lHipSpread -= 0.04;
+      out.rHipPitch += 0.34;
+      out.rHipSpread -= 0.2;
+      out.rKneeBend += 0.38;
+      out.lHipSpread -= 0.05;
     } else if (seatLegs === 'tucked') {
-      out.lHipPitch += 0.42;
-      out.rHipPitch += 0.42;
-      out.lHipSpread += 0.12;
+      out.lHipPitch += 0.52;
+      out.rHipPitch += 0.52;
+      out.lHipSpread += 0.14;
       out.rHipSpread -= 0.06;
-      out.lKneeBend += 0.82;
-      out.rKneeBend += 0.82;
+      out.lKneeBend += 0.92;
+      out.rKneeBend += 0.92;
     }
   }
 

@@ -1018,23 +1018,25 @@ export function createBodyAnimationController(opts: {
         restForearmOnLap(10, -1, 0.18, 0.52, 0.78);
       } else if (loop === 'couch-side') {
         isLying = true;
-        bones[0]!.position.y = 0.16;
+        bones[0]!.position.y = 0.2;
         recline(-1.52);
-        addLocalEuler('hips', 0, -1.25, 0);
-        addLocalEuler('spine', 0.08 + breathWave * 0.015, 0, 0.04);
-        addLocalEuler('chest', 0.06 - breathWave * 0.018, 0, 0.03);
-        addLocalEuler('neck', 0.08, 0.12, -0.08);
-        addLocalEuler('head', 0.08, 0.1 + Math.sin(t * 0.4) * 0.04 * expressionGain, -0.06);
-        addLocalEuler('lThigh', -0.48, 0.04, 0.04);
-        addLocalEuler('rThigh', -0.6, -0.04, -0.04);
-        addLocalEuler('lShin', 0.82, 0, 0);
-        addLocalEuler('rShin', 0.96, 0, 0);
-        addLocalEuler('lFoot', 0.2, 0, 0);
+        addLocalEuler('hips', 0, -0.72, 0);
+        addLocalEuler('spine', 0.08 + breathWave * 0.015, 0, 0.05);
+        addLocalEuler('chest', 0.06 - breathWave * 0.018, 0, 0.04);
+        addLocalEuler('neck', 0.12, 0.16, -0.06);
+        addLocalEuler('head', 0.1, 0.14 + Math.sin(t * 0.4) * 0.04 * expressionGain, -0.05);
+        // Cozy curled knees stacked snugly together (-Z on lThigh, +Z on rThigh adduct inward on rolled hips)
+        addLocalEuler('lThigh', -0.7, -0.25, -0.32);
+        addLocalEuler('rThigh', -0.6, 0.1, 0.22);
+        addLocalEuler('lShin', 1.15, 0, 0);
+        addLocalEuler('rShin', 1.08, 0, 0);
+        addLocalEuler('lFoot', 0.22, 0, 0);
         addLocalEuler('rFoot', 0.22, 0, 0);
-        addLocalEuler('lUpperArm', -1.42, 0.14, -0.18);
-        addLocalEuler('lForearm', -1.35, -0.18, 0);
-        addLocalEuler('rUpperArm', -0.32, -0.14, 0.16);
-        addLocalEuler('rForearm', -0.85, 0.34, 0);
+        // Fold both arms snugly across ribs/chest (verified joint bounds x in [-0.25, 0.18], y in [0.13, 0.38])
+        addLocalEuler('lUpperArm', 0.22, -1.45, -Math.max(rollL, 0.42));
+        addLocalEuler('lForearm', -1.35, -0.45, 0);
+        addLocalEuler('rUpperArm', -0.25, 0.35, Math.max(rollR, 0.45));
+        addLocalEuler('rForearm', -0.65, 0, 1.25);
       } else if (loop === 'couch-sprawl') {
         isLying = true;
         bones[0]!.position.y = 0.15;
@@ -1051,7 +1053,7 @@ export function createBodyAnimationController(opts: {
         addLocalEuler('rFoot', 0.18, 0, 0);
         addLocalEuler('lUpperArm', -2.15, 0.18, -0.42);
         addLocalEuler('lForearm', -1.55, -0.35, 0);
-        addLocalEuler('rUpperArm', -0.18, -0.1, 0.16);
+        addLocalEuler('rUpperArm', -0.22, -0.12, rollR - 0.18);
         addLocalEuler('rForearm', -1.05, 0.48, 0);
       } else if (loop === 'lying') {
         isLying = true;

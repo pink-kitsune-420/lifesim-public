@@ -842,6 +842,18 @@
       rig.root.updateMatrixWorld(true);
     }
   }
+  function clampLimbsAboveSurface(rig: Rig3DInstance, minY: number) {
+    const jw = rig.getJointWorldPositions();
+    let lowest = Infinity;
+    for (const k of ['lHip', 'rHip', 'lKnee', 'rKnee', 'lAnkle', 'rAnkle', 'lElbow', 'rElbow', 'lWrist', 'rWrist', 'head'] as const) {
+      const p = jw[k];
+      if (p && p.y < lowest) lowest = p.y;
+    }
+    if (Number.isFinite(lowest) && lowest < minY) {
+      rig.root.position.y += minY - lowest;
+      rig.root.updateMatrixWorld(true);
+    }
+  }
   function liftOntoSeat(rig: Rig3DInstance, bodyLoop: string, floorY: number, isChibi: boolean, localSeatH?: number) {
     if (!isChibi) {
       if (
@@ -2186,9 +2198,9 @@
           : null;
         const restLoop =
           homeForRest?.domain === 'couch' && rawRestLoop === 'lying-reclined'
-            ? (homeForRest.lieStyle ?? 'curled-side') === 'supine-sprawl'
-              ? 'couch-sprawl'
-              : 'couch-side'
+            ? (homeForRest.lieStyle ?? 'supine-sprawl') === 'curled-side'
+              ? 'couch-side'
+              : 'couch-sprawl'
             : rawRestLoop;
         const isLyingAct = Boolean(
           (act && perch?.posture === 'lie' && !isRestLive) ||
@@ -2287,11 +2299,14 @@
         else if (fighting && !playerRig.applyJoints) setDown(playerRig, fighting.pose, player);
         else if (fighting || flat) handled = true;
         else if (swim) floatAt(playerRig, player, animDt);
-        else if (couchLieAcross && perch?.on) sitAtHeight(playerRig, player.y + perch.on.surface + 0.03);
-        else if (isLyingAct && perch?.on) sitAtHeight(playerRig, player.y + perch.on.surface + 0.11);
+        else if (couchLieAcross && perch?.on) {
+          sitAtHeight(playerRig, player.y + perch.on.surface + 0.04);
+          clampLimbsAboveSurface(playerRig, player.y + perch.on.surface + 0.03);
+        } else if (isLyingAct && perch?.on) sitAtHeight(playerRig, player.y + perch.on.surface + 0.11);
         else if (couchKneel && perch?.on) {
           playerRig.root.position.y += perch.on.surface;
           playerRig.root.updateMatrixWorld(true);
+          clampLimbsAboveSurface(playerRig, player.y + perch.on.surface + 0.02);
         } else if (homeForRest?.domain === 'grooming' && homeForRest.groomingActivity === 'shower' && perch?.on) {
           playerRig.root.position.y += Math.max(0, perch.on.surface - 0.01);
           playerRig.root.updateMatrixWorld(true);

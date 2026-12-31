@@ -229,8 +229,8 @@
   }
 
   function cycleLieStyle() {
-    const cur: LieStyle = view?.home.lieStyle ?? 'curled-side';
-    const next: LieStyle = cur === 'curled-side' ? 'supine-sprawl' : 'curled-side';
+    const cur: LieStyle = view?.home.lieStyle ?? 'supine-sprawl';
+    const next: LieStyle = cur === 'supine-sprawl' ? 'curled-side' : 'supine-sprawl';
     session.mutate((g) => {
       setLieStyle(g, g.player.id, next);
     });
@@ -347,11 +347,11 @@
           {:else if curPose === 'lying-reclined'}
             <button
               type="button"
-              class:active={(view.home.lieStyle ?? 'curled-side') !== 'curled-side'}
+              class:active={(view.home.lieStyle ?? 'supine-sprawl') !== 'supine-sprawl'}
               data-testid="lie-style-cycle"
               onclick={cycleLieStyle}
             >
-              Style: {(view.home.lieStyle ?? 'curled-side') === 'supine-sprawl' ? 'Supine Sprawl' : 'Curled Side'}
+              Style: {(view.home.lieStyle ?? 'supine-sprawl') === 'curled-side' ? 'Curled Side' : 'Supine Sprawl'}
             </button>
           {/if}
           <button type="button" onclick={() => doPassRest('unwind-15m')}>Relax 15m</button>

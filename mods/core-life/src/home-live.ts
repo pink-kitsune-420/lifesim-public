@@ -1126,12 +1126,12 @@ export function setSeatLegStyle(game: Game, actorId: Id, style: SeatLegStyle): H
   return next;
 }
 
-/** Set the sofa/bed Lie Across style sparsely (deleted when 'curled-side'); zero `game.rng` mutation. */
+/** Set the sofa/bed Lie Across style sparsely (deleted when 'supine-sprawl'); zero `game.rng` mutation. */
 export function setLieStyle(game: Game, actorId: Id, style: LieStyle): HomeLiveState | null {
   const cur = homeLiveOf(game.world, actorId);
   if (!cur || (cur.domain !== 'couch' && cur.domain !== 'bed')) return null;
   const next: HomeLiveState = { ...cur };
-  if (style === 'curled-side') delete next.lieStyle;
+  if (style === 'supine-sprawl') delete next.lieStyle;
   else next.lieStyle = style;
   writeState(game, next);
   return next;

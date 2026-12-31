@@ -75,6 +75,8 @@ export interface ActorBillboardEntry {
   chibi: number;
   bodyLoop: BodyAnimationId;
   seatLegs?: 'relaxed' | 'crossed' | 'tucked';
+  lieMode?: 'flat' | 'broadside' | 'recline';
+  lieSeatYawRad?: number;
   illustration: Illustration;
   style: ArtStylePreset;
   styleId: string;
@@ -341,12 +343,29 @@ export class ActorBillboards2D {
         s,
         ky,
       });
-      slot.card.position.set(tf.x, tf.y, tf.z);
-      slot.card.scale.set(tf.widthM, tf.heightM, 1);
-      slot.card.rotation.set(0, tf.rotY, 0);
+      const lieMode = e.lieMode;
+      const isFlatLie = lieMode === 'flat';
+      const isBroadsideLie = lieMode === 'broadside';
+      slot.card.rotation.order = 'YXZ';
+      if (isFlatLie) {
+        const lieYaw = (e.lieSeatYawRad ?? -headingRad) + Math.PI / 2;
+        const safeS = Math.max(1e-3, s);
+        slot.card.position.set(e.x, e.y, e.z);
+        slot.card.scale.set(slot.bwPx / safeS, (slot.bhPx / safeS) * 0.92, 1);
+        slot.card.rotation.set(-Math.PI / 2, lieYaw, 0);
+      } else if (isBroadsideLie) {
+        const safeS = Math.max(1e-3, s);
+        slot.card.position.set(e.x, e.y, e.z);
+        slot.card.scale.set(slot.bwPx / safeS, (slot.bhPx / safeS) * 0.92, 1);
+        slot.card.rotation.set(0, tf.rotY, -Math.PI / 2);
+      } else {
+        slot.card.position.set(tf.x, tf.y, tf.z);
+        slot.card.scale.set(tf.widthM, tf.heightM, 1);
+        slot.card.rotation.set(0, tf.rotY, 0);
+      }
       light?.tint(e.x, e.z, slot.card.material.color);
       const sunWay = light?.sunWay ?? null;
-      slot.caster.visible = sunWay !== null;
+      slot.caster.visible = sunWay !== null && !isFlatLie && !isBroadsideLie;
       if (sunWay !== null) {
         slot.caster.position.set(e.x, tf.y, e.z);
         slot.caster.scale.copy(slot.card.scale);
