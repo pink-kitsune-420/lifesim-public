@@ -8,6 +8,7 @@
   import { worldMultiplayer, type WorldChatMessage } from '../../lib/world/multiplayer-client';
   import { speechParts } from '../../lib/world/speech';
   import SlotPanel from '../SlotPanel.svelte';
+  import { shortActorLabel } from './world-stage-state';
 
   // One place to talk in the world, whoever you're talking to: residents (the Talk conversation) and other players.
   let {
@@ -38,8 +39,20 @@
     mpTick;
     return { on: worldMultiplayer.connected, me: worldMultiplayer.selfId, chat: worldMultiplayer.chat };
   });
-  const open = $derived(!!talk || ui.chatOpen);
-  const channel = $derived<Channel>(mp.on && (picked !== 'talk' || !talk) ? (picked === 'talk' ? 'room' : picked) : 'talk');
+  const startingTarget = $derived.by(() => {
+    session.version;
+    const g = session.game;
+    const p = g?.pending;
+    if (!g || talk || p?.actionId !== 'talk.start' || !p.target) return null;
+    const id = p.target;
+    const listed = people.find((person) => person.id === id)?.short;
+    if (listed) return listed;
+    const name = g.displayName(g.player.id, id);
+    const known = !!g.rel(g.player.id, id).flags.knowsName;
+    return shortActorLabel(name, known);
+  });
+  const open = $derived(!!talk || !!startingTarget || ui.chatOpen);
+  const channel = $derived<Channel>(mp.on && (picked !== 'talk' || (!talk && !startingTarget)) ? (picked === 'talk' ? 'room' : picked) : 'talk');
   const lines = $derived(mp.chat.filter((m: WorldChatMessage) => m.scope === channel));
   const partner = $derived.by(() => {
     session.version;
@@ -58,9 +71,10 @@
   // A conversation takes over the box when it starts.
   let had = false;
   $effect(() => {
-    if (!!talk === had) return;
-    had = !!talk;
-    if (talk) picked = 'talk';
+    const active = !!talk || !!startingTarget;
+    if (active === had) return;
+    had = active;
+    if (active) picked = 'talk';
   });
 
   function setRoleplay(on: boolean) {
@@ -135,7 +149,7 @@
   <div
     class="world-chat"
     role="dialog"
-    aria-label={channel === 'talk' && talk?.title ? talk.title : 'Chat'}
+    aria-label={channel === 'talk' ? (talk?.title ?? (startingTarget ? `Starting conversation with ${startingTarget}` : 'Chat')) : 'Chat'}
     tabindex="-1"
     inert={modalOpen}
     bind:this={root}
@@ -144,16 +158,29 @@
     <header>
       {#if mp.on}
         <div class="tabs" role="group" aria-label="Who hears you">
-          {#if talk}<button type="button" aria-pressed={channel === 'talk'} onclick={() => (picked = 'talk')}>{partner}</button>{/if}
+          {#if talk || startingTarget}
+            <button type="button" aria-pressed={channel === 'talk'} onclick={() => (picked = 'talk')}>
+              {startingTarget ? `${startingTarget}…` : partner}
+            </button>
+          {/if}
           <button type="button" aria-pressed={channel === 'room'} onclick={() => (picked = 'room')}>Nearby</button>
           <button type="button" aria-pressed={channel === 'world'} onclick={() => (picked = 'world')}>Everyone</button>
         </div>
+      {:else if startingTarget}<strong>Starting conversation…</strong>
       {:else if !talk}<strong>Chat</strong>{/if}
-      {#if !talk}<button type="button" class="close" aria-label="Close chat" onclick={() => (ui.chatOpen = false)}>✕</button>{/if}
+      {#if !talk && !startingTarget}<button type="button" class="close" aria-label="Close chat" onclick={() => (ui.chatOpen = false)}>✕</button>{/if}
     </header>
 
     {#if channel === 'talk' && talk}
       <div class="talk"><SlotPanel panel={talk} heading="h2" /></div>
+    {:else if channel === 'talk' && startingTarget}
+      <div class="starting" role="status" aria-live="polite" data-testid="world-chat-starting">
+        <span class="starting-dot" aria-hidden="true"></span>
+        <span class="starting-copy">
+          <strong>Approaching {startingTarget}…</strong>
+          <small>Waiting for their opening line</small>
+        </span>
+      </div>
     {:else}
       {#if !talk}
         {#if people.length}
@@ -330,6 +357,53 @@
     gap: 0.4rem;
     font-size: var(--t-xs);
     color: var(--muted);
+  }
+  .starting {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    padding: 0.45rem 0.55rem;
+    border-radius: var(--r-md);
+    background: color-mix(in srgb, var(--sunken) 85%, transparent);
+    border: 1px solid var(--line);
+  }
+  .starting-dot {
+    width: 0.55rem;
+    height: 0.55rem;
+    border-radius: 999px;
+    background: var(--sodium, #f59e0b);
+    flex: none;
+    animation: chat-pulse 1.1s ease-in-out infinite;
+  }
+  .starting-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    line-height: 1.25;
+  }
+  .starting-copy strong {
+    font-size: var(--t-sm);
+  }
+  .starting-copy small {
+    font-size: var(--t-xs);
+    color: var(--muted);
+  }
+  @keyframes chat-pulse {
+    0%,
+    100% {
+      opacity: 0.35;
+      transform: scale(0.9);
+    }
+    50% {
+      opacity: 1;
+      transform: scale(1.1);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .starting-dot {
+      animation: none;
+      opacity: 0.9;
+    }
   }
   /* The conversation, small enough to leave the two of you in view. */
   .talk :global(.panel) {
