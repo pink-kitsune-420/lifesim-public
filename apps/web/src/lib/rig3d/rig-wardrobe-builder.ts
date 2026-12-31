@@ -335,13 +335,13 @@ export function buildRigWardrobe(deps: BuildRigWardrobeDeps): RigWardrobeResult 
   if (isUncensoredAdult) {
     // Clean unoccluded MakeHuman mannequin torso/pelvis for external 18+ mod attachments.
   } else if (isBasewear) {
-    const bwColor = pal.topAccent || '#2d3342';
+    const bwColor = pal.underwearColor || pal.topAccent || '#2d3342';
     const bwPack = createClothingMaterial(bwColor, 'knit', render, profile);
     trackMat(bwPack.material);
     trackTex(bwPack.map);
     trackColorSlot(bwPack, 'knit', 'topAccent');
 
-    if (wearTop) {
+    if (wearTop && pal.underwearTop !== 'none') {
       bindGarment('underwear_top', fitted({ bitMask: GARMENT_BITS.UNDERWEAR_TOP, offsetM: 0.0028, drapeStrength: 0.45 }), bwPack.material);
     }
     bindGarment('underwear_bottom', baseBottom(), bwPack.material);
@@ -415,7 +415,8 @@ export function buildRigWardrobe(deps: BuildRigWardrobeDeps): RigWardrobeResult 
       if (hideBipedalLegs && !(topOff && !stowed)) trackColorSlot(base, waistFabric, 'top');
       bindGarment('underwear_bottom', baseBottom(), base.material);
     } else {
-      const botFabric: ClothingFabricKind = bottomStyle === 'denim' || bottomStyle === 'jeans' || bottomStyle === 'chinos' ? 'denim' : 'knit';
+      const botFabric: ClothingFabricKind =
+        bottomStyle === 'denim' || bottomStyle === 'jeans' || bottomStyle === 'chinos' ? 'denim' : bottomStyle === 'pajama-pants' ? 'cotton' : 'knit';
       const botPack = createClothingMaterial(
         isDress || (garb && isSkirt) ? ramps.top.base : ramps.bottom.base,
         isDress ? 'cotton' : botFabric,

@@ -162,6 +162,17 @@
     </select>
   </label>
   <label>
+    <span>Privacy mosaic (base mode)</span>
+    <select
+      value={d.privacyMosaic}
+      onchange={(e) => set('privacyMosaic', e.currentTarget.value as Display['privacyMosaic'])}
+      data-testid="privacy-mosaic-toggle"
+    >
+      <option value="on">On: blur shower, bath &amp; toilet in base mode</option>
+      <option value="off">Off: show swimsuit/basewear without blur</option>
+    </select>
+  </label>
+  <label>
     <span>Performance preset</span>
     <select value={perfPreset} onchange={(e) => perfPresets.setPreset(e.currentTarget.value as PerformancePreset)} data-testid="perf-preset">
       <option value="auto">Auto (matches this device)</option>

@@ -27,6 +27,8 @@ export interface Display {
   secondaryMotion: 'on' | 'off';
   /** Modular building interiors: see-through walk-in (high), load on door open (medium), separate room (low). */
   interiorDetail: InteriorDetail;
+  /** Base-mode privacy mosaic blur over torso/pelvis in shower, bath, and toilet. */
+  privacyMosaic: 'on' | 'off';
 }
 
 export const DISPLAY_KEY = 'lifesim.display.v1';
@@ -39,7 +41,25 @@ export const DISPLAY_DEFAULT: Display = {
   anatomyDetailAdvanced: {},
   secondaryMotion: 'on',
   interiorDetail: 'high',
+  privacyMosaic: 'on',
 };
+
+let currentPrivacyMosaic: 'on' | 'off' = 'on';
+const privacyMosaicListeners = new Set<(mode: 'on' | 'off') => void>();
+export function getPrivacyMosaic(): 'on' | 'off' {
+  return currentPrivacyMosaic;
+}
+export function setPrivacyMosaic(mode: 'on' | 'off'): void {
+  if (mode === currentPrivacyMosaic) return;
+  currentPrivacyMosaic = mode;
+  for (const fn of privacyMosaicListeners) fn(mode);
+}
+export function onPrivacyMosaicChange(fn: (mode: 'on' | 'off') => void): () => void {
+  privacyMosaicListeners.add(fn);
+  return () => {
+    privacyMosaicListeners.delete(fn);
+  };
+}
 
 let currentInteriorDetail: InteriorDetail = 'high';
 const interiorDetailListeners = new Set<(mode: InteriorDetail) => void>();
@@ -89,6 +109,7 @@ export function readDisplay(raw: string | null): Display {
     anatomyDetailAdvanced: readAnatomyOverrides(v.anatomyDetailAdvanced),
     secondaryMotion: pick('secondaryMotion', ['on', 'off']),
     interiorDetail: pick('interiorDetail', ['high', 'medium', 'low']),
+    privacyMosaic: pick('privacyMosaic', ['on', 'off']),
   };
 }
 
@@ -113,6 +134,7 @@ export function applyDisplay(d: Display, root: { dataset: DOMStringMap } = docum
   root.dataset.contrast = d.contrast;
   root.dataset.motion = d.motion;
   root.dataset.artStyle = d.artStyle.id;
+  setPrivacyMosaic(d.privacyMosaic ?? 'on');
   // Live 3D rigs rebuild their body regions when this changes; no reload.
   setAnatomyDetailSetting(d.anatomyDetail ?? 'auto', d.anatomyDetailAdvanced ?? {});
   // Soft-tissue jiggle follows the toggle and reduced motion (the setting, or the device's when 'system').

@@ -173,8 +173,8 @@ export function drawAnimeClothing(
   const botInk = deriveShadowColor(botBase, style, 0.55);
 
   const isBasewear = palette.dressState === 'basewear';
-  const effTopFill = isBasewear ? '#2c3244' : topFill;
-  const effBotFill = isBasewear ? '#232838' : botFill;
+  const effTopFill = isBasewear ? palette.underwearColor || '#2c3244' : topFill;
+  const effBotFill = isBasewear ? palette.underwearColor || '#232838' : botFill;
 
   ctx.save();
   // A replacement lower body meets the top at the waist. Cover the
@@ -277,38 +277,42 @@ export function drawAnimeClothing(
 
   // Upper garment
   if (isBasewear) {
-    const cs = (palette.chestStyle ?? 'flat').toLowerCase();
-    if (cs !== 'flat' && bodyClip) {
-      // A chest band that wraps the torso: cut from the body outline so it follows the bust in profile.
-      const bandTop = lerp(shY, waistY, 0.2);
-      const bandBot = lerp(shY, waistY, 0.52);
-      const reach = shHalf * 4;
-      ctx.save();
-      ctx.clip(bodyClip);
-      ctx.fillStyle = effTopFill;
-      ctx.fillRect(cxW - reach, bandTop, reach * 2, bandBot - bandTop);
-      if (outlineW > 0) {
-        ctx.strokeStyle = '#151824';
-        ctx.lineWidth = outlineW * 0.85;
+    if (palette.underwearTop === 'none') {
+      // Bare chest underlayer
+    } else {
+      const cs = (palette.chestStyle ?? 'flat').toLowerCase();
+      if (cs !== 'flat' && bodyClip) {
+        // A chest band that wraps the torso: cut from the body outline so it follows the bust in profile.
+        const bandTop = lerp(shY, waistY, 0.2);
+        const bandBot = lerp(shY, waistY, 0.52);
+        const reach = shHalf * 4;
+        ctx.save();
+        ctx.clip(bodyClip);
+        ctx.fillStyle = effTopFill;
+        ctx.fillRect(cxW - reach, bandTop, reach * 2, bandBot - bandTop);
+        if (outlineW > 0) {
+          ctx.strokeStyle = '#151824';
+          ctx.lineWidth = outlineW * 0.85;
+          ctx.beginPath();
+          ctx.moveTo(cxW - reach, bandTop);
+          ctx.lineTo(cxW + reach, bandTop);
+          ctx.moveTo(cxW - reach, bandBot);
+          ctx.lineTo(cxW + reach, bandBot);
+          ctx.stroke();
+        }
+        ctx.restore();
+      } else if (cs !== 'flat') {
+        const bandTop = lerp(shY, waistY, 0.2);
+        const bandBot = lerp(shY, waistY, 0.52);
         ctx.beginPath();
-        ctx.moveTo(cxW - reach, bandTop);
-        ctx.lineTo(cxW + reach, bandTop);
-        ctx.moveTo(cxW - reach, bandBot);
-        ctx.lineTo(cxW + reach, bandBot);
-        ctx.stroke();
-      }
-      ctx.restore();
-    } else if (cs !== 'flat') {
-      const bandTop = lerp(shY, waistY, 0.2);
-      const bandBot = lerp(shY, waistY, 0.52);
-      ctx.beginPath();
-      ctx.roundRect?.(cxW - shHalf * 0.86, bandTop, shHalf * 1.72, bandBot - bandTop, 2.5 * unit);
-      ctx.fillStyle = effTopFill;
-      ctx.fill();
-      if (outlineW > 0) {
-        ctx.strokeStyle = '#151824';
-        ctx.lineWidth = outlineW * 0.85;
-        ctx.stroke();
+        ctx.roundRect?.(cxW - shHalf * 0.86, bandTop, shHalf * 1.72, bandBot - bandTop, 2.5 * unit);
+        ctx.fillStyle = effTopFill;
+        ctx.fill();
+        if (outlineW > 0) {
+          ctx.strokeStyle = '#151824';
+          ctx.lineWidth = outlineW * 0.85;
+          ctx.stroke();
+        }
       }
     }
   } else {

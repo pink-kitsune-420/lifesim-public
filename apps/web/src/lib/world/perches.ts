@@ -37,14 +37,16 @@ const BEDS: readonly PropKind[] = ['bed', 'sofa'];
 /** Heights of worktops that have something standing over them. */
 const WORKTOP: Partial<Record<PropKind, number>> = { stove: 0.94, sink: 0.91, 'kitchen-unit': 0.91, 'cafe-counter': 1, 'bar-counter': 1.05 };
 
-/** Seat cushion and mattress top heights (metres above floor) so sitting/lying never uses backrest height `prop.h`. */
+/** Seat cushion, mattress, shower tray, and tub water heights (metres above floor) so sitting/lying never uses backrest height `prop.h`. */
 const SEAT_SURFACE: Partial<Record<PropKind, number>> = {
   chair: 0.45,
   stool: 0.52,
   bench: 0.45,
   armchair: 0.47,
   sofa: 0.47,
-  bed: 0.52,
+  bed: 0.54,
+  shower: 0.1,
+  bath: 0.24,
 };
 
 /** How far from the furniture people stand. */
@@ -54,7 +56,7 @@ function beside(p: PlacedProp, side: Side): { x: number; z: number; yaw: number 
   const facing = (p.turns * Math.PI) / 2;
   // The screen of a treadmill is at its far end.
   if (side === 'on') {
-    const forwardOffset = p.kind === 'sofa' || p.kind === 'armchair' ? 0.14 : p.kind === 'chair' ? 0.05 : 0;
+    const forwardOffset = p.kind === 'bed' ? 0.18 : p.kind === 'sofa' || p.kind === 'armchair' ? 0.14 : p.kind === 'chair' ? 0.05 : 0;
     return {
       x: p.x + Math.sin(facing) * forwardOffset,
       z: p.z + Math.cos(facing) * forwardOffset,

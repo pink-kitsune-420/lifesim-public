@@ -53,12 +53,14 @@ import { actProps } from '../src/lib/world/act-props';
 import { ActProps3D } from '../src/lib/world/act-props-3d';
 import { LiveStation3DProps } from '../src/lib/world/live-station-raycast';
 import { actPerch, type Perch } from '../src/lib/world/perches';
+import { resolvePrivacyWearForHome } from '../src/components/world/world-stage-state';
 import { seatLift } from '../src/lib/world/chibi-figure';
 import { poseForLiveClip } from '../src/lib/world/acting';
 import { actPlaceFor } from '../src/lib/world/player-act';
 import { buildApplianceDoorParts, buildProp } from '../src/lib/world/prop-parts';
 import { createWorldMaterials } from '../src/lib/world/prop-mesh';
 import { StreetScene } from '../src/lib/world/street-scene';
+import { interactablesNear } from '../src/lib/world/interactables';
 import { WorldController } from '../src/lib/world/world-controller';
 import { BUILTIN_POSES } from '@lifesim/bundled';
 
@@ -694,6 +696,77 @@ describe('Slice 12 — render audit fixes, 13-pack live sweep & MP parity', () =
     const bedPerch = actPerch(actPlaceFor('bed-blanket'), { x: 0, z: 0 }, [bed], [], (x, z) => ({ x, z }), false, {
       target: { x: -1.0, z: -1.0 },
     });
-    expect(bedPerch.on?.surface).toBeCloseTo(0.52, 2);
+    expect(bedPerch.on?.surface).toBeCloseTo(0.54, 2);
+    expect(bedPerch.z).toBeGreaterThan(bed.z);
+  });
+
+  it('Slice 12g: bed/shower reach, zero fake bed prop, blanket toggle, and privacy mosaic enforcement (incl. ADULT_AGE = 18)', () => {
+    const bed = { id: 'b1', kind: 'bed' as const, x: 0, y: 0, z: 0, w: 1.5, d: 1.9, h: 1.0, turns: 0, solid: true, parts: [] };
+    const shower = { id: 's1', kind: 'shower' as const, x: 2, y: 0, z: 0, w: 1.0, d: 0.9, h: 2.1, turns: 0, solid: true, parts: [] };
+    const bedPerch = actPerch(actPlaceFor('bed-blanket'), { x: 0, z: 0 }, [bed], [], (x, z) => ({ x, z }), false, { target: { x: 0, z: 0 } });
+    const showerPerch = actPerch(actPlaceFor('shower-booth'), { x: 2, z: 0 }, [shower], [], (x, z) => ({ x, z }), false, { target: { x: 2, z: 0 } });
+    expect(bedPerch.on?.surface).toBeCloseTo(0.54, 2);
+    expect(showerPerch.on?.surface).toBeCloseTo(0.1, 2);
+
+    // Zero duplicate fake bed box from bed-blanket act-props
+    const hands = { l: { x: -0.2, y: 1.0, z: 0.3 }, r: { x: 0.2, y: 1.0, z: 0.3 } };
+    const pose = Object.values(BUILTIN_POSES)[0]!;
+    const bedAct = actProps({ pose, prop: 'bed-blanket', value: 0.5, active: true, items: [] }, hands, bedPerch, 0);
+    expect(bedAct.worktop).toHaveLength(0);
+
+    // Base shower -> basewear + barefoot + mosaic; 18+ uncensored shower -> uncensored + barefoot + NO mosaic; under-18 -> ALWAYS basewear + mosaic!
+    expect(resolvePrivacyWearForHome({ domain: 'grooming', groomingActivity: 'shower' }, 'clothed', 26, false, true)).toMatchObject({
+      dressState: 'basewear',
+      barefoot: true,
+      mosaic: true,
+      forceSwimsuit: true,
+    });
+    expect(resolvePrivacyWearForHome({ domain: 'grooming', groomingActivity: 'shower' }, 'clothed', 26, true, true)).toMatchObject({
+      dressState: 'uncensored',
+      barefoot: true,
+      mosaic: false,
+    });
+    expect(resolvePrivacyWearForHome({ domain: 'grooming', groomingActivity: 'shower' }, 'uncensored', 16, true, true)).toMatchObject({
+      dressState: 'basewear',
+      barefoot: true,
+      mosaic: true,
+      forceSwimsuit: true,
+    });
+    expect(resolvePrivacyWearForHome({ domain: 'grooming', groomingActivity: 'shower' }, 'clothed', 26, false, false)).toMatchObject({
+      dressState: 'basewear',
+      barefoot: true,
+      mosaic: false,
+    });
+    expect(resolvePrivacyWearForHome({ domain: 'grooming', groomingActivity: 'toilet' }, 'clothed', 26, false, true)).toMatchObject({
+      dressState: 'clothed',
+      barefoot: false,
+      mosaic: true,
+    });
+    expect(resolvePrivacyWearForHome({ domain: 'bed', bedAttire: 'pajamas' }, 'clothed', 26, false, true)).toMatchObject({
+      dressState: 'clothed',
+      barefoot: true,
+      mosaic: false,
+      bedAttire: 'pajamas',
+    });
+    expect(resolvePrivacyWearForHome({ domain: 'bed', bedAttire: 'underwear' }, 'clothed', 26, false, true)).toMatchObject({
+      dressState: 'basewear',
+      barefoot: true,
+      mosaic: false,
+      bedAttire: 'underwear',
+    });
+
+    // Regression: upstairs Bedroom & Bathroom (y = 3.4m) MUST emit Bed & Shower [E] prompts (never blocked by outdoor altitude guard!)
+    const { game } = makeDefaultGame(112);
+    const ctrl = new WorldController(game);
+    const homeId = game.player.homeId!;
+    expect(ctrl.walkIntoBuildingRoom(homeId, 'bedroom')).toBe(true);
+    for (let i = 0; i < 40; i++) ctrl.step(0.05, { moveZ: -1 });
+    const bedNear = interactablesNear(game, ctrl, false);
+    expect(bedNear.some((it) => it.kind === 'station' && it.station?.kind === 'sleep' && (it.station.y ?? 0) > 2)).toBe(true);
+
+    expect(ctrl.walkIntoBuildingRoom(homeId, 'bathroom')).toBe(true);
+    for (let i = 0; i < 40; i++) ctrl.step(0.05, { moveX: -0.45, moveZ: -1 });
+    const bathNear = interactablesNear(game, ctrl, false);
+    expect(bathNear.some((it) => it.kind === 'station' && it.station?.kind === 'wash' && (it.station.y ?? 0) > 2)).toBe(true);
   });
 });

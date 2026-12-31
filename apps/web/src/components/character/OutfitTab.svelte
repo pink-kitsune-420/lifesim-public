@@ -1,5 +1,12 @@
 <script lang="ts">
-  import { CHARACTER_BODY_OPTIONS, CHARACTER_VISUAL_OPTIONS, garmentHandles, type CharacterVisualSpec } from '@lifesim/bundled';
+  import {
+    CHARACTER_BODY_OPTIONS,
+    CHARACTER_VISUAL_OPTIONS,
+    UNDERWEAR_COLOR_OPTIONS,
+    garmentHandles,
+    underwearStylesFor,
+    type CharacterVisualSpec,
+  } from '@lifesim/bundled';
   import { useStudio } from '../../lib/studio/session.svelte';
   import DeclarativeControlPanel, { type FieldOverride } from '../DeclarativeControlPanel.svelte';
   import StudioControl from '../StudioControl.svelte';
@@ -141,6 +148,48 @@
     overrides={outfitOverrides}
     showRendererHints={true}
   />
+
+  <section class="group-block" aria-label="Underlayer and sleepwear">
+    <h4>Underlayer</h4>
+    <div class="two-col">
+      <label>
+        <span>Underwear top</span>
+        <select
+          aria-label="Underwear top"
+          value={look.underwearTop ?? 'sports-bra'}
+          onchange={(e) => applyLook('Change underwear top', { underwearTop: e.currentTarget.value })}
+        >
+          {#each underwearStylesFor('top', { includeAdult: adultAddonEnabled }) as opt (opt.id)}
+            <option value={opt.id}>{opt.label}</option>
+          {/each}
+        </select>
+      </label>
+      <label>
+        <span>Underwear bottom</span>
+        <select
+          aria-label="Underwear bottom"
+          value={look.underwearBottom ?? 'briefs'}
+          onchange={(e) => applyLook('Change underwear bottom', { underwearBottom: e.currentTarget.value })}
+        >
+          {#each underwearStylesFor('bottom', { includeAdult: adultAddonEnabled }) as opt (opt.id)}
+            <option value={opt.id}>{opt.label}</option>
+          {/each}
+        </select>
+      </label>
+      <label>
+        <span>Underwear color</span>
+        <select
+          aria-label="Underwear color"
+          value={look.underwearColor ?? 'slate'}
+          onchange={(e) => applyLook('Change underwear color', { underwearColor: e.currentTarget.value })}
+        >
+          {#each UNDERWEAR_COLOR_OPTIONS as opt (opt.id)}
+            <option value={opt.id}>{opt.label}</option>
+          {/each}
+        </select>
+      </label>
+    </div>
+  </section>
 
   <section class="group-block" aria-label="Accessories">
     <h4>Accessories</h4>

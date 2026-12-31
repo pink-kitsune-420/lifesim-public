@@ -253,15 +253,7 @@ export function actProps(act: PlayerAct, hands: { l: V; r: V }, perch: Perch | n
       break;
     }
     case 'bed-blanket': {
-      const breathe = Math.sin(seconds * 1.4) * 0.018;
-      worktop.push(
-        box(wx, 0.28, wz, 1.35, 0.18, 1.85, '#e2e8f0'),
-        box(wx, 0.48, wz - 0.65, 0.85, 0.14, 0.36, '#f8fafc'),
-        box(wx, 0.47 + breathe, wz + 0.18, 1.38, 0.12 + Math.max(0, breathe), 1.32, '#64748b'),
-        // Bedside alarm clock glow
-        box(wx + 0.84, 0.56, wz - 0.62, 0.14, 0.1, 0.08, '#0f172a'),
-        box(wx + 0.84, 0.59, wz - 0.57, 0.09, 0.04, 0.015, '#38bdf8', true),
-      );
+      // Character lies directly on the real bed mattress (zero duplicate fake bed/pillow/clock prop).
       break;
     }
     case 'mirror-vanity': {

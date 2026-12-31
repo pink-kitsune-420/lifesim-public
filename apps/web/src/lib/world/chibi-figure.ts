@@ -65,20 +65,28 @@ export interface ChibiLook {
   lift<T extends THREE.Material>(material: T): T;
 }
 
-const LONG_SLEEVES = new Set(['hoodie', 'jacket', 'sweater', 'button-up', 'blazer', 'parka', 'long-sleeve']);
+const LONG_SLEEVES = new Set(['hoodie', 'jacket', 'sweater', 'button-up', 'blazer', 'parka', 'long-sleeve', 'pajamas']);
 const OPEN_FRONT = new Set(['jacket', 'blazer']);
 
 function buildChibiBody(pal: RigPalette, joint: (name: string) => THREE.Vector3, bone: (name: string) => number): THREE.BufferGeometry {
   const clay = new Clay();
+  const { skin, topAccent } = pal;
   const dressed = pal.dressState !== 'basewear' && pal.dressState !== 'underwear';
-  const topOff = pal.topLayer === 'removed';
+  const topOff = pal.topLayer === 'removed' || (!dressed && pal.underwearTop === 'none');
   const garb = dressed && !topOff ? pal.garb : undefined;
-  const top = garb ? mainLayer(garb).color : topOff ? mix(pal.top, '#ffffff', 0.55) : pal.top;
+  const top = !dressed
+    ? pal.underwearTop === 'none'
+      ? skin
+      : pal.underwearColor || '#334155'
+    : garb
+      ? mainLayer(garb).color
+      : topOff
+        ? mix(pal.top, '#ffffff', 0.55)
+        : pal.top;
   const style = garb ? 'garb' : topOff || !dressed ? 'tank' : (pal.topStyle ?? 'tee');
   const dress = style === 'dress';
   const lower = garb ? 'hose' : !dressed || pal.bottomLayer === 'removed' ? 'shorts' : (pal.bottomStyle ?? 'jeans');
-  const { skin, topAccent } = pal;
-  const bottom = garb?.legs.color ?? pal.bottom;
+  const bottom = !dressed ? pal.underwearColor || '#334155' : (garb?.legs.color ?? pal.bottom);
   const trim = mix(top, '#1a1420', 0.22);
   const J = (n: string): V3 => joint(n).toArray() as V3;
   const B = bone;

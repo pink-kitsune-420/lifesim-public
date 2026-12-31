@@ -2835,7 +2835,9 @@ export class WorldController {
     if (!act) return false;
     if (act.wait > 0) {
       act.wait -= dt;
-      if (this.walkWaypoints.length && act.wait > 0) return false;
+      const dist = Math.hypot(act.perch.x - this.player.x, act.perch.z - this.player.z);
+      const isSolidStepIn = (act.perch.posture === 'lie' || act.motion === 'reaching') && dist <= 1.35;
+      if (!isSolidStepIn && this.walkWaypoints.length && act.wait > 0) return false;
       act.wait = 0;
       this.walkWaypoints = [];
       Object.assign(this.player, { motion: act.motion, posture: act.perch.posture, locomotion: 'idle', vx: 0, vz: 0 });
@@ -2983,7 +2985,7 @@ export class WorldController {
       rooms[0]!;
     const cx = (rm.minX + rm.maxX) / 2;
     const cz = (rm.minZ + rm.maxZ) / 2;
-    const spot = this.outside.open.nearestFree(cx, cz, this.playerRadius());
+    const spot = this.outside.open.nearestFree(cx, cz, this.playerRadius(), 'foot', rm.floorY);
     if (this.game.player.location !== placeId && place) {
       this.game.emit('move', { who: this.game.player.id, to: placeId });
     }

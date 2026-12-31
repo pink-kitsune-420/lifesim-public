@@ -560,7 +560,7 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
           x: p.x,
           z: p.z,
           yaw,
-          radiusM: 1.55,
+          radiusM: 2.15,
           posture: 'lie',
           seats: p.w >= 1.4 || p.d >= 1.4 ? 2 : 1,
         });
@@ -573,7 +573,7 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
           x: p.x,
           z: p.z,
           yaw,
-          radiusM: 1.35,
+          radiusM: 1.85,
           posture: 'stand',
           seats: 1,
         });

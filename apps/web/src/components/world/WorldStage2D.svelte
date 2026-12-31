@@ -166,7 +166,7 @@
     type View2D,
   } from './view-2d';
   import { turnBody, turnBounds, turnBox, turnChunk, turnPlan, turnPoint, unturnPoint, type QuarterTurn } from '../../lib/world/view-turn';
-  import { reducedMotionNow } from '../../lib/display';
+  import { getPrivacyMosaic, reducedMotionNow } from '../../lib/display';
   import { keepClear, keepDry, paintRain, paintRings, paintSnow, rainAround, snowAround } from '../../lib/world/rain';
   import { dispatchWorldStation } from './world-station-dispatch';
   import {
@@ -174,6 +174,7 @@
     projectWorldStageSnapshot,
     WorldPalettes,
     readSavedDressState,
+    resolvePrivacyWearForHome,
     safeWorldDressState,
     setSavedDressState,
     type WorldActorHit2D,
@@ -1676,7 +1677,44 @@
           const { rig, actorArt, actorIllustration, actorRenderStyleId, forceRegular } = actorVisual2D(sourceActor, illustration);
           const regular = rig && 'style' in rig ? rig : null;
           const custom = rig && 'look' in rig ? rig : null;
-          const actor = regular ? { ...sourceActor, palette: regularPalette(sourceActor.palette, regular.details) } : sourceActor;
+          const homePrivacy2d =
+            sourceActor.isPlayer && session.game
+              ? resolvePrivacyWearForHome(
+                  homeLiveOf(session.game.world, session.game.player.id),
+                  activeWear,
+                  session.game.player.age,
+                  adultAllowed,
+                  getPrivacyMosaic() === 'on',
+                )
+              : null;
+          const baseActor = regular ? { ...sourceActor, palette: regularPalette(sourceActor.palette, regular.details) } : sourceActor;
+          const actor =
+            homePrivacy2d &&
+            (homePrivacy2d.barefoot ||
+              homePrivacy2d.mosaic ||
+              homePrivacy2d.bedAttire === 'pajamas' ||
+              homePrivacy2d.bedAttire === 'underwear' ||
+              homePrivacy2d.forceSwimsuit ||
+              homePrivacy2d.dressState !== baseActor.palette.dressState)
+              ? {
+                  ...baseActor,
+                  palette: {
+                    ...baseActor.palette,
+                    dressState: homePrivacy2d.dressState,
+                    ...(homePrivacy2d.barefoot ? { shoeLayer: 'removed', shoeStyle: 'barefoot' } : {}),
+                    ...(homePrivacy2d.bedAttire === 'pajamas'
+                      ? { topStyle: 'pajamas', bottomStyle: 'pajama-pants', top: '#4f6d9a', bottom: '#3f5a82' }
+                      : {}),
+                    ...(homePrivacy2d.forceSwimsuit
+                      ? {
+                          underwearTop:
+                            baseActor.palette.underwearTop && baseActor.palette.underwearTop !== 'none' ? baseActor.palette.underwearTop : 'swim-top',
+                          underwearBottom: baseActor.palette.underwearBottom ?? 'one-piece',
+                        }
+                      : {}),
+                  },
+                }
+              : baseActor;
           const actorStyle = regular?.style ?? actorArt;
           const actorChibi = rig || forceRegular ? 0 : chibi;
           const physScale = !custom && actor.physicalHeightM !== undefined ? Math.max(0.55, Math.min(2.2, actor.physicalHeightM / 1.7)) : 1;
@@ -3048,7 +3086,44 @@
         const { rig, actorArt, actorIllustration, actorRenderStyleId, forceRegular } = actorVisual2D(sourceActor, illustration);
         const regular = rig && 'style' in rig ? rig : null;
         const custom = rig && 'look' in rig ? rig : null;
-        const actor = regular ? { ...sourceActor, palette: regularPalette(sourceActor.palette, regular.details) } : sourceActor;
+        const homePrivacy2d =
+          sourceActor.isPlayer && session.game
+            ? resolvePrivacyWearForHome(
+                homeLiveOf(session.game.world, session.game.player.id),
+                activeWear,
+                session.game.player.age,
+                adultAllowed,
+                getPrivacyMosaic() === 'on',
+              )
+            : null;
+        const baseActor = regular ? { ...sourceActor, palette: regularPalette(sourceActor.palette, regular.details) } : sourceActor;
+        const actor =
+          homePrivacy2d &&
+          (homePrivacy2d.barefoot ||
+            homePrivacy2d.mosaic ||
+            homePrivacy2d.bedAttire === 'pajamas' ||
+            homePrivacy2d.bedAttire === 'underwear' ||
+            homePrivacy2d.forceSwimsuit ||
+            homePrivacy2d.dressState !== baseActor.palette.dressState)
+            ? {
+                ...baseActor,
+                palette: {
+                  ...baseActor.palette,
+                  dressState: homePrivacy2d.dressState,
+                  ...(homePrivacy2d.barefoot ? { shoeLayer: 'removed', shoeStyle: 'barefoot' } : {}),
+                  ...(homePrivacy2d.bedAttire === 'pajamas'
+                    ? { topStyle: 'pajamas', bottomStyle: 'pajama-pants', top: '#4f6d9a', bottom: '#3f5a82' }
+                    : {}),
+                  ...(homePrivacy2d.forceSwimsuit
+                    ? {
+                        underwearTop:
+                          baseActor.palette.underwearTop && baseActor.palette.underwearTop !== 'none' ? baseActor.palette.underwearTop : 'swim-top',
+                        underwearBottom: baseActor.palette.underwearBottom ?? 'one-piece',
+                      }
+                    : {}),
+                },
+              }
+            : baseActor;
         const actorStyle = regular?.style ?? actorArt;
         const actorChibi = rig || forceRegular ? 0 : chibi;
         const physScale = !custom && actor.physicalHeightM !== undefined ? Math.max(0.55, Math.min(2.2, actor.physicalHeightM / 1.7)) : 1;
@@ -3386,6 +3461,33 @@
             }
             lost?.front(ctx);
             gear?.front();
+            if (homePrivacy2d?.mosaic) {
+              const jH = frame.joints.hips;
+              const jC = frame.joints.chest ?? frame.joints.neck;
+              if (jH && jC) {
+                const mW = Math.max(26, frame.hipWidthPx * 1.45);
+                const mH = Math.max(36, Math.abs(jH.y - jC.y) * 1.42 + frame.hipWidthPx * 0.55);
+                const mX = (jH.x + jC.x) / 2 - mW / 2;
+                const mY = Math.min(jH.y, jC.y) - mH * 0.14;
+                const cols = 6;
+                const rows = 8;
+                const cwCell = mW / cols;
+                const chCell = mH / rows;
+                const mTick = Math.floor(animElapsed * 4);
+                const mCols = ['#d8b4a0', '#c99f89', '#e2c5b3', '#9aa9bf', '#7f8fa6', '#b89482'];
+                ctx.save();
+                ctx.globalAlpha = 0.94;
+                for (let my = 0; my < rows; my++) {
+                  for (let mx = 0; mx < cols; mx++) {
+                    if ((mx === 0 || mx === cols - 1) && (my === 0 || my === rows - 1)) continue;
+                    const h = Math.abs(Math.imul((mx * 73856093) ^ (my * 19349663) ^ (mTick * 83492791), 2654435761)) >>> 0;
+                    ctx.fillStyle = mCols[h % mCols.length]!;
+                    ctx.fillRect(mX + mx * cwCell, mY + my * chCell, cwCell + 0.5, chCell + 0.5);
+                  }
+                }
+                ctx.restore();
+              }
+            }
             if (Math.cos(yawed) >= -0.3) swingTool();
             if (waterline !== null) {
               ctx.restore();

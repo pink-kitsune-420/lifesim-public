@@ -14,14 +14,17 @@
     passTimeResting,
     roomClutterOf,
     setBedAlarm,
+    setBedAttire,
     setCouchProp,
     setGroomingActivity,
     setHomeRestPose,
     stepGroomingLive,
     stepLaundryLive,
     stepTidyLive,
+    toggleBedBlanket,
     toggleWardrobeDoors,
     wearClosetItem,
+    type BedAttireMode,
     type CouchPropKind,
     type GroomingActivity,
     type LaundryStage,
@@ -92,6 +95,24 @@
       setHomeRestPose(g, g.player.id, pose);
     });
     notice = '';
+  }
+
+  function flipBlanket() {
+    session.mutate((g) => {
+      toggleBedBlanket(g, g.player.id);
+    });
+    atmosphereAudio.playFoley('complete');
+  }
+
+  function cycleBedAttire() {
+    const order: readonly BedAttireMode[] = ['outfit', 'pajamas', 'underwear'];
+    const cur = view?.home.bedAttire ?? 'outfit';
+    const next = order[(order.indexOf(cur) + 1) % order.length]!;
+    session.mutate((g) => {
+      setBedAttire(g, g.player.id, next);
+    });
+    notice =
+      next === 'pajamas' ? 'Cozy pajamas (+18% rest).' : next === 'underwear' ? 'Breathable underlayer (+12% rest).' : 'Wearing current outfit.';
   }
 
   function doPassRest(kind: 'rest-15m' | 'nap-1h' | 'sleep-alarm' | 'unwind-15m' | 'quick-wash') {
@@ -194,7 +215,9 @@
 </script>
 
 {#if view}
-  {@const isStall = view.home.domain === 'grooming' && (view.home.groomingActivity === 'shower' || view.home.groomingActivity === 'bath')}
+  {@const isStall =
+    view.home.domain === 'grooming' &&
+    (view.home.groomingActivity === 'shower' || view.home.groomingActivity === 'bath' || view.home.groomingActivity === 'toilet')}
   {@const isMinimalRest = view.home.domain === 'bed' || view.home.domain === 'couch' || isStall}
   {#if isMinimalRest}
     {@const seatKind =
@@ -202,12 +225,22 @@
     {@const poses =
       view.home.domain === 'bed'
         ? BED_REST_POSES
-        : isStall
-          ? SHOWER_REST_POSES.filter((p) => view.home.groomingActivity === 'bath' || p.id !== 'lying-reclined')
-          : COUCH_REST_POSES.filter((p) => (seatKind !== 'chair' && seatKind !== 'stool' && seatKind !== 'armchair') || p.id !== 'lying-reclined')}
+        : view.home.groomingActivity === 'toilet'
+          ? COUCH_REST_POSES.filter((p) => p.id !== 'lying-reclined' && p.id !== 'kneeling')
+          : isStall
+            ? SHOWER_REST_POSES.filter((p) => view.home.groomingActivity === 'bath' || p.id !== 'lying-reclined')
+            : COUCH_REST_POSES.filter((p) => (seatKind !== 'chair' && seatKind !== 'stool' && seatKind !== 'armchair') || p.id !== 'lying-reclined')}
     {@const curPose =
       view.home.restPose ??
-      (view.home.domain === 'bed' ? 'lying-reclined' : isStall ? (view.home.groomingActivity === 'bath' ? 'lying-reclined' : 'idle') : 'seated')}
+      (view.home.domain === 'bed'
+        ? 'lying-reclined'
+        : view.home.groomingActivity === 'toilet'
+          ? 'seated'
+          : isStall
+            ? view.home.groomingActivity === 'bath'
+              ? 'lying-reclined'
+              : 'idle'
+            : 'seated')}
     {@const slotLabels = view.home.domain === 'bed' ? ['Left Side', 'Right Side'] : ['Left', 'Center', 'Right']}
     {@const showSlots = seatKind === 'sofa' || seatKind === 'bench' || seatKind === 'bed'}
     <div class="rest-pill-wrap" role="region" aria-label={view.domainTitle} data-testid="rest-pill-bar">
@@ -237,10 +270,24 @@
         {/each}
         <span class="rp-sep" aria-hidden="true"></span>
         {#if view.home.domain === 'bed'}
+          <button type="button" class:active={view.home.blanketOn} data-testid="bed-blanket-toggle" onclick={flipBlanket}>
+            {view.home.blanketOn ? 'Blanket On' : 'Blanket'}
+          </button>
+          <button
+            type="button"
+            class:active={(view.home.bedAttire ?? 'outfit') !== 'outfit'}
+            title="Switch bedtime attire (Pajamas +18% rest, Underlayer +12% rest)"
+            data-testid="bed-attire-cycle"
+            onclick={cycleBedAttire}
+          >
+            {(view.home.bedAttire ?? 'outfit') === 'pajamas' ? 'Pajamas' : (view.home.bedAttire ?? 'outfit') === 'underwear' ? 'Underwear' : 'Outfit'}
+          </button>
           <button type="button" onclick={() => doPassRest('nap-1h')}>Nap 1h</button>
           <button type="button" onclick={() => doPassRest('sleep-alarm')}>Sleep</button>
         {:else if isStall}
-          <button type="button" onclick={() => doPassRest('quick-wash')}>Quick Wash</button>
+          {#if view.home.groomingActivity !== 'toilet'}
+            <button type="button" onclick={() => doPassRest('quick-wash')}>Quick Wash</button>
+          {/if}
         {:else}
           <button type="button" onclick={() => doPassRest('unwind-15m')}>Relax 15m</button>
           {#if (view.home.availableProps?.length ?? 0) > 0}
@@ -441,7 +488,8 @@
     display: grid;
     justify-items: center;
     gap: 0.32rem;
-    max-width: min(98vw, 68rem);
+    width: max-content;
+    max-width: min(98vw, 78rem);
     pointer-events: none;
   }
   .rest-pill-bar,
@@ -451,8 +499,8 @@
     flex-wrap: wrap;
     justify-content: center;
     align-items: center;
-    gap: 0.22rem;
-    padding: 0.3rem 0.48rem;
+    gap: 0.2rem;
+    padding: 0.28rem 0.44rem;
     border-radius: 999px;
     border: 1px solid rgba(255, 255, 255, 0.2);
     background: color-mix(in srgb, var(--sunken, #0f172a) 88%, transparent);
@@ -465,8 +513,8 @@
     border: 1px solid rgba(255, 255, 255, 0.16);
     background: rgba(255, 255, 255, 0.08);
     color: #f1f5f9;
-    font-size: 0.72rem;
-    padding: 0.2rem 0.48rem;
+    font-size: 0.71rem;
+    padding: 0.19rem 0.42rem;
     white-space: nowrap;
     cursor: pointer;
   }

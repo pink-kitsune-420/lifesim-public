@@ -17,7 +17,10 @@ describe('display preferences (T-1802)', () => {
       anatomyDetailAdvanced: {},
       secondaryMotion: 'on',
       interiorDetail: 'high',
+      privacyMosaic: 'on',
     });
+    expect(readDisplay(JSON.stringify({ privacyMosaic: 'off' })).privacyMosaic).toBe('off');
+    expect(readDisplay(JSON.stringify({ privacyMosaic: 'invalid' })).privacyMosaic).toBe('on');
     expect(readDisplay(JSON.stringify({ secondaryMotion: 'off' })).secondaryMotion).toBe('off');
     expect(readDisplay(JSON.stringify({ secondaryMotion: 'wobbly' })).secondaryMotion).toBe('on');
     expect(
@@ -43,6 +46,7 @@ describe('display preferences (T-1802)', () => {
         anatomyDetailAdvanced: {},
         secondaryMotion: 'on',
         interiorDetail: 'high',
+        privacyMosaic: 'on',
       },
       root,
     );

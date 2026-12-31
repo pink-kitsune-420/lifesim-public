@@ -133,6 +133,57 @@ function clamp01(v: number): number {
 
 export type WorldDressState = 'clothed' | 'basewear' | 'uncensored';
 
+export interface EffectivePrivacyWear {
+  dressState: WorldDressState;
+  barefoot: boolean;
+  mosaic: boolean;
+  wet?: number;
+  forceSwimsuit?: boolean;
+  bedAttire?: 'outfit' | 'pajamas' | 'underwear';
+}
+
+/**
+ * Resolve effective dress state, barefoot flag, wet sheen, bed attire, and base-mode privacy mosaic
+ * for any home activity (shower, bath, toilet, bed). Strictly enforces `ADULT_AGE = 18`.
+ */
+export function resolvePrivacyWearForHome(
+  home: { domain: string; groomingActivity?: string; bedAttire?: 'outfit' | 'pajamas' | 'underwear' } | null | undefined,
+  activeWear: string | undefined,
+  actorAge: number | undefined,
+  adultAllowed: boolean,
+  privacyMosaicOn: boolean,
+): EffectivePrivacyWear {
+  const safeAge = typeof actorAge === 'number' && Number.isFinite(actorAge) ? actorAge : 0;
+  const canUncensor = adultAllowed && safeAge >= ADULT_AGE;
+  if (home?.domain === 'grooming' && (home.groomingActivity === 'shower' || home.groomingActivity === 'bath')) {
+    if (canUncensor) {
+      return { dressState: 'uncensored', barefoot: true, mosaic: false, wet: 0.95 };
+    }
+    return { dressState: 'basewear', barefoot: true, mosaic: privacyMosaicOn, wet: 0.95, forceSwimsuit: true };
+  }
+  if (home?.domain === 'grooming' && home.groomingActivity === 'toilet') {
+    return {
+      dressState: safeWorldDressState(activeWear, actorAge, adultAllowed),
+      barefoot: false,
+      mosaic: !canUncensor && privacyMosaicOn,
+    };
+  }
+  if (home?.domain === 'bed') {
+    const attire = home.bedAttire ?? 'outfit';
+    return {
+      dressState: attire === 'underwear' ? 'basewear' : safeWorldDressState(activeWear, actorAge, adultAllowed),
+      barefoot: true,
+      mosaic: false,
+      bedAttire: attire,
+    };
+  }
+  return {
+    dressState: safeWorldDressState(activeWear, actorAge, adultAllowed),
+    barefoot: false,
+    mosaic: false,
+  };
+}
+
 /**
  * Enforce the `ADULT_AGE = 18` + `adultAllowed` + `dressState === 'uncensored'` boundary
  * uniformly across every live gameplay view mode.
@@ -286,25 +337,35 @@ export function resolveActorPaletteForWorld(
   actor: Pick<WorldActorState, 'id' | 'name' | 'kind' | 'wearMode' | 'motion'>,
   overrideWearMode: string | undefined,
   adultAllowed: boolean,
+  privacy?: EffectivePrivacyWear,
 ): RigPalette {
   const realChar = game?.world.characters[actor.id];
   if (game && realChar) {
-    const rawWear = actor.kind === 'player' ? (overrideWearMode ?? actor.wearMode) : actor.wearMode;
+    const rawWear = privacy ? privacy.dressState : actor.kind === 'player' ? (overrideWearMode ?? actor.wearMode) : actor.wearMode;
     const safeDress = safeWorldDressState(rawWear, realChar.age, adultAllowed);
     const pal = characterRigPaletteOf(game, realChar.id, 'casual', { dressState: safeDress });
+    const wetVal = privacy?.wet !== undefined ? Math.max(pal.wet ?? 0, privacy.wet) : isSwimming(actor) ? 1 : pal.wet;
     return {
       ...pal,
       displayName: actor.name || pal.displayName,
       dressState: safeDress,
       age: realChar.age,
-      ...(isSwimming(actor) ? { wet: 1 } : {}),
+      ...(privacy?.barefoot ? { shoeLayer: 'removed', shoeStyle: 'barefoot' } : {}),
+      ...(privacy?.bedAttire === 'pajamas' ? { topStyle: 'pajamas', bottomStyle: 'pajama-pants', top: '#4f6d9a', bottom: '#3f5a82' } : {}),
+      ...(privacy?.forceSwimsuit
+        ? {
+            underwearTop: pal.underwearTop && pal.underwearTop !== 'none' ? pal.underwearTop : 'swim-top',
+            underwearBottom: pal.underwearBottom ?? 'one-piece',
+          }
+        : {}),
+      ...(wetVal !== undefined ? { wet: wetVal } : {}),
     };
   }
 
   // Deterministic fallback for synthetic AI companions / remote peers not in game.world.characters
   const baseSpec = game ? visualSpecFromCharacter(game.player) : {};
   const sw = SYNTHETIC_SWATCHES[hashString(actor.id) % SYNTHETIC_SWATCHES.length]!;
-  const safeDress = safeWorldDressState(actor.wearMode, ADULT_AGE, adultAllowed);
+  const safeDress = safeWorldDressState(privacy ? privacy.dressState : actor.wearMode, ADULT_AGE, adultAllowed);
   const pal = rigPaletteFromVisualSpec({
     ...baseSpec,
     speciesModel: 'human',
@@ -320,6 +381,8 @@ export function resolveActorPaletteForWorld(
     dressState: safeDress,
     top: sw.top,
     bottom: sw.bottom,
+    ...(privacy?.barefoot ? { shoeLayer: 'removed', shoeStyle: 'barefoot' } : {}),
+    ...(privacy?.wet !== undefined ? { wet: Math.max(pal.wet ?? 0, privacy.wet) } : {}),
   };
   if (game && isCrew(actor.id)) dressStranger(game, made, actor.id);
   return made;

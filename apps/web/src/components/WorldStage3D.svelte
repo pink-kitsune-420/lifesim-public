@@ -124,7 +124,8 @@
   import { StreetState } from '../lib/world/street.svelte';
   import SpeechBubbles from './world/SpeechBubbles.svelte';
   import WorldStreetHud from './world/WorldStreetHud.svelte';
-  import { reducedMotionNow } from '../lib/display';
+  import { getPrivacyMosaic, reducedMotionNow } from '../lib/display';
+  import { PrivacyMosaic3D } from '../lib/world/privacy-mosaic-3d';
   import { Rain3D, Snow3D } from '../lib/world/rain';
   import { CAMERA_HELP, CameraSense, saveCameraHelp, savedCameraHelp, type CameraHelp } from '../lib/world/camera-sense';
   import ModHudOverlay from './ModHudOverlay.svelte';
@@ -145,6 +146,7 @@
     postureToBodyLoop,
     readSavedDressState,
     resolveActorPaletteForWorld,
+    resolvePrivacyWearForHome,
     WorldPalettes,
     safeWorldDressState,
     setSavedDressState,
@@ -215,7 +217,9 @@
     const h = session.game ? homeLiveOf(session.game.world, session.game.player.id) : null;
     if (!h) return false;
     return (
-      h.domain === 'bed' || h.domain === 'couch' || (h.domain === 'grooming' && (h.groomingActivity === 'shower' || h.groomingActivity === 'bath'))
+      h.domain === 'bed' ||
+      h.domain === 'couch' ||
+      (h.domain === 'grooming' && (h.groomingActivity === 'shower' || h.groomingActivity === 'bath' || h.groomingActivity === 'toilet'))
     );
   });
   let activeRoomId = $state('');
@@ -971,7 +975,7 @@
   const figureKey = (who: Pick<WorldActorState, 'id' | 'name'>, pal: RigPalette) => {
     const isChibi = useChibiFor(pal);
     const aStyle = actorArt3D(pal);
-    return `${actorRigCacheKey(who, pal, aStyle.renderStyleId)}|${figureKeyOf(aStyle.art.render)}|${figure}|${isChibi ? 'chibi' : 'reg'}|${isWorldClothedFastPath(pal, adultAllowed) ? 'wc' : 'wf'}${isChibi ? `${dampness(pal)}/${pal.grime ?? 0}/${pal.faded ?? 0}/${(pal.stains ?? []).map((s) => s.color + s.much)}` : ''}`;
+    return `${actorRigCacheKey(who, pal, aStyle.renderStyleId)}|${figureKeyOf(aStyle.art.render)}|${figure}|${isChibi ? 'chibi' : 'reg'}|${pal.topStyle ?? ''}/${pal.bottomStyle ?? ''}/${pal.shoeLayer ?? ''}/${pal.underwearTop ?? ''}/${pal.underwearBottom ?? ''}/${pal.underwearColor ?? ''}|${isWorldClothedFastPath(pal, adultAllowed) ? 'wc' : 'wf'}${isChibi ? `${dampness(pal)}/${pal.grime ?? 0}/${pal.faded ?? 0}/${(pal.stains ?? []).map((s) => s.color + s.much)}` : ''}`;
   };
   /** Chibi figures are painted in their colours, so theirs change in three steps. */
   const dampness = (pal: RigPalette) => Math.ceil((pal.wet ?? 0) * 2) / 2;
@@ -980,7 +984,9 @@
     // Anime figures share the room's light, so they wait for the room.
     if (!scene || !worldCtrl || (figure === 'anime' && !worldMats)) return;
     const p = worldCtrl.getPlayer();
-    const basePal = resolveActorPaletteForWorld(session.game, p, activeWear, adultAllowed);
+    const homeNow = session.game ? homeLiveOf(session.game.world, session.game.player.id) : null;
+    const privacyNow = resolvePrivacyWearForHome(homeNow, activeWear, session.game?.player.age, adultAllowed, getPrivacyMosaic() === 'on');
+    const basePal = resolveActorPaletteForWorld(session.game, p, activeWear, adultAllowed, privacyNow);
     const baseH = (basePal.heightScale ?? 1) * 1.7;
     const pal =
       !useChibiFor(basePal) && p.physicalHeightM !== undefined && Math.abs(p.physicalHeightM - baseH) >= 0.02
@@ -1562,6 +1568,7 @@
 
   const sight = new THREE.Raycaster();
   const liveStation3D = new LiveStation3DProps();
+  const privacyMosaic3D = new PrivacyMosaic3D();
   let stationFpvPrevMode: WorldCameraMode | null = null;
   let stationFpvKey = '';
   /** How much the camera does by itself. */
@@ -2212,11 +2219,28 @@
         else if (fighting && !playerRig.applyJoints) setDown(playerRig, fighting.pose, player);
         else if (fighting || flat) handled = true;
         else if (swim) floatAt(playerRig, player, animDt);
-        else if (isLyingAct && perch?.on) sitAtHeight(playerRig, player.y + perch.on.surface + 0.09);
-        else if (!air) {
+        else if (isLyingAct && perch?.on) sitAtHeight(playerRig, player.y + perch.on.surface + 0.11);
+        else if (homeForRest?.domain === 'grooming' && homeForRest.groomingActivity === 'shower' && perch?.on) {
+          playerRig.root.position.y += Math.max(0, perch.on.surface - 0.01);
+          playerRig.root.updateMatrixWorld(true);
+        } else if (homeForRest?.domain === 'grooming' && homeForRest.groomingActivity === 'bath' && perch?.on) {
+          sitAtHeight(playerRig, player.y + perch.on.surface + 0.12);
+        } else if (!air) {
           const furnSeatH = act && perch?.posture === 'sit' && perch.on ? perch.on.surface : undefined;
           const localSeatH = furnSeatH ?? worldCtrl.localSeatHeightAt(player.x, player.z, player.y, player.rides);
           liftOntoSeat(playerRig, act && perch?.posture === 'sit' ? 'seated' : bodyLoop, player.y, playerChibi, localSeatH);
+        }
+        if (scene) {
+          if (privacyMosaic3D.sprite.parent !== scene) scene.add(privacyMosaic3D.sprite);
+          const pMosaic = resolvePrivacyWearForHome(homeForRest, activeWear, session.game?.player.age, adultAllowed, getPrivacyMosaic() === 'on');
+          if (pMosaic.mosaic) {
+            const jw = playerRig.getJointWorldPositions();
+            const hipY = jw.lHip && jw.rHip ? (jw.lHip.y + jw.rHip.y) / 2 : player.y + 0.85;
+            const neckY = jw.neck?.y ?? hipY + 0.48;
+            privacyMosaic3D.update(true, player.x, hipY * 0.58 + neckY * 0.42, player.z, animElapsed, playerChibi);
+          } else {
+            privacyMosaic3D.update(false, 0, 0, 0, animElapsed, playerChibi);
+          }
         }
         if (fighting) armed.push({ id: player.id, at: player, stance: player.stance!, body: fighting, joints: playerRig.getJointWorldPositions() });
       }
@@ -2770,6 +2794,7 @@
     animals3D.clear();
     actProps3D.clear();
     if (scene) liveStation3D.dispose(scene);
+    privacyMosaic3D.dispose();
     fightGear.clear();
     handTools.clear();
     fightFx.dispose();

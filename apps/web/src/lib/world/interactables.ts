@@ -1144,8 +1144,9 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
       if (everything) out.push({ id: 'water:up', kind: 'water', label: 'The shore', verb: 'Swim up', x: me.x, z: me.z, blocked: null, target: 'up' });
       return out;
     }
-    // From the air or a rooftop, what is on the ground is out of reach.
-    if (!everything && me.y - ctrl.groundAt(me.x, me.z) > 1.2) return out;
+    // From the air or a rooftop, what is on the ground is out of reach (never suppress upstairs indoor rooms).
+    const insideUpperRoom = ctrl.getOpenWorld().houseAt(me.x, me.z, me.y);
+    if (!everything && !insideUpperRoom && me.y - ctrl.groundAt(me.x, me.z) > 1.2) return out;
     const doneLandmarks = discoveredLandmarksOf(game.world);
     for (const lm of ctrl.getOpenWorld().surfaceLandmarksNear(me.x, me.z, reach(5.5))) {
       const done = !!doneLandmarks[lm.id];
@@ -1570,7 +1571,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     }
   }
   for (const st of zone.stations)
-    if (far(st) <= reach(REACH.station) && (st.y === undefined || Math.abs(me.y - st.y) < 1.6))
+    if (far(st) <= reach(Math.max(REACH.station, st.radiusM ?? 0)) && (st.y === undefined || Math.abs(me.y - st.y) < 1.6))
       out.push({
         id: `station:${st.id}`,
         kind: 'station',

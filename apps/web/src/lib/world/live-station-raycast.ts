@@ -287,7 +287,7 @@ export class LiveStation3DProps {
         : kState
           ? `k:${hasPerch}:${snappedTurns}:${kState.stage}:${kState.sinkState?.step ?? ''}:${kState.sinkState?.waterFilled ? 1 : 0}:${kState.sinkState?.washedCount ?? 0}:${kState.stage === 'sink' ? `${dishwareStateOf(game.world, kState.placeId).dirtyQueue?.length ?? 0}:${dishwareStateOf(game.world, kState.placeId).dryingPlates}` : ''}:${kState.cookingStyle ?? ''}:${kState.gatherIndex ?? 0}:${kState.miseEnPlaceReady ? 1 : 0}:${kState.counterMessLevel ?? 0}:${kState.midCookDash?.active ? 1 : 0}:${kState.prepMethod ?? ''}:${kState.cookMethod ?? ''}:${kState.ovenDoorOpen ? 1 : 0}:${kState.panScorched ? 1 : 0}:${kState.rinsed ? 1 : 0}:${kState.mixed ? 1 : 0}:${kState.chopsDone}:${kState.donenessPct}:${kState.pickedItems.join(',')}:${kState.seasoningIds.join(',')}:${shelfCount}`
           : hState
-            ? `h:${hasPerch}:${snappedTurns}:${hState.domain}:${hState.step}:${hState.restPose ?? ''}:${hState.doorOpen ? 1 : 0}:${hState.groomingActivity ?? ''}:${hState.laundryStage ?? ''}:${hState.couchProp ?? ''}:${hState.domain === 'tidy' ? roomClutterOf(game.world, hState.placeId, hState.roomId) : 0}:${hState.heldGarmentId ?? ''}`
+            ? `h:${hasPerch}:${snappedTurns}:${hState.domain}:${hState.step}:${hState.restPose ?? ''}:${hState.blanketOn ? 1 : 0}:${hState.bedAttire ?? ''}:${hState.doorOpen ? 1 : 0}:${hState.groomingActivity ?? ''}:${hState.laundryStage ?? ''}:${hState.couchProp ?? ''}:${hState.domain === 'tidy' ? roomClutterOf(game.world, hState.placeId, hState.roomId) : 0}:${hState.heldGarmentId ?? ''}`
             : wState
               ? `w:${hasPerch}:${snappedTurns}:${wState.domain}:${wState.step}:${wState.playMode}:${wState.workstationDefId ?? ''}:${wState.cafeMode ?? ''}:${wState.deskMode ?? ''}:${wState.workoutMode ?? ''}:${wState.stockStaged ? 1 : 0}`
               : `s:${hasPerch}:${live.stationKind}:${live.stepIndex}`;
@@ -1032,16 +1032,11 @@ export class LiveStation3DProps {
         pillow.position.set(0, 0.48, -0.48);
         this.group.add(mattress, pillow);
       }
-      const clock = new THREE.Mesh(
-        new THREE.BoxGeometry(0.14, 0.08, 0.08),
-        new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.55 }),
-      );
-      clock.position.set(0.56, 0.56, -0.45);
-      this.group.add(clock);
-      addHotspot(new THREE.BoxGeometry(0.98, 0.08, 0.92), 0x64748b, 0, hasPerch ? 0.56 : 0.48, 0.18, {
-        kind: 'home-bed-step',
-        label: 'Rest / Wake up',
-      });
+      if (hState.blanketOn) {
+        const blanket = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.12, 1.05), new THREE.MeshStandardMaterial({ color: 0x4b6fa8, roughness: 0.88 }));
+        blanket.position.set(0, surfaceY + 0.2, 0.24);
+        this.group.add(blanket);
+      }
     } else if (hState.domain === 'grooming') {
       if (hState.groomingActivity === 'shower' || hState.groomingActivity === 'bath') {
         // Real shower stall / bathtub: render ONLY clean translucent water droplets & soft steam puffs (zero mirror/vanity/pedestal!)
