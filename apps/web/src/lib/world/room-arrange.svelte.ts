@@ -38,6 +38,7 @@ import {
   type ArrangeWarning,
   type Ray,
 } from './room-arrange';
+import { pilesMoved, pilesOn } from './room-piles';
 import { supplyFor } from './room-addables';
 import { anotherOne, useRoomTemplate } from './room-template-use';
 import { computeWalkMoveVector } from './walk-input';
@@ -155,6 +156,11 @@ export class RoomArrangeState {
   start(): string | null {
     const no = this.whyNot();
     const { game } = session;
+    // Whatever was being pushed stands where it is now.
+    if (!no && this.ctrl?.getPushing().active) {
+      session.mutate(() => this.ctrl!.getPushing().settle());
+      this.ctrl.syncFromGame(false);
+    }
     const now = this.ctrl?.getRoomNow();
     if (no || !game || !now) return (this.notice = no);
     this.world = game.world;
@@ -170,22 +176,7 @@ export class RoomArrangeState {
     this.extra = new Map();
     this.held = null;
     this.known = new Set(warningsOf(now.standing, this.space).map((w) => w.id));
-    this.piles = new Map();
-    const inRoom = (room: string | null | undefined) => (room ?? currentRoomOf(game, now.place)?.id) === now.room;
-    for (const pile of groundPiles(game)) {
-      if (pile.x === undefined || pile.z === undefined || !pile.up || pile.place !== now.place || !inRoom(pile.room)) continue;
-      const [x, z] = [pile.x - now.mid.x, pile.z - now.mid.z];
-      const under = now.standing
-        .filter((p) => !p.hidden && !p.wall)
-        .filter((p) => {
-          const at = toPiece(p, x, z);
-          return Math.abs(at.x) <= p.w / 2 + 0.02 && Math.abs(at.z) <= p.d / 2 + 0.02;
-        })
-        .sort((a, b) => (b.y ?? 0) + b.h - (a.y ?? 0) - a.h)[0];
-      const thing = this.ctrl!.getLooseThings().find((t) => t.kind === 'item' && t.id === pile.id);
-      if (!under || !thing) continue;
-      this.piles.set(pile.id, { piece: under.key, ...toPiece(under, x, z), turn: (thing.yawRad * 180) / Math.PI - under.turn, y: thing.y });
-    }
+    this.piles = pilesOn(game, now, this.ctrl!.getLooseThings());
     this.active = true;
     this.adding = this.choosing = this.plan = false;
     this.selected = null;
@@ -444,13 +435,7 @@ export class RoomArrangeState {
   // ---------------------------------------------------------------------------------------------- the end of it
 
   private movedPiles(): MovedPile[] {
-    const { mid } = this;
-    return [...this.piles].flatMap(([id, on]): MovedPile[] => {
-      const [was, now] = [this.first, this.pieces].map((l) => l.find((p) => p.key === on.piece && !p.hidden));
-      if (!now || (was && was.x === now.x && was.z === now.z && was.turn === now.turn)) return [];
-      const at = fromPiece(now, on.x, on.z);
-      return [{ id, x: mid.x + at.x, z: mid.z + at.z, turns: ((Math.round((now.turn + on.turn) / 90) % 4) + 4) % 4 }];
-    });
+    return pilesMoved(this.piles, this.first, this.pieces, this.mid);
   }
   done(): boolean {
     if (!this.active) return true;

@@ -10,6 +10,7 @@ import {
   type FurnitureBook,
   applyCollisionWear,
   forceOf,
+  HUMAN_PUSH_N,
   LABOUR,
   backedAt,
   blockedLateralsIn,
@@ -182,6 +183,7 @@ import { COMES_OUT, HOOK_M, spaceAround, spaceMiddle, type SpaceAround } from '.
 import { clearView, handsFrom, hullAt, lineOf, lockOf, Loose, outThere, REACH_M, SUIT_R, wayRound, type OutThere } from './open-space';
 import { aloftRide, stepDrift, stepFlight, type Sky, type Stick } from './flying';
 import { boxesFor, canShift } from './shove';
+import { RoomPushing, type Pushed, type Someone } from './room-pushing';
 import { shovable, Shoving, shoves } from './shoving';
 import { rideLook, RIDES, stepRide, teamOf, TIPPED, tips, type RideSpec, type RideState } from './vehicles';
 import { along, approachOf, flightIn, floorIn, guardsOf, mouthOf, progress, runBetween, shiftBetween, STRIP, type Flight } from './stairs';
@@ -293,6 +295,8 @@ interface OutsideState {
   open: OpenWorld;
   /** Vehicles run into, pushed or towed. */
   shoving: Shoving;
+  /** Furniture pushed about indoors. */
+  pushing: RoomPushing;
   active: boolean;
   /** The game location this position belongs to. */
   placeId: string;
@@ -408,6 +412,7 @@ function openOutside(game: Game): OutsideState {
   const out: OutsideState = {
     open,
     shoving: new Shoving(game, open),
+    pushing: new RoomPushing(game, () => out.controller?.syncFromGame(false)),
     active: false,
     placeId: '',
     x: 0,
@@ -526,6 +531,11 @@ function openOutside(game: Game): OutsideState {
 }
 
 const round = (n: number) => Math.round(n * 100) / 100;
+
+/** Whatever is being pushed about stands where it is now: before they do something else, or leave. */
+export function settlePushing(game: Game): void {
+  outsideOf.get(game)?.pushing.settle();
+}
 
 /**
  * Write where the player is into the game, so saves, other views and the game's own rules see it. Also parks a
@@ -4674,6 +4684,69 @@ export class WorldController {
     given: WorldMoveInput,
     onPortal?: (portal: WorldPortal) => void,
   ): { moved: boolean; portalTriggered: WorldPortal | null } {
+    this.leaned = false;
+    const done = this.stepBody(dtSeconds, given, onPortal);
+    // Busy with something else: what they let go of still comes to rest.
+    if (!this.leaned && this.outside.pushing.active) {
+      this.outside.pushing.letGo();
+      this.lean(clamp(dtSeconds, 0, 0.1), null);
+    }
+    return done;
+  }
+  private leaned = false;
+  /** Furniture in the way of somebody who keeps walking: it gives, if they are strong enough. */
+  private lean(dt: number, go: { x: number; z: number } | null, grip = 1): Pushed | null {
+    this.leaned = true;
+    const { pushing } = this.outside;
+    if (!go && !pushing.active && !pushing.hold) return null;
+    const room = this.getRoomNow();
+    if (!room && !pushing.active) return null;
+    if (go && (this.might.age += dt) > 1) this.gather();
+    const tired = this.might.left < 2;
+    const at = pushing.step(dt, {
+      room,
+      me: { x: this.player.x, z: this.player.z, r: this.playerRadius() },
+      go: tired ? null : go,
+      // Whoever slips has less to push with.
+      force: { push: this.might.push * Math.min(1, grip), pull: this.might.pull * Math.min(1, grip) },
+      others: room ? this.peopleIn(room) : [],
+      floor: Math.max(0.25, this.getFooting().grip),
+      things: () => this.getLooseThings(),
+    });
+    if (pushing.notice) [this.height.notice, pushing.notice] = [pushing.notice, null];
+    return at;
+  }
+  private peopleIn(room: RoomNow): Someone[] {
+    const near = (a: WorldActorState) =>
+      Math.abs(a.x - room.mid.x) < room.w / 2 &&
+      Math.abs(a.z - room.mid.z) < room.d / 2 &&
+      (!this.outside.active || Math.abs(a.y - room.mid.y) < 1.5);
+    return [...this.residents.list(), ...this.peers.values()].filter(near).map((a) => {
+      const down = a.posture === 'sit' || a.posture === 'lie';
+      // A friend with nothing better to do puts a shoulder to it.
+      const willing =
+        !down && a.locomotion === 'idle' && !a.doing && (a.kind === 'peer' || this.game.axis(a.id, this.game.player.id, 'affection') >= 30);
+      return { id: a.id, x: a.x, z: a.z, down, ...(willing ? { helps: HUMAN_PUSH_N * 0.6 } : {}) };
+    });
+  }
+  /** Out of furniture that is on the move: the room doesn't know about it until it stands again. */
+  private roundPushed(x: number, z: number, r: number): { x: number; z: number } {
+    for (const b of [...this.outside.pushing.obstacles(), ...this.outside.pushing.leanedOn()]) {
+      const [left, right, near, far] = [x - b.minX + r, b.maxX + r - x, z - b.minZ + r, b.maxZ + r - z];
+      const least = Math.min(left, right, near, far);
+      if (least <= 0) continue;
+      if (least === left) x -= left;
+      else if (least === right) x += right;
+      else if (least === near) z -= near;
+      else z += far;
+    }
+    return { x, z };
+  }
+  private stepBody(
+    dtSeconds: number,
+    given: WorldMoveInput,
+    onPortal?: (portal: WorldPortal) => void,
+  ): { moved: boolean; portalTriggered: WorldPortal | null } {
     const dt = clamp(dtSeconds, 0, 0.1);
     this.fx.step(dt);
     if (this.fxAt !== this.zone.zoneId) {
@@ -4839,8 +4912,21 @@ export class WorldController {
     const prevZ = this.player.z;
     let moved = false;
     let distMoved = 0;
+    const walks = manualMag > 0.05 && !flying && !afloat && !this.duel && !this.airborne ? { x: mx / manualMag, z: mz / manualMag } : null;
+    const pushed = this.lean(dt, walks, grip);
 
-    if (Math.hypot(nextVx, nextVz) > 0.02) {
+    if (pushed) {
+      // Along with it, and off to the side if that is where they are going.
+      const [fx, fz] = [Math.sin(pushed.yawRad), Math.cos(pushed.yawRad)];
+      const aside = this.outside.pushing.hold ? 0 : (nextVx * fz - nextVz * fx) * dt * 0.6;
+      const [x, z] = [prevX + pushed.dx + aside * fz, prevZ + pushed.dz - aside * fx];
+      const at = street ? this.outside.open.slide(prevX, prevZ, x, z, bodyRadius, this.height.y, by) : this.zone.clampPosition(x, z, bodyRadius);
+      Object.assign(this.player, at);
+      distMoved = Math.hypot(at.x - prevX, at.z - prevZ);
+      moved = distMoved > 1e-4;
+      desiredTravelYaw = pushed.yawRad;
+      if (pushed.speed > 0.02) this.travelled(pushed.speed < 0.6 ? 'heave' : 'haul', dt, distMoved);
+    } else if (Math.hypot(nextVx, nextVz) > 0.02) {
       let next = street
         ? this.outside.open.slide(prevX, prevZ, prevX + nextVx * dt, prevZ + nextVz * dt, bodyRadius, this.height.y, by)
         : this.zone.clampPosition(prevX + nextVx * dt, prevZ + nextVz * dt, bodyRadius);
@@ -4852,6 +4938,12 @@ export class WorldController {
           if (on && Math.abs(prevX - f.x) < STRIP / 2 + 0.5 && Math.abs(prevZ - aim.z) < 0.7)
             next = this.zone.clampPosition(prevX + Math.sign(f.x - prevX) * Math.min(Math.abs(f.x - prevX), ROOM_WALK * dt), prevZ);
         }
+      if (walks) {
+        const round = this.roundPushed(next.x, next.z, bodyRadius);
+        next = street
+          ? this.outside.open.slide(next.x, next.z, round.x, round.z, bodyRadius, this.height.y, by)
+          : this.zone.clampPosition(round.x, round.z, bodyRadius);
+      }
       distMoved = Math.hypot(next.x - prevX, next.z - prevZ);
       moved = distMoved > 1e-4;
       this.player.x = next.x;
@@ -5207,7 +5299,7 @@ export class WorldController {
   }
 
   /** What they can push and pull with just now, and the energy they have left for it. */
-  private might = { push: 0, pull: 0, left: 0, age: 0 };
+  private might = { push: 0, pull: 0, left: 0, age: Infinity };
   private gather(): void {
     const { game } = this;
     const who = game.player.id;
@@ -5255,6 +5347,9 @@ export class WorldController {
   }
   getShoving(): Shoving {
     return this.outside.shoving;
+  }
+  getPushing(): RoomPushing {
+    return this.outside.pushing;
   }
   /** Take hold of what stands in front of them. */
   takeHold(): boolean {

@@ -4,7 +4,7 @@ import { perfProfiler } from './perf-profiler';
 import { withNewMods } from './mod-list';
 import { observer } from './observer.svelte';
 import { extensionMod, readExtension, type Extension } from '@lifesim/bundled';
-import { recordWorldPosition } from './world/world-controller';
+import { recordWorldPosition, settlePushing } from './world/world-controller';
 import {
   BUNDLED_MODS,
   DEFAULT_MODS,
@@ -1059,7 +1059,10 @@ class Session extends SessionSaves {
       if (b === this.background) break;
     }
     // What you can do depends on where you're standing.
-    if (this.game) recordWorldPosition(this.game);
+    if (this.game) {
+      settlePushing(this.game);
+      recordWorldPosition(this.game);
+    }
     // A fight you may not come back from.
     if (this.game && /^combat\.(fight|attack|calm)\b/.test(key) && deadly(this.game) && !doomed(this.game, this.game.player.id))
       await this.keepBefore().catch(() => undefined);

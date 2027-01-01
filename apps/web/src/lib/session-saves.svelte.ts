@@ -2,7 +2,7 @@ import { observer } from './observer.svelte';
 import { dayOf, type Game, type SaveFile } from '@lifesim/engine';
 import { MAX_PINS, readPins, readSeen, writePins, writeSeen } from './pins';
 import { NotPairedError } from './remote';
-import { recordWorldPosition } from './world/world-controller';
+import { recordWorldPosition, settlePushing } from './world/world-controller';
 import { newSlotId, SaveStore, TakenOverError, type KV, type SlotMeta } from './saves';
 
 const HOLDER_CHECK_MS = 4000;
@@ -239,6 +239,7 @@ export abstract class SessionSaves {
 
   exportSave() {
     if (!this.game) return;
+    settlePushing(this.game);
     recordWorldPosition(this.game);
     const blob = new Blob([JSON.stringify(this.game.save())], { type: 'application/json' });
     const a = document.createElement('a');

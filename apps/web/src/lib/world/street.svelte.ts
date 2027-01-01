@@ -103,7 +103,7 @@ import { reachTo } from './surfaces';
 import { availableRides, tripOptions, type RideSpec, type TripOption } from './vehicles';
 import { gameMinutesPerRealSecond } from './world-clock';
 import type { OpenWorld } from './open-world';
-import { recordWorldPosition, type WorldController } from './world-controller';
+import { recordWorldPosition, settlePushing, type WorldController } from './world-controller';
 import type { WorldPortal } from './world-interfaces';
 
 export interface RideChoice {
@@ -540,6 +540,8 @@ export class StreetState {
     const game = session.game!;
     const said = ctrl.takeNotice();
     if (said) this.notice = said;
+    const pushing = ctrl.getPushing();
+    if (pushing.ripe) session.mutate(() => pushing.settle());
     const me = ctrl.getPlayer();
     const high = ctrl.flying ? Math.max(0, Math.round(me.y - ctrl.groundAt(me.x, me.z))) : 0;
     if (this.heightM !== high) this.heightM = high;
@@ -788,8 +790,8 @@ export class StreetState {
       }
       return;
     }
-    const curRoom = (game.player.flags.rooms as Record<string, string> | undefined)?.[place.id];
-    if (curRoom !== roomHere.roomId) {
+    // Only when it is another one, and one the place knows: this is looked at on every step, and every change is saved.
+    if (currentRoomOf(game, place.id)?.id !== roomHere.roomId && roomsOfPlace(place).some((r) => r.id === roomHere.roomId)) {
       session.mutate((g) => {
         enterRoom(g, place.id, roomHere.roomId);
       });
@@ -2052,7 +2054,12 @@ export class StreetState {
     const ctrl = this.ctrl;
     const shoving = ctrl?.getShoving();
     if (!ctrl || !shoving) return;
-    if (i.target === 'on')
+    if (i.target === 'piece')
+      this.notice = ctrl.getPushing().grab(ctrl.getPlayer(), ctrl.getRoomNow()) ? `You take hold. Walk to push or pull.` : 'It’s out of reach.';
+    else if (i.target === 'piece-off') {
+      ctrl.getPushing().letGo();
+      this.notice = null;
+    } else if (i.target === 'on')
       this.notice = ctrl.takeHold() ? 'You lean into it. Walk to push or pull, and steer it as you go.' : 'It won’t budge for you.';
     else if (i.target === 'hitch')
       this.notice = ctrl.hitchUp() ? `${i.label} hitched up. It comes along behind you.` : 'There isn’t room to line it up.';
@@ -2075,6 +2082,8 @@ export class StreetState {
 
   /** Save where we are: before a menu opens, and when the view goes away. */
   record(): void {
-    if (session.game) recordWorldPosition(session.game);
+    if (!session.game) return;
+    settlePushing(session.game);
+    recordWorldPosition(session.game);
   }
 }
