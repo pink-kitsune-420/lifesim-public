@@ -1255,8 +1255,10 @@ export function checkDesign(
 /** A design someone owns, kept with the save so that it lasts whatever happens to the library it came from. */
 export interface OwnedDesign {
   design: FurnitureDesign;
-  /** What was paid for it. */
+  /** What was paid for one of it. */
   paid: number;
+  /** How many there are, when there is more than one. */
+  made?: number;
 }
 
 export const ownedDesigns = (world: World): Readonly<Record<string, OwnedDesign>> =>

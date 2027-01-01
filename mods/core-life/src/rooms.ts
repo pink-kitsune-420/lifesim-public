@@ -6,6 +6,7 @@ import { type Game, type World, type Id, type ModApi, type Place, type RoomDef, 
 import { externalFurnitureById } from './bio-extensions';
 import { furnitureBookOf, furnitureFromDesign, ownedDesigns, type FurnitureDesign } from './furniture-design';
 import { residentDoing } from './living';
+import { roomLayouts } from './room-arrangement';
 
 /** Resolve the natural default room inside `place` for a furniture/appliance slot. */
 export function defaultRoomForFurniture(place: Place | undefined, def: { slot: string }): string {
@@ -54,21 +55,30 @@ export const furnitureLabel = (game: Game, id: string, fallback: string): string
 /** The design of a placed piece, when it has one. */
 export const designOf = (def: unknown): FurnitureDesign | undefined => (def as { design?: FurnitureDesign } | undefined)?.design;
 
-/** Resolve optional home furniture consistently for consumers in other mods. */
+/**
+ * What is set up in a place and which room each thing is in, once for each there is. `key`: its name in a room somebody
+ * has arranged; without one it stands wherever there is space for it.
+ */
 export function roomFurniture<T extends { id: string; slot: string; name: string }>(game: Game, placeId: Id) {
   const place = game.world.places[placeId];
   const rooms = roomsOfPlace(place);
   const validRooms = new Set(rooms.map((r) => r.id));
   const roomMap = ((game.world.flags.furnitureRooms as Record<string, Record<string, string>> | undefined) ?? {})[placeId] ?? {};
 
-  const out: { id: string; name: string; label: string; slot: string; roomId: string; def: T }[] = [];
+  const arranged = new Map<string, { room: string; key: string }[]>();
+  for (const [room, { pieces }] of Object.entries(roomLayouts(game.world)[placeId] ?? {}))
+    if (validRooms.has(room))
+      for (const p of pieces) if (p.own && !p.hidden) arranged.set(p.of, [...(arranged.get(p.of) ?? []), { room, key: p.key }]);
+
+  const out: { id: string; name: string; label: string; slot: string; roomId: string; key?: string; def: T }[] = [];
   for (const id of ((game.world.flags.furniture as Record<string, string[]> | undefined) ?? {})[placeId] ?? []) {
     const def = furnitureDefOf<T>(game, id);
     if (!def) continue;
+    const at = arranged.get(id)?.shift();
     const assigned = roomMap[id];
-    const roomId = assigned && validRooms.has(assigned) ? assigned : defaultRoomForFurniture(place, def);
+    const roomId = at?.room ?? (assigned && validRooms.has(assigned) ? assigned : defaultRoomForFurniture(place, def));
     const label = furnitureLabel(game, id, def.name);
-    out.push({ id, label, name: def.name, slot: def.slot, roomId, def });
+    out.push({ id, label, name: def.name, slot: def.slot, roomId, ...(at ? { key: at.key } : {}), def });
   }
   return out;
 }

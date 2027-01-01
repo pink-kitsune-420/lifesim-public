@@ -33,6 +33,7 @@ export * from './character-design';
 import { registerScaleTraditions, setCharacterStature } from './occupant-scale';
 export * from './occupant-scale';
 export * from './furniture-design';
+export * from './room-arrangement';
 import { readCharacterStyle, registerCastStyles, setCharacterStyle } from './cast-style';
 export * from './cast-style';
 import { registerSandboxRules, sandboxRulesOf } from './sandbox-rules';
