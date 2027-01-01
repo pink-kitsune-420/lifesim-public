@@ -9,6 +9,7 @@ import {
   type Grip,
   type RoomArrangement,
   type RoomPieceMove,
+  physicsRulesOf,
   toPiece,
 } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
@@ -44,6 +45,8 @@ export interface PushInput {
   /** How fast they are going, in m/s. */
   pace: number;
   force: { push: number; pull: number; lift: number };
+  /** How heavy things are here, as a share of what they weigh on Earth. */
+  gravity?: number;
   others: readonly Someone[];
   /** How well the floor holds, against dry wood. */
   floor: number;
@@ -106,6 +109,8 @@ export interface HoldNow {
 /** So long after a push their hands are still on it, and stop it with this much of their strength. */
 const STOPS_S = 0.6;
 const STOPS_WITH = 0.6;
+
+const weightOf = (input: PushInput) => Math.max(0.05, input.gravity ?? 1);
 
 /** Where somebody stands who has hold of this spot on its edge. */
 function stepBack(p: StandingPiece, q: { x: number; z: number }): { x: number; z: number } {
@@ -407,7 +412,7 @@ export class RoomPushing {
   /** Kilograms all of them together can carry. */
   private carries(p: StandingPiece, input: PushInput, room: RoomNow): number {
     const helpers = this.hands(p).reduce((n, o) => n + o.force, 0) * (input.force.lift / Math.max(1, input.force.push));
-    return ((input.force.lift + helpers) * (this.ruleAt(room.place) === 'easy' ? 6 : 1)) / 9.81;
+    return ((input.force.lift + helpers) * (this.ruleAt(room.place) === 'easy' ? 6 : 1)) / (9.81 * weightOf(input));
   }
   private canLift(p: StandingPiece, input: PushInput, room: RoomNow): { can: Lifted | null; why: string } {
     const { kg } = this.heft.get(p.key) ?? heftOf(this.game, room.place, p);
@@ -549,6 +554,7 @@ export class RoomPushing {
         ...input.others.map((o) => ({ id: WHO + o.id, x: o.x - room.mid.x, z: o.z - room.mid.z, yaw: 0, w: 0.42, d: 0.42, mass: Infinity, grip: 1 })),
       ],
       { minX: -hw, maxX: hw, minZ: -hd, maxZ: hd },
+      weightOf(input),
     );
     this.quiet = 0;
     return true;
@@ -560,7 +566,7 @@ export class RoomPushing {
       return Math.abs(l.x) < r.w / 2 && Math.abs(l.z) < r.d / 2;
     };
     const rug = (room.rug && on({ ...room.rug, turn: 0 })) || this.rugs.some(on);
-    return gripOn(this.game, feet, rug ? 'carpet' : room.floor, dry);
+    return gripOn(this.game, feet, rug ? 'carpet' : room.floor, dry * physicsRulesOf(this.game).grip);
   }
   private people(input: PushInput, room: RoomNow): void {
     const { physics } = this;
@@ -682,7 +688,7 @@ export class RoomPushing {
     if (input.others.some((o) => o.down && farFrom(this.boxOf(p), o.x - room.mid.x, o.z - room.mid.z) < 0.2)) return `Somebody is on it.`;
     if (kg === Infinity) return `${p.label}: it is fixed in place.`;
     const feet = this.heft.get(p.key)?.feet ?? 'wood';
-    const need = (share: number) => kg * 9.81 * share > input.force.push;
+    const need = (share: number) => kg * 9.81 * weightOf(input) * share > input.force.push;
     if (!need(this.gripOf(feet, p, room, input.floor).starts)) return 'Something is in the way.';
     // On bare boards it would have gone.
     const stuck = !need(gripOn(this.game, feet, 'boards').starts) ? ', and it grips the floor here' : '';

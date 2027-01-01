@@ -4,6 +4,7 @@ import { bodyConditioningOf, bodyZonesForCharacter } from './body-conditioning';
 import type { TravelMode } from './index';
 import { getSpeciesEntry, type SpeciesLowerBodyId, type SpeciesRegistryEntry } from './species-registry';
 import { travelEnergyRate } from './carry';
+import { physicsRulesOf } from './physics-rules';
 
 // How strong somebody is, worked out from the body they have: what they are, how they are built, what they have trained,
 // how old they are and how they are doing. Nothing is stored; an ordinary grown human comes to 1.
@@ -193,7 +194,8 @@ export function strengthOf(game: Game, who: Id, heft: Heft = 'push'): Strength {
 /** Pulling is a little harder than pushing, and what one carries has to be held up all the time. */
 const SHARE: Record<Heft, number> = { push: 1, pull: 0.9, lift: 0.85 };
 /** What they can push, pull or carry with, in newtons. */
-export const forceOf = (game: Game, who: Id, heft: Heft = 'push'): number => strengthOf(game, who, heft).times * HUMAN_PUSH_N * SHARE[heft];
+export const forceOf = (game: Game, who: Id, heft: Heft = 'push'): number =>
+  strengthOf(game, who, heft).times * HUMAN_PUSH_N * SHARE[heft] * physicsRulesOf(game).strength;
 
 /** Pushing and pulling heavy things about by hand: easily, and with all they have. */
 const labour = (id: string, label: string, energy: number, fitness: number): TravelMode => ({

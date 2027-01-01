@@ -24,7 +24,9 @@ import {
   sewerStreetOf,
   shopFullnessOf,
   animalsOf,
+  gravityAt,
   lendsAHand,
+  physicsRulesOf,
 } from '@lifesim/bundled';
 import { atmosphereAudio } from './atmosphere-audio';
 import { LineClimb, type PoleSpec, type WireSpanSpec } from './line-climb';
@@ -4751,6 +4753,7 @@ export class WorldController {
       pace: Math.hypot(this.player.vx ?? 0, this.player.vz ?? 0),
       // Whoever slips has less to push with.
       force: { push: this.might.push * Math.min(1, grip), pull: this.might.pull * Math.min(1, grip), lift: this.might.lift },
+      gravity: this.might.gravity,
       others: room ? this.peopleIn(room) : [],
       floor: Math.max(0.25, this.getFooting().grip),
       things: () => this.getLooseThings(),
@@ -4790,7 +4793,7 @@ export class WorldController {
       const down = a.posture === 'sit' || a.posture === 'lie';
       // A friend with nothing better to do puts a shoulder to it.
       const willing = a.kind === 'peer' ? !down && a.locomotion === 'idle' : lendsAHand(this.game, a.id);
-      return { id: a.id, x: a.x, z: a.z, down, ...(a.kind === 'peer' ? {} : { name: a.name }), ...(willing ? { helps: HUMAN_PUSH_N * 0.6 } : {}) };
+      return { id: a.id, x: a.x, z: a.z, down, ...(a.kind === 'peer' ? {} : { name: a.name }), ...(willing ? { helps: this.might.helps } : {}) };
     });
   }
   /** Out of furniture that is on the move: the room doesn't know about it until it stands again. */
@@ -5363,7 +5366,7 @@ export class WorldController {
   }
 
   /** What they can push and pull with just now, and the energy they have left for it. */
-  private might = { push: 0, pull: 0, lift: 0, left: 0, age: Infinity };
+  private might = { push: 0, pull: 0, lift: 0, helps: 0, gravity: 1, left: 0, age: Infinity };
   private gather(): void {
     const { game } = this;
     const who = game.player.id;
@@ -5372,6 +5375,8 @@ export class WorldController {
       push: forceOf(game, who),
       pull: forceOf(game, who, 'pull'),
       lift: forceOf(game, who, 'lift'),
+      helps: HUMAN_PUSH_N * 0.6 * physicsRulesOf(game).strength,
+      gravity: gravityAt(game),
       left: game.stat(who, 'need.energy') - spent,
       age: 0,
     };

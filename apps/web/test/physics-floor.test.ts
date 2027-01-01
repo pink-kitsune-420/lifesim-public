@@ -4,10 +4,11 @@ import { touching } from '../src/lib/world/shove';
 
 const ROOM: Floor = { minX: -4, maxX: 4, minZ: -4, maxZ: 4 };
 type Given = Parameters<typeof make>[0][number];
-const make = (bodies: (Partial<FloorBody> & { id: string })[], floor = ROOM) =>
+const make = (bodies: (Partial<FloorBody> & { id: string })[], floor = ROOM, gravity = 1) =>
   new FloorPhysics(
     bodies.map((b) => ({ x: 0, z: 0, yaw: 0, w: 1, d: 1, mass: 40, grip: 0.35, ...b })),
     floor,
+    gravity,
   );
 const push = (body: string, more: Partial<Push> = {}): Push => ({ body, x: 0, z: -0.5, nx: 0, nz: 1, force: 320, speed: 1.4, ...more });
 /** Keep pushing at the same spot of the back of it. */
@@ -28,6 +29,19 @@ const gone = (bodies: Given[], seconds = 2, more: Partial<Push> = {}) => {
 };
 
 describe('pushing a thing over a floor', () => {
+  it('goes more easily where things weigh less, and still stops where they weigh nothing', () => {
+    const far = [1, 0.17, 0].map((gravity) => {
+      const p = make([{ id: 'a', z: -3, mass: 120 }], ROOM, gravity);
+      lean(p, 'a', 1);
+      const there = p.get('a')!.z;
+      for (let i = 0; i < 1200 && !p.resting; i++) p.step(STEP);
+      expect(p.resting, `${gravity} g`).toBe(true);
+      return there + 3;
+    });
+    expect(far[0]).toBe(0);
+    expect(far[1]).toBeGreaterThan(0.2);
+    expect(far[2]).toBeGreaterThanOrEqual(far[1]!);
+  });
   it('goes the slower the heavier it is, and not at all when it is too heavy', () => {
     const far = [8, 40, 70, 88].map((mass) => gone([{ id: 'a', z: -3, mass }]));
     expect(far[0]).toBeGreaterThan(2);

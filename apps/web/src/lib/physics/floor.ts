@@ -137,6 +137,8 @@ export class FloorPhysics {
   constructor(
     bodies: readonly Omit<FloorBody, 'vx' | 'vz' | 'spin' | 'awake' | 'still'>[],
     private readonly floor: Floor,
+    /** Times the pull of the Earth. With none at all nothing would ever stop. */
+    private readonly gravity = 1,
   ) {
     // Always in the same order, whichever way they were listed.
     this.bodies = bodies.map((b) => ({ ...b, vx: 0, vz: 0, spin: 0, awake: false, still: 0 })).sort((a, b) => (a.id < b.id ? -1 : 1));
@@ -282,7 +284,7 @@ export class FloorPhysics {
     // What holds each of them where it is: the floor, against sliding and against turning.
     const holds = awake.map((b) => {
       const stands = b.still > 0 || Math.hypot(b.vx, b.vz) + Math.abs(b.spin) < QUIET;
-      const most = b.mass * G * STEP * (stands ? Math.max(b.grip, b.starts ?? b.grip * STICKS) : b.grip);
+      const most = b.mass * G * Math.max(0.05, this.gravity) * STEP * (stands ? Math.max(b.grip, b.starts ?? b.grip * STICKS) : b.grip);
       return { b, most, x: 0, z: 0, turn: 0, round: most * 0.19 * (b.w + b.d) };
     });
     const leans = hands.flatMap(({ p, b, x, z }) => {

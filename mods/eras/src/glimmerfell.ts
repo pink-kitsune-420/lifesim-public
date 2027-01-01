@@ -1,7 +1,7 @@
 // Glimmerfell: High-fantasy twin-realm pack featuring common High Arcana magic, Silverleaf Sanctum spells
 // (including Air Ward and Great Mending), and the ancient Star-Arch crossing to Feyspire Glade.
 import { hm, type District, type ModDefinition, type Place, type WorldRulesDef } from '@lifesim/engine';
-import type { Ground, Star } from '@lifesim/mod-core-life';
+import type { Ground, Star, WorldPhysicsDef } from '@lifesim/mod-core-life';
 import type { ArtBible } from '@lifesim/mod-scenes';
 import type { WaterDef } from '@lifesim/mod-water';
 import { EVERY_DAY, registerEraCore, setupEraWorld, WEEKDAYS, type EraPackBootstrap } from './helpers';
@@ -447,6 +447,7 @@ export const glimmerfell: ModDefinition = {
       });
     }
     registerEraCore(api, SPEC);
+    api.registry<WorldPhysicsDef>('world-physics').add({ id: 'glimmerfell.cottage', rules: 'storybook' });
     api.scenario({
       id: 'glimmerfell.cottage',
       label: 'Rowan Gate Cottage',

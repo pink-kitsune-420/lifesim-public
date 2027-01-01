@@ -1,7 +1,7 @@
 // Highspire: Arcane-Industrial realm pack combining Renaissance masonry, ley-line crystal spires,
 // Guild Arcana air-wards, Aether-Barques and a twin-world moon sanctum linked by a Realm Portal.
 import { hm, type District, type ModDefinition, type Place, type WorldRulesDef } from '@lifesim/engine';
-import type { Ground, Star } from '@lifesim/mod-core-life';
+import type { Ground, Star, WorldPhysicsDef } from '@lifesim/mod-core-life';
 import type { GridDef } from '@lifesim/mod-power';
 import type { ArtBible } from '@lifesim/mod-scenes';
 import type { WaterDef } from '@lifesim/mod-water';
@@ -445,6 +445,7 @@ export const highspire: ModDefinition = {
       });
     }
     registerEraCore(api, SPEC);
+    api.registry<WorldPhysicsDef>('world-physics').add({ id: 'highspire.tower', rules: 'storybook' });
     api.scenario({
       id: 'highspire.tower',
       label: 'No. 4 Lantern Turret',

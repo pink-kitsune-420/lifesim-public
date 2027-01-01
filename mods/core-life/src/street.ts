@@ -146,6 +146,10 @@ export interface GroundItem {
   up?: true;
   /** Quarter turns it is set down at. */
   turns?: number;
+  /** Metres above the floor of its room, or the ground, where something lighter than air or the top of a heap is. */
+  y?: number;
+  /** How it lies, if not upright: a turn in space as x, y, z, w. */
+  tilt?: readonly [number, number, number, number];
 }
 export interface GroundPile extends GroundItem {
   items: { id: Id; label: string; qty: number }[];

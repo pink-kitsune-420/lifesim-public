@@ -8,6 +8,7 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 - **Arrange your rooms.** Move, turn, copy and put away furniture in the world itself or on a floor plan, to the centimetre, with undo, in every view and on a phone. Press the name of the place to start. Rooms you don't touch stay as they were.
 - **Move furniture by hand.** Take hold of it (**G**), then drag it, turn it (**Q**, **R**) or lift it (**F**). Too heavy for you alone? Lift one end, or ask a friend to take the other. Walking into furniture only stops you; running into it knocks it aside. Weight, strength, what is stored inside, what it stands on, and a rug or a wet floor all count. Runs on a small physics engine of our own that costs nothing while everything stands still.
+- **Each world has its own physics.** Realistic worlds are like real life, magical ones are a little kinder, and on a moon things weigh less. Choose for yourself with the new setting **How things behave**. Packs can add rules of their own.
 - **Keep a room and use it again**, in another home, another life or as a file to share. Comes with ready rooms for modern, medieval and space worlds; packs can add more. It is fitted around stairs and fireplaces. You see what is missing and what it costs before anything is bought.
 - **Building files can be built.** Open one and build it as usual, or have it stand there at once, furnished, where building is free.
 - Use a kept room as the set of a 3D scene in Scene Studio.
