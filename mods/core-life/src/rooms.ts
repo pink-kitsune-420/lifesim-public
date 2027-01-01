@@ -4,6 +4,7 @@
 
 import { type Game, type World, type Id, type ModApi, type Place, type RoomDef, type RoomSpotDef, type RoomSpotPosture, owns } from '@lifesim/engine';
 import { externalFurnitureById } from './bio-extensions';
+import { furnitureBookOf, furnitureFromDesign, ownedDesigns, type FurnitureDesign } from './furniture-design';
 import { residentDoing } from './living';
 
 /** Resolve the natural default room inside `place` for a furniture/appliance slot. */
@@ -30,23 +31,43 @@ export function defaultRoomForFurniture(place: Place | undefined, def: { slot: s
   }
 }
 
+/**
+ * What a piece of furniture is, wherever it came from: the game and its packs, something the player designed (kept in
+ * the save), or an add-on. Everything that asks about placed furniture asks here.
+ */
+export function furnitureDefOf<T extends { id: string; slot: string; name: string }>(game: Game, id: string, actorAge?: number): T | undefined {
+  const known = game.content.customRegistry<T>('furniture')?.get(id);
+  if (known) return known;
+  const own = Object.hasOwn(ownedDesigns(game.world), id) ? ownedDesigns(game.world)[id] : undefined;
+  if (own) return furnitureFromDesign(own.design, furnitureBookOf(game.content), own.paid) as unknown as T;
+  const age = actorAge ?? game.world.characters[game.world.playerId]?.age;
+  return externalFurnitureById(id, age)?.def as unknown as T | undefined;
+}
+
+/** What it is called on a label: "Oak bench". */
+export const furnitureLabel = (game: Game, id: string, fallback: string): string =>
+  game.content.items.get(id)?.label ??
+  ownedDesigns(game.world)[id]?.design.name ??
+  externalFurnitureById(id, game.world.characters[game.world.playerId]?.age)?.label ??
+  fallback;
+
+/** The design of a placed piece, when it has one. */
+export const designOf = (def: unknown): FurnitureDesign | undefined => (def as { design?: FurnitureDesign } | undefined)?.design;
+
 /** Resolve optional home furniture consistently for consumers in other mods. */
 export function roomFurniture<T extends { id: string; slot: string; name: string }>(game: Game, placeId: Id) {
   const place = game.world.places[placeId];
   const rooms = roomsOfPlace(place);
   const validRooms = new Set(rooms.map((r) => r.id));
   const roomMap = ((game.world.flags.furnitureRooms as Record<string, Record<string, string>> | undefined) ?? {})[placeId] ?? {};
-  const reg = game.content.customRegistry<T>('furniture');
-  const playerAge = game.world.characters[game.world.playerId]?.age;
 
   const out: { id: string; name: string; label: string; slot: string; roomId: string; def: T }[] = [];
   for (const id of ((game.world.flags.furniture as Record<string, string[]> | undefined) ?? {})[placeId] ?? []) {
-    const ext = externalFurnitureById(id, playerAge);
-    const def = reg?.get(id) ?? (ext?.def as unknown as T | undefined);
+    const def = furnitureDefOf<T>(game, id);
     if (!def) continue;
     const assigned = roomMap[id];
     const roomId = assigned && validRooms.has(assigned) ? assigned : defaultRoomForFurniture(place, def);
-    const label = game.content.items.get(id)?.label ?? ext?.label ?? def.name;
+    const label = furnitureLabel(game, id, def.name);
     out.push({ id, label, name: def.name, slot: def.slot, roomId, def });
   }
   return out;

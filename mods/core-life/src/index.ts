@@ -12,6 +12,14 @@ export { ATTRIBUTES, attributeWord, hasWeatherProtection, recordHabitStep } from
 import { dirtyDishesAt, executeCookRecipe, MAX_SINK_DISHES, planSmartAutoCook, registerCookingSystem } from './cooking';
 export * from './cooking';
 import { enterSpot, preferredSpotForAction, registerRoomSystem } from './rooms';
+import {
+  FURNITURE_MATERIALS,
+  FURNITURE_PARTS,
+  FURNITURE_STARTERS,
+  type FurnitureMaterialDef,
+  type FurniturePartDef,
+  type FurnitureStarterDef,
+} from './furniture-design';
 import { moveResidents, registerLiving } from './living';
 import { registerTownsfolk } from './townsfolk';
 import { flyMode, registerAir } from './air';
@@ -24,6 +32,7 @@ import { readCharacterDesign, registerCharacterDesigns, setCharacterDesign } fro
 export * from './character-design';
 import { registerScaleTraditions, setCharacterStature } from './occupant-scale';
 export * from './occupant-scale';
+export * from './furniture-design';
 import { readCharacterStyle, registerCastStyles, setCharacterStyle } from './cast-style';
 export * from './cast-style';
 import { registerSandboxRules, sandboxRulesOf } from './sandbox-rules';
@@ -885,6 +894,12 @@ export const coreLife: ModDefinition = {
       },
     });
     api.defineRegistry<BackgroundDef>('backgrounds');
+    const furnitureParts = api.defineRegistry<FurniturePartDef>('furniture-parts');
+    for (const def of FURNITURE_PARTS) furnitureParts.add(def);
+    const furnitureMaterials = api.defineRegistry<FurnitureMaterialDef>('furniture-materials');
+    for (const def of FURNITURE_MATERIALS) furnitureMaterials.add(def);
+    const furnitureStarters = api.defineRegistry<FurnitureStarterDef>('furniture-starters');
+    for (const def of FURNITURE_STARTERS) furnitureStarters.add(def);
     api.defineRegistry<EquipmentDef>('equipment');
     api.defineRegistry<ShopDef>('shops');
     api.defineRegistry<ShoppingPresetDef>('shopping-presets');

@@ -782,7 +782,7 @@ How strong someone is comes from `strengthOf(game, who, 'push' | 'pull' | 'lift'
 `strength` in the species registry; anything else that makes someone stronger or weaker is a `strength-factors` entry: `{ id, label, times(game, who) }`.
 
 Finished modular houses are furnished directly in the open world by `house-furnish.ts` (`roomListOfHouse`, `furnishHouse`, `houseEntrySpot`), reading
-owned pieces from `world.flags.furniture` / `world.flags.furnitureRoom` alongside era-styled room defaults, keeping doorway/stair/ladder clearances,
+owned pieces from `world.flags.furniture` / `world.flags.furnitureRooms` alongside era-styled room defaults, keeping doorway/stair/ladder clearances,
 and registering `ActivityStation` entries with `y` for multi-storey support. Window panes can opt into translucent see-through rendering via
 `PropPart.glass`, controlled by the **Building interiors** display setting (`interiorDetail`: `'high' | 'medium' | 'low'`).
 

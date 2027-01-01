@@ -27,6 +27,8 @@ import { furnishWater, type SeaKind } from './sea-floor';
 import { fishingBoat } from './boat-parts';
 import { brokenParts } from './broken-things';
 import {
+  designStamp,
+  ownedDesigns,
   activeCaravansOf,
   brokenThings,
   businessesOf,
@@ -3364,10 +3366,11 @@ export class OpenWorld implements ChunkStreamer {
     const now = housesOf(this.world);
     const homes = Object.keys(now).length ? Object.values(this.world.characters).map((c) => c.homeId).join() : ''; // prettier-ignore
     const furn = this.world.flags.furniture;
-    const furnRoom = this.world.flags.furnitureRoom;
+    const furnRoom = this.world.flags.furnitureRooms;
+    const designs = Object.values(ownedDesigns(this.world)).map((o) => designStamp(o.design)).join(); // prettier-ignore
     const mission = this.world.flags.spaceMission;
     const mode = this.getInteriorMode();
-    const keyNow = `${homes}|${mode}|${Object.keys(now).length ? `${JSON.stringify(furn ?? {})}|${JSON.stringify(furnRoom ?? {})}` : ''}|${mission ? JSON.stringify(mission) : ''}`;
+    const keyNow = `${homes}|${mode}|${Object.keys(now).length ? `${JSON.stringify(furn ?? {})}|${JSON.stringify(furnRoom ?? {})}|${designs}` : ''}|${mission ? JSON.stringify(mission) : ''}`;
     if (now === this.houses && keyNow === this.homes && mission === this.missionRef) return;
     const missionChanged = mission !== this.missionRef;
     [this.houses, this.homes, this.missionRef] = [now, keyNow, mission];

@@ -3,6 +3,7 @@
 
 import { pilesHere, worldPositionOf } from './street';
 import type { Content, Character, EquipmentDef, Game, GarmentDef, Id, ItemDef, ItemSize } from '@lifesim/engine';
+import { furnitureDefOf, furnitureLabel } from './rooms';
 import { bodyConditioningPerks } from './body-conditioning';
 import { strengthOf } from './strength';
 import { isPerishableItem } from './food-health';
@@ -136,7 +137,6 @@ export function homeStorageSummary(game: Game, who: Id): HomeStorageInfo[] {
   const homePlace = game.world.places[homeId];
   const isDorm = !!homePlace?.tags.includes('dorm');
   const placedIds = ((game.world.flags.furniture as Record<string, string[]> | undefined) ?? {})[homeId] ?? [];
-  const furnReg = game.content.customRegistry<FurnitureStorageMeta>('furniture');
 
   const base: Record<HomeContainerKind, { label: string; cap: number }> = {
     closet: { label: 'Home Closet', cap: isDorm ? 4 : 8 },
@@ -150,10 +150,10 @@ export function homeStorageSummary(game: Game, who: Id): HomeStorageInfo[] {
     const sources: { label: string; bonus: number }[] = [{ label: isDorm ? 'Dorm locker' : 'Built-in flat space', bonus: base[kind].cap }];
     let capacity = base[kind].cap;
     for (const fid of placedIds) {
-      const def = furnReg?.get(fid);
+      const def = furnitureDefOf<FurnitureStorageMeta>(game, fid);
       if (def?.storage?.kind === kind && def.storage.capacity > 0) {
         capacity += def.storage.capacity;
-        const lbl = game.content.items.get(fid)?.label ?? def.name;
+        const lbl = furnitureLabel(game, fid, def.name);
         sources.push({ label: lbl, bonus: def.storage.capacity });
       }
     }

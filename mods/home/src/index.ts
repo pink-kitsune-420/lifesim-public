@@ -5,7 +5,14 @@
 import { money, SLOTS, type Game, type Id, type ItemSize, type ModApi, type ModDefinition, owns } from '@lifesim/engine';
 import {
   defaultRoomForFurniture,
+  designPrice,
+  designOf,
   externalFurnitureById,
+  furnitureBookOf,
+  furnitureDefOf,
+  furnitureLabel,
+  ownedDesigns,
+  sandboxRulesOf,
   externalFurnitureOf,
   registerExternalFurniture,
   roomFurniture,
@@ -16,7 +23,9 @@ import {
   pay,
   roomsOfPlace,
   vehicleCargoSummary,
+  type FurnitureDesign,
   type ImpressionDef,
+  type OwnedDesign,
 } from '@lifesim/mod-core-life';
 
 export { externalFurnitureById, externalFurnitureOf, registerExternalFurniture, unregisterExternalFurniture };
@@ -48,6 +57,8 @@ export interface FurnitureDef {
   storage?: { kind: 'closet' | 'fridge' | 'freezer' | 'pantry' | 'general'; capacity: number };
   /** Which piece of furniture the world views draw, e.g. 'long-table', and its width and depth in metres. Guessed from the name when absent. */
   look?: { shape: string; w: number; d: number };
+  /** Put together from parts: drawn, placed and used as it was designed, in every view. Goes before `look`. */
+  design?: FurnitureDesign;
 }
 
 const COSY_AT = 3;
@@ -58,11 +69,14 @@ const DORM_SLEEP = 0.75;
 const defs = (game: Game) => game.content.customRegistry<FurnitureDef>('furniture')!;
 export const furnitureAt = (game: Game, place: Id): string[] =>
   ((game.world.flags.furniture as Record<string, string[]> | undefined) ?? {})[place] ?? [];
-const pieces = (game: Game, place: Id) => {
-  const playerAge = game.world.characters[game.world.playerId]?.age;
-  return furnitureAt(game, place)
-    .map((id) => defs(game)?.get(id) ?? (externalFurnitureById(id, playerAge)?.def as FurnitureDef | undefined))
+const pieces = (game: Game, place: Id) =>
+  furnitureAt(game, place)
+    .map((id) => furnitureDefOf<FurnitureDef>(game, id))
     .filter((d): d is FurnitureDef => !!d);
+/** Two sofas don't share a place, but what somebody designed never pushes anything out. */
+const replaces = (next: FurnitureDef, old: FurnitureDef): boolean => {
+  const norm = (s: string) => (s === 'seat' ? 'seating' : s);
+  return next.slot !== 'decor' && !designOf(next) && !designOf(old) && norm(old.slot) === norm(next.slot) && old.id !== next.id;
 };
 
 function canFurnishPlace(game: Game, who: Id, placeId: Id): boolean {
@@ -116,7 +130,7 @@ export function moveFurnitureToRoom(game: Game, placeId: Id, itemId: string, roo
   const target = rooms.find((r) => r.id === roomId);
   if (!target) return { ok: false, message: 'Room not found.' };
   if (!furnitureAt(game, placeId).includes(itemId)) return { ok: false, message: 'Furniture is not placed here.' };
-  const label = game.content.items.get(itemId)?.label ?? itemId;
+  const label = furnitureLabel(game, itemId, itemId);
   game.emit('home.placeInRoom', { place: placeId, item: itemId, room: target.id });
   return { ok: true, message: `Moved ${label} to ${target.name}.` };
 }
@@ -127,8 +141,7 @@ export function placeFurnitureInRoom(game: Game, who: Id, placeId: Id, itemId: s
   if (!place || !canFurnishPlace(game, who, placeId)) {
     return { ok: false, message: "You can't place furniture here." };
   }
-  const reg = game.content.customRegistry<FurnitureDef>('furniture');
-  const d = reg?.get(itemId) ?? (externalFurnitureById(itemId, game.world.characters[who]?.age)?.def as FurnitureDef | undefined);
+  const d = furnitureDefOf<FurnitureDef>(game, itemId, game.world.characters[who]?.age);
   if (!d) return { ok: false, message: 'Not a placeable furniture item.' };
   const here = pieces(game, placeId);
   if (d.slot !== 'decor' && here.some((p) => p.slot === d.slot && p.id === d.id)) {
@@ -137,6 +150,8 @@ export function placeFurnitureInRoom(game: Game, who: Id, placeId: Id, itemId: s
   if (d.slot === 'decor' && decorOf(game, placeId) >= MAX_DECOR) {
     return { ok: false, message: 'Your home is already at maximum decor capacity.' };
   }
+  // A design is kept as a design, not as a thing in a bag: once it is yours it can be set up wherever you live.
+  if (Object.hasOwn(ownedDesigns(game.world), itemId)) return setUpDesign(game, placeId, d, roomId);
   const homeStashId = homeContainerId(placeId, 'general');
   const veh = vehicleCargoSummary(game, who).find((v) => v.here && containerItemCount(game, v.containerId, d.id) > 0);
   if (game.has(who, d.id) > 0) {
@@ -148,8 +163,7 @@ export function placeFurnitureInRoom(game: Game, who: Id, placeId: Id, itemId: s
   } else {
     return { ok: false, message: 'You do not have that furniture item on hand.' };
   }
-  const slotNorm = (s: string) => (s === 'seat' ? 'seating' : s);
-  const existing = d.slot !== 'decor' ? here.find((p) => slotNorm(p.slot) === slotNorm(d.slot) && p.id !== d.id) : undefined;
+  const existing = here.find((p) => replaces(d, p));
   if (existing) {
     game.emit('home.unfurnish', { place: placeId, item: existing.id });
     game.emit('storage.adjust', { container: homeStashId, item: existing.id, delta: 1 });
@@ -198,11 +212,79 @@ export function acquireAndPlaceExternalFurniture(
 /** Pack up a placed furniture piece back into Home Stash (event-sourced). */
 export function packUpFurniture(game: Game, placeId: Id, itemId: string): { ok: boolean; message: string } {
   if (!furnitureAt(game, placeId).includes(itemId)) return { ok: false, message: 'Not placed here.' };
-  const label = game.content.items.get(itemId)?.label ?? itemId;
+  const label = furnitureLabel(game, itemId, itemId);
   game.emit('home.unfurnish', { place: placeId, item: itemId });
+  if (Object.hasOwn(ownedDesigns(game.world), itemId)) return { ok: true, message: `Packed up ${label}. Set it up again whenever you like.` };
   game.emit('storage.adjust', { container: homeContainerId(placeId, 'general'), item: itemId, delta: 1 });
   return { ok: true, message: `Packed up ${label} into Home Stash.` };
 }
+
+// ---- Furniture people design themselves ----
+
+export const DESIGN_COST = 'home.designs';
+
+function setUpDesign(game: Game, placeId: Id, d: FurnitureDef, roomId?: string): { ok: boolean; message: string } {
+  const place = game.world.places[placeId]!;
+  if (furnitureAt(game, placeId).includes(d.id)) return { ok: false, message: `You already have ${d.name} set up.` };
+  // There is one of it: it moves here from wherever it stood.
+  for (const [at, ids] of Object.entries((game.world.flags.furniture as Record<string, string[]> | undefined) ?? {}))
+    if (ids.includes(d.id)) game.emit('home.unfurnish', { place: at, item: d.id });
+  const room = roomId && roomsOfPlace(place).some((r) => r.id === roomId) ? roomId : defaultRoomForFurniture(place, d);
+  game.emit('home.furnish', { place: placeId, item: d.id });
+  game.emit('home.placeInRoom', { place: placeId, item: d.id, room });
+  return { ok: true, message: `Placed ${d.name} in ${roomsOfPlace(place).find((r) => r.id === room)?.name ?? room}.` };
+}
+
+/** What having this made costs in this life: nothing where designs or shopping are free, or once it is yours. */
+export function designCost(game: Game, design: FurnitureDesign): number {
+  if (Object.hasOwn(ownedDesigns(game.world), design.id)) return 0;
+  if (!game.content.worldOptions.has(DESIGN_COST) || game.option<string>(DESIGN_COST) !== 'paid' || sandboxRulesOf(game).freeShopping) return 0;
+  return designPrice(design, furnitureBookOf(game.content));
+}
+
+/** Why somebody can't put their own furniture here, or null when they can. */
+export function whyNotFurnish(game: Game, who: Id, placeId: Id): string | null {
+  const place = game.world.places[placeId];
+  if (!place) return 'You are not anywhere you can furnish.';
+  if (place.tags.includes('dorm')) return "There's nowhere to put it in a dorm.";
+  return canFurnishPlace(game, who, placeId) ? null : `${place.name} isn’t yours to furnish.`;
+}
+
+/**
+ * Make a design real in this life: a copy goes into the save, it is paid for if designs cost money, and it is set up.
+ * The same design again changes the one that is there. The design has to be a clean one, see `readFurnitureDesign`.
+ */
+export function buildDesign(game: Game, who: Id, placeId: Id, design: FurnitureDesign, roomId?: string): { ok: boolean; message: string } {
+  const no = whyNotFurnish(game, who, placeId);
+  if (no) return { ok: false, message: no };
+  if (game.content.customRegistry<FurnitureDef>('furniture')?.has(design.id))
+    return { ok: false, message: 'Something else already goes by that id.' };
+  const before = Object.hasOwn(ownedDesigns(game.world), design.id) ? ownedDesigns(game.world)[design.id] : undefined;
+  if (!before && Object.keys(ownedDesigns(game.world)).length >= MAX_DESIGNS)
+    return { ok: false, message: `A life can hold ${MAX_DESIGNS} designs. Scrap one first.` };
+  const cost = designCost(game, design);
+  if (cost > 0 && game.content.stats.has('money') && game.stat(who, 'money') < cost)
+    return { ok: false, message: `Having it made costs ${money(cost)}.` };
+  if (cost > 0) pay(game, who, -cost, { with: 'Workshop', category: 'home', note: `Had ${design.name} made` });
+  game.emit('home.design.add', { id: design.id, design, paid: before?.paid ?? cost });
+  const d = furnitureDefOf<FurnitureDef>(game, design.id)!;
+  if (furnitureAt(game, placeId).includes(design.id)) {
+    if (roomId) game.emit('home.placeInRoom', { place: placeId, item: design.id, room: roomId });
+    return { ok: true, message: `Updated ${d.name}.` };
+  }
+  return setUpDesign(game, placeId, d, roomId);
+}
+
+/** Take a design out of this life for good, from wherever it stands. */
+export function scrapDesign(game: Game, id: string): { ok: boolean; message: string } {
+  const own = Object.hasOwn(ownedDesigns(game.world), id) ? ownedDesigns(game.world)[id] : undefined;
+  if (!own) return { ok: false, message: 'That design is not in this life.' };
+  for (const [at, ids] of Object.entries((game.world.flags.furniture as Record<string, string[]> | undefined) ?? {}))
+    if (ids.includes(id)) game.emit('home.unfurnish', { place: at, item: id });
+  game.emit('home.design.remove', { id });
+  return { ok: true, message: `Scrapped ${own.design.name}.` };
+}
+const MAX_DESIGNS = 60;
 
 export function registerFurniture(api: ModApi, def: FurnitureDef, label: string, price: number, description: string): void {
   api.registry<FurnitureDef>('furniture').add(def);
@@ -429,6 +511,36 @@ export const home: ModDefinition = {
     add({ id: 'rug', slot: 'decor', name: 'a rug', decor: 2 }, 'A rug', 40, 'Warm underfoot, hides the worst of the floor.');
     api.condition({ id: 'cosy', label: 'Cosy', description: 'Home feels like home.', tone: 'good', mood: 5 });
 
+    api.worldOption({
+      id: DESIGN_COST,
+      anytime: true,
+      label: 'Furniture you design',
+      type: 'select',
+      default: 'free',
+      description: 'Free: put your own designs in your home whenever you like. Costs money: you pay for materials and making.',
+      options: [
+        { value: 'free', label: 'Free' },
+        { value: 'paid', label: 'Costs money' },
+      ],
+    });
+    api.event<{ id: string; design: FurnitureDesign; paid: number }>({
+      id: 'home.design.add',
+      reduce(world, d) {
+        const own: Record<string, OwnedDesign> = { ...ownedDesigns(world), [d.id]: { design: d.design, paid: d.paid } };
+        world.flags.furnitureDesigns = own as unknown as (typeof world.flags)[string];
+      },
+      describe: () => null,
+    });
+    api.event<{ id: string }>({
+      id: 'home.design.remove',
+      reduce(world, d) {
+        const own = { ...ownedDesigns(world) };
+        delete own[d.id];
+        if (Object.keys(own).length) world.flags.furnitureDesigns = own as unknown as (typeof world.flags)[string];
+        else delete world.flags.furnitureDesigns;
+      },
+      describe: () => null,
+    });
     api.event<{ place: Id; item: string }>({
       id: 'home.furnish',
       reduce(world, d) {
@@ -530,9 +642,7 @@ export const home: ModDefinition = {
       minutes: 30,
       perform(ctx) {
         const d = defs(ctx.game).require(ctx.variant!.key);
-        const slotNorm = (s: string) => (s === 'seat' ? 'seating' : s);
-        const existing =
-          d.slot !== 'decor' ? pieces(ctx.game, ctx.place.id).find((p) => slotNorm(p.slot) === slotNorm(d.slot) && p.id !== d.id) : undefined;
+        const existing = pieces(ctx.game, ctx.place.id).find((p) => replaces(d, p));
         const homeStashId = homeContainerId(ctx.place.id, 'general');
         if (ctx.game.has(ctx.actor.id, d.id) > 0) {
           ctx.game.give(ctx.actor.id, d.id, -1);
@@ -577,10 +687,11 @@ export const home: ModDefinition = {
       available: (ctx) => furnitureAt(ctx.game, ctx.place.id).includes(ctx.variant!.key) || 'Not placed here.',
       minutes: 15,
       perform(ctx) {
-        const d = defs(ctx.game).require(ctx.variant!.key);
+        const d = furnitureDefOf<FurnitureDef>(ctx.game, ctx.variant!.key)!;
         const item = ctx.game.content.items.get(d.id);
         const refund = d.sellValue ?? Math.round((item?.price ?? 0) * 0.5);
         ctx.game.emit('home.unfurnish', { place: ctx.place.id, item: d.id });
+        if (Object.hasOwn(ownedDesigns(ctx.game.world), d.id)) ctx.game.emit('home.design.remove', { id: d.id });
         if (refund > 0) pay(ctx.game, ctx.actor.id, refund, { with: ctx.place.name, category: 'sales', note: `Sold ${d.name}` });
         ctx.game.narrate(`You sell ${d.name} for ${money(refund)}.`, 'info');
       },

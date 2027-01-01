@@ -266,7 +266,7 @@ export function furnishHouse(
   const wired = kit !== 'medieval' && !!h.fittings?.wiring?.done;
   const clears = clearancesOf(h);
   const placedIds = h.place ? (((world.flags.furniture as Record<string, string[]> | undefined) ?? {})[h.place] ?? []) : [];
-  const roomMap = h.place ? (((world.flags.furnitureRoom as Record<string, Record<string, string>> | undefined) ?? {})[h.place] ?? {}) : {};
+  const roomMap = h.place ? (((world.flags.furnitureRooms as Record<string, Record<string, string>> | undefined) ?? {})[h.place] ?? {}) : {};
 
   const parts: PropPart[] = [];
   const solids: WorldAABB[] = [];

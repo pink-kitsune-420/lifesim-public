@@ -30,8 +30,17 @@ import {
   type EnvironmentMetric,
   type TriggerRule,
   attributeWord,
+  BUILTIN_FURNITURE,
+  furnitureBook,
+  readFurnitureDesign,
+  readFurnitureMaterial,
+  readFurniturePart,
   registerEquipment,
+  slotForDesign,
   type BackgroundDef,
+  type FurnitureMaterialDef,
+  type FurniturePartDef,
+  type FurnitureStarterDef,
 } from '@lifesim/mod-core-life';
 import { registerFurniture, type FurnitureDef } from '@lifesim/mod-home';
 import { registerGarment, type OutfitDef } from '@lifesim/mod-style';
@@ -50,6 +59,9 @@ export interface PackCatalog {
   outfits: (OutfitDef & { label: string; price?: number; description?: string })[];
   equipment: EquipmentDef[];
   furniture: (FurnitureDef & { label: string; price: number; description: string })[];
+  furnitureParts: FurniturePartDef[];
+  furnitureMaterials: FurnitureMaterialDef[];
+  furnitureStarters: FurnitureStarterDef[];
   vehicles: VehicleDef[];
   attributes: StatDef[];
   conditions: ConditionDef[];
@@ -329,14 +341,49 @@ export function readPackCatalog(json: Raw, ownId: OwnIdFn, unique: UniqueFn, err
     };
   });
 
+  const furnitureParts = list(json.furnitureParts, 'furnitureParts', err).flatMap((raw, i) => {
+    const where = `furnitureParts[${i}]`;
+    const id = ownId(where, raw.id);
+    unique(where, id);
+    const { def, problems } = readFurniturePart({ ...raw, id });
+    for (const what of problems) err(where, what);
+    return def ? [def] : [];
+  });
+  const furnitureMaterials = list(json.furnitureMaterials, 'furnitureMaterials', err).flatMap((raw, i) => {
+    const where = `furnitureMaterials[${i}]`;
+    const id = ownId(where, raw.id);
+    unique(where, id);
+    const { def, problems } = readFurnitureMaterial({ ...raw, id });
+    for (const what of problems) err(where, what);
+    return def ? [def] : [];
+  });
+  const book = furnitureBook([...BUILTIN_FURNITURE.parts(), ...furnitureParts], [...BUILTIN_FURNITURE.materials(), ...furnitureMaterials]);
+  const furnitureStarters = list(json.furnitureStarters, 'furnitureStarters', err).flatMap((raw, i): FurnitureStarterDef[] => {
+    const where = `furnitureStarters[${i}]`;
+    const id = ownId(where, raw.id);
+    unique(where, id);
+    const label = str(raw.label) ?? '';
+    if (!label) err(`${where}.label`, 'needs a label');
+    const { design, notes } = readFurnitureDesign(raw.design, book);
+    for (const what of notes) err(`${where}.design`, what);
+    return design ? [{ id, label, words: strings(raw.words, `${where}.words`, err), design: { ...design, id, name: label || design.name } }] : [];
+  });
+  if (furnitureParts.length || furnitureMaterials.length || furnitureStarters.length) requires['core-life'] ??= '^0.3.0';
+
   const furniture = list(json.furniture, 'furniture', err).map((raw, i) => {
     const where = `furniture[${i}]`;
     const id = ownId(where, raw.id);
     unique(where, id);
     const label = str(raw.label) ?? '';
-    const slot = str(raw.slot) ?? 'decor';
+    const made = raw.design === undefined ? null : readFurnitureDesign(raw.design, book);
+    for (const what of made?.notes ?? []) err(`${where}.design`, what);
+    const design = made?.design ? { ...made.design, id, name: label || made.design.name } : undefined;
+    const slot = str(raw.slot) ?? (design ? slotForDesign(design, book) : 'decor');
     const name = str(raw.name) ?? label.toLowerCase();
     const price = num(raw.price, 0, 100_000);
+    const look = isObj(raw.look) ? { shape: str(raw.look.shape) ?? '', w: num(raw.look.w, 0.2, 6), d: num(raw.look.d, 0.2, 6) } : undefined;
+    if (raw.look !== undefined && (!look?.shape || look.w === undefined || look.d === undefined))
+      err(`${where}.look`, 'needs a shape, and w and d between 0.2 and 6 metres');
     const description = str(raw.description) ?? '';
     if (!label) err(`${where}.label`, 'needs a label');
     if (price === undefined) err(`${where}.price`, 'must be a number ≥ 0');
@@ -359,6 +406,8 @@ export function readPackCatalog(json: Raw, ownId: OwnIdFn, unique: UniqueFn, err
       ...(mealBonus !== undefined ? { mealBonus } : {}),
       ...(sellValue !== undefined ? { sellValue } : {}),
       ...(skillBonus ? { skillBonus } : {}),
+      ...(look?.shape && look.w !== undefined && look.d !== undefined ? { look: { shape: look.shape, w: look.w, d: look.d } } : {}),
+      ...(design ? { design } : {}),
       ...(isObj(raw.storage) && num(raw.storage.capacity, 1, 100) !== undefined
         ? {
             storage: {
@@ -749,6 +798,9 @@ export function readPackCatalog(json: Raw, ownId: OwnIdFn, unique: UniqueFn, err
     outfits,
     equipment,
     furniture,
+    furnitureParts,
+    furnitureMaterials,
+    furnitureStarters,
     vehicles,
     attributes,
     conditions,
@@ -775,6 +827,9 @@ export function registerPackCatalog(api: ModApi, catalog: PackCatalog): void {
     }
   }
   for (const eq of catalog.equipment) registerEquipment(api, eq);
+  for (const def of catalog.furnitureParts ?? []) api.registry<FurniturePartDef>('furniture-parts').add(def);
+  for (const def of catalog.furnitureMaterials ?? []) api.registry<FurnitureMaterialDef>('furniture-materials').add(def);
+  for (const def of catalog.furnitureStarters ?? []) api.registry<FurnitureStarterDef>('furniture-starters').add(def);
   for (const f of catalog.furniture) {
     const { label, price, description, ...def } = f;
     registerFurniture(api, def, label, price, description);

@@ -2,9 +2,11 @@ import {
   CHUNK_METRES,
   crewMachineKindsForWorld,
   deliveryVehicleKindForWorld,
+  designStamp,
   districtKitOf,
   exteriorDoor,
   frameBounds,
+  furnitureDefOf,
   homely,
   HOUSE_PARTS,
   HOUSE_UNIT,
@@ -18,6 +20,7 @@ import {
   scaleTraditionById,
   MACHINES,
   missionOf,
+  ownedDesigns,
   workRemaining,
   worldKitOf,
   type BrigadeStyle,
@@ -60,6 +63,10 @@ import type { WorldAABB } from './world-interfaces';
 const heapRow = (d: number) => Math.floor(d / 1.8) + 1;
 const ROWS_APART = 2.9;
 
+/** Changes when a piece somebody designed is changed while it stands there. */
+const designsIn = (world: World, ids: readonly string[] | undefined): string =>
+  (ids ?? []).flatMap((id) => (Object.hasOwn(ownedDesigns(world), id) ? [designStamp(ownedDesigns(world)[id]!.design)] : [])).join();
+
 /** What a tile looks different for as its houses go up, change, are painted, or are furnished. */
 export const houseLook = (world: World, cx: number, cy: number, interiorMode: InteriorDetail = 'high'): string =>
   Object.values(housesOf(world))
@@ -70,7 +77,7 @@ export const houseLook = (world: World, cx: number, cy: number, interiorMode: In
         .filter(Boolean)
         .join(',');
       const furn = h.place ? ((world.flags.furniture as Record<string, string[]> | undefined) ?? {})[h.place] : undefined;
-      const furnRoom = h.place ? ((world.flags.furnitureRoom as Record<string, Record<string, string>> | undefined) ?? {})[h.place] : undefined;
+      const furnRoom = h.place ? ((world.flags.furnitureRooms as Record<string, Record<string, string>> | undefined) ?? {})[h.place] : undefined;
       return [
         h.id,
         Object.keys(h.frame).length,
@@ -83,6 +90,7 @@ export const houseLook = (world: World, cx: number, cy: number, interiorMode: In
         interiorMode,
         JSON.stringify(furn ?? []),
         JSON.stringify(furnRoom ?? {}),
+        designsIn(world, furn),
         JSON.stringify(h.machines ?? []),
         h.deliveredAt ?? 0,
         JSON.stringify(h.stock),
@@ -121,7 +129,7 @@ export const usualBook: Book = { part: (id) => usual.get(id ?? ''), tags: () => 
 export const bookOf = (game: Game): Book => ({
   part: (id) => game.content.customRegistry<BuildingPart>('building-parts')?.get(id ?? ''),
   tags: (item) => game.content.items.get(item)?.tags ?? [],
-  furniture: (id) => game.content.customRegistry<FurnitureDefLite>('furniture')?.get(id),
+  furniture: (id) => furnitureDefOf<FurnitureDefLite>(game, id),
 });
 
 const windowsIn = (world: World, district?: string): HouseLook['windows'] => {
