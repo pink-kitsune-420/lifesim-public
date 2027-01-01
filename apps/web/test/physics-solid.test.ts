@@ -191,16 +191,41 @@ describe('a thing', () => {
 
   it('tips when it is pushed high and slides when it is pushed low', () => {
     const shoved = (high: number) => {
-      const p = new SolidPhysics([box('w', 1, 2, 0.5, 60, { grip: 0.35 })], floor);
+      const p = new SolidPhysics([box('w', 1, 1.6, 0.9, 60, { grip: 0.35 })], floor);
       for (let i = 0; i < 240; i++) {
-        if (i < 45) p.push('w', { x: 0, y: high, z: -0.25 }, { x: 0, y: 0, z: 320 });
+        if (i < 45) p.push('w', { x: 0, y: high, z: -0.45 }, { x: 0, y: 0, z: 370 });
         p.step(1 / 60);
       }
       return { tilt: tilt(p, 'w'), z: p.bodies.get('w')!.z };
     };
     expect(shoved(0.3).tilt).toBeLessThan(2);
-    expect(shoved(0.3).z).toBeGreaterThan(0.1);
-    expect(shoved(1.9).tilt).toBeGreaterThan(80);
+    expect(shoved(0.3).z).toBeGreaterThan(0.05);
+    expect(shoved(1.5).tilt).toBeGreaterThan(80);
+  });
+});
+
+describe('grip', () => {
+  const shoved = (force: number, more: Partial<SolidSpec>) => {
+    const p = new SolidPhysics([box('b', 0.6, 0.4, 0.6, 20, more)], { ...floor, groundGrip: 0.5 });
+    for (let i = 0; i < 60; i++) {
+      p.push('b', { x: 0, y: 0.05, z: 0 }, { x: force, y: 0, z: 0 });
+      p.step(1 / 60);
+    }
+    return at(p, 'b').x;
+  };
+  it('takes more to start something than to keep it going', () => {
+    // 20 kg: about 98 N to keep it going, and 110 or 130 to start it.
+    expect(shoved(120, { grip: 0.5, starts: 0.7 })).toBeLessThan(0.005);
+    expect(shoved(120, { grip: 0.5, starts: 0.5 })).toBeGreaterThan(0.1);
+  });
+  it('lets a cup be set down on a table without waking the table', () => {
+    const p = new SolidPhysics([box('table', 1.2, 0.7, 0.6, 20, { asleep: true }), cup('c', { y: 0.72 })], floor);
+    for (let i = 0; i < 120; i++) {
+      p.step(1 / 60);
+      expect(p.bodies.get('table')!.awake).toBe(false);
+    }
+    expect(at(p, 'c').y).toBeCloseTo(0.7, 2);
+    expect(p.awake).toBe(0);
   });
 });
 

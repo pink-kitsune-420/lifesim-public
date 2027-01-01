@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BUNDLED_MODS, DEFAULT_MODS, groundPiles, putOnSurface, roomLayout, toPiece } from '@lifesim/bundled';
+import { BUNDLED_MODS, DEFAULT_MODS, gripOn, groundPiles, putOnSurface, roomLayout, toPiece } from '@lifesim/bundled';
 import { Game, loadMods } from '@lifesim/engine';
 import { draftIn, type StandingPiece } from '../src/lib/world/arranged-room';
 import { heftOf } from '../src/lib/world/piece-weight';
@@ -47,6 +47,24 @@ const rest = (l: Life) => {
   l.ctrl.syncFromGame(false);
 };
 const far = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
+
+describe('how furniture holds to the floor', () => {
+  const l = life();
+  it('goes by what it stands on and what is under that', () => {
+    const on = (feet: string, floor: string, dry = 1) => gripOn(l.game, feet, floor, dry);
+    expect(on('wood', 'boards').starts).toBeGreaterThan(on('wood', 'boards').slides);
+    expect(on('rubber', 'tiles').starts).toBeGreaterThan(on('felt', 'tiles').starts);
+    expect(on('wood', 'carpet').starts).toBeGreaterThan(on('wood', 'boards').starts);
+    expect(on('wood', 'tiles', 0.1).starts).toBeLessThan(0.1);
+    expect(on('castors', 'boards').starts).toBeLessThan(0.1);
+    // Wheels sink into a carpet.
+    expect(on('castors', 'carpet').slides).toBeGreaterThan(on('castors', 'boards').slides * 2);
+    expect(on('no-such-feet', 'no-such-floor')).toEqual(on('wood', 'boards'));
+  });
+  it('knows what each room has underfoot', () => {
+    expect(['boards', 'tiles', 'mats', 'rubber', 'earth', 'flags']).toContain(l.room().floor);
+  });
+});
 
 describe('what furniture weighs', () => {
   const l = life();
@@ -102,6 +120,16 @@ describe('pushing furniture about', () => {
     expect(l.game.log.slice(events).filter((e) => e.type.startsWith('home.'))).toEqual([]);
     walk(l, go, 1.6);
     expect(far(at(l, 'sofa'), sofa)).toBeGreaterThan(0.1);
+  });
+  it('stops when they stop, instead of gliding on', () => {
+    const l = life();
+    const p = light(l);
+    const go = behind(l, p);
+    for (let i = 0; i < 180 && far(at(l, p.key), p) < 0.3; i++) walk(l, go, 1 / 60);
+    const there = { ...at(l, p.key) };
+    expect(far(there, p)).toBeGreaterThan(0.25);
+    rest(l);
+    expect(far(at(l, p.key), there)).toBeLessThan(0.08);
   });
   it('ends the same way for the same steps', () => {
     const run = () => {

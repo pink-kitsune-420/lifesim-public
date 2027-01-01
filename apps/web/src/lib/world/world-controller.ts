@@ -150,7 +150,7 @@ import { designStations, restHeightAt, servesAs, type Unplaced } from './furnitu
 import { actPerch, SEAT_SURFACE, type ActPerchOptions, type Perch } from './perches';
 import { roomForAct, type ActPlace } from './player-act';
 import { Residents } from './residents';
-import { resolveRoomTemplateKind, roomTheme } from './room-themes';
+import { floorKind, resolveRoomTemplateKind, roomTheme } from './room-themes';
 import { turnParts } from './prop-parts';
 import { BLOCKAGE, buildScenePlan, propColorsFor, standingIn, type PlacedProp, type ScenePlan } from './scene-plan';
 import { surfacesOf, tableGames } from './surfaces';
@@ -739,6 +739,9 @@ export interface RoomNow {
   room: string;
   name: string;
   kind: string;
+  /** What is underfoot, as `floor-grips` has it, and a rug that is part of the room. */
+  floor: string;
+  rug: { x: number; z: number; w: number; d: number } | null;
   mid: { x: number; y: number; z: number };
   w: number;
   d: number;
@@ -4156,6 +4159,8 @@ export class WorldController {
         room: room.id,
         name: room.name,
         kind: room.kind,
+        floor: floorKind(plan.theme),
+        rug: plan.rug && { x: plan.rug.x - x, z: plan.rug.z - z, w: plan.rug.w, d: plan.rug.d },
         mid: { x, y: 0, z },
         w,
         d,
@@ -4190,6 +4195,8 @@ export class WorldController {
       room: room.roomId,
       name: room.roomName,
       kind: room.kind,
+      floor: this.floorOf(place, room, at.obj?.blueprint?.kit),
+      rug: null,
       mid,
       w: room.maxX - room.minX,
       d: room.maxZ - room.minZ,
@@ -4210,6 +4217,16 @@ export class WorldController {
     };
     this.roomNow = { from: has, room: room.roomId, now };
     return now;
+  }
+  private floorOf(placeId: string, room: { roomId: string; roomName: string; kind: string }, kit?: string): string {
+    const place = this.game.world.places[placeId];
+    const def = place && roomsOfPlace(place).find((r) => r.id === room.roomId);
+    return floorKind(
+      roomTheme(
+        resolveRoomTemplateKind(place, def ?? { id: room.roomId, name: room.roomName, kind: room.kind, description: '' }),
+        kit && kit !== 'modern' ? (kit as WorldKitId) : null,
+      ),
+    );
   }
   private labelOf(id: string): string | undefined {
     const def = furnitureDefOf<{ id: string; slot: string; name: string }>(this.game, id);

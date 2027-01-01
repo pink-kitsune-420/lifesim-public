@@ -36,6 +36,8 @@ export interface FloorBody {
   mass: number;
   /** How well it grips the floor: 0.1 on ice, 0.4 for wood on wood. */
   grip: number;
+  /** The same to get it going, which takes more. Left out: a little more than `grip`. */
+  starts?: number;
   /** Open underneath, like a table: what is `low` goes under it. */
   hollow?: boolean;
   /** Goes under what is hollow. `back`: all but this much of it, in metres from behind, like the back of a chair. */
@@ -64,6 +66,8 @@ export interface Push {
   wide?: number;
   /** With hands on it, it can't slip away to the side. */
   held?: boolean;
+  /** They hold it back rather than push: it stops. */
+  stops?: boolean;
 }
 export interface Floor {
   /** The room it can't leave. */
@@ -151,6 +155,11 @@ export class FloorPhysics {
   setMass(id: string, mass: number): void {
     const b = this.byId.get(id);
     if (b) b.mass = mass;
+  }
+  /** It has got on to something else, such as a rug. */
+  setGrip(id: string, grip: number, starts: number): void {
+    const b = this.byId.get(id);
+    if (b) Object.assign(b, { grip, starts });
   }
 
   /** Something that moves by itself, such as a person, is somewhere else now. */
@@ -258,7 +267,8 @@ export class FloorPhysics {
 
     // What holds each of them where it is: the floor, against sliding and against turning.
     const holds = awake.map((b) => {
-      const most = b.mass * G * b.grip * STEP * (b.still > 0 || Math.hypot(b.vx, b.vz) + Math.abs(b.spin) < QUIET ? STICKS : 1);
+      const stands = b.still > 0 || Math.hypot(b.vx, b.vz) + Math.abs(b.spin) < QUIET;
+      const most = b.mass * G * STEP * (stands ? Math.max(b.grip, b.starts ?? b.grip * STICKS) : b.grip);
       return { b, most, x: 0, z: 0, turn: 0, round: most * 0.19 * (b.w + b.d) };
     });
     const leans = hands.flatMap(({ p, b, x, z }) => {
@@ -269,15 +279,20 @@ export class FloorPhysics {
         const off = ((p.wide ?? 0) / 2) * side;
         const ahead = this.row(null, b, hx + p.nz * off, hz - p.nx * off, p.nx, p.nz);
         // The faster it goes already, the less strength is left for it.
-        const gone = Math.max(0, Math.min(1, FloorPhysics.apart(ahead) / p.speed));
-        return { p, ahead, aside: p.held ? this.row(null, b, hx, hz, p.nz, -p.nx) : null, most: (p.force / 2) * (1 - gone) ** (2 / 3) * STEP };
+        const gone = p.stops ? 0 : Math.max(0, Math.min(1, FloorPhysics.apart(ahead) / p.speed));
+        return {
+          p,
+          ahead,
+          aside: p.held || p.stops ? this.row(null, b, hx, hz, p.nz, -p.nx) : null,
+          most: (p.force / 2) * (1 - gone) ** (2 / 3) * STEP,
+        };
       });
     });
 
     for (let i = 0; i < ROUNDS; i++) {
       for (const { p, ahead, aside, most } of leans) {
         const was = ahead.sum;
-        ahead.sum = Math.max(0, Math.min(most, was + (p.speed - FloorPhysics.apart(ahead)) * ahead.eff));
+        ahead.sum = Math.max(p.stops ? -most : 0, Math.min(most, was + ((p.stops ? 0 : p.speed) - FloorPhysics.apart(ahead)) * ahead.eff));
         FloorPhysics.pass(ahead, ahead.sum - was);
         if (!aside) continue;
         const had = aside.sum;

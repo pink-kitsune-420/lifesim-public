@@ -409,6 +409,9 @@ writes these for you: **Export… → LifeSim pack** gives a file you can share 
   `{ "use": "surface", "top": 1, "also": { "work": "work" } }` for a top one can work at. A design's own `uses` take the place of these.
 - **Recipes** are built from `box`, `cyl` and `ball`. A length is metres, or `[share of the part's size, metres, option, times]`. `repeat` makes
   rows, such as shelves or bars.
+- **Grip**: a design stands on its lowest part. Castors roll; anything else goes by its material, which can say so itself with
+  `"feet": "rubber"`. Code mods add to two registries of core-life: `thing-feet` (`{ id, label, starts, slides, rolls? }`, the share of its weight it
+  takes to start it and to keep it going on wood) and `floor-grips` (`{ id, label, holds, sinks }`: times as good as wood, and what feet sink in).
 - **Materials** change with the world for a design with `"matchWorld": true`: `worlds` says what each becomes, by world kit.
 - `furnitureStarters[]` adds starting points to the builder: `id`, `label`, `words` (what people might call it) and `design`.
 - A piece stands at its real size. Where there is no floor for it, the furnish screen says how much it needs.

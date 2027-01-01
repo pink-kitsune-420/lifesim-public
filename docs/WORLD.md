@@ -322,6 +322,9 @@ says what it weighs. Push near one end and it turns. Whatever is in the way gets
 **Take hold** of it, and then pull it or steer it. **Let go** when it stands right.
 
 - Your strength counts, and how tired you are. So does what is stored inside. A friend who stands by it with nothing to do helps.
+- It matters what a piece stands on, and on what. Rubber feet hold better than felt pads, castors roll, and a rug holds more than bare boards.
+  Getting something going takes more than keeping it going.
+- When you stop, your hands stop it too. It doesn't glide on.
 - On a wet or icy floor things slide more easily, but so do your feet.
 - Nothing is pushed while somebody sits or lies on it, and nobody is pushed over.
 

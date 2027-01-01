@@ -1,10 +1,12 @@
 import {
   cleanTurn,
   depthBetween,
+  gripOn,
   pushingRule,
   roomLayout,
   settlePushed,
   takesFloor,
+  type Grip,
   type RoomArrangement,
   type RoomPieceMove,
 } from '@lifesim/bundled';
@@ -55,6 +57,9 @@ const PACE = 1.4;
 /** How long they keep walking into it before it is meant: longer for something heavy, which people mostly just walk up to. */
 const meantFor = (kg: number): number => Math.max(0.2, Math.min(0.75, 0.15 + kg * 0.01));
 const TRIED_S = 1.2;
+/** So long after a push their hands are still on it, and stop it with this much of their strength. */
+const STOPS_S = 0.6;
+const STOPS_WITH = 0.6;
 const REACH = 0.1;
 const DEG = 180 / Math.PI;
 
@@ -68,10 +73,13 @@ export class RoomPushing {
   /** Something worth saying, once. */
   notice: string | null = null;
 
+  /** What they pushed last, and which way. */
+  private pushed: { key: string; x: number; z: number; at: number } | null = null;
   private physics: FloorPhysics | null = null;
   private room: RoomNow | null = null;
   private first: readonly StandingPiece[] = [];
   private heft = new Map<string, Heft>();
+  private rugs: readonly StandingPiece[] = [];
   private lifted = new Map<string, Pose>();
   private piles = new Map<string, PileOn>();
   private draft: RoomDraft | null = null;
@@ -149,9 +157,18 @@ export class RoomPushing {
       push = { body: on.key, ...spot, nx: go!.x, nz: go!.z, force, speed: PACE, wide: 0.36, ...(this.hold ? { held: true } : {}) };
       this.leant = { key: on.key, label: on.label, x: room.mid.x + spot.x, z: room.mid.z + spot.z, at: this.clock };
     }
+    // Nobody lets a chair shoot off: who stops, stops it too.
+    const last = this.pushed;
+    const near = !push && last && this.clock - last.at < STOPS_S && physics.get(last.key)?.awake ? this.pieceNow(last.key) : null;
+    const hand = near && (this.hold?.key === near.key ? this.handOn(near) : this.touch(near, at));
+    const stop: Push | null =
+      hand && Math.hypot(hand.x - at.x, hand.z - at.z) < input.me.r + 0.3
+        ? { body: near.key, ...hand, nx: last!.x, nz: last!.z, force: input.force.pull * STOPS_WITH, speed: 1, wide: 0.36, stops: true }
+        : null;
+    if (push) this.pushed = { key: push.body, x: push.nx, z: push.nz, at: this.clock };
     const was = push && { ...push };
     const before = push && this.pieceNow(push.body)!;
-    physics.step(dt, push ? [push] : []);
+    physics.step(dt, push ? [push] : stop ? [stop] : []);
     this.take(physics);
 
     if (physics.resting || (!push && !physics.awake().length)) this.quiet += dt;
@@ -249,6 +266,7 @@ export class RoomPushing {
     this.first = room.standing;
     this.piles = pilesOn(game, room, input.things());
     const floor = this.first.filter((p) => takesFloor(p));
+    this.rugs = this.first.filter((p) => p.h <= 0.12 && p.w * p.d > 0.3 && /rug|carpet/.test(`${p.of} ${p.label}`.toLowerCase()));
     const shapes = floor.map((p) => heftOf(game, room.place, p).shape);
     this.heft = new Map(floor.map((p, i) => [p.key, heftOf(game, room.place, p, undefined, shapes.filter((s) => s === shapes[i]).length)]));
     const [hw, hd] = [room.w / 2 - room.inset, room.d / 2 - room.inset];
@@ -259,8 +277,9 @@ export class RoomPushing {
           // Somebody can stand on a mat, and nothing is stopped by it.
           .filter((p) => p.h > 0.12)
           .map((p) => {
-            const { kg, grip, shape } = this.heft.get(p.key)!;
-            const body = { id: p.key, x: p.x, z: p.z, yaw: p.turn / DEG, w: p.w, d: p.d, mass: kg, grip: grip * input.floor };
+            const { kg, feet, shape } = this.heft.get(p.key)!;
+            const { starts, slides } = this.gripOf(feet, p, room, input.floor);
+            const body = { id: p.key, x: p.x, z: p.z, yaw: p.turn / DEG, w: p.w, d: p.d, mass: kg, grip: slides, starts };
             if (HOLLOW.has(shape)) return { ...body, hollow: true };
             return TUCKS.has(shape) ? { ...body, low: { back: shape === 'stool' ? 0 : 0.1 } } : body;
           }),
@@ -277,6 +296,15 @@ export class RoomPushing {
     this.quiet = 0;
     return true;
   }
+  /** What it stands on, on what is underneath: the floor of the room, or a rug. */
+  private gripOf(feet: string, p: { x: number; z: number }, room: RoomNow, dry: number): Grip {
+    const on = (r: { x: number; z: number; w: number; d: number; turn: number }) => {
+      const l = rotated(p.x - r.x, p.z - r.z, -r.turn / DEG);
+      return Math.abs(l.x) < r.w / 2 && Math.abs(l.z) < r.d / 2;
+    };
+    const rug = (room.rug && on({ ...room.rug, turn: 0 })) || this.rugs.some(on);
+    return gripOn(this.game, feet, rug ? 'carpet' : room.floor, dry);
+  }
   private people(input: PushInput, room: RoomNow): void {
     const { physics } = this;
     if (!physics) return;
@@ -288,6 +316,10 @@ export class RoomPushing {
       const it = this.pieceNow(p.key)!;
       const taken = input.others.some((o) => o.down && farFrom(this.boxOf(it), o.x - room.mid.x, o.z - room.mid.z) < 0.2);
       physics.setMass(p.key, taken ? Infinity : heft.kg);
+      if (!physics.get(p.key)?.awake) continue;
+      // On to the rug, or off it.
+      const { starts, slides } = this.gripOf(heft.feet, it, room, input.floor);
+      physics.setGrip(p.key, slides, starts);
     }
   }
   /** What moves is drawn by itself, and the rest of the room stays as it is. */
@@ -382,8 +414,12 @@ export class RoomPushing {
   private whyNot(p: StandingPiece, kg: number, input: PushInput, room: RoomNow): string | null {
     if (input.others.some((o) => o.down && farFrom(this.boxOf(p), o.x - room.mid.x, o.z - room.mid.z) < 0.2)) return `Somebody is on it.`;
     if (kg === Infinity) return `${p.label}: it is fixed in place.`;
-    const need = kg * 9.81 * (this.heft.get(p.key)?.grip ?? 0.35) * input.floor * 1.1;
-    return need > input.force.push ? `${p.label}: too heavy for you, about ${Math.round(kg)} kg.` : 'Something is in the way.';
+    const feet = this.heft.get(p.key)?.feet ?? 'wood';
+    const need = (share: number) => kg * 9.81 * share > input.force.push;
+    if (!need(this.gripOf(feet, p, room, input.floor).starts)) return 'Something is in the way.';
+    // On bare boards it would have gone.
+    const stuck = !need(gripOn(this.game, feet, 'boards').starts) ? ', and it grips the floor here' : '';
+    return `${p.label}: too heavy for you, about ${Math.round(kg)} kg${stuck}.`;
   }
 }
 const ME = '~me';

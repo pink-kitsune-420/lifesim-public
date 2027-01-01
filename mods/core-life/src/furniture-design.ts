@@ -128,6 +128,8 @@ export interface FurnitureMaterialDef {
   /** Price of a litre of it, and its weight in kilos. */
   price: number;
   weight: number;
+  /** What it is like to stand on the floor with: an entry of `thing-feet`. */
+  feet?: string;
   /** What it becomes in worlds without it, by world kit. */
   worlds?: Readonly<Record<string, { material: string; color?: string }>>;
 }
@@ -1065,6 +1067,7 @@ export function readFurnitureMaterial(raw: unknown): { def: FurnitureMaterialDef
       surface: text(raw.surface, 32) || 'painted',
       price: finite(raw.price, 0, 10_000) ?? 1.5,
       weight: finite(raw.weight, 0, 30) ?? 0.7,
+      ...(safeKey(raw.feet) ? { feet: raw.feet } : {}),
       ...(Object.keys(worlds).length ? { worlds } : {}),
     },
     problems,

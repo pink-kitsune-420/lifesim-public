@@ -31,6 +31,12 @@ const SPINS_MOST = 60;
 /** From here on something is looked at more often: metres a second, and radians in a step. */
 const QUICK = 12;
 const QUICK_TURN = 0.5;
+/** What stands still holds this much better than what slides, and up to this speed it counts as standing. */
+const STICKS = 1.25;
+const SLIPS = 0.03;
+/** Something this much lighter doesn't wake what it touches, unless it would get it to go this fast. */
+const TRIFLE = 0.1;
+const STIRS = 0.03;
 /** What rolls is slowed a little by what it rolls on. */
 const ROLLS_OUT = 0.02;
 
@@ -49,6 +55,8 @@ export interface SolidSpec extends Partial<Pose> {
   mass: number;
   /** 0.1 on ice, 0.5 for wood on wood. */
   grip?: number;
+  /** The same to get it going, which takes more. */
+  starts?: number;
   /** 0 is a sack of flour, 0.8 a rubber ball. */
   bounce?: number;
   vx?: number;
@@ -100,6 +108,7 @@ export class Solid {
   mass: number;
   im: number;
   grip: number;
+  starts: number;
   bounce: number;
   x = 0;
   y = 0;
@@ -118,6 +127,14 @@ export class Solid {
   ax = 0;
   ay = 0;
   az = 0;
+  /** What pushes it from outside during this step: bit by bit, for all at once would jolt it loose. */
+  fx = 0;
+  fy = 0;
+  fz = 0;
+  tx = 0;
+  ty = 0;
+  tz = 0;
+  forced = false;
   /** One over how hard it is to turn, as it is turned now: six numbers of a mirrored nine. */
   readonly ii = new Float64Array(6);
   private readonly local = new Float64Array(9);
@@ -133,6 +150,7 @@ export class Solid {
     this.id = s.id;
     this.mass = s.mass;
     this.grip = s.grip ?? 0.5;
+    this.starts = Math.max(this.grip, s.starts ?? this.grip * STICKS);
     this.bounce = s.bounce ?? 0.1;
     const all = s.shapes.map(volume);
     const total = all.reduce((n, v) => n + v, 0) || 1;
@@ -270,7 +288,12 @@ class Touch {
   vx = 0;
   vy = 0;
   vz = 1;
+  /** As it slides, and as it stands. `grip` is the one that counts just now. */
+  slides = 0;
+  starts = 0;
   grip = 0;
+  slid = false;
+  fresh = true;
   bounce = 0;
   seen = 0;
   readonly points = Array.from({ length: MOST_POINTS }, () => new Point());
@@ -399,7 +422,14 @@ export class SolidPhysics {
     const b = this.bodies.get(id);
     if (!b?.im) return;
     if (!b.awake) this.wake(id);
-    shove(b, at.x - b.x, at.y - b.y, at.z - b.z, force.x, force.y, force.z, STEP);
+    const [rx, ry, rz] = [at.x - b.x, at.y - b.y, at.z - b.z];
+    b.fx += force.x;
+    b.fy += force.y;
+    b.fz += force.z;
+    b.tx += ry * force.z - rz * force.y;
+    b.ty += rz * force.x - rx * force.z;
+    b.tz += rx * force.y - ry * force.x;
+    b.forced = true;
   }
 
   /** On by `dt` seconds. Returns whether anything moved. */
@@ -427,6 +457,7 @@ export class SolidPhysics {
     // What is very fast is looked at again in every small step: it turns too far in a whole one.
     const quick = this.list.some((b) => b.awake && (Math.hypot(b.wx, b.wy, b.wz) * STEP > QUICK_TURN || Math.hypot(b.vx, b.vy, b.vz) > QUICK));
     for (let i = 0; i < (quick ? SMALL : 1); i++) this.part(quick ? 1 : SMALL);
+    for (const b of this.list) if (b.forced) Object.assign(b, { fx: 0, fy: 0, fz: 0, tx: 0, ty: 0, tz: 0, forced: false });
     this.rest(this.list.filter((b) => b.awake));
   }
   /** Look at what touches what, and go on by so many small steps. */
@@ -442,6 +473,7 @@ export class SolidPhysics {
     for (let i = 0; i < small; i++) {
       for (const b of up) {
         b.vy += fall;
+        if (b.forced) this.force(b);
         this.tame(b);
       }
       for (const t of this.live) this.warm(t);
@@ -483,7 +515,8 @@ export class SolidPhysics {
         if (q[1]! > p[4]! + margin || p[2]! > q[5]! + margin || q[2]! > p[5]! + margin) continue;
         const [first, second] = i < j ? [a, b] : [b, a];
         const hit = this.pair(first, second, margin, span);
-        if (hit && !b.awake && b.im && room > 0 && fast > WAKES) {
+        const trifle = a.mass < b.mass * TRIFLE && a.mass * fast < b.mass * STIRS;
+        if (hit && !b.awake && b.im && room > 0 && fast > WAKES && !trifle) {
           const had = this.awake;
           this.wake(b.id);
           room -= this.awake - had;
@@ -559,7 +592,8 @@ export class SolidPhysics {
     const l = 1 / Math.hypot(cx, cy, cz);
     [t.ux, t.uy, t.uz] = [cx * l, cy * l, cz * l];
     [t.vx, t.vy, t.vz] = [ny * t.uz - nz * t.uy, nz * t.ux - nx * t.uz, nx * t.uy - ny * t.ux];
-    t.grip = Math.sqrt((a?.grip ?? this.groundGrip) * b.grip);
+    t.slides = Math.sqrt((a?.grip ?? this.groundGrip) * b.grip);
+    t.starts = Math.sqrt((a?.starts ?? this.groundGrip * STICKS) * b.starts);
     t.bounce = Math.max(a?.bounce ?? 0, b.bounce);
     const reach = Math.min(0.02, b.reach * 0.25) ** 2;
     for (let i = 0; i < t.n; i++) {
@@ -587,13 +621,19 @@ export class SolidPhysics {
   // ---------------------------------------------------------------------------------------------- what they do about it
 
   private ready(t: Touch): void {
+    let slip = 0;
     for (let i = 0; i < t.n; i++) {
       const p = t.points[i]!;
       p.en = effort(t, p, t.nx, t.ny, t.nz);
       p.e1 = effort(t, p, t.ux, t.uy, t.uz);
       p.e2 = effort(t, p, t.vx, t.vy, t.vz);
       p.was = speedAt(t, p, t.nx, t.ny, t.nz);
+      slip = Math.max(slip, Math.abs(speedAt(t, p, t.ux, t.uy, t.uz)), Math.abs(speedAt(t, p, t.vx, t.vy, t.vz)));
     }
+    // What only just meets goes by how fast it slides along; after that, by whether it held the last time.
+    if (t.fresh) t.slid = slip > SLIPS;
+    t.fresh = false;
+    t.grip = t.slid ? t.slides : t.starts;
   }
   private warm(t: Touch): void {
     for (let i = 0; i < t.n; i++) {
@@ -609,6 +649,7 @@ export class SolidPhysics {
     const mb = b.awake ? b.im : 0;
     const ia = a ? a.ii : b.ii;
     const ib = b.ii;
+    if (!push) t.slid = false;
     let avx = 0, avy = 0, avz = 0, awx = 0, awy = 0, awz = 0; // prettier-ignore
     let bvx = b.vx, bvy = b.vy, bvz = b.vz, bwx = b.wx, bwy = b.wy, bwz = b.wz; // prettier-ignore
     if (a) {
@@ -636,6 +677,7 @@ export class SolidPhysics {
         let j2 = p.j2 - p.e2 * (sx * vx + sy * vy + sz * vz);
         const l = Math.sqrt(j1 * j1 + j2 * j2);
         if (l > most) {
+          t.slid = true;
           j1 *= most / l;
           j2 *= most / l;
         }
@@ -695,6 +737,15 @@ export class SolidPhysics {
       b.wy = bwy;
       b.wz = bwz;
     }
+  }
+  private force(b: Solid): void {
+    const { ii: i, tx, ty, tz } = b;
+    b.vx += b.fx * b.im * H;
+    b.vy += b.fy * b.im * H;
+    b.vz += b.fz * b.im * H;
+    b.wx += (i[0]! * tx + i[1]! * ty + i[2]! * tz) * H;
+    b.wy += (i[1]! * tx + i[3]! * ty + i[4]! * tz) * H;
+    b.wz += (i[2]! * tx + i[4]! * ty + i[5]! * tz) * H;
   }
   /** Before it is worked out what they do to each other, never after: that would undo it. */
   private tame(b: Solid): void {

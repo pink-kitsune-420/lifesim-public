@@ -1,6 +1,7 @@
 import {
   containerContents,
   designWeight,
+  feetOfDesign,
   furnitureBookOf,
   furnitureDefOf,
   homeContainerId,
@@ -64,18 +65,29 @@ const HOLDS: Record<string, readonly [full: number, kind?: HomeContainerKind]> =
   fridge: [20, 'fridge'],
   desk: [8],
 };
-/** Rubber and castors grip and roll differently from wooden feet. */
-const GRIPS: Record<string, number> = {
-  fridge: 0.42,
-  washer: 0.45,
-  dryer: 0.45,
-  stove: 0.42,
-  sofa: 0.36,
-  armchair: 0.34,
-  chair: 0.3,
-  stool: 0.3,
-  'floor-lamp': 0.3,
-  weights: 0.5,
+/** What they stand on, as `thing-feet` has it. Anything else has wooden feet, and boxes that go down to the floor a flat base. */
+const FEET: Record<string, string> = {
+  fridge: 'plastic',
+  washer: 'rubber',
+  dryer: 'rubber',
+  stove: 'metal',
+  treadmill: 'rubber',
+  weights: 'rubber',
+  locker: 'metal',
+  'goods-shelf': 'metal',
+  'pallet-rack': 'metal',
+  'clothes-rack': 'castors',
+  'floor-lamp': 'metal',
+  tv: 'base',
+  bookcase: 'base',
+  wardrobe: 'base',
+  cabinet: 'base',
+  nightstand: 'base',
+  crates: 'base',
+  parcel: 'base',
+  island: 'base',
+  plant: 'stone',
+  'straw-bed': 'cloth',
 };
 /** Chairs go under these, and under nothing else. */
 export const TUCKS = new Set(['chair', 'stool']);
@@ -84,7 +96,8 @@ export const HOLLOW = new Set(['table', 'long-table', 'desk', 'standing-desk', '
 export interface Heft {
   shape: string;
   kg: number;
-  grip: number;
+  /** What it stands on: an entry of `thing-feet`. */
+  feet: string;
 }
 /** `alike` is how many pieces here share what is stored at home: each has a part of it. */
 export function heftOf(game: Game, place: string, p: StandingPiece, extra?: ReadonlyMap<string, FurnitureDesign>, alike = 1): Heft {
@@ -92,9 +105,9 @@ export function heftOf(game: Game, place: string, p: StandingPiece, extra?: Read
     ? furnitureDefOf<{ id: string; slot: string; name: string; design?: FurnitureDesign; look?: { shape: string; w: number; d: number } }>(game, p.of)
     : undefined;
   const design = def?.design ?? extra?.get(p.of);
-  if (design) return { shape: 'design', kg: Math.max(1, designWeight(design, furnitureBookOf(game.content))), grip: 0.36 };
+  if (design) return { shape: 'design', kg: Math.max(1, designWeight(design, furnitureBookOf(game.content))), feet: feetOfDesign(game, design) };
   const shape = plainShape(def ? (shapeOfThing(def)?.shape ?? p.of) : p.of);
-  if (p.fixed || BOLTED.has(shape)) return { shape, kg: Infinity, grip: 1 };
+  if (p.fixed || BOLTED.has(shape)) return { shape, kg: Infinity, feet: 'base' };
   const area = p.w * p.d;
   const known = KILOS[shape];
   // Of anything else, about as much as wood with air in it.
@@ -108,5 +121,5 @@ export function heftOf(game: Game, place: string, p: StandingPiece, extra?: Read
       if (item && n > 0) kg += (itemPhysical(item).weightKg * n) / Math.max(1, alike);
     }
   }
-  return { shape, kg, grip: GRIPS[shape] ?? 0.35 };
+  return { shape, kg, feet: FEET[shape] ?? 'wood' };
 }
