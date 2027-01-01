@@ -1,11 +1,12 @@
 <script lang="ts">
   import * as THREE from 'three';
   import { onDestroy, onMount } from 'svelte';
-  import { BUILTIN_POSES, artStylePresets, resolveArtStyle, type RigPalette } from '@lifesim/bundled';
+  import { BUILTIN_POSES, CHIBI_PRESETS, artStylePresets, chibiLook, resolveArtStyle, type RigPalette } from '@lifesim/bundled';
   import { customAssetOverrides } from '../../lib/export/asset-importer';
   import {
     PROPORTION_PRESETS,
     applyProportionToPalette,
+    chibiPresetIdForProportion,
     defaultProportionConfig,
     isChibiProportion,
     presetDefaults,
@@ -14,12 +15,26 @@
   } from '../../lib/creator/proportion-presets';
   import { evaluateRig2DFrame } from '../../lib/rig2d/rig2d-skeleton';
   import { paintRigActor } from '../../lib/rig2d/rig2d-puppet';
+  import { chibiRig, fitChibi, supportsChibi, type ChibiRig } from '../../lib/rig2d/chibi-rig';
   import { illustrationForFlatStyle } from '../../lib/rig2d/illustration';
   import { getActiveAnatomyDetail } from '../../lib/rig3d/anatomy-detail';
   import { buildProceduralAnimeRig } from '../../lib/rig3d/procedural-anime-rig';
+  import { resolveRenderStyleFromRender } from '../../lib/rig3d/render-styles';
   import { loadVrmOrGlbFromBuffer } from '../../lib/rig3d/vrm-loader';
   import type { BodyAnimationId, Rig3DInstance } from '../../lib/rig3d/rig3d-types';
   import { canUseWearMode } from '../../lib/scene3d/scene3d-bridge';
+  import { CHIBI_SCALE, buildChibiRig } from '../../lib/world/chibi-figure';
+
+  const cachedChibiRigs2D = new Map<'rounded' | 'compact', ChibiRig>();
+  function resolveChibiRig2D(presetId: 'rounded' | 'compact'): ChibiRig {
+    let cached = cachedChibiRigs2D.get(presetId);
+    if (!cached) {
+      const preset = CHIBI_PRESETS.find((p) => p.id === presetId) ?? CHIBI_PRESETS[0]!;
+      cached = chibiRig(chibiLook(preset.label, preset.shape));
+      cachedChibiRigs2D.set(presetId, cached);
+    }
+    return cached;
+  }
 
   export type PreviewMode = 'split' | '3d' | '2d';
   export type PreviewTimePreset = 'dawn' | 'noon' | 'golden' | 'night';
@@ -181,19 +196,39 @@
       }
     }
 
-    const sig = `${scaledPalette.speciesModel ?? 'human'}|${scaledPalette.hair}|${scaledPalette.top}|${scaledPalette.bottom}|${scaledPalette.skin}|${safeWear}|${activeArt.id}|${propKey}`;
+    const chibiPresetId = chibiPresetIdForProportion(proportion);
+    const useRealChibi3D = !!chibiPresetId && safeWear !== 'uncensored' && supportsChibi(palette);
+    const sig = `${palette.speciesModel ?? 'human'}|${palette.hair}|${palette.top}|${palette.bottom}|${palette.skin}|${safeWear}|${activeArt.id}|${propKey}|chibi:${useRealChibi3D ? `${chibiPresetId}:${expression}` : '0'}`;
     if (!rig || lastRigSig !== sig) {
       if (rig) {
         scene.remove(rig.root);
         rig.dispose();
       }
-      rig = buildProceduralAnimeRig({ ...scaledPalette, dressState: safeWear }, activeArt.render, {
-        detailPreset: { ...getActiveAnatomyDetail(), regionSubdivision: 0, adaptiveNearCamera: false },
-      });
-      rig.setDetailViewDistance?.(2.0);
+      if (useRealChibi3D) {
+        const rs = resolveRenderStyleFromRender(activeArt.render);
+        rig = buildChibiRig({ ...palette, dressState: safeWear, expression }, activeArt.render, {
+          cel: rs.shading.toneBands > 0,
+          ink: rs.lineArt.lineArtAmount > 0.1 ? rs.lineArt.inkColor : '#2a1622',
+          lift: (m) => m,
+        });
+        rig.root.scale.setScalar(chibiPresetId === 'compact' ? CHIBI_SCALE * 0.92 : CHIBI_SCALE);
+      } else {
+        rig = buildProceduralAnimeRig({ ...scaledPalette, dressState: safeWear }, activeArt.render, {
+          detailPreset: { ...getActiveAnatomyDetail(), regionSubdivision: 0, adaptiveNearCamera: false },
+        });
+        rig.setDetailViewDistance?.(2.0);
+      }
       rig.root.visible = !customRig;
       scene.add(rig.root);
       lastRigSig = sig;
+    }
+
+    if (useRealChibi3D && !customRig) {
+      camera.position.set(0, 0.92, 2.85);
+      camera.lookAt(0, 0.72, 0);
+    } else {
+      camera.position.set(0, 1.15, 3.6);
+      camera.lookAt(0, 0.92, 0);
     }
 
     const lp = LIGHT_PRESETS[timePreset];
@@ -235,28 +270,35 @@
     ctx.fill();
 
     const safeWear = canUseWearMode(palette, wear) ? wear : 'clothed';
-    // Let evaluateRig2DFrame apply palette.heightScale & chibi proportions once (avoid double-shrinking).
+    const chibiPresetId = chibiPresetIdForProportion(proportion);
+    const useRealChibi2D = !!chibiPresetId && (!safeWear || safeWear === 'clothed') && supportsChibi(palette);
+    const cRig = useRealChibi2D ? resolveChibiRig2D(chibiPresetId) : null;
+    const drawPalette = useRealChibi2D ? { ...palette, dressState: safeWear } : { ...scaledPalette, dressState: safeWear };
+    // Let evaluateRig2DFrame + fitChibi apply real chibi/body proportions once.
     const figH = Math.min(h * 0.78, 390);
-    const rigFrame = evaluateRig2DFrame({
+    const rawFrame = evaluateRig2DFrame({
       actorId: 'creator-preview',
       pose: BUILTIN_POSES['studio-stand']!,
-      palette: { ...scaledPalette, dressState: safeWear },
+      palette: drawPalette,
       stageWidth: w,
       stageHeight: h,
       centerX: w * 0.5,
       groundY: h * 0.88,
       figureHeightPx: figH,
-      representationMode: chibiActive ? 'chibi' : 'anime',
+      body2D: cRig?.body,
+      representationMode: 'anime',
       yawDeg: Math.round((orbitYaw * 180) / Math.PI),
       elapsedSeconds: frame / Math.max(1, fps),
       animationState: { bodyLoop: clip as BodyAnimationId },
       expressionOverride: expression,
     });
+    const rigFrame = cRig ? fitChibi(rawFrame, cRig) : rawFrame;
     paintRigActor(
       ctx,
       rigFrame,
       {
-        palette: { ...scaledPalette, dressState: safeWear },
+        palette: drawPalette,
+        chibiRig: cRig,
         illustration: illustrationForFlatStyle('auto', activeArt.render),
         pose: BUILTIN_POSES['studio-stand']!,
         actorAge: palette.age ?? 24,

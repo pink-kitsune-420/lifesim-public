@@ -3,6 +3,7 @@ import { rigPaletteFromVisualSpec } from '@lifesim/bundled';
 import {
   PROPORTION_PRESETS,
   applyProportionToPalette,
+  chibiPresetIdForProportion,
   defaultProportionConfig,
   isChibiProportion,
   presetDefaults,
@@ -18,6 +19,11 @@ describe('Unified body proportions & Blender 5.2-clean exporters', () => {
 
     const chibi = presetDefaults('chibi-rounded');
     expect(isChibiProportion(chibi)).toBe(true);
+    expect(chibiPresetIdForProportion(chibi)).toBe('rounded');
+    expect(chibiPresetIdForProportion(presetDefaults('chibi-compact'))).toBe('compact');
+    expect(chibiPresetIdForProportion({ preset: 'custom', headScale: 1.4, heightScale: 0.7, limbRatio: 0.8 })).toBe('rounded');
+    expect(chibiPresetIdForProportion(presetDefaults('anime-standard'))).toBeNull();
+    expect(chibiPresetIdForProportion(presetDefaults('realistic'))).toBeNull();
     const chibiPal = applyProportionToPalette(base, chibi);
     expect(chibiPal.headScale ?? 1).toBeGreaterThan(base.headScale ?? 1);
     expect(chibiPal.heightScale ?? 1).toBeLessThan(base.heightScale ?? 1);

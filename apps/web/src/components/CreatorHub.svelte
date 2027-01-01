@@ -1,18 +1,21 @@
 <script lang="ts">
   import { onDestroy, onMount, type Component } from 'svelte';
-  import { BUILTIN_POSES, chibiLook, resolveArtStyle, rigPaletteFromVisualSpec, type SpeciesModelId } from '@lifesim/bundled';
+  import { BUILTIN_POSES, CHIBI_PRESETS, chibiLook, resolveArtStyle, rigPaletteFromVisualSpec, type SpeciesModelId } from '@lifesim/bundled';
   import { exportCharacterCard } from '@lifesim/engine';
   import { CREATOR_ASSET_CATALOG, buildCatalogAssetMesh } from '../lib/export/asset-catalog-exporter';
   import { customAssetOverrides, makeOverrideSlotKey, validateAndNormalizeGlb } from '../lib/export/asset-importer';
   import { exportScene, triggerBlobDownload } from '../lib/export/scene-exporter';
   import { puppetCutout, puppetPsd } from '../lib/export/puppet-2d-exporter';
-  import { chibiRig } from '../lib/rig2d/chibi-rig';
+  import { chibiRig, supportsChibi } from '../lib/rig2d/chibi-rig';
   import { illustrationForFlatStyle } from '../lib/rig2d/illustration';
   import { buildProceduralAnimeRig } from '../lib/rig3d/procedural-anime-rig';
+  import { resolveRenderStyleFromRender } from '../lib/rig3d/render-styles';
   import { getActiveAnatomyDetail } from '../lib/rig3d/anatomy-detail';
+  import { CHIBI_SCALE, buildChibiRig } from '../lib/world/chibi-figure';
   import { createWorldMaterials } from '../lib/world/prop-mesh';
   import {
     applyProportionToPalette,
+    chibiPresetIdForProportion,
     defaultProportionConfig,
     isChibiProportion,
     normalizeProportionConfig,
@@ -250,15 +253,19 @@
   async function exportCharacterExternal(kind: 'blender' | 'glb' | 'psd' | 'rigzip') {
     const cleanName = charName.trim() || 'Character';
     const art = resolveArtStyle(charArtStyleId);
-    const pal = applyProportionToPalette({ ...charPalette, dressState: wearMode }, charProportion);
+    const chibiPresetId = chibiPresetIdForProportion(charProportion);
+    const useRealChibi = !!chibiPresetId && wearMode !== 'uncensored' && supportsChibi(charPalette);
+    const pal = useRealChibi
+      ? { ...charPalette, dressState: wearMode }
+      : applyProportionToPalette({ ...charPalette, dressState: wearMode }, charProportion);
     try {
       if (kind === 'psd' || kind === 'rigzip') {
+        const useRealChibi2D = useRealChibi && (!wearMode || wearMode === 'clothed');
+        const chibiPreset = useRealChibi2D ? (CHIBI_PRESETS.find((p) => p.id === chibiPresetId) ?? CHIBI_PRESETS[0]!) : null;
         const actorInput = {
           palette: pal,
           illustration: illustrationForFlatStyle('auto', art.render),
-          ...(isChibiProportion(charProportion)
-            ? { chibiRig: chibiRig(chibiLook(cleanName, { compact: charProportion.preset === 'chibi-compact' ? 100 : 35 })) }
-            : {}),
+          ...(chibiPreset ? { chibiRig: chibiRig(chibiLook(chibiPreset.label, chibiPreset.shape)) } : {}),
           pose: BUILTIN_POSES['studio-stand']!,
           actorAge: 25,
           expressionOverride: charExpr,
@@ -274,9 +281,17 @@
         }
         return;
       }
-      const rig = buildProceduralAnimeRig(pal, art.render, {
-        detailPreset: { ...getActiveAnatomyDetail(), regionSubdivision: 0, adaptiveNearCamera: false },
-      });
+      const rs = resolveRenderStyleFromRender(art.render);
+      const rig = useRealChibi
+        ? buildChibiRig({ ...pal, expression: charExpr }, art.render, {
+            cel: rs.shading.toneBands > 0,
+            ink: rs.lineArt.lineArtAmount > 0.1 ? rs.lineArt.inkColor : '#2a1622',
+            lift: (m) => m,
+          })
+        : buildProceduralAnimeRig(pal, art.render, {
+            detailPreset: { ...getActiveAnatomyDetail(), regionSubdivision: 0, adaptiveNearCamera: false },
+          });
+      if (useRealChibi) rig.root.scale.setScalar(chibiPresetId === 'compact' ? CHIBI_SCALE * 0.92 : CHIBI_SCALE);
       try {
         const res = await exportScene(
           { characters: [{ name: cleanName, root: rig.root, isPlayer: true }] },

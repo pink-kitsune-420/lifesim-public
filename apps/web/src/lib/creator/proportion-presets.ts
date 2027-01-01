@@ -52,6 +52,13 @@ export function isChibiProportion(cfg: ProportionConfig): boolean {
   return false;
 }
 
+/** Maps a unified proportion config to LifeSim's real chibi preset id ('rounded' | 'compact'), or null for standard proportions. */
+export function chibiPresetIdForProportion(cfg: ProportionConfig): 'rounded' | 'compact' | null {
+  if (cfg.preset === 'chibi-compact') return 'compact';
+  if (cfg.preset === 'chibi-rounded' || isChibiProportion(cfg)) return 'rounded';
+  return null;
+}
+
 export function normalizeProportionConfig(raw: unknown): ProportionConfig {
   if (!raw || typeof raw !== 'object') return defaultProportionConfig();
   const o = raw as Partial<ProportionConfig>;
