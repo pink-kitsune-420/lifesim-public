@@ -24,6 +24,12 @@ export const teamsWithLand = <T extends { x: number; z: number; pulls?: string }
 
 type Prepare = (what: THREE.Object3D) => Promise<unknown>;
 
+/** What something that moves is called, by its model. */
+const nameOf = (model: string): string => {
+  const kind = model.split(':')[0]!;
+  return kind === 'driven' || kind === 'far' ? 'car' : kind;
+};
+
 /** Everything of one simple kind that comes in numbers (smoke, steam, sparks), drawn in one go. */
 class Swarm {
   readonly group = new THREE.Group();
@@ -192,7 +198,10 @@ export class StreetMovers3D {
   private modelOf(m: StreetMover, mats: WorldMaterials): THREE.Group {
     let model = this.models.get(m.model);
     if (!model) {
-      model = buildPartsMesh([{ parts: m.roll?.still ?? m.parts, x: 0, y: 0, z: 0 }], mats, { bevel: 0.05, localSpace: true });
+      model = buildPartsMesh([{ kind: m.roll ? 'mover' : 'ride', label: nameOf(m.model), parts: m.roll?.still ?? m.parts, x: 0, y: 0, z: 0 }], mats, {
+        bevel: 0.05,
+        localSpace: true,
+      });
       model.traverse((n) => (n.userData.skipFlat2D = true));
       this.models.set(m.model, model);
     }

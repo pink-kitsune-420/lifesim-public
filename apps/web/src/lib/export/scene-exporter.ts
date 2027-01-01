@@ -4,6 +4,8 @@
 
 import { fullExportRoot, prepareRigExport, bakeClipsToGltfAnimations } from '../rig3d/rig-export';
 import * as THREE from 'three';
+import { ExportMaterials, canWritePictures } from './export-materials';
+import { StillCopy } from './still-copy';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js';
 
@@ -42,6 +44,10 @@ export interface SceneExportInputs {
 }
 
 export interface SceneExportOptions {
+  /** Brick, wood, tile and cloth as pictures on the materials. Without them everything has its plain colour. */
+  textures?: boolean;
+  /** Also what the camera has cut away: the near wall, the ceiling, and the front of a house one looks into. */
+  whole?: boolean;
   name: string;
   format?: SceneExportFormat;
   rigMode?: CharacterRigExportMode;
@@ -114,9 +120,9 @@ export function slugifyExportName(raw: string): string {
   return cleaned || 'lifesim-scene';
 }
 
-function shouldSkipObject(obj: THREE.Object3D): boolean {
+function shouldSkipObject(obj: THREE.Object3D, whole = false): boolean {
   return Boolean(
-    !obj.visible ||
+    (whole ? (!obj.visible && !obj.userData?.cutAway) || obj.userData?.cutOpen : !obj.visible) ||
     obj.userData?.isOutline ||
     obj.userData?.isStageHelper ||
     obj.userData?.isDebugOverlay ||
@@ -133,9 +139,26 @@ export function bakePortableMaterial(
   cache: Map<THREE.Material, THREE.MeshStandardMaterial>,
   created: THREE.MeshStandardMaterial[],
 ): THREE.Material {
-  if (!(material instanceof THREE.ShaderMaterial)) return material;
+  if (material instanceof THREE.MeshStandardMaterial || material instanceof THREE.MeshBasicMaterial) return material;
   const cached = cache.get(material);
   if (cached) return cached;
+  if (!(material instanceof THREE.ShaderMaterial)) {
+    // Flat steps of light are for the game: elsewhere it is an ordinary material of the same colour.
+    const { color, map, side, transparent, opacity, vertexColors } = material as THREE.MeshToonMaterial;
+    const plain = new THREE.MeshStandardMaterial({
+      color: color ?? 0xffffff,
+      map: map ?? null,
+      side,
+      transparent,
+      opacity,
+      vertexColors,
+      roughness: 0.82,
+    });
+    plain.name = material.name || 'LifeSim_Material';
+    cache.set(material, plain);
+    created.push(plain);
+    return plain;
+  }
 
   let result: THREE.MeshStandardMaterial;
   if (material.uniforms.uSclera) {
@@ -297,41 +320,6 @@ function countTrianglesAndStats(root: THREE.Scene, characterCount: number, colle
   return { meshCount, triangleCount, boneCount, characterCount, lightCount, hasCamera, collections };
 }
 
-function pruneGroupByRadius(group: THREE.Object3D, radiusM: number, origin: THREE.Vector3, depth = 0): void {
-  const box = new THREE.Box3();
-  const center = new THREE.Vector3();
-  const size = new THREE.Vector3();
-  const r2 = radiusM * radiusM;
-  const pruned: THREE.Object3D[] = [];
-  for (const child of group.children) {
-    box.setFromObject(child);
-    if (box.isEmpty()) continue;
-    box.getCenter(center);
-    box.getSize(size);
-    const dx = center.x - origin.x;
-    const dz = center.z - origin.z;
-    const dist2 = dx * dx + dz * dz;
-    const span = Math.max(size.x, size.z);
-    if (depth < 1 && child.children.length > 0 && span > radiusM * 1.5) {
-      pruneGroupByRadius(child, radiusM, origin, depth + 1);
-      if (child.children.length === 0) pruned.push(child);
-      continue;
-    }
-    if (dist2 > r2) pruned.push(child);
-  }
-  for (const p of pruned) group.remove(p);
-}
-
-function cloneWithOptionalRadius(source: THREE.Object3D, radiusM: number | undefined, origin: THREE.Vector3 | null): THREE.Object3D | null {
-  if (shouldSkipObject(source)) return null;
-  source.updateWorldMatrix(true, true);
-  const cloned = source.clone(true);
-  if (radiusM && radiusM > 0 && origin) {
-    pruneGroupByRadius(cloned, radiusM, origin, 0);
-  }
-  return cloned;
-}
-
 // Runtime helpers can contain cycles and references to other actors. Give Three a read-only
 // view with portable extras, then rebind each skin to the corresponding cloned joints.
 function cloneSkinned(source: THREE.Object3D) {
@@ -465,40 +453,34 @@ export function buildExportSceneRoot(inputs: SceneExportInputs, opts: SceneExpor
             springs.push({ ...o.userData.spring, character: clone.name, boneName: o.name, parentBone: o.parent?.name, chain });
           });
         }
+        // A strand of hair or an earring: called after what it belongs to.
+        clone.traverse((o) => {
+          if (!o.name && o.parent) o.name = `${o.parent.name || clone.name} ${o.parent.children.indexOf(o) + 1}`;
+        });
         col.add(clone);
         characterCount += 1;
       }
     }
   }
 
-  if (layers.furniture && inputs.furnitureAndProps?.length) {
-    const col = attachCollection(SCENE_COLLECTION_NAMES.furniture);
-    for (const obj of inputs.furnitureAndProps) {
-      const cloned = cloneWithOptionalRadius(obj, opts.radiusM, originVec);
-      if (!cloned) continue;
-      stripAndBakeTree(cloned, 'baked-pose', materialCache, createdMaterials, createdGeometries);
-      col.add(cloned);
-    }
-  }
-
-  if (layers.architecture && inputs.architecture?.length) {
-    const col = attachCollection(SCENE_COLLECTION_NAMES.architecture);
-    for (const obj of inputs.architecture) {
-      const cloned = cloneWithOptionalRadius(obj, opts.radiusM, originVec);
-      if (!cloned) continue;
-      stripAndBakeTree(cloned, 'baked-pose', materialCache, createdMaterials, createdGeometries);
-      col.add(cloned);
-    }
-  }
-
-  if (layers.vehicles && inputs.vehicles?.length) {
-    const col = attachCollection(SCENE_COLLECTION_NAMES.vehicles);
-    for (const obj of inputs.vehicles) {
-      const cloned = cloneWithOptionalRadius(obj, opts.radiusM, originVec);
-      if (!cloned) continue;
-      stripAndBakeTree(cloned, 'baked-pose', materialCache, createdMaterials, createdGeometries);
-      col.add(cloned);
-    }
+  const surfaces = new ExportMaterials(opts.format !== 'stl' && (opts.textures ?? canWritePictures()));
+  const still = new StillCopy({
+    materials: surfaces,
+    shapes: createdGeometries,
+    skip: (o) => shouldSkipObject(o, opts.whole),
+    bake: (o) => stripAndBakeTree(o, 'baked-pose', materialCache, createdMaterials, createdGeometries),
+    ...(opts.radiusM && opts.radiusM > 0 && originVec ? { near: { at: originVec, radius: opts.radiusM } } : {}),
+  });
+  for (const obj of inputs.furnitureAndProps ?? []) still.take(obj, 'furniture');
+  for (const obj of inputs.architecture ?? []) still.take(obj, 'structure');
+  for (const obj of inputs.vehicles ?? []) still.take(obj, 'vehicle', 'vehicle');
+  for (const [sort, layer] of [
+    ['furniture', 'furniture'],
+    ['structure', 'architecture'],
+    ['vehicle', 'vehicles'],
+  ] as const) {
+    const all = still.of(sort);
+    if (layers[layer] && all.length) attachCollection(SCENE_COLLECTION_NAMES[layer]).add(...all);
   }
 
   if (layers.cameraAndLights && opts.format !== 'stl') {
@@ -534,6 +516,7 @@ export function buildExportSceneRoot(inputs: SceneExportInputs, opts: SceneExpor
       for (const release of cleanup) release();
       for (const m of createdMaterials) m.dispose();
       for (const g of createdGeometries) g.dispose();
+      surfaces.dispose();
     },
   };
 }
@@ -623,6 +606,10 @@ export async function exportSceneToStl(inputs: SceneExportInputs, opts: SceneExp
     layers: { ...opts.layers, cameraAndLights: false },
   });
   try {
+    // Programs for 3D printing count in millimetres, and up is z.
+    built.exportScene.rotation.x = Math.PI / 2;
+    built.exportScene.scale.setScalar(1000);
+    built.exportScene.updateMatrixWorld(true);
     const exporter = new STLExporter();
     const raw = exporter.parse(built.exportScene, { binary: true }) as unknown as DataView | ArrayBuffer | Uint8Array;
     let blob: Blob;

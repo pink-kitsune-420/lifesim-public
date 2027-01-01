@@ -100,6 +100,8 @@ export interface PropPart {
   yaw?: number;
   /** What it is made of, where that shows. */
   finish?: WallFinish;
+  /** The piece of furniture it is a part of, in a building that is drawn with all that stands in it. One of these for each piece. */
+  of?: PieceOf;
   /** Lies flat on an outside wall, a few centimetres thick: only its outer face is worth drawing. For houses further off. */
   flush?: true;
   /** The board or plate a building's name is written on. */
@@ -128,6 +130,16 @@ export interface PropPart {
     outNx?: number;
     outNz?: number;
   };
+}
+
+/** One piece of furniture in a building: what it is, and where somebody put it. */
+export interface PieceOf {
+  readonly name: string;
+  readonly room?: string;
+  /** Quarter turns. */
+  readonly turns?: number;
+  /** Somebody's own design, by its id. */
+  readonly design?: string;
 }
 
 export type PropKind =

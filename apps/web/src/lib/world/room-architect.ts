@@ -316,6 +316,7 @@ export function buildArchitecturalRoom(opts: {
     const pz = id === 'back' ? b.minZ - 0.06 : id === 'front' ? b.maxZ + 0.06 : midZ;
     mesh.position.set(px, wallH / 2, pz);
     mesh.receiveShadow = true;
+    mesh.name = `${id[0]!.toUpperCase()}${id.slice(1)} wall`;
     wallMeshes[id] = mesh;
     walls[id].add(mesh);
     if (!theme.isOutdoor && !theme.bare) {
@@ -323,7 +324,15 @@ export function buildArchitecturalRoom(opts: {
       const turned = turnParts(trimParts(alongX ? w : d), alongX ? 0 : 1);
       walls[id].add(
         buildPartsMesh(
-          [{ parts: turned, x: px + (alongX ? 0 : id === 'left' ? inset : -inset), y: 0, z: pz + (alongX ? (id === 'back' ? inset : -inset) : 0) }],
+          [
+            {
+              kind: 'trim',
+              parts: turned,
+              x: px + (alongX ? 0 : id === 'left' ? inset : -inset),
+              y: 0,
+              z: pz + (alongX ? (id === 'back' ? inset : -inset) : 0),
+            },
+          ],
           mats,
           {
             shadows: false,
@@ -362,7 +371,7 @@ export function buildArchitecturalRoom(opts: {
       { s: 'box', x: 0, y: 0, z: -0.02, w: dw - 0.02, h: 2.06, d: 0.02, c: '#1b1d22' },
     ];
     const turnedFrame = turnParts(frameLocal, p.turns ?? 0);
-    const frameMesh = buildPartsMesh([{ x: p.x, y: p.y, z: p.z, parts: turnedFrame }], mats, { shadows: false });
+    const frameMesh = buildPartsMesh([{ kind: 'door-frame', x: p.x, y: p.y, z: p.z, parts: turnedFrame }], mats, { shadows: false });
 
     const pivot = new THREE.Group();
     pivot.matrixAutoUpdate = true;
@@ -394,7 +403,9 @@ export function buildArchitecturalRoom(opts: {
     pivot.position.set(hx, p.y, hz);
     pivot.rotation.y = closedYaw;
     pivot.add(
-      buildPartsMesh([{ x: 0, y: 0, z: 0, parts: buildDoorLeafParts(dw, 2.06, doorEra, doorAccent, theme.trimHex) }], mats, { shadows: false }),
+      buildPartsMesh([{ kind: 'door', x: 0, y: 0, z: 0, parts: buildDoorLeafParts(dw, 2.06, doorEra, doorAccent, theme.trimHex) }], mats, {
+        shadows: false,
+      }),
     );
     roomDoors.push({ x: p.x, z: p.z, pivot, closedYaw, openYaw, angle: closedYaw });
 
@@ -460,14 +471,18 @@ export function buildArchitecturalRoom(opts: {
   walls.front.visible = firstPerson;
 
   const frontCurbMesh = new THREE.Mesh(new THREE.BoxGeometry(w + 0.24, 0.1, 0.1), plain(theme.trimHex, 0.6));
+  frontCurbMesh.name = 'Front skirting';
   frontCurbMesh.position.set(midX, 0.05, b.maxZ + 0.05);
   const ceilingMesh = new THREE.Group();
   for (const r of around({ minX: b.minX - 0.12, maxX: b.maxX + 0.12, minZ: b.minZ - 0.12, maxZ: b.maxZ + 0.12 }, up)) {
     const piece = new THREE.Mesh(new THREE.BoxGeometry(r.maxX - r.minX, 0.05, r.maxZ - r.minZ), plain(theme.ceilingHex, 0.92));
     piece.position.set((r.minX + r.maxX) / 2, wallH + 0.025, (r.minZ + r.maxZ) / 2);
+    piece.name = 'Ceiling';
     ceilingMesh.add(piece);
   }
   ceilingMesh.visible = firstPerson;
+  // Left out of the picture, but there all the same for whoever takes the whole room along.
+  for (const o of [walls.front, ceilingMesh, ...frontPortalFrames]) o.userData.cutAway = true;
   group.add(frontCurbMesh, ceilingMesh);
 
   const kit = zone.plan?.kit;
@@ -541,10 +556,10 @@ export function buildArchitecturalRoom(opts: {
       root.position.set(spec.restX, spec.restY, spec.restZ);
       root.rotation.y = (t * Math.PI) / 2;
       const pParts: PropPart[] = [{ s: 'box', x: 0, y: 0, z: 0, w: spec.w, h: spec.h, d: spec.d, c: spec.color }];
-      root.add(buildPartsMesh([{ x: 0, y: 0, z: 0, parts: pParts }], mats, { shadows: false }));
+      root.add(buildPartsMesh([{ kind: 'cushion', x: 0, y: 0, z: 0, parts: pParts }], mats, { shadows: false }));
       group.add(root);
       throwPillows.push({ spec, root });
-      soft.push({ x: p.x, y: p.y, z: p.z, parts: baseParts });
+      soft.push({ kind: p.kind, x: p.x, y: p.y, z: p.z, parts: baseParts });
       continue;
     }
     if (!useHollowAppliances || (p.kind !== 'fridge' && p.kind !== 'stove')) {
@@ -562,7 +577,9 @@ export function buildArchitecturalRoom(opts: {
     root.position.set(p.x + rx, p.y + (appKind === 'fridge' ? 0.66 : 0.16), p.z + rz);
     root.rotation.y = closedYaw;
     const pivot = new THREE.Group();
-    pivot.add(buildPartsMesh([{ x: 0, y: 0, z: 0, parts: buildApplianceDoorParts(appKind, p.w, p.d) }], mats, { shadows: false }));
+    pivot.add(
+      buildPartsMesh([{ kind: `${appKind}-door`, x: 0, y: 0, z: 0, parts: buildApplianceDoorParts(appKind, p.w, p.d) }], mats, { shadows: false }),
+    );
     root.add(pivot);
     group.add(root);
     applianceDoors.push({
@@ -576,11 +593,12 @@ export function buildArchitecturalRoom(opts: {
       axis: appKind === 'fridge' ? 'y' : 'x',
       angle: appKind === 'fridge' ? closedYaw : 0,
     });
-    soft.push({ x: p.x, y: p.y, z: p.z, parts: baseParts });
+    soft.push({ kind: p.kind, x: p.x, y: p.y, z: p.z, parts: baseParts });
   }
   const rug = zone.plan?.rug;
   if (rug)
     soft.push({
+      kind: 'rug',
       x: rug.x,
       y: 0,
       z: rug.z,
@@ -593,6 +611,7 @@ export function buildArchitecturalRoom(opts: {
   // A soft mat of light marks each way out
   for (const p of zone.portals.filter((q) => q.kind !== 'stairs'))
     soft.push({
+      kind: 'doormat',
       x: p.x,
       y: 0,
       z: p.z,

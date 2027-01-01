@@ -41,6 +41,13 @@ export const finishNumber = (f: WallFinish | undefined, of?: { w: number; h: num
   return ORDER.indexOf(f) + 1;
 };
 
+/** The other way round: what a number in a mesh stands for, and which way the wood of it runs. */
+export const finishFrom = (n: number): { finish: WallFinish | null; runs: 'along' | 'up' | 'deep' } => {
+  const k = Math.round(n);
+  if (k === GRAIN_UP || k === GRAIN_DEEP) return { finish: 'grain', runs: k === GRAIN_UP ? 'up' : 'deep' };
+  return { finish: ORDER[k - 1] ?? null, runs: 'along' };
+};
+
 const HEAD = /* glsl */ `
 varying float vFinish;
 float fnHash(vec2 p) {

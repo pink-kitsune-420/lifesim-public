@@ -136,6 +136,7 @@ export class LampLight {
     lamps.forEach((l, i) => mesh.setMatrixAt(i, new THREE.Matrix4().setPosition(l.x, l.y + 0.05, l.z)));
     mesh.renderOrder = 1;
     mesh.name = 'lamp-light';
+    mesh.userData.isStageHelper = true;
     mesh.visible = this.look.opacity > 0;
     this.pools.set(
       mesh,

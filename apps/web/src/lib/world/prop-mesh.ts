@@ -26,6 +26,31 @@ export interface PlacedParts {
   x: number;
   y: number;
   z: number;
+  /** What it is, for whoever takes the mesh apart again. */
+  kind?: string;
+  label?: string;
+  design?: { readonly name: string };
+}
+
+/** What a mesh was made of. */
+export interface MeshSource {
+  items: readonly PlacedParts[];
+  mats: WorldMaterials;
+  bevel: number;
+  detail: MeshDetailLevel;
+}
+const SOURCES = new WeakMap<object, MeshSource>();
+/** What `buildPartsMesh` made this of: the group it gave, one of the meshes in it, or a copy of either. */
+export function sourceOf(o: THREE.Object3D): MeshSource | null {
+  const shape = (o as THREE.Mesh).geometry as THREE.BufferGeometry | undefined;
+  return SOURCES.get(o) ?? (shape && SOURCES.get(shape)) ?? null;
+}
+/** Nothing to look at, but taken apart it gives the same things as `group`. */
+export function standInFor(group: THREE.Object3D): THREE.Group {
+  const it = new THREE.Group();
+  const from = sourceOf(group);
+  if (from) SOURCES.set(it, from);
+  return it;
 }
 
 type V3 = [number, number, number];
@@ -738,6 +763,10 @@ export function buildPartsMesh(
     spans?.ink.watch(drawn);
     group.add(drawn);
   }
+  // Only what is its own: one clump of leaves is the shape of every other.
+  const source: MeshSource = { items, mats, bevel, detail };
+  SOURCES.set(group, source);
+  for (const o of group.children) if (!o.userData.sharedShape) SOURCES.set((o as THREE.Mesh).geometry, source);
   return group;
 }
 

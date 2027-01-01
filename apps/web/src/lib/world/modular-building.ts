@@ -3069,6 +3069,7 @@ export function buildModularInterior(
     const spread = (x: number, z: number, w: number, d: number) => {
       const rug = box(x, yOff + 0.006, z, w, 0.014, d, rugColorFor(bp.kit, rm.kind));
       rug.houseLayer = { level: rm.storey, role: rm.storey === 0 ? 'base' : 'floor' };
+      rug.of = { name: 'rug', room: rm.id };
       parts.push(rug);
     };
     /** Puts one thing down: what is drawn, what is walked into, what is put on it and what is done at it. */
@@ -3095,10 +3096,11 @@ export function buildModularInterior(
         1,
       );
       const turned = turnParts(raw, turns);
+      const piece = { name: sp.shape, room: rm.id, turns: (turns + (flip ? 2 : 0)) % 4 };
       let topH = 0;
       for (const p of turned) {
         topH = Math.max(topH, p.y + p.h);
-        const placed: PropPart = { ...p, x: p.x + slot.x, y: p.y + mountY, z: p.z + slot.z, houseLayer: layer };
+        const placed: PropPart = { ...p, of: piece, x: p.x + slot.x, y: p.y + mountY, z: p.z + slot.z, houseLayer: layer };
         parts.push(placed);
       }
       if (hasThrowPillow) {
@@ -3371,7 +3373,8 @@ export function buildModularInterior(
       occ.obstacles.push(aabb);
       theirs.push(aabb);
       placedAABBs.push({ ...aabb, roomId: rm.id });
-      for (const q of p.parts) parts.push({ ...q, x: q.x + p.x, y: q.y + yOff, z: q.z + p.z, houseLayer: layer });
+      const piece = { name: drawn.name, room: rm.id, turns: (at.turns + flip) % 4, design: drawn.id };
+      for (const q of p.parts) parts.push({ ...q, of: piece, x: q.x + p.x, y: q.y + yOff, z: q.z + p.z, houseLayer: layer });
       const it = placeDesign(drawn, worldX + (flip ? -p.x : p.x), worldZ + (flip ? -p.z : p.z), at.turns + flip);
       const floorY = groundY + yOff;
       if (it.solid)

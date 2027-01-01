@@ -5,9 +5,10 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { parseCharacterCard, type CharacterCard } from '@lifesim/engine';
-import { zipEntries } from '@lifesim/bundled';
+import { readFurnitureDesign, zipEntries } from '@lifesim/bundled';
 import { BUILDING_BLUEPRINT_FORMAT, type BuildingBlueprintV1 } from './asset-catalog-exporter';
 import { slugifyExportName } from './scene-exporter';
+import { readLayout } from './building-layout';
 
 export const MAX_GLB_BYTES = 25 * 1024 * 1024;
 export const WARN_TRIANGLES = 60_000;
@@ -231,7 +232,14 @@ function parseJsonImport(filename: string, text: string): ParsedCreatorImport {
     if (obj.version !== 1 || !Array.isArray(obj.rooms) || !Array.isArray(obj.furniture)) {
       return { kind: 'error', filename, message: 'Invalid building blueprint structure (expected version 1 with rooms & furniture arrays).' };
     }
-    return { kind: 'building-blueprint', filename, blueprint: obj as unknown as BuildingBlueprintV1 };
+    const { layout: _layout, designs: _designs, ...plain } = obj as unknown as BuildingBlueprintV1;
+    const layout = readLayout(_layout);
+    const designs = (Array.isArray(_designs) ? _designs : []).flatMap((d) => readFurnitureDesign(d).design ?? []);
+    return {
+      kind: 'building-blueprint',
+      filename,
+      blueprint: { ...plain, ...(layout.length ? { layout } : {}), ...(designs.length ? { designs } : {}) },
+    };
   }
 
   if (obj.format === 'lifesim-character') {

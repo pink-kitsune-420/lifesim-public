@@ -220,6 +220,15 @@ def apply_toon_shader(mat):
     if bsdf is None or out_node is None:
         return
 
+    # Lamps and glass stay what they are.
+    through = bsdf.inputs.get("Transmission Weight") or bsdf.inputs.get("Transmission")
+    if through and (through.is_linked or through.default_value > 0.01):
+        return
+    shine = bsdf.inputs.get("Emission Color") or bsdf.inputs.get("Emission")
+    strength = bsdf.inputs.get("Emission Strength")
+    if shine and (shine.is_linked or max(tuple(shine.default_value)[:3]) > 0.01) and (strength is None or strength.default_value > 0.01):
+        return
+
     base_input = bsdf.inputs.get("Base Color")
     base_color = tuple(base_input.default_value) if base_input else (0.8, 0.8, 0.8, 1.0)
     tex_link = base_input.links[0].from_socket if (base_input and base_input.is_linked) else None
@@ -231,6 +240,9 @@ def apply_toon_shader(mat):
     s2rgb = nt.nodes.new("ShaderNodeShaderToRGB")
     s2rgb.location = (bsdf.location.x - 220, bsdf.location.y + 180)
     nt.links.new(diffuse.outputs[0], s2rgb.inputs[0])
+    relief = bsdf.inputs.get("Normal")
+    if relief and relief.is_linked:
+        nt.links.new(relief.links[0].from_socket, diffuse.inputs["Normal"])
 
     ramp = nt.nodes.new("ShaderNodeValToRGB")
     ramp.location = (bsdf.location.x - 20, bsdf.location.y + 180)
@@ -263,6 +275,19 @@ def apply_toon_shader(mat):
         color_out = mix_node.outputs[0]
 
     mix_node.location = (bsdf.location.x + 220, bsdf.location.y + 180)
+
+    # Leaves and other cut-outs keep their holes.
+    alpha = bsdf.inputs.get("Alpha")
+    if alpha and (alpha.is_linked or alpha.default_value < 0.999):
+        clear = nt.nodes.new("ShaderNodeBsdfTransparent")
+        cut = nt.nodes.new("ShaderNodeMixShader")
+        cut.location = (bsdf.location.x + 420, bsdf.location.y + 180)
+        cut.inputs[0].default_value = alpha.default_value
+        if alpha.is_linked:
+            nt.links.new(alpha.links[0].from_socket, cut.inputs[0])
+        nt.links.new(clear.outputs[0], cut.inputs[1])
+        nt.links.new(color_out, cut.inputs[2])
+        color_out = cut.outputs[0]
     nt.links.new(color_out, out_node.inputs[0])
 
 

@@ -323,6 +323,7 @@ export class Heavens {
 
   constructor() {
     this.group.name = 'heavens';
+    this.group.userData.isStageHelper = true;
     this.group.userData.skipFlat2D = true;
     const [at, tint]: [number[], number[]] = [[], []];
     const c = new THREE.Color();

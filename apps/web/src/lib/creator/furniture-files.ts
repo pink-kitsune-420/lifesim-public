@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   BUILTIN_FURNITURE,
   PACK_FORMAT,
@@ -13,9 +13,12 @@ import {
   type WorldKitId,
 } from '@lifesim/bundled';
 import { exportScene, slugifyExportName, type SceneExportFormat, type SceneExportResult } from '../export/scene-exporter';
+import { ExportMaterials, canWritePictures, laySurface } from '../export/export-materials';
+import { feelOf } from '../export/surface-tiles';
+import { finishNumber } from '../world/finish-3d';
 import { designParts } from '../world/furniture-parts';
 import { buildPartsMesh, createWorldMaterials, disposeParts } from '../world/prop-mesh';
-import { shade } from '../world/prop-parts';
+import { shade, type WallFinish } from '../world/prop-parts';
 import { partLabel } from './furniture-edit';
 
 // Furniture as files: the design itself, a content pack, and models with a named object for every part and a named
@@ -76,35 +79,30 @@ export const furniturePackFile = (designs: readonly FurnitureDesign[], name: str
 });
 
 /** Shine and metal of each surface, for programs that light things physically. */
-const PBR: Record<string, { roughness: number; metalness?: number; opacity?: number; glow?: true }> = {
-  wood: { roughness: 0.62 },
+const PBR: Record<string, { finish?: WallFinish; roughness: number; metalness?: number; opacity?: number; glow?: true }> = {
+  wood: { finish: 'grain', ...feelOf('grain') },
   painted: { roughness: 0.5 },
-  metal: { roughness: 0.32, metalness: 1 },
-  iron: { roughness: 0.58, metalness: 1 },
+  metal: { finish: 'metal', ...feelOf('metal') },
+  iron: { finish: 'iron', ...feelOf('iron') },
   glass: { roughness: 0.05, opacity: 0.34 },
-  stone: { roughness: 0.3 },
-  ceramic: { roughness: 0.15 },
+  stone: { finish: 'marble', ...feelOf('marble') },
+  ceramic: { ...feelOf('glaze') },
   plastic: { roughness: 0.4 },
-  fabric: { roughness: 0.95 },
-  leather: { roughness: 0.48 },
+  fabric: { finish: 'weave', ...feelOf('weave') },
+  leather: { finish: 'leather', ...feelOf('leather') },
   glow: { roughness: 0.6, glow: true },
 };
 
-function shapeOf(s: DesignSolid): THREE.BufferGeometry {
+function shapeOf(s: DesignSolid, finish?: WallFinish): THREE.BufferGeometry {
   let g: THREE.BufferGeometry;
   if (s.s === 'ball') g = new THREE.SphereGeometry(0.5, 20, 14).scale(s.w, s.h, s.d);
   else if (s.s === 'cyl') g = new THREE.CylinderGeometry(0.5 * (s.taper ?? 1), 0.5, 1, 28).scale(s.w, s.h, s.d);
-  else {
-    g = new THREE.BoxGeometry(s.w, s.h, s.d);
-    // Texture measured in metres, so that a wood or cloth image has the same scale on every part.
-    const uv = g.getAttribute('uv');
-    const faces = [[s.d, s.h], [s.d, s.h], [s.w, s.d], [s.w, s.d], [s.w, s.h], [s.w, s.h]] as const; // prettier-ignore
-    for (let i = 0; i < uv.count; i++) {
-      const [u, v] = faces[Math.floor(i / 4)]!;
-      uv.setXY(i, uv.getX(i) * u, uv.getY(i) * v);
-    }
-  }
-  return g.translate(s.x, s.y + s.h / 2, s.z);
+  else g = new THREE.BoxGeometry(s.w, s.h, s.d);
+  const whole = g.translate(s.x, s.y + s.h / 2, s.z).toNonIndexed();
+  g.dispose();
+  // Measured in metres, so that wood and cloth are as coarse on every part, and wood runs along its boards.
+  laySurface(whole, finishNumber(finish, s), s.s === 'cyl' ? { x: s.x, z: s.z, r: (s.w + s.d) / 4 } : undefined);
+  return whole;
 }
 
 /** The model for export: an object per part, called what the builder calls it, with a mesh per material. */
@@ -112,7 +110,9 @@ export function furnitureModel(
   design: FurnitureDesign,
   book: FurnitureBook = BUILTIN_FURNITURE,
   kit?: WorldKitId | null,
+  opts: { textures?: boolean } = {},
 ): { group: THREE.Group; dispose: () => void } {
+  const surfaces = new ExportMaterials(opts.textures ?? canWritePictures());
   const slots = slotsInWorld(design, kit, book);
   const made = new Map<string, THREE.MeshStandardMaterial>();
   const materialOf = (slotId: string, tone: number) => {
@@ -126,7 +126,7 @@ export function furnitureModel(
       const color = side ? shade(slot.color, tone) : slot.color;
       m = new THREE.MeshStandardMaterial({
         name: `${slot.label}${side}`,
-        color,
+        ...surfaces.surface(look.finish ?? null, new THREE.Color(color)),
         roughness: look.roughness,
         metalness: look.metalness ?? 0,
         ...(look.opacity ? { transparent: true, opacity: look.opacity } : {}),
@@ -163,7 +163,7 @@ export function furnitureModel(
         return;
       }
       const m = materialOf(s.slot, s.shade);
-      byMaterial.set(m, [...(byMaterial.get(m) ?? []), shapeOf(s)]);
+      byMaterial.set(m, [...(byMaterial.get(m) ?? []), shapeOf(s, PBR[book.material(slots[s.slot]?.material ?? '')?.surface ?? '']?.finish)]);
     });
     for (const [m, list] of byMaterial) {
       const whole = merged(list);
@@ -181,6 +181,7 @@ export function furnitureModel(
     dispose: () => {
       for (const g of shapes) g.dispose();
       for (const m of made.values()) m.dispose();
+      surfaces.dispose();
       for (const p of props) disposeParts(p);
       mats?.dispose();
     },
@@ -188,10 +189,10 @@ export function furnitureModel(
 }
 
 function merged(list: THREE.BufferGeometry[]): THREE.BufferGeometry {
-  if (list.length === 1) return list[0]!;
-  const all = mergeGeometries(list)!;
-  for (const g of list) g.dispose();
-  return all;
+  const all = list.length === 1 ? list[0]! : mergeGeometries(list)!;
+  const whole = mergeVertices(all);
+  for (const g of [...list, all]) g.dispose();
+  return whole;
 }
 
 export async function exportFurniture(
@@ -199,10 +200,11 @@ export async function exportFurniture(
   format: SceneExportFormat,
   book?: FurnitureBook,
   kit?: WorldKitId | null,
+  opts: { textures?: boolean; useToonShading?: boolean } = {},
 ): Promise<SceneExportResult> {
-  const model = furnitureModel(design, book, kit);
+  const model = furnitureModel(design, book, kit, opts);
   try {
-    return await exportScene({ furnitureAndProps: [model.group] }, { name: design.name, format, useToonShading: false });
+    return await exportScene({ furnitureAndProps: [model.group] }, { useToonShading: false, ...opts, name: design.name, format });
   } finally {
     model.dispose();
   }

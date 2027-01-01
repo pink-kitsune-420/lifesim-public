@@ -18,21 +18,22 @@ export class CraftMesh {
     readonly deck: Deck,
     mats: WorldMaterials,
   ) {
-    const build = (parts: Deck['hull']) => {
-      const mesh = buildPartsMesh([{ parts, x: 0, y: 0, z: 0 }], mats, { bevel: 0.03 });
+    const build = (parts: Deck['hull'], kind = 'ride', label?: string) => {
+      const mesh = buildPartsMesh([{ kind, label, parts, x: 0, y: 0, z: 0 }], mats, { bevel: 0.03 });
       this.group.add(mesh);
       return mesh;
     };
     build(deckBody({ ...deck, cabin: undefined }));
     if (deck.cabin) {
-      this.roof = build(deck.cabin.roof);
-      for (const { nx, nz, parts } of deck.cabin.sides) this.sides.push({ nx, nz, mesh: build(parts) });
+      this.roof = build(deck.cabin.roof, 'roof');
+      for (const { nx, nz, parts } of deck.cabin.sides) this.sides.push({ nx, nz, mesh: build(parts, 'side') });
     }
     for (const r of deck.rotors ?? []) {
-      const hub = build(r.parts);
+      const hub = build(r.parts, 'rotor');
       hub.position.set(r.x, r.y, r.z);
       this.blades.push({ about: r.about, over: !!r.over, hub });
     }
+    this.group.name = 'vehicle';
     this.group.traverse((n) => (n.userData.skipFlat2D = true));
   }
 

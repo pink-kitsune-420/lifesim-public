@@ -318,6 +318,7 @@ export function furnishHouse(
       const rugD = Math.min(1.8, rd - 1.1);
       const rug = box((r.minX + r.maxX) / 2 - hcx, yOff + 0.008, (r.minZ + r.maxZ) / 2 - hcz, rugW, 0.014, rugD, theme.trimHex);
       rug.houseLayer = layer;
+      rug.of = { name: 'rug', room: r.roomId };
       parts.push(rug);
     }
 
@@ -525,14 +526,16 @@ export function furnishHouse(
     if (h.fittings?.plumbing?.done && kit !== 'medieval' && (r.kind === 'kitchen' || r.kind === 'bathroom')) {
       const pipeW = Math.min(2.2, Math.max(1.2, rw - 1.0));
       const pipeParts = buildProp('pipe-run', pipeW, 0.14, colors, hashText(`${h.id}:${r.roomId}:pipes`));
+      const pipes = { name: 'pipe-run', room: r.roomId };
       for (const p of pipeParts) {
-        parts.push({ ...p, x: p.x + (r.minX + r.maxX) / 2 - hcx, y: p.y + yOff + 0.96, z: p.z + r.minZ + 0.12 - hcz, houseLayer: layer });
+        parts.push({ ...p, of: pipes, x: p.x + (r.minX + r.maxX) / 2 - hcx, y: p.y + yOff + 0.96, z: p.z + r.minZ + 0.12 - hcz, houseLayer: layer });
       }
       if (r.kind === 'kitchen' || !rooms.some((o) => o.kind === 'kitchen')) {
         const boilerParts = buildProp('water-boiler', 0.54, 0.34, colors, hashText(`${h.id}:${r.roomId}:boiler`));
         const bx = r.minX + Math.min(rw * 0.25, 0.9);
+        const boiler = { name: 'water-boiler', room: r.roomId };
         for (const p of boilerParts) {
-          parts.push({ ...p, x: p.x + bx - hcx, y: p.y + yOff + 1.26, z: p.z + r.minZ + 0.2 - hcz, houseLayer: layer });
+          parts.push({ ...p, of: boiler, x: p.x + bx - hcx, y: p.y + yOff + 1.26, z: p.z + r.minZ + 0.2 - hcz, houseLayer: layer });
         }
       }
     }
@@ -552,8 +555,9 @@ export function furnishHouse(
       const turned = turnParts(raw, 1);
       const hz = (r.minZ + r.maxZ) / 2;
       const hx = r.minX + hd / 2 + 0.04;
+      const hearth = { name: useStove ? 'woodstove' : 'fireplace', room: r.roomId, turns: 1 };
       for (const p of turned) {
-        parts.push({ ...p, x: p.x + hx - hcx, y: p.y + yOff, z: p.z + hz - hcz, houseLayer: layer });
+        parts.push({ ...p, of: hearth, x: p.x + hx - hcx, y: p.y + yOff, z: p.z + hz - hcz, houseLayer: layer });
       }
       // Register fireplace footprint into RoomSlotSolver so furniture never clips the hearth.
       occ.obstacles.push({
@@ -568,18 +572,21 @@ export function furnishHouse(
       const propEra = propEraForKit(kit);
       if (propEra === 'scifi') {
         const panel = buildProp('env-climate', 0.46, 0.1, colors, hashText(`${h.id}:${r.roomId}:env`));
+        const climate = { name: 'env-climate', room: r.roomId };
         for (const p of panel) {
-          parts.push({ ...p, x: p.x + r.maxX - 0.65 - hcx, y: p.y + yOff + 1.15, z: p.z + r.minZ + 0.1 - hcz, houseLayer: layer });
+          parts.push({ ...p, of: climate, x: p.x + r.maxX - 0.65 - hcx, y: p.y + yOff + 1.15, z: p.z + r.minZ + 0.1 - hcz, houseLayer: layer });
         }
       } else if (propEra === 'industrial' || propEra === 'modern') {
         const rad = buildProp('radiator', Math.min(1.1, rw - 1.2), 0.16, colors, hashText(`${h.id}:${r.roomId}:rad`));
+        const radiator = { name: 'radiator', room: r.roomId };
         for (const p of rad) {
-          parts.push({ ...p, x: p.x + r.maxX - 0.9 - hcx, y: p.y + yOff + 0.14, z: p.z + r.minZ + 0.12 - hcz, houseLayer: layer });
+          parts.push({ ...p, of: radiator, x: p.x + r.maxX - 0.9 - hcx, y: p.y + yOff + 0.14, z: p.z + r.minZ + 0.12 - hcz, houseLayer: layer });
         }
         if (propEra === 'modern' && r.kind === 'living') {
           const tstat = buildProp('thermostat', 0.18, 0.06, colors, hashText(`${h.id}:${r.roomId}:tstat`));
+          const dial = { name: 'thermostat', room: r.roomId };
           for (const p of tstat) {
-            parts.push({ ...p, x: p.x + r.maxX - 0.4 - hcx, y: p.y + yOff + 1.38, z: p.z + r.minZ + 0.08 - hcz, houseLayer: layer });
+            parts.push({ ...p, of: dial, x: p.x + r.maxX - 0.4 - hcx, y: p.y + yOff + 1.38, z: p.z + r.minZ + 0.08 - hcz, houseLayer: layer });
           }
         }
       }
@@ -605,7 +612,8 @@ export function furnishHouse(
       const aabb = { minX: p.x - p.w / 2, maxX: p.x + p.w / 2, minZ: p.z - p.d / 2, maxZ: p.z + p.d / 2 };
       occ.obstacles.push({ id: p.id, ...aabb });
       taken.push(aabb);
-      for (const q of p.parts) parts.push({ ...q, x: q.x + p.x - hcx, y: q.y + yOff, z: q.z + p.z - hcz, houseLayer: layer });
+      const piece = { name: drawn.name, room: r.roomId, turns: p.turns, design: drawn.id };
+      for (const q of p.parts) parts.push({ ...q, of: piece, x: q.x + p.x - hcx, y: q.y + yOff, z: q.z + p.z - hcz, houseLayer: layer });
       if (p.solid) solids.push({ ...aabb, baseM: r.floorY, heightM: Math.max(0.4, p.h) });
       stations.push(...designStations(p, r.roomId, `house:${h.id}:`, r.floorY));
     }
@@ -662,9 +670,10 @@ export function furnishHouse(
       );
       const turned = turnParts(raw, slot.turns);
       let topH = 0;
+      const piece = { name: spec.shape, room: r.roomId, turns: slot.turns };
       for (const p of turned) {
         topH = Math.max(topH, p.y + p.h);
-        parts.push({ ...p, x: p.x + slot.x - hcx, y: p.y + yOff, z: p.z + slot.z - hcz, houseLayer: layer });
+        parts.push({ ...p, of: piece, x: p.x + slot.x - hcx, y: p.y + yOff, z: p.z + slot.z - hcz, houseLayer: layer });
       }
       if (spec.solid !== false) {
         solids.push({

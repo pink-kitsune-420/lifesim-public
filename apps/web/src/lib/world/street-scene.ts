@@ -16,7 +16,7 @@ import type { Deck } from './decks';
 import { buildLandMesh } from './land-mesh';
 import { modularDoorSpecs, type ModularDoorSpec, type ModularInteriorResult } from './modular-building';
 import { isTree, type OpenWorld, type OutdoorChunk, type OutdoorObject } from './open-world';
-import { buildPartsMesh, disposeParts, type WorldMaterials } from './prop-mesh';
+import { buildPartsMesh, standInFor, disposeParts, type WorldMaterials } from './prop-mesh';
 import { fromAfar } from './car-parts';
 import {
   boardOf,
@@ -585,6 +585,7 @@ export class StreetScene {
   ) {
     this.group.name = 'world_street';
     this.signsGroup.name = 'street_signs';
+    this.far.group.userData.isBackdrop = true;
     this.below = new UnderWater(mats);
     this.cover = new GroundCover3D(mats);
     this.group.add(this.signsGroup, this.walls.group, this.cover.group, this.terrain.group, this.far.group, this.heavens.group, this.below.group);
@@ -683,7 +684,7 @@ export class StreetScene {
         const gGroup = new THREE.Group();
         gGroup.add(landMesh);
         gGroup.add(
-          buildPartsMesh([{ parts: overlayParts, x: 0, y: 0, z: 0 }], this.mats, {
+          buildPartsMesh([{ kind: 'ground', parts: overlayParts, x: 0, y: 0, z: 0 }], this.mats, {
             shadows: false,
             ink: false,
             detail: this.meshDetail,
@@ -695,7 +696,7 @@ export class StreetScene {
         ground = landMesh;
       }
     } else {
-      ground = buildPartsMesh([{ parts: groundParts, x: 0, y: 0, z: 0 }], this.mats, {
+      ground = buildPartsMesh([{ kind: 'ground', parts: groundParts, x: 0, y: 0, z: 0 }], this.mats, {
         shadows: false,
         ink: false,
         detail: this.meshDetail,
@@ -1034,7 +1035,7 @@ export class StreetScene {
           pivot.position.set(spec.hingeX, spec.y, spec.hingeZ);
           pivot.rotation.y = spec.closedYaw;
           pivot.matrixAutoUpdate = true;
-          const mesh = buildPartsMesh([{ x: 0, y: 0, z: 0, parts: leafParts }], this.mats, { detail: this.meshDetail });
+          const mesh = buildPartsMesh([{ kind: 'door', x: 0, y: 0, z: 0, parts: leafParts }], this.mats, { detail: this.meshDetail });
           pivot.add(mesh);
           pivot.visible = false;
           this.group.add(pivot);
@@ -1047,7 +1048,7 @@ export class StreetScene {
           root.rotation.y = spec.closedYaw;
           const pivot = new THREE.Group();
           const leafParts = buildApplianceDoorParts(spec.kind, spec.w, spec.d);
-          const mesh = buildPartsMesh([{ x: 0, y: 0, z: 0, parts: leafParts }], this.mats, { detail: this.meshDetail });
+          const mesh = buildPartsMesh([{ kind: `${spec.kind}-door`, x: 0, y: 0, z: 0, parts: leafParts }], this.mats, { detail: this.meshDetail });
           pivot.add(mesh);
           root.add(pivot);
           root.visible = false;
@@ -1060,7 +1061,7 @@ export class StreetScene {
           root.position.set(spec.restX, spec.restY, spec.restZ);
           root.rotation.y = (spec.turns * Math.PI) / 2;
           const pParts: PropPart[] = [{ s: 'box', x: 0, y: 0, z: 0, w: spec.w, h: spec.h, d: spec.d, c: spec.color }];
-          root.add(buildPartsMesh([{ x: 0, y: 0, z: 0, parts: pParts }], this.mats, { detail: this.meshDetail, shadows: false }));
+          root.add(buildPartsMesh([{ kind: 'cushion', x: 0, y: 0, z: 0, parts: pParts }], this.mats, { detail: this.meshDetail, shadows: false }));
           root.visible = false;
           this.group.add(root);
           return { spec, root };
@@ -1356,7 +1357,9 @@ export class StreetScene {
         this.craft = new CraftMesh(ride.spec.deck, this.mats);
         this.group.add(this.craft.group);
       } else if (ride) {
-        this.rideMesh = buildPartsMesh([{ parts: rideLook(ride.spec), x: 0, y: 0, z: 0 }], this.mats, { bevel: 0.03 });
+        this.rideMesh = buildPartsMesh([{ kind: 'ride', label: ride.spec.label, parts: rideLook(ride.spec), x: 0, y: 0, z: 0 }], this.mats, {
+          bevel: 0.03,
+        });
         this.rideMesh.traverse((n) => (n.userData.skipFlat2D = true));
         this.group.add(this.rideMesh);
       }
@@ -1589,6 +1592,14 @@ export class StreetScene {
     const { o } = best;
     const cut = this.cutMeshes.get(o.id);
     const architecture: THREE.Object3D[] = [cut?.group.visible ? cut.group : best.group];
+    if (cut?.group.visible && !best.releaseOverride) {
+      // Cut open for the camera: the whole house comes along for whoever wants that.
+      const whole = standInFor(best.group);
+      whole.userData.cutAway = true;
+      whole.visible = false;
+      cut.group.userData.cutOpen = true;
+      architecture.push(whole);
+    }
     const furniture: THREE.Object3D[] = [];
     for (const dl of best.doors) {
       if (dl.pivot.visible) furniture.push(dl.pivot);

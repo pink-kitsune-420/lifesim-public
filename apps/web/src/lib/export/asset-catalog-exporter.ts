@@ -3,12 +3,13 @@
 
 import * as THREE from 'three';
 import type { Game } from '@lifesim/engine';
-import { draftOfHouse, furnitureInPlace, housesHere, housesOf, roomsOfPlace, snapshotCharacterCard } from '@lifesim/bundled';
+import { type FurnitureDesign, draftOfHouse, furnitureInPlace, housesHere, housesOf, roomsOfPlace, snapshotCharacterCard } from '@lifesim/bundled';
 import { createZipBlob } from '../rig3d/zip-store';
 import { DEFAULT_PROP_COLORS, buildProp, type PropColors, type PropKind } from '../world/prop-parts';
 import { eraPropOverride, type PropEra } from '../world/era-props';
 import { buildPartsMesh, createWorldMaterials, disposeParts, type WorldMaterials } from '../world/prop-mesh';
 import { RIDES, rideLook } from '../world/vehicles';
+import { designsIn, type LayoutPiece } from './building-layout';
 import { buildExportLicenseNotice, generateBlenderSetupScript } from './blender-script';
 import {
   exportScene,
@@ -45,6 +46,10 @@ export interface BuildingBlueprintV1 {
   rooms: Array<{ id: string; name: string; kind?: string }>;
   furniture: Array<{ id: string; kind: string; roomId?: string; label?: string }>;
   houseDraft?: Record<string, unknown>;
+  /** Where everything stands, in metres. Files from before 0.13 have none. */
+  layout?: LayoutPiece[];
+  /** The designs among it that somebody made. */
+  designs?: FurnitureDesign[];
   exportedAt: string;
 }
 
@@ -116,8 +121,11 @@ export function buildCatalogAssetMesh(
   }
 
   const root = new THREE.Group();
-  root.name = slugifyExportName(entry.id);
-  const built = buildPartsMesh([{ x: 0, y: 0, z: 0, parts }], mats, { ink: false, shadows: false });
+  root.name = entry.label;
+  const built = buildPartsMesh([{ kind: entry.category === 'vehicle' ? 'ride' : entry.kind, label: entry.label, x: 0, y: 0, z: 0, parts }], mats, {
+    ink: false,
+    shadows: false,
+  });
   root.add(built);
 
   // Center XZ to origin and ground min.y onto floor y=0
@@ -142,7 +150,7 @@ export function buildCatalogAssetMesh(
 /** Export any single catalog prop or vehicle centered at `(0, 0, 0)` as `.glb`, `.stl`, or Blender Bundle `.zip`. */
 export async function exportCatalogAsset(
   entry: CreatorAssetEntry,
-  opts: { format: SceneExportFormat; era?: PropEra; useToonShading?: boolean; appVersion?: string },
+  opts: { format: SceneExportFormat; era?: PropEra; useToonShading?: boolean; textures?: boolean; appVersion?: string },
 ): Promise<SceneExportResult> {
   const built = buildCatalogAssetMesh(entry, { era: opts.era });
   try {
@@ -156,6 +164,7 @@ export async function exportCatalogAsset(
       poseMode: 'current-pose',
       recenterToOrigin: false,
       useToonShading: opts.useToonShading ?? true,
+      textures: opts.textures,
       appVersion: opts.appVersion,
       layers: {
         characters: false,
@@ -174,7 +183,7 @@ export async function exportCatalogAsset(
 export function buildPlaceBlueprint(
   game: Game,
   placeId: string,
-  opts: { houseId?: string; era?: PropEra; houseDraft?: Record<string, unknown> } = {},
+  opts: { houseId?: string; era?: PropEra; houseDraft?: Record<string, unknown>; layout?: LayoutPiece[] } = {},
 ): BuildingBlueprintV1 {
   const place = game.world.places[placeId];
   const rooms = roomsOfPlace(place).map((r) => ({
@@ -182,7 +191,12 @@ export function buildPlaceBlueprint(
     name: r.name,
     ...(r.kind ? { kind: r.kind } : {}),
   }));
-  const furniture = furnitureInPlace(game, placeId).map((f) => ({
+  const placed = furnitureInPlace(game, placeId);
+  const designs = designsIn(
+    opts.layout ?? [],
+    placed.map((f) => f.def.design),
+  );
+  const furniture = placed.map((f) => ({
     id: f.id,
     kind: f.slot || f.id,
     ...(f.roomId ? { roomId: f.roomId } : {}),
@@ -208,6 +222,8 @@ export function buildPlaceBlueprint(
     rooms,
     furniture,
     ...(houseDraft ? { houseDraft } : {}),
+    ...(opts.layout?.length ? { layout: opts.layout } : {}),
+    ...(designs.length ? { designs } : {}),
     exportedAt: new Date().toISOString(),
   };
 }
@@ -330,6 +346,7 @@ export async function exportWorldDistrictBundle(
     radiusM?: 40 | 80;
     origin?: { x: number; y: number; z: number };
     useToonShading?: boolean;
+    textures?: boolean;
     appVersion?: string;
   },
 ): Promise<{ blob: Blob; filename: string; byteLength: number; summary: string }> {
@@ -359,6 +376,7 @@ export async function exportWorldDistrictBundle(
       radiusM: opts.radiusM ?? 40,
       origin: opts.origin,
       recenterToOrigin: true,
+      textures: opts.textures,
       layers: { characters: false, architecture: true, furniture: true, vehicles: true, cameraAndLights: false },
     });
     entries.push({ name: blockGlbFilename, data: new Uint8Array(await glbRes.blob.arrayBuffer()) });
