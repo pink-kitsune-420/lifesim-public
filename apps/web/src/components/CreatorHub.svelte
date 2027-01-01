@@ -403,6 +403,10 @@
     } else if (rec.kind === 'animation') {
       setTab('animations');
       status = `Loaded animation "${rec.name}".`;
+    } else if (rec.kind === 'room') {
+      status = `“${rec.name}” is ready to use: in a life, open your home’s menu and choose “Arrange this room”, then “Rooms”.`;
+    } else if (rec.kind === 'building' && rec.payload.houseDraft) {
+      status = `“${rec.name}” is ready to build: open the drawing board in a life and choose it there.`;
     } else if (rec.kind === 'building' || rec.kind === 'world') {
       setTab('worlds');
       status = `Opened "${rec.name}" in Worlds & Packs.`;

@@ -1,5 +1,8 @@
 <script lang="ts">
   import {
+    buildingCostOf,
+    furnishingCost,
+    type Furnishing,
     BUILDING,
     BUILDING_CLASSES,
     CARPENTRY,
@@ -53,6 +56,9 @@
   import { ui } from '../lib/ui.svelte';
   import { bookOf, drawnHouse, houseObjects } from '../lib/world/house-scene';
   import { layoutOfItem } from '../lib/export/building-layout';
+  import { importCreatorFile } from '../lib/creator/creator-bundle';
+  import { creatorLibrary } from '../lib/creator/creator-library';
+  import { openBuilding, type OpenedBuilding } from '../lib/creator/building-files';
   import { buildPlaceBlueprint, exportBuildingBlueprintJson } from '../lib/export/asset-catalog-exporter';
   import { triggerBlobDownload } from '../lib/export/scene-exporter';
   import { hashText } from '../lib/world/prop-parts';
@@ -359,6 +365,52 @@
     draft = next;
   }
 
+  // A building from a file, or one kept in My Library.
+  let libTick = $state(0);
+  $effect(() => {
+    void creatorLibrary.hydrate().then(() => libTick++);
+    return creatorLibrary.subscribe(() => libTick++);
+  });
+  const kept = $derived.by(() => {
+    libTick;
+    return creatorLibrary.byKind('building').filter((r) => !!r.payload.houseDraft);
+  });
+  let opened = $state.raw<OpenedBuilding | null>(null);
+  let said = $state('');
+  let fileInput = $state<HTMLInputElement>();
+  function open(raw: unknown) {
+    const it = openBuilding(game, raw);
+    if (typeof it === 'string') return void ((opened = null), (said = it));
+    opened = it;
+    said = it.notes.join(' ');
+    start(it.draft);
+  }
+  async function openFile(files: FileList | null | undefined) {
+    const file = files?.[0];
+    if (!file) return;
+    const res = await importCreatorFile(file.name, await file.arrayBuffer());
+    const rec = res.imported.find((r) => r.kind === 'building');
+    if (rec) open(rec.payload);
+    else said = res.errors[0] ?? 'There is no building in this file.';
+    if (fileInput) fileInput.value = '';
+  }
+  const furnitureCost = $derived(draft.furnish ? furnishingCost(game, who, $state.snapshot(draft.furnish) as Furnishing) : 0);
+  const notNow = $derived(
+    fault ?? (buildingCostOf(game) ? 'Building costs something in this world. “What building costs” in the world settings changes that.' : ''),
+  );
+  /** Keep the drawing, and begin with it where there is land for it. */
+  async function build(at: 'building.start||own' | 'building.ready||') {
+    keep();
+    const option = game.options(who, { action: at.split('||')[0]! }).find((q) => q.key === at);
+    if (!option?.enabled) {
+      const why = option?.reason ?? 'Go and stand where there is free land.';
+      said = `The drawing is kept. ${why} Then choose “${at === 'building.ready||' ? 'Have your drawing stand here at once' : 'Start a house here'}”.`;
+      return;
+    }
+    ui.close();
+    await session.perform(at);
+  }
+
   function keep() {
     session.mutate((g) => g.emit('building.drawing', { who, draft: copy(draft) }));
   }
@@ -468,6 +520,51 @@
       {/each}
       {#if here}<button type="button" onclick={() => start(draftOfHouse(here))}>{here.name}</button>{/if}
     </div>
+    <div class="row" role="group" aria-label="From a file">
+      <button type="button" onclick={() => fileInput?.click()}>Open a building file</button>
+      <input
+        hidden
+        type="file"
+        accept=".json,.zip"
+        bind:this={fileInput}
+        data-testid="building-file"
+        onchange={() => void openFile(fileInput?.files)}
+      />
+      {#each kept as rec (rec.id)}
+        <button type="button" title={rec.description} onclick={() => open(rec.payload)}>{rec.name}</button>
+      {/each}
+    </div>
+    {#if said && !opened}<p class="hint" role="status">{said}</p>{/if}
+    {#if opened}
+      <div class="opened" data-testid="building-opened">
+        <p>
+          <strong>{opened.name}</strong>
+          {opened.rooms}
+          {opened.rooms === 1 ? 'room' : 'rooms'}{opened.pieces
+            ? `, ${opened.pieces} pieces of furniture. They are set up once the house stands.`
+            : '.'}
+        </p>
+        {#if said}<p class="hint" role="status">{said}</p>{/if}
+        {#if furnitureCost}
+          <label>
+            <input
+              type="checkbox"
+              checked={!!draft.furnish?.buy}
+              onchange={(e) =>
+                (draft = { ...copy(draft), furnish: { ...($state.snapshot(draft.furnish) as Furnishing), buy: e.currentTarget.checked } })}
+            />
+            Buy the furniture that costs something ({money(furnitureCost)} in all). Otherwise it is left out.
+          </label>
+        {/if}
+        <div class="row">
+          <button type="button" class="primary" disabled={!!fault} title={fault ?? ''} onclick={() => void build('building.start||own')}>
+            Build it
+          </button>
+          <button type="button" disabled={!!notNow} title={notNow} onclick={() => void build('building.ready||')}>Ready now</button>
+        </div>
+        {#if notNow}<p class="hint">{notNow}</p>{/if}
+      </div>
+    {/if}
 
     <div class="cols">
       <section aria-label="Plan">
@@ -686,6 +783,16 @@
 </Pop>
 
 <style>
+  .opened {
+    display: grid;
+    gap: 0.4rem;
+    padding: 0.6rem 0.75rem;
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+  }
+  .opened p {
+    margin: 0;
+  }
   .board {
     display: grid;
     gap: 0.8rem;

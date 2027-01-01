@@ -142,6 +142,8 @@ export interface PieceOf {
   readonly spin?: number;
   /** Somebody's own design, by its id. */
   readonly design?: string;
+  /** The middle of it in the building, how wide and deep it is made, how far off its floor, and the wall it hangs on. */
+  readonly foot?: { readonly x: number; readonly z: number; readonly w: number; readonly d: number; readonly y?: number; readonly wall?: string };
 }
 
 export type PropKind =

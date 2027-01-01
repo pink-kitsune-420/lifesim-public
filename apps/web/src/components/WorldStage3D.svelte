@@ -4,6 +4,7 @@
   import WorldCameraMenu from './world/WorldCameraMenu.svelte';
   import CreatorExportModal, { type CollectedExportScene } from './world/CreatorExportModal.svelte';
   import { layoutOf } from '../lib/export/building-layout';
+  import { openBuilding } from '../lib/creator/building-files';
   import { buildDistrictWorldPack, buildPlaceBlueprint, type BuildingBlueprintV1 } from '../lib/export/asset-catalog-exporter';
   import { loadVrmOrGlbFromBuffer } from '../lib/rig3d/vrm-loader';
   import { canRenderCustomMeshOverrides, customAssetOverrides, makeOverrideSlotKey } from '../lib/export/asset-importer';
@@ -3691,8 +3692,10 @@
       collectScene={collectExportScene}
       onImportBlueprint={(bp: BuildingBlueprintV1) => {
         if (bp.houseDraft && session.game) {
-          session.mutate((g) => g.emit('building.drawing', { who: g.player.id, draft: structuredClone(bp.houseDraft) }));
-          return `Imported blueprint “${bp.name}” (${bp.rooms.length} room(s)) & loaded draft into HouseBoard.`;
+          const it = openBuilding(session.game, bp);
+          if (typeof it === 'string') return it;
+          session.mutate((g) => g.emit('building.drawing', { who: g.player.id, draft: it.draft }));
+          return [`“${it.name}” is on your drawing board, with ${it.rooms} room(s) and ${it.pieces} piece(s) of furniture.`, ...it.notes].join(' ');
         }
         return `Validated blueprint “${bp.name}” (${bp.rooms.length} room(s), ${bp.furniture.length} fixture(s)).`;
       }}

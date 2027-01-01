@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { FurnitureDesign } from '@lifesim/bundled';
+import type { FurnitureDesign, RoomWall } from '@lifesim/bundled';
 import { sourceOf, type PlacedParts } from '../world/prop-mesh';
 import type { PropPart } from '../world/prop-parts';
 import { piecesOf } from './split-parts';
@@ -30,6 +30,8 @@ export interface LayoutPiece {
   floor?: number;
   /** Somebody's own design: its id among the `designs` of the file. */
   design?: string;
+  /** Where its middle is, how wide and deep it was made before any turning, how far off its floor, and the wall it hangs on. */
+  foot?: { x: number; z: number; w: number; d: number; y?: number; wall?: RoomWall };
 }
 
 const round = (n: number) => Math.round(n * 1000) / 1000;
@@ -73,6 +75,18 @@ export function layoutOfItem(item: PlacedParts, roomId?: string): LayoutPiece[] 
       ...(room ? { roomId: room } : {}),
       ...(first.houseLayer ? { floor: first.houseLayer.level } : {}),
       ...(design ? { design } : {}),
+      ...(first.of?.foot
+        ? {
+            foot: {
+              x: round(first.of.foot.x),
+              z: round(first.of.foot.z),
+              w: round(first.of.foot.w),
+              d: round(first.of.foot.d),
+              ...(first.of.foot.y ? { y: round(first.of.foot.y) } : {}),
+              ...(first.of.foot.wall ? { wall: first.of.foot.wall as RoomWall } : {}),
+            },
+          }
+        : {}),
     });
   }
   return out;
@@ -104,6 +118,10 @@ export function readLayout(raw: unknown): LayoutPiece[] {
     if (x === null || y === null || z === null || !w || !h || !d || w < 0 || h < 0 || d < 0) return [];
     const text = (key: string) => (typeof r[key] === 'string' ? r[key].slice(0, 80) : '');
     const floor = n('floor', 100);
+    const f = r.foot && typeof r.foot === 'object' ? (r.foot as Record<string, unknown>) : null;
+    const m = (key: string, least: number, most: number) => (typeof f?.[key] === 'number' && f[key] >= least && f[key] <= most ? f[key] : null);
+    const [fx, fz, fw, fd] = [m('x', -500, 500), m('z', -500, 500), m('w', 0.01, 50), m('d', 0.01, 50)];
+    const wall = (['back', 'left', 'right', 'front'] as const).find((q) => q === f?.wall);
     return [
       {
         name: text('name') || 'Thing',
@@ -114,6 +132,7 @@ export function readLayout(raw: unknown): LayoutPiece[] {
         ...(text('roomId') ? { roomId: text('roomId') } : {}),
         ...(floor !== null ? { floor: Math.round(floor) } : {}),
         ...(text('design') ? { design: text('design') } : {}),
+        ...(fx !== null && fz !== null && fw !== null && fd !== null ? { foot: { x: fx, z: fz, w: fw, d: fd, ...(m('y', 0.001, 20) ? { y: m('y', 0.001, 20)! } : {}), ...(wall ? { wall } : {}) } } : {}),
       },
     ];
   }); // prettier-ignore

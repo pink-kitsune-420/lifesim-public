@@ -112,6 +112,7 @@ import { arrivalSays, arrivesAt, awardTradeXp, bookWork, BUILDING, crewDays, run
 export * from './cargo';
 export * from './classes';
 export * from './frame';
+export * from './furnishing';
 export * from './hand';
 export * from './house';
 export * from './incidents';
@@ -454,6 +455,35 @@ export const building: ModDefinition = {
         if (price) pay(game, me(ctx), -price, { with: 'Land', category: 'housing', note: 'A piece of land' });
         game.emit('building.house', { house: newHouse(game, me(ctx), spot, structuredClone(draft)) });
         game.narrate(say(game, 'building.start', {}, { who: me(ctx) }), 'good');
+      },
+    });
+
+    // A house there is a whole drawing of, without the work: only where building costs nothing anyway.
+    api.action({
+      ...base,
+      id: 'building.ready',
+      label: 'Have your drawing stand here at once',
+      visible: (ctx) => !!ctx.actor.isPlayer && costOf(ctx.game) === 0 && !!drawingOf(ctx.game, me(ctx)) && !!landHere(ctx.game, me(ctx), 2, 2),
+      available(ctx) {
+        const draft = drawingOf(ctx.game, me(ctx));
+        if (!draft) return 'There is no drawing yet.';
+        const wrong = wontDo(ctx.game, draft);
+        if (wrong) return wrong;
+        const { w, d } = cellsOf(draft);
+        const spot = landHere(ctx.game, me(ctx), w, d);
+        return (!!spot && spot.w >= w && spot.d >= d) || 'There isn’t enough room for it here.';
+      },
+      minutes: 5,
+      perform(ctx) {
+        const { game } = ctx;
+        const draft = drawingOf(game, me(ctx));
+        const size = draft && cellsOf(draft);
+        const spot = size && landHere(game, me(ctx), size.w, size.d);
+        if (!draft || !spot) return;
+        const h = newHouse(game, me(ctx), spot, structuredClone(draft));
+        const fittings = Object.fromEntries(Object.entries(h.fittings ?? {}).map(([slot, f]) => [slot, { ...f, done: true }]));
+        game.emit('building.house', { house: { ...h, frame: h.draft, draft: {}, ...(h.fittings ? { fittings } : {}) } });
+        settleHouse(game, h.id);
       },
     });
 

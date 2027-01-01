@@ -759,6 +759,7 @@ export function furnishHouse(
         turns: p.turns,
         ...(p.spin ? { spin: p.spin } : {}),
         ...(p.design ? { design: p.design.id } : {}),
+        foot: { x: p.x - hcx, z: p.z - hcz, ...madeSize(p), ...(p.y > 0.001 ? { y: p.y } : {}), ...(p.wall ? { wall: p.wall } : {}) },
       };
       for (const q of p.parts) parts.push({ ...q, of, x: q.x + p.x - hcx, y: q.y + p.y + yOff, z: q.z + p.z - hcz, houseLayer: layer });
       if (p.solid) solids.push(...collidersOf(p).map((c) => ({ ...c, baseM: r.floorY, heightM: Math.max(0.4, p.h) })));

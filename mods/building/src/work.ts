@@ -21,6 +21,7 @@ import {
   type House,
   type Step,
 } from './house';
+import { furnishHouse } from './furnishing';
 import { activeMachinesOn } from './machines';
 import { type PartNeed } from './parts';
 import { effectiveTradeSkill, TRADE_SKILL_ID, tradeForItem } from './trades';
@@ -223,6 +224,7 @@ export function settleHouse(game: Game, id: string): void {
       game.remember(h.own, [], `Built a ${classCaps(h.buildingClass).label.toLowerCase()} of my own.`, { kind: 'life', salience: 9 });
     }
     wireUtilityBuilding(game, housesOf(game.world)[id]!);
+    furnishHouse(game, id);
     return;
   }
   const old = game.world.places[h.place];
@@ -231,6 +233,7 @@ export function settleHouse(game: Game, id: string): void {
   if (JSON.stringify([old.rooms, old.tags, old.name, old.kind]) !== JSON.stringify([rooms, tags, name, kind]))
     game.emit('place.update', { id: h.place, patch: { rooms: rooms!, tags, name, kind } });
   wireUtilityBuilding(game, housesOf(game.world)[id]!);
+  furnishHouse(game, id);
 }
 
 const CREW = 3;

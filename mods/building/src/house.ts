@@ -32,6 +32,7 @@ import type { SiteMachine } from './machines';
 import { classCaps, type BuildingClass } from './classes';
 import type { TradeFaults } from './trades';
 import { fittingNeeds, kitOf, partBook, partsFor, placedHours, placedNeeds, reachOf, SOLD, type PartBook, type PartNeed } from './parts';
+import type { Furnishing } from './furnishing';
 import { CELL, EXTRAS, SLOTS_ALL, type ExtraSlot, type HousePlan, type RoomUse, type Slot } from './plan';
 
 export interface Fitting {
@@ -49,6 +50,8 @@ export interface HouseDraft {
   buildingClass?: BuildingClass;
   /** Optional founding physical scale tradition id (omitted for legacy `'standard'`). */
   scaleTradition?: string;
+  /** Furniture that came with it, and waits until the house stands. */
+  furnish?: Furnishing;
 }
 
 export interface House {
@@ -73,6 +76,8 @@ export interface House {
   /** Active work item (`frameId` or `fit:<slot>`) and hours already put into it. */
   working?: string;
   into: number;
+  /** Furniture that came with the drawing: it is set up once all of it stands. */
+  furnish?: Furnishing;
   /** Building material lying beside it. */
   stock: Record<Id, number>;
   coming?: { at: number; items: Record<Id, number> }[];
@@ -400,8 +405,10 @@ export function exteriorDoor(f: Frame): Placed | null {
   return south ?? doors[0]!;
 }
 
-/** The home a finished house is: rooms found from its walls, the one behind the front door first. */
-export function placeOfHouse(game: Game, h: House): Place {
+/** The rooms of a house, found from its walls: the one behind the front door first. */
+export function roomsOfHouse(
+  h: Pick<House, 'frame' | 'uses'>,
+): { def: RoomDef & { at: NonNullable<RoomDef['at']> }; level: number; squares: readonly (readonly [number, number])[] }[] {
   const found = roomsIn(h.frame).filter((r) => r.closed && r.covered);
   const b = frameBounds(h.frame);
   const door = exteriorDoor(h.frame);
@@ -415,7 +422,7 @@ export function placeOfHouse(game: Game, h: House): Place {
     return a.level - c.level || cFirst - aFirst;
   });
   const count: Partial<Record<RoomUse, number>> = {};
-  const rooms: RoomDef[] = sorted.map((r) => {
+  return sorted.map((r) => {
     const tally = new Map<RoomUse, number>();
     for (const [x, z] of r.squares) {
       const use = h.uses?.[`${r.level}:${x}:${z}`];
@@ -427,7 +434,7 @@ export function placeOfHouse(game: Game, h: House): Place {
     const xs = r.squares.map(([x]) => x);
     const zs = r.squares.map(([, z]) => z);
     const [rx0, rx1, rz0, rz1] = [Math.min(...xs), Math.max(...xs) + 1, Math.min(...zs), Math.max(...zs) + 1];
-    return {
+    const def = {
       id: n > 1 ? `${use}-${n}` : use,
       name: n > 1 ? `${u.name} ${n}` : u.name,
       kind: u.kind,
@@ -436,7 +443,13 @@ export function placeOfHouse(game: Game, h: House): Place {
       ...(r.level ? { level: r.level } : {}),
       at: { x: (rx0 - b.x0) * UNIT, z: (rz0 - b.z0) * UNIT, w: (rx1 - rx0) * UNIT, d: (rz1 - rz0) * UNIT },
     };
+    return { def, level: r.level, squares: r.squares };
   });
+}
+
+/** The home a finished house is. */
+export function placeOfHouse(game: Game, h: House): Place {
+  const rooms: RoomDef[] = roomsOfHouse(h).map((r) => r.def);
   const uses = new Set(rooms.map((r) => r.kind as RoomUse));
   const kit = kitOf(game.world);
   const wired = kit !== 'medieval';
@@ -825,6 +838,7 @@ export function newHouse(game: Game, who: Id, spot: { x: number; z: number; dist
     draft: structuredClone(draft.frame),
     ...(Object.keys(fittings).length ? { fittings } : {}),
     ...(draft.uses ? { uses: { ...draft.uses } } : {}),
+    ...(draft.furnish ? { furnish: structuredClone(draft.furnish) } : {}),
     into: 0,
     stock: {},
     worn: {},
@@ -840,7 +854,7 @@ export function altered(
   game: Game,
   h: House,
   next: HouseDraft,
-): Pick<House, 'frame' | 'draft' | 'fittings' | 'uses' | 'into' | 'worn' | 'buildingClass' | 'scaleTradition'> {
+): Pick<House, 'frame' | 'draft' | 'fittings' | 'uses' | 'into' | 'worn' | 'buildingClass' | 'scaleTradition' | 'furnish'> {
   const kept: Record<string, Placed> = {};
   for (const [id, p] of Object.entries(next.frame)) {
     const old = h.frame[id];
@@ -860,6 +874,9 @@ export function altered(
     const prev = h.fittings?.[slot];
     fittings[slot] = { part, done: !!prev && prev.done && prev.part === part };
   }
+  // Rooms somebody lives in already stay the way they are.
+  const lived = h.place ? roomsOfHouse(h) : [];
+  const furnish = next.furnish?.rooms.filter((r) => !lived.some((q) => q.level === r.level && q.squares.some(([x, z]) => x === r.x && z === r.z)));
   const cls = next.buildingClass ?? h.buildingClass;
   const distTrad = resolveDistrictTraditionForWorld(game.world, h.district);
   const rawTrad = next.scaleTradition;
@@ -871,6 +888,7 @@ export function altered(
     ...(explicitTrad ? { scaleTradition: explicitTrad } : {}),
     ...(Object.keys(fittings).length ? { fittings } : {}),
     ...(next.uses ? { uses: { ...next.uses } } : {}),
+    ...(furnish?.length ? { furnish: { ...structuredClone(next.furnish!), rooms: structuredClone(furnish) } } : {}),
     into: 0,
     worn: Object.fromEntries(Object.entries(h.worn).filter(([id]) => id in frame)),
   };
