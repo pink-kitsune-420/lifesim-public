@@ -228,6 +228,7 @@
   <section
     class="guide-bar"
     class:floating={isVisualWorld}
+    class:novel={ui.worldViewMode === 'vn'}
     data-testid="play-guide-bar"
     aria-label={isVisualWorld ? 'Suggested next goal' : 'Quick guide and suggested next steps'}
   >
@@ -412,6 +413,18 @@
     }
     .guide-bar.floating .gb-dismiss {
       min-width: var(--hud-touch-mobile);
+    }
+  }
+  /* The story is told at the bottom of this view, with everything there is to press. */
+  .guide-bar.floating.novel {
+    top: 12.4rem;
+    bottom: auto;
+    /* Under the menus that open from the bar above. */
+    z-index: calc(var(--z-float) - 1);
+  }
+  @media (max-height: 450px) and (orientation: landscape) {
+    .guide-bar.floating.novel {
+      top: 8.1rem;
     }
   }
   @media (max-height: 440px) {

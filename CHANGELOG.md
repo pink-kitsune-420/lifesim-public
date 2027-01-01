@@ -13,6 +13,7 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Use a kept room as the set of a 3D scene in Scene Studio.
 - Furniture bought in a shop now also shows in the town homes you walk into, and you can own more than one of a kind.
 - Two new world settings: **Arrange rooms** (your own places, or anywhere) and **Moving furniture by hand** (like real life, easy, or off).
+- Fixed the bar with what to do next covering the story and its buttons in the Visual Novel view.
 - Fixed people vanishing from the room you are in when the traffic outside picked them as a driver.
 - Fixed the whole life being saved at every step inside a walk-in home. Being at home now takes far less of your computer.
 - Fixed blocked drains that could only be cleared from the first room of a sewer.
