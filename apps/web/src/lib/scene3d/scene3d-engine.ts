@@ -3,6 +3,7 @@ import {
   designStamp,
   districtKitOf,
   floorplanOfPlace,
+  type RoomTemplate,
   furnitureBookOf,
   resolveWorldProfile,
   roomFurniture,
@@ -30,7 +31,9 @@ import { StreetScene } from '../world/street-scene';
 import { OpenWorld } from '../world/open-world';
 import { createWorldMaterials, disposeParts, type WorldMaterials } from '../world/prop-mesh';
 import { seatLift } from '../world/chibi-figure';
+import { belongingsOf } from '../world/arranged-room';
 import { designGroup } from '../world/furniture-mesh';
+import { setBelongings } from '../world/room-template-use';
 import { propEraForKit } from '../world/era-props';
 import { skyAt } from '../sky';
 import { aimSun, colourSun, sunlightAt } from '../world/sunlight';
@@ -198,9 +201,13 @@ export class Scene3DEngine {
     this.hotspots = [];
   }
 
-  loadLocation(loc: Scene3DLocation, game: Game | null, opts: { minute?: number; mpConnected?: boolean } = {}): FurnitureHotspot[] {
+  loadLocation(
+    loc: Scene3DLocation,
+    game: Game | null,
+    opts: { minute?: number; mpConnected?: boolean; set?: RoomTemplate } = {},
+  ): FurnitureHotspot[] {
     if (!game) return [];
-    const locKey = `${loc.packId}:${loc.placeId}:${loc.mode}:${loc.roomId ?? ''}:${Math.round(loc.worldX)}:${Math.round(loc.worldZ)}`;
+    const locKey = `${loc.packId}:${loc.placeId}:${loc.mode}:${loc.roomId ?? ''}:${Math.round(loc.worldX)}:${Math.round(loc.worldZ)}:${opts.set && loc.mode === 'interior' ? JSON.stringify(opts.set) : ''}`;
     if (locKey === this.loadedLocKey) return this.hotspots;
     this.disposeLocation();
     this.loadedLocKey = locKey;
@@ -219,10 +226,11 @@ export class Scene3DEngine {
       const room = (loc.roomId ? rooms.find((r) => r.id === loc.roomId) : rooms[0]) ?? rooms[0];
       if (room) {
         const fp = floorplanOfPlace(place);
-        // What somebody made themselves stands where they put it in their life.
-        const designs = roomFurniture<Piece>(game, place.id).filter((f) => f.roomId === room.id && f.def.design);
+        // What somebody made themselves stands where they put it in their life, unless the scene has a set of its own.
+        const designs = opts.set ? [] : roomFurniture<Piece>(game, place.id).filter((f) => f.roomId === room.id && f.def.design);
+        const belongs = opts.set ? setBelongings(opts.set, this.book, kit) : belongingsOf(game, place.id, kit);
         const fpRoom = fp?.rooms.find((r) => r.room.id === room.id);
-        const zone = buildInteriorZone(place, room, fpRoom, designs, kit, [], undefined, undefined, undefined, this.book);
+        const zone = buildInteriorZone(place, room, fpRoom, designs, kit, [], undefined, undefined, undefined, this.book, belongs);
         this.currentRoom = zone;
         const allowOverrides = canRenderCustomMeshOverrides(!!opts.mpConnected);
         const built = buildArchitecturalRoom({

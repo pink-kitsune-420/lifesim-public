@@ -13,14 +13,17 @@ import {
   modsForSetting,
   readRoomTemplate,
   ROOM_STARTERS,
+  floorplanOfPlace,
   roomFurniture,
   roomLayout,
+  roomsOfPlace,
   roomStartersOf,
   roomTemplate,
   type RoomTemplate,
 } from '@lifesim/bundled';
 import { Game, loadMods } from '@lifesim/engine';
 import { importCreatorFile } from '../src/lib/creator/creator-bundle';
+import { createDefaultScene3DProject, parseScene3DProject } from '../src/lib/scene3d/scene3d-types';
 import { creatorLibrary } from '../src/lib/creator/creator-library';
 import { keepRoom, roomFile, roomOfRecord } from '../src/lib/creator/room-files';
 import { session } from '../src/lib/session.svelte';
@@ -28,8 +31,8 @@ import type { StandingPiece } from '../src/lib/world/arranged-room';
 import { supplyFor } from '../src/lib/world/room-addables';
 import { keepInside, warningsOf, type ArrangeSpace } from '../src/lib/world/room-arrange';
 import { RoomArrangeState } from '../src/lib/world/room-arrange.svelte';
-import { useRoomTemplate, type RoomSupply } from '../src/lib/world/room-template-use';
-import { WorldController } from '../src/lib/world/world-controller';
+import { setBelongings, useRoomTemplate, type RoomSupply } from '../src/lib/world/room-template-use';
+import { buildInteriorZone, WorldController } from '../src/lib/world/world-controller';
 
 const spaceOf = (t: RoomTemplate): ArrangeSpace => ({ w: t.layout.w, d: t.layout.d, inset: 0, doors: [{ x: 0, z: t.layout.d / 2 }] });
 const free: RoomSupply = { thing: () => undefined, like: () => [], tall: () => 1, free: true };
@@ -216,5 +219,39 @@ describe('in the life itself', () => {
     expect(supplyFor(game, state.place).tall('bed', 1.5, 2)).toBeGreaterThan(0.2);
     state.cancel();
     expect(roomFurniture(game, state.place).filter((f) => f.key)).toEqual([]);
+  });
+});
+
+describe('a saved room as the set of a scene', () => {
+  it('furnishes another room, with somewhere to lie, and owes nothing to anybody', () => {
+    const { content } = loadMods(BUNDLED_MODS, DEFAULT_MODS);
+    const game = Game.create(content, 'city.new-in-town', { seed: 7, player: { name: 'Alex', pronouns: 'they', age: 25 } });
+    const place = game.world.places[game.char(game.player.id).homeId!]!;
+    const room = roomsOfPlace(place).find((r) => r.id.startsWith('living'))!;
+    const fp = floorplanOfPlace(place)?.rooms.find((r) => r.room.id === room.id);
+    const t = ROOM_STARTERS.find((s) => s.id === 'quiet-bedroom')!;
+    const zone = (set: RoomTemplate) =>
+      buildInteriorZone(place, room, fp, [], null, [], undefined, undefined, undefined, undefined, setBelongings(set));
+    const kinds = (set: RoomTemplate) => zone(set).plan!.props.map((p) => p.kind as string);
+    expect(kinds(t)).toEqual(expect.arrayContaining(['bed', 'desk', 'nightstand', 'wardrobe']));
+    expect(kinds(t)).not.toContain('sofa');
+    // What was bought there is only its shape here, and a design comes along.
+    const design = { ...structuredClone(BUILTIN_FURNITURE.starters()[0]!.design), id: 'mine' };
+    const own = roomTemplate(
+      'o',
+      'O',
+      {
+        w: 4,
+        d: 4,
+        pieces: [standing('a', 'some-shop-sofa', { own: true, w: 1.9, d: 0.9 }), standing('b', 'mine', { own: true, z: 1.4, w: 0.5, d: 0.5 })],
+      },
+      { shapes: { 'some-shop-sofa': 'sofa' }, designs: [design] },
+    );
+    expect(kinds(own)).toEqual(expect.arrayContaining(['sofa', 'design']));
+  });
+  it('is kept in the scene file, and read with care', () => {
+    const project = { ...createDefaultScene3DProject({} as never), set: ROOM_STARTERS[0]! };
+    expect(parseScene3DProject(JSON.stringify(project)).set).toEqual(ROOM_STARTERS[0]);
+    expect(parseScene3DProject(JSON.stringify({ ...project, set: { format: 'lifesim-room', layout: 'x' } })).set).toBeUndefined();
   });
 });

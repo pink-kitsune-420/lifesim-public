@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import {
     buildingCostOf,
     furnishingCost,
@@ -376,6 +377,7 @@
     return creatorLibrary.byKind('building').filter((r) => !!r.payload.houseDraft);
   });
   let opened = $state.raw<OpenedBuilding | null>(null);
+  let openedPanel = $state<HTMLElement>();
   let said = $state('');
   let fileInput = $state<HTMLInputElement>();
   function open(raw: unknown) {
@@ -384,6 +386,8 @@
     opened = it;
     said = it.notes.join(' ');
     start(it.draft);
+    // On a phone it would open out of sight.
+    void tick().then(() => openedPanel?.scrollIntoView({ block: 'center' }));
   }
   async function openFile(files: FileList | null | undefined) {
     const file = files?.[0];
@@ -536,12 +540,12 @@
     </div>
     {#if said && !opened}<p class="hint" role="status">{said}</p>{/if}
     {#if opened}
-      <div class="opened" data-testid="building-opened">
+      <div class="opened" data-testid="building-opened" bind:this={openedPanel}>
         <p>
           <strong>{opened.name}</strong>
           {opened.rooms}
           {opened.rooms === 1 ? 'room' : 'rooms'}{opened.pieces
-            ? `, ${opened.pieces} pieces of furniture. They are set up once the house stands.`
+            ? `, ${opened.pieces} ${opened.pieces === 1 ? 'piece' : 'pieces'} of furniture, set up once the house stands.`
             : '.'}
         </p>
         {#if said}<p class="hint" role="status">{said}</p>{/if}

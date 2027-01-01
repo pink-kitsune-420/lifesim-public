@@ -1,3 +1,5 @@
+import { BUNDLED_MODS, DEFAULT_MODS, landAround, readyPlans } from '@lifesim/bundled';
+import { Game, loadMods } from '@lifesim/engine';
 import { expect, startLife, test, watchErrors } from './fixtures';
 
 // A room somebody arranges: on the floor plan and in the world itself, called off, saved, and still like that after a reload.
@@ -152,5 +154,75 @@ test('a room is kept, and another one set up in its place', async ({ page }) => 
   await expect(bill).toHaveCount(0);
   await hud.getByRole('button', { name: /^Done/ }).click();
   await expect(hud).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+// A house from a file: its plan, and its furniture where it stood.
+test('a building file is opened on the drawing board, and the house is there', async ({ page }) => {
+  test.slow();
+  const errors = watchErrors(page);
+  const shot = (name: string) => page.screenshot({ path: `test-results/screens/rooms-${name}-${test.info().project.name}.png` });
+  const game = Game.create(loadMods(BUNDLED_MODS, DEFAULT_MODS).content, 'city.new-in-town', {
+    seed: 9,
+    player: { name: 'Kai', age: 26, pronouns: 'they' },
+    options: { 'building.cost': 'free', 'world.weather': 'clear' },
+  });
+  // Out of town, looking at land with room for it.
+  const rows = Array.from({ length: 30 }, (_, i) => -150 - i * 10).flatMap((x) => Array.from({ length: 16 }, (_, j) => ({ x, z: -160 + j * 20 })));
+  const at = rows.find(({ x, z }) => {
+    const land = landAround(game.world, x, z + 5);
+    return !!land && land.w >= 4 && land.d >= 3;
+  })!;
+  expect(at, 'there is land near town').toBeDefined();
+  game.emit('world.position', { place: game.player.location, room: null, ...at, yaw: 0 });
+  await page.addInitScript(() => localStorage.setItem('lifesim.worldViewMode.v1', 'top-down'));
+  await page.goto('/');
+  await page
+    .locator('input[type=file]')
+    .first()
+    .setInputFiles({ name: 'land.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(game.save())) });
+  const { draft } = readyPlans(game).find((p) => p.ready.id === 'cottage')!;
+  const foot = { x: 0, z: 0, w: 1.9, d: 0.9 };
+  const file = {
+    format: 'lifesim-building-blueprint',
+    version: 1,
+    id: 'lake-house',
+    name: 'Lake house',
+    rooms: [],
+    furniture: [],
+    houseDraft: draft,
+    layout: [{ name: 'Sofa', kind: 'sofa', x: -3.5, y: 0.4, z: 1.4, w: 1.9, h: 0.8, d: 0.9, turns: 2, floor: 0, foot: { ...foot, x: -3.5, z: 1.4 } }],
+  };
+
+  await expect(page.getByRole('button', { name: 'Actions', exact: true })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole('button', { name: 'Actions', exact: true }).click();
+  await page.getByRole('button', { name: 'Menus & Tools' }).click();
+  await page
+    .getByRole('button', { name: /^Draw a House/ })
+    .first()
+    .click();
+  const board = page.getByTestId('house-board');
+  await board.getByTestId('building-file').setInputFiles({
+    name: 'lake-house.lifesim-building.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(file)),
+  });
+  const opened = page.getByTestId('building-opened');
+  await expect(opened).toContainText('Lake house');
+  await expect(opened).toContainText('4 rooms, 1 piece of furniture');
+  await shot('building-file');
+  await opened.getByRole('button', { name: 'Ready now' }).click();
+  await expect(board).toHaveCount(0);
+  const state = () =>
+    page.evaluate(() => {
+      const { world } = (globalThis as any).lifesim.session.game; // eslint-disable-line
+      const house = Object.values(world.flags.houses ?? {})[0] as any; // eslint-disable-line
+      return { left: house && Object.keys(house.draft).length, rooms: house?.place && world.flags.roomLayouts?.[house.place] };
+    });
+  await expect.poll(async () => (await state()).left, { timeout: 20_000 }).toBe(0);
+  const living = Object.values((await state()).rooms as Record<string, { pieces: { of: string; turn: number }[] }>).flatMap((r) => r.pieces);
+  expect(living).toEqual([expect.objectContaining({ of: 'sofa', turn: 180 })]);
+  await page.waitForTimeout(1500);
+  await shot('building-there');
   expect(errors).toEqual([]);
 });

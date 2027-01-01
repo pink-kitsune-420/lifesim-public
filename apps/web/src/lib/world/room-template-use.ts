@@ -1,5 +1,15 @@
-import { fitArrangement, freeKey, depthBetween, takesFloor, type FurnitureDesign, type RoomPiece, type RoomTemplate } from '@lifesim/bundled';
-import { plainShape, shapeLabel, type StandingPiece } from './arranged-room';
+import {
+  fitArrangement,
+  freeKey,
+  depthBetween,
+  takesFloor,
+  type FurnitureBook,
+  type FurnitureDesign,
+  type RoomPiece,
+  type RoomTemplate,
+  type WorldKitId,
+} from '@lifesim/bundled';
+import { ownThing, plainShape, shapeLabel, type Belongings, type OwnThing, type StandingPiece } from './arranged-room';
 import { copyOf, keepInside, type ArrangeSpace } from './room-arrange';
 
 // Putting a saved room into another one: what is here already goes to its place in it, what isn't is looked for in this
@@ -108,4 +118,22 @@ export function anotherOne(p: StandingPiece, pieces: readonly StandingPiece[], s
   if (!shop) return copyOf(p, pieces, space);
   const { look: _, ...plain } = p;
   return copyOf({ ...plain, of: shop.id, own: true, w: shop.w, d: shop.d, h: shop.h, label: shop.label }, pieces, space);
+}
+
+/** A saved room as the set of a scene: nobody has to own or buy anything for it. */
+export function setBelongings(t: RoomTemplate, book?: FurnitureBook, kit?: WorldKitId | null): Belongings {
+  const made = new Map<string, OwnThing | undefined>();
+  for (const d of t.designs ?? [])
+    made.set(
+      d.id,
+      ownThing({ id: d.id, label: d.name, roomId: '', def: { id: d.id, slot: 'design', name: d.name, design: d } }, book, kit) ?? undefined,
+    );
+  const pieces = t.layout.pieces.flatMap((p): RoomPiece[] => {
+    if (!p.own || made.has(p.of)) return [p];
+    // Something bought is only its shape here.
+    const shape = shapeIn(t, p);
+    const { own: _, ...rest } = p;
+    return shape ? [{ ...rest, of: shape }] : [];
+  });
+  return { things: [], thing: (id) => made.get(id), layout: () => ({ arrangement: { ...t.layout, pieces }, lifted: new Map() }) };
 }

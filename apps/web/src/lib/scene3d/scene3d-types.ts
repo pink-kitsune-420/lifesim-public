@@ -1,4 +1,13 @@
-import { designSize, designUses, readFurnitureDesign, type FurnitureBook, type FurnitureDesign, type RigPalette } from '@lifesim/bundled';
+import {
+  designSize,
+  designUses,
+  readFurnitureDesign,
+  readRoomTemplate,
+  type RoomTemplate,
+  type FurnitureBook,
+  type FurnitureDesign,
+  type RigPalette,
+} from '@lifesim/bundled';
 import { hipsOn } from '../world/furniture-parts';
 
 export const SCENE3D_FORMAT = 'lifesim-scene3d' as const;
@@ -84,6 +93,8 @@ export interface Scene3DProject {
   fps: number;
   frames: number;
   location: Scene3DLocation;
+  /** A saved room that the room is furnished as, kept with the scene so that it opens anywhere. */
+  set?: RoomTemplate;
   atmosphere: Scene3DAtmosphere;
   actors: Scene3DActor[];
   props: Scene3DProp[];
@@ -460,9 +471,11 @@ export function parseScene3DProject(raw: string): Scene3DProject {
       transition,
     };
   });
+  const set = data.set ? readRoomTemplate(data.set).template : null;
   return {
     format: SCENE3D_FORMAT,
     version: SCENE3D_VERSION,
+    ...(set ? { set } : {}),
     name: typeof data.name === 'string' && data.name.trim() ? data.name.trim().slice(0, 64) : 'Untitled 3D Scene',
     fps: isFiniteNum(data.fps) ? Math.max(12, Math.min(60, Math.round(data.fps))) : 30,
     frames: isFiniteNum(data.frames) ? Math.max(2, Math.min(1800, Math.round(data.frames))) : 150,

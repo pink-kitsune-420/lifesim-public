@@ -144,7 +144,11 @@ export function houseCare(game: Game, id: string): Care | null {
   const barred = new Set<string>();
   const choices = game
     .options(game.player.id)
-    .filter((o) => (h ? o.actionId.startsWith('building.') && o.variant?.startsWith(`${h.id}/`) : o.actionId === 'building.start'))
+    .filter((o) =>
+      h
+        ? o.actionId.startsWith('building.') && o.variant?.startsWith(`${h.id}/`)
+        : o.actionId === 'building.start' || o.actionId === 'building.ready',
+    )
     .filter((o) => {
       const said = `${o.actionId}|${o.reason}`;
       if (o.enabled || !barred.has(said)) return !!barred.add(o.enabled ? '' : said);

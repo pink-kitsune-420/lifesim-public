@@ -473,7 +473,7 @@ export const building: ModDefinition = {
         const spot = landHere(ctx.game, me(ctx), w, d);
         return (!!spot && spot.w >= w && spot.d >= d) || 'There isn’t enough room for it here.';
       },
-      minutes: 5,
+      minutes: 0,
       perform(ctx) {
         const { game } = ctx;
         const draft = drawingOf(game, me(ctx));
@@ -484,6 +484,11 @@ export const building: ModDefinition = {
         const fittings = Object.fromEntries(Object.entries(h.fittings ?? {}).map(([slot, f]) => [slot, { ...f, done: true }]));
         game.emit('building.house', { house: { ...h, frame: h.draft, draft: {}, ...(h.fittings ? { fittings } : {}) } });
         settleHouse(game, h.id);
+        // Nobody is walled in: whoever stood where it is now stands in front of it.
+        const pos = worldPositionOf(game.world, me(ctx));
+        const box = houseBox(h);
+        if (pos && pos.x > box.minX - 1 && pos.x < box.maxX + 1 && pos.z > box.minZ - 1 && pos.z < box.maxZ + 1)
+          game.emit('world.position', { place: pos.place, room: null, x: box.cx, z: box.maxZ + 2, yaw: Math.PI });
       },
     });
 

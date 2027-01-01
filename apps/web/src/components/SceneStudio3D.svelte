@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import { designSize, furnitureBookOf, resolveArtStyle } from '@lifesim/bundled';
+  import { designSize, furnitureBookOf, resolveArtStyle, roomStartersOf, type RoomTemplate } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
   import { currentArtStyle } from '../lib/art-style.svelte';
   import { BODY_ANIMATION_CATALOG } from '../lib/rig3d/animation-catalog';
@@ -9,6 +9,7 @@
   import { customAssetOverrides } from '../lib/export/asset-importer';
   import { creatorLibrary, type CreatorAssetRecord, type CreatorPropPayload } from '../lib/creator/creator-library';
   import { designOfRecord } from '../lib/creator/furniture-edit';
+  import { roomOfRecord } from '../lib/creator/room-files';
   import { triggerBlobDownload, slugifyExportName } from '../lib/export/scene-exporter';
   import type { ExportRequest } from '../lib/export/export-choices.svelte';
   import ExportPanel, { type ExportedFile } from './export/ExportPanel.svelte';
@@ -132,7 +133,11 @@
       };
     }
     try {
-      hotspots = engine.loadLocation(project.location, worldGame, { minute: project.atmosphere.timeMinutes, mpConnected: false });
+      hotspots = engine.loadLocation(project.location, worldGame, {
+        minute: project.atmosphere.timeMinutes,
+        mpConnected: false,
+        ...(project.set ? { set: $state.snapshot(project.set) as RoomTemplate } : {}),
+      });
       engine.applyAtmosphere(project.atmosphere);
       engine.syncActors(project.actors, currentArtStyle(), false);
       engine.syncProps(project.props, false);
@@ -309,6 +314,22 @@
     });
     selectedPropId = id;
     status = `Placed "${lp.name}" from My Library`;
+  }
+
+  /** Rooms somebody kept, and the ready ones. */
+  const sets = $derived.by(() => {
+    void libRev;
+    const book = worldGame ? furnitureBookOf(worldGame.content) : undefined;
+    const mine = creatorLibrary.byKind('room').flatMap((r) => roomOfRecord(r, book) ?? []);
+    const ready = worldGame ? roomStartersOf(worldGame.content) : [];
+    return [...new Map([...mine, ...ready].map((t) => [t.id, t])).values()];
+  });
+  function useSet(id: string) {
+    const t = sets.find((q) => q.id === id);
+    if (t) project.set = structuredClone($state.snapshot(t) as RoomTemplate);
+    else delete project.set;
+    refreshSceneLocation();
+    status = t ? `The room is furnished as “${t.name}”.` : 'The room is as it is in its world.';
   }
 
   function dropCatalogProp(catalogId: string) {
@@ -753,6 +774,16 @@
             {/each}
           </div>
         {:else if tab === 'props'}
+          {#if project.location.mode === 'interior'}
+            <label class="s3d-label">
+              Furnish the room as
+              <select class="s3d-input" data-testid="scene-set" value={project.set?.id ?? ''} onchange={(e) => useSet(e.currentTarget.value)}>
+                <option value="">It is</option>
+                {#if project.set && !sets.some((t) => t.id === project.set?.id)}<option value={project.set.id}>{project.set.name}</option>{/if}
+                {#each sets as t (t.id)}<option value={t.id}>{t.name}</option>{/each}
+              </select>
+            </label>
+          {/if}
           {#if libraryProps.length > 0}
             <span class="s3d-label">From My Library (Solo-Active)</span>
             <div class="s3d-prop-list">

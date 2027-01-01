@@ -213,20 +213,22 @@
     </div>
   {/if}
 
-  {#if arranger.away.length}
-    <div class="row">
-      <span class="muted">Put away:</span>
-      {#each arranger.away as p (p.key)}<button type="button" class="chip" title="Put it back" onclick={() => arranger.putBack(p.key)}>
-          {p.label} ↩
-        </button>{/each}
-    </div>
-  {/if}
-
   {#if total}
     <div class="row" data-testid="arrange-bill">
       <span>To buy: {toBuy}. Together {money(total)}.</span>
       <button type="button" onclick={() => arranger.leaveGaps()}>Leave these out</button>
     </div>
+  {/if}
+
+  {#if arranger.away.length}
+    <details class="away">
+      <summary>Put away ({arranger.away.length})</summary>
+      <div class="row">
+        {#each arranger.away as p (p.key)}<button type="button" class="chip" title="Put it back" onclick={() => arranger.putBack(p.key)}>
+            {p.label} ↩
+          </button>{/each}
+      </div>
+    </details>
   {/if}
 
   {#if arranger.warnings.length}
@@ -300,6 +302,11 @@
     margin: 0.5rem 0 0.25rem;
     font-size: 0.78rem;
     color: var(--muted);
+  }
+  .away summary {
+    cursor: pointer;
+    color: var(--muted);
+    padding: 0.2rem 0;
   }
   .keep {
     flex: 1;
@@ -431,7 +438,7 @@
     }
     .edit button,
     .chosen button {
-      flex: 1;
+      flex: 1 1 auto;
       padding-inline: 0.3rem;
     }
     .edit,
