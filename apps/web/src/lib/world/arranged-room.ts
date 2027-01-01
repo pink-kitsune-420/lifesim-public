@@ -591,6 +591,24 @@ export interface RoomDraft {
   arrangement: RoomArrangement;
   /** What is being moved right now, and where it is. It is drawn by itself, so that the room needn't be built again at every step. */
   lifted: ReadonlyMap<string, Pose>;
+  /** Designs in it that aren't in this life yet, by id. */
+  extra?: ReadonlyMap<string, FurnitureDesign>;
+  /** What lies on the furniture, and goes where it goes. */
+  piles?: ReadonlyMap<string, PileOn>;
+  /** The middle of the room in the world, for those. */
+  mid?: { x: number; z: number };
+}
+/** A thing on a piece: where on it, counted from its middle before turning, and which way it lies there. */
+export interface PileOn {
+  piece: string;
+  x: number;
+  z: number;
+  turn: number;
+  y: number;
+}
+/** Where a piece of a draft is at this moment. */
+export function poseOf(draft: RoomDraft, key: string): Pose | undefined {
+  return draft.lifted.get(key) ?? draft.arrangement.pieces.find((p) => p.key === key && !p.hidden);
 }
 /** Where something is at this moment: metres from the middle of the room, and degrees. */
 export interface Pose {
@@ -616,7 +634,11 @@ export function layoutNow(world: World, place: string, room: string): RoomLayout
 
 /** Everything somebody has in a place, out of the game. */
 export function belongingsOf(game: Game, place: string, kit?: WorldKitId | null): Belongings {
-  const def = (id: string) => furnitureDefOf<ThingDef>(game, id);
+  const def = (id: string): ThingDef | undefined => {
+    const known = furnitureDefOf<ThingDef>(game, id);
+    const design = known ? undefined : draftIn(game.world)?.extra?.get(id);
+    return known ?? (design && { id, slot: 'design', name: design.name, design });
+  };
   return belongings(
     game.world,
     place,

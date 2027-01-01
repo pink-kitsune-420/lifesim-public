@@ -1,10 +1,11 @@
-import { belongingsOf, draftIn, layoutStamp, type Belongings, type StandingPiece } from './arranged-room';
+import { belongingsOf, draftIn, layoutStamp, poseOf, type Belongings, type StandingPiece } from './arranged-room';
 import { madeSize, spinParts } from './facing';
 import {
   designOf,
   designStamp,
   furnitureBookOf,
   furnitureDefOf,
+  fromPiece,
   furnitureLabel,
   type FurnitureBook,
   applyCollisionWear,
@@ -734,6 +735,8 @@ export interface RoomNow {
   unplaced: readonly Unplaced[];
   lifted: readonly PlacedProp[];
   doors: readonly { x: number; z: number }[];
+  /** How far inside that size the walls begin. */
+  inset: number;
 }
 
 /** Project a RoomDef + FloorplanRoom into a bounded walkable meter-space InteriorZone. */
@@ -2079,7 +2082,44 @@ export class WorldController {
   /** Parked vehicles, dropped things, cut trees and so on around the player. */
   getLooseThings(): readonly LooseThing[] {
     const lifted = this.liftedThings();
-    return lifted.length ? [...this.fallingAbout(), ...lifted] : this.fallingAbout();
+    const list = this.carriedAlong(this.fallingAbout());
+    return lifted.length ? [...list, ...lifted] : list;
+  }
+  /** Out from under what was put down where they stand: the nearest free spot in the same room. */
+  standClear(): void {
+    const room = this.getRoomNow();
+    const me = this.player;
+    if (!room || me.posture !== 'stand') return;
+    const r = this.playerRadius();
+    const free = (x: number, z: number) => {
+      if (this.outside.active) return !this.outside.open.blocked(x, z, r, room.mid.y);
+      const at = this.zone.clampPosition(x, z, r);
+      return Math.hypot(at.x - x, at.z - z) < 1e-4;
+    };
+    if (free(me.x, me.z)) return;
+    const [w, d] = [room.w / 2 - r, room.d / 2 - r];
+    for (let far = 0.15; far < Math.hypot(room.w, room.d); far += 0.15)
+      for (let i = 0; i < 24; i++) {
+        const a = (i / 24) * Math.PI * 2;
+        const [x, z] = [me.x + Math.sin(a) * far, me.z + Math.cos(a) * far];
+        if (Math.abs(x - room.mid.x) > w || Math.abs(z - room.mid.z) > d || !free(x, z)) continue;
+        Object.assign(me, { x, z, vx: 0, vz: 0 });
+        if (this.outside.active) Object.assign(this.outside, { x, z });
+        return;
+      }
+  }
+  /** What lies on furniture that is being moved about, where that is now. */
+  private carriedAlong(list: readonly LooseThing[]): readonly LooseThing[] {
+    const draft = draftIn(this.game.world);
+    if (!draft?.piles?.size || !draft.mid) return list;
+    const { mid } = draft;
+    return list.map((t) => {
+      const on = draft.piles!.get(t.id);
+      const pose = on && poseOf(draft, on.piece);
+      if (!on || !pose) return t;
+      const at = fromPiece({ ...pose, x: mid.x + pose.x, z: mid.z + pose.z }, on.x, on.z);
+      return { ...t, ...at, y: on.y, yawRad: ((pose.turn + on.turn) * Math.PI) / 180 };
+    });
   }
   private fallingAbout(): readonly LooseThing[] {
     const list = this.lyingAbout();
@@ -4090,13 +4130,15 @@ export class WorldController {
     this.zone = games.length ? { ...zone, stations: [...zone.stations, ...games] } : zone;
   }
 
+  private roomNow: { from: object; room: string; now: RoomNow } | null = null;
   /** The room the player is in, with what stands in it. Null out of doors. */
   getRoomNow(): RoomNow | null {
     if (!this.outside.active) {
       const { plan, room, portals } = this.zone;
       if (!plan) return null;
+      if (this.roomNow?.from === plan) return this.roomNow.now;
       const { x, z, w, d } = plan.floor;
-      return {
+      const now: RoomNow = {
         place: this.game.player.location,
         room: room.id,
         name: room.name,
@@ -4108,7 +4150,10 @@ export class WorldController {
         unplaced: plan.unplaced ?? [],
         lifted: plan.lifted ?? [],
         doors: portals.map((p) => ({ x: p.x - x, z: p.z - z })),
+        inset: 0.02,
       };
+      this.roomNow = { from: plan, room: room.id, now };
+      return now;
     }
     const { open } = this.outside;
     const at = open.buildingAt(this.player.x, this.player.z, this.player.y);
@@ -4117,6 +4162,7 @@ export class WorldController {
     const place = at?.room.placeId;
     if (!at || !has || !place) return null;
     const { room } = at;
+    if (this.roomNow?.from === has && this.roomNow.room === room.roomId) return this.roomNow.now;
     const mid = { x: (room.minX + room.maxX) / 2, y: room.floorY, z: (room.minZ + room.maxZ) / 2 };
     const here = <T extends { roomId: string }>(list: readonly T[] | undefined): T[] => (list ?? []).filter((p) => p.roomId === room.roomId);
     const flip = at.obj?.blueprint?.front === 'north' ? -1 : 1;
@@ -4124,7 +4170,7 @@ export class WorldController {
     const doors = built
       ? (built.doorsByRoom.get(room.roomId) ?? []).map((p) => ({ x: at.obj!.x + flip * p.x, z: at.obj!.z + flip * p.z }))
       : open.near(mid.x, mid.z, 20).flatMap((c) => c.houseDoors ?? []);
-    return {
+    const now: RoomNow = {
       place,
       room: room.roomId,
       name: room.roomName,
@@ -4136,11 +4182,15 @@ export class WorldController {
       unplaced: here(has.unplaced),
       lifted: here(has.lifted),
       doors: doors.filter(inside).map((p) => ({ x: p.x - mid.x, z: p.z - mid.z })),
+      // Half the thickness of the walls of a house that was built.
+      inset: built ? 0.02 : 0.12,
     };
+    this.roomNow = { from: has, room: room.roomId, now };
+    return now;
   }
   private labelOf(id: string): string | undefined {
     const def = furnitureDefOf<{ id: string; slot: string; name: string }>(this.game, id);
-    return def && furnitureLabel(this.game, id, def.name);
+    return def ? furnitureLabel(this.game, id, def.name) : draftIn(this.game.world)?.extra?.get(id)?.name;
   }
   /** Pieces that belong in the room the player is in but find no room there. */
   getUnplaced(): readonly Unplaced[] {

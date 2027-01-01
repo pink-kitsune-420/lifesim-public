@@ -910,7 +910,9 @@ export class StreetScene {
       Math.abs(cam.z - lr.cz) < 0.05 &&
       Math.abs(target.x - lr.tx) < 0.05 &&
       Math.abs(target.y - lr.ty) < 0.05 &&
-      Math.abs(target.z - lr.tz) < 0.05
+      Math.abs(target.z - lr.tz) < 0.05 &&
+      // Somebody may have moved or brought something in while nobody took a step.
+      ![...this.nearMeshes.values()].some((e) => e.interior !== (e.o.lod?.interiorBuilder?.() ?? null))
     )
       return false;
     this.lastReveal = { cx: cam.x, cy: cam.y, cz: cam.z, tx: target.x, ty: target.y, tz: target.z, v: this.chunksVersion, whole, cutaway, occlude };

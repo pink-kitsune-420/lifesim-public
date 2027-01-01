@@ -92,6 +92,7 @@
   import { mouthOf, otherStorey, progress } from '../../lib/world/stairs';
   import { cutBetween, nearEdge, paintOpenings, paintStair, paintStorey } from './paint-stairs-2d';
   import { StreetState } from '../../lib/world/street.svelte';
+  import type { Ray } from '../../lib/world/room-arrange';
   import type { LooseThing } from '../../lib/world/street-things';
   import { HIP_HEIGHT, rideLook, type RideSpec } from '../../lib/world/vehicles';
   import { footprint, lookedInto, onDeckToWorld, reachOf, sideInTheWay, type Deck } from '../../lib/world/decks';
@@ -594,7 +595,24 @@
     return unturnPoint(at.x, at.z, turn);
   }
 
+  /** The line of sight through a point on the picture, out of where it is at two heights. */
+  function rayAt(e: PointerEvent): Ray | null {
+    if (!canvasEl) return null;
+    const rect = canvasEl.getBoundingClientRect();
+    const [px, py] = [e.clientX - rect.left, e.clientY - rect.top];
+    const floor = worldCtrl?.getPlayer().y ?? 0;
+    const [low, high] = [under(px, py, floor), under(px, py, floor + 4)];
+    return { from: { x: high.x, y: floor + 4, z: high.z }, to: { x: low.x - high.x, y: -4, z: low.z - high.z } };
+  }
+
   function handlePointerMove(e: PointerEvent) {
+    if (street.arrange.dragging) {
+      if (pinch(e)) return street.arrange.drop();
+      const ray = rayAt(e);
+      if (ray) street.arrange.move(ray);
+      dirty = true;
+      return;
+    }
     if (!canvasEl || pinch(e) || moveDrag(e)) return;
     const rect = canvasEl.getBoundingClientRect();
     const px = e.clientX - rect.left;
@@ -637,6 +655,10 @@
     const rect = canvasEl.getBoundingClientRect();
     const px = e.clientX - rect.left;
     const py = e.clientY - rect.top;
+    if (street.arrange.active) {
+      dirty = true;
+      return street.arrange.miss();
+    }
     if (street.build.active && street.build.cursor) {
       const p = under(px, py, street.build.cursor.worldY);
       street.build.setPointer(p.x, p.z);
@@ -1119,7 +1141,9 @@
       worldCtrl.setTalk(talkingWith);
 
       if (held && held.keys !== keysNow()) held = null;
-      const walk = computeWalkMoveVector(keysHeld, joystickVec, held ? -held.heading : (-turn * Math.PI) / 2 - offSquare());
+      const looking = held ? -held.heading : (-turn * Math.PI) / 2 - offSquare();
+      street.arrange.heading = looking;
+      const walk = computeWalkMoveVector(keysHeld, joystickVec, looking);
       if (turning && !swing) {
         takeOver();
         lookFrom(heading() + turning * rawDt * 1.9, false);
@@ -3930,6 +3954,7 @@
   let forgetUnplaced = () => {};
   onDestroy(() => {
     forgetUnplaced();
+    street.arrange.leave(worldCtrl);
     unsubPerfPresets2D?.();
     unsubChoreo?.();
     unregChoreoProbe?.();
@@ -3967,14 +3992,23 @@
     onpointermove={handlePointerMove}
     onpointerdown={(e) => {
       fingers.down(e);
+      const ray = street.arrange.active && e.button === 0 ? rayAt(e) : null;
+      if (ray && street.arrange.down(ray)) {
+        canvasEl?.setPointerCapture(e.pointerId);
+        dragged = true;
+        dirty = true;
+        return;
+      }
       startDrag(e);
     }}
     onpointerup={(e) => {
       fingers.up(e);
+      street.arrange.drop();
       endDrag();
     }}
     onpointercancel={(e) => {
       fingers.up(e);
+      street.arrange.drop();
       endDrag();
     }}
     oncontextmenu={(e) => e.preventDefault()}

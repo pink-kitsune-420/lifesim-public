@@ -26,6 +26,8 @@
   import NeedPop from './NeedPop.svelte';
   import Pause from './Pause.svelte';
   import PersonPop from './PersonPop.svelte';
+  import { typingIn } from '../lib/keys';
+  import { arranger } from '../lib/world/room-arrange.svelte';
   import PlacePop from './PlacePop.svelte';
   import PlayGuideBar from './PlayGuideBar.svelte';
   import MorningSummaryBanner from './MorningSummaryBanner.svelte';
@@ -137,6 +139,8 @@
     // Native modal dialogs own keyboard input even when a just-used
     // action button has disappeared and focus briefly lands on the body.
     if (e.defaultPrevented || e.repeat || !session.game || document.querySelector('dialog:modal')) return;
+    // Esc lets go of the furniture first, and only then is it for the menu.
+    if (!modalOpen && !ui.pop && !e.ctrlKey && !e.metaKey && !e.altKey && !typingIn(e.target) && arranger.press(e)) return;
     if (
       isWalkableWorldMode(ui.worldViewMode) &&
       !modalOpen &&
@@ -304,8 +308,10 @@
     </div>
   {/if}
   <div class="chrome-wrap" inert={modalOpen} aria-hidden={modalOpen ? 'true' : undefined}>
-    <PlayGuideBar />
-    <MorningSummaryBanner />
+    {#if !arranger.active}
+      <PlayGuideBar />
+      <MorningSummaryBanner />
+    {/if}
   </div>
   {#if perfEnabled}
     <PerfOverlay />

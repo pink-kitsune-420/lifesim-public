@@ -195,7 +195,13 @@ describe('a design in a house somebody built', () => {
       world.flags.furnitureRooms = { 'built.test': { [bench.id]: room.roomId } };
       const def = { id: bench.id, slot: 'decor', name: bench.name, design: bench };
       const row = { id: bench.id, label: bench.name, roomId: room.roomId, def };
-      const made = furnishHouse(world, house, look, 0, belongings(world, 'built.test', [row], () => undefined));
+      const made = furnishHouse(
+        world,
+        house,
+        look,
+        0,
+        belongings(world, 'built.test', [row], () => undefined),
+      );
       expect(made.unplaced ?? []).toEqual([]);
       const seats = made.stations.filter((s) => s.label === 'Bench');
       expect(seats.length).toBeGreaterThan(0);

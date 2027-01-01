@@ -3,11 +3,17 @@
   import type { ActionView } from '../lib/shortcuts';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
+  import { arranger } from '../lib/world/room-arrange.svelte';
   import OptionRow from './OptionRow.svelte';
   import Pop from './Pop.svelte';
 
   let { view }: { view: ActionView } = $props();
 
+  /** Why this room can't be arranged, or null. */
+  const no = $derived.by(() => {
+    session.version;
+    return arranger.ready ? arranger.whyNot() : null;
+  });
   const v = $derived.by(() => {
     session.version;
     const g = session.game!;
@@ -32,6 +38,19 @@
       {#each v.here as o (o.key)}<li><OptionRow option={o} /></li>{/each}
     </ul>
   {/if}
+  {#if arranger.ready}
+    <button
+      class="all"
+      data-testid="place-arrange"
+      disabled={no !== null}
+      onclick={() => {
+        arranger.start();
+        ui.close();
+      }}
+    >
+      Arrange this room{#if no}<small>{no}</small>{/if}
+    </button>
+  {/if}
   <button class="all" onclick={(e) => ui.open('act', e.currentTarget)}>Everything here <span aria-hidden="true">›</span></button>
 </Pop>
 
@@ -53,6 +72,14 @@
     padding: 0;
     display: grid;
     gap: 0.4rem;
+  }
+  .all + .all {
+    margin-top: 0.4rem;
+  }
+  .all small {
+    display: block;
+    font-weight: 400;
+    color: var(--muted);
   }
   .all {
     width: 100%;

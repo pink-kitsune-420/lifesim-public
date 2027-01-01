@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { BUNDLED_MODS, DEFAULT_MODS, modsForSetting, worldMapChunkDb } from '@lifesim/bundled';
 import { Game, loadMods } from '@lifesim/engine';
+import { plainPiece, setDraft } from '../src/lib/world/arranged-room';
 import { boxJoins } from '../src/lib/world/box-joins';
 import { OpenWorld } from '../src/lib/world/open-world';
 import { createWorldMaterials } from '../src/lib/world/prop-mesh';
@@ -10,6 +11,7 @@ import { emblemOf, hasStreetSigns, signLook, streetSignPost } from '../src/lib/w
 import { StreetScene } from '../src/lib/world/street-scene';
 import { alongRide } from '../src/lib/world/teams';
 import { RIDES } from '../src/lib/world/vehicles';
+import { WorldController } from '../src/lib/world/world-controller';
 
 const start = (setting: string) => {
   const { content } = loadMods(BUNDLED_MODS, modsForSetting(BUNDLED_MODS, setting, DEFAULT_MODS, DEFAULT_MODS));
@@ -143,6 +145,34 @@ describe('a house in front of what you drive', () => {
     // And with a house its smoke goes.
     expect(street.stands(house.x, house.z)).toBe(false);
     expect(street.stands(me.x, me.z)).toBe(true);
+    street.dispose();
+    mats.dispose();
+  });
+});
+
+describe('the inside of a town home', () => {
+  it('is drawn again when a room is arranged, though nobody takes a step', () => {
+    const game = start('city');
+    const ctrl = new WorldController(game);
+    const mats = createWorldMaterials({ cel: true, ink: '#24242c' });
+    const street = new StreetScene(mats);
+    const { place, room, mid, w, d, standing } = ctrl.getRoomNow()!;
+    const open = ctrl.getOpenWorld();
+    street.update(open, mid.x, mid.z);
+    const [cam, at] = [new THREE.Vector3(mid.x, mid.y + 9, mid.z + 6), new THREE.Vector3(mid.x, mid.y + 1, mid.z)];
+    const drawn = () => {
+      for (let i = 0; i < 20 && street.revealPlayer(cam, at); i++);
+      const ids: string[] = [];
+      street.group.traverse((o) => void (o instanceof THREE.Mesh && ids.push(o.geometry.uuid)));
+      return ids.join();
+    };
+    const first = drawn();
+    expect(drawn()).toBe(first);
+    setDraft(game.world, { place, room, arrangement: { w, d, pieces: standing.slice(1).map(plainPiece) }, lifted: new Map() });
+    const second = drawn();
+    expect(second).not.toBe(first);
+    expect(drawn()).toBe(second);
+    setDraft(game.world, null);
     street.dispose();
     mats.dispose();
   });

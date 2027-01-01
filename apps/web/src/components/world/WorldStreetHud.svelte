@@ -1,5 +1,6 @@
 <script lang="ts">
   import AnimalCare from './AnimalCare.svelte';
+  import ArrangeHud from './ArrangeHud.svelte';
   import BuildHud from './BuildHud.svelte';
   import FightHud from './FightHud.svelte';
   import DrawingHud from './DrawingHud.svelte';
@@ -57,7 +58,7 @@
 </script>
 
 {#if street.wall.at}<DrawingHud wall={street.wall} />{/if}
-<div class="reach">
+<div class="reach" class:arranging={street.arrange.active}>
   <LiveInteractionHud />
   {#if !street.fight.view}
     <div class="street-bar" data-over-stage class:above={street.craft || street.drone} role="group" aria-label="Getting around">
@@ -216,14 +217,14 @@
     </div>
   {/if}
   <FishingHud angling={street.angling} />
-  {#if street.fight.view}<FightHud fight={street.fight} />{:else if street.build.active}<BuildHud {street} />{:else if street.tense}<TensePanel
+  {#if street.fight.view}<FightHud fight={street.fight} />{:else if street.arrange.active}<ArrangeHud />{:else if street.build.active}<BuildHud
       {street}
-    />{:else if street.magic}<SpellBook {street} />{:else if street.putting}<PutPicker {street} />{:else if street.caring}<AnimalCare
+    />{:else if street.tense}<TensePanel {street} />{:else if street.magic}<SpellBook {street} />{:else if street.putting}<PutPicker
       {street}
-    />{:else if street.held}<HeldPanel {street} />{/if}
+    />{:else if street.caring}<AnimalCare {street} />{:else if street.held}<HeldPanel {street} />{/if}
   <div class="prompts" class:wide={!!street.held} data-over-stage>
     {#if notice}<div class="notice" role="status">{notice}</div>{/if}
-    {#each street.build.active || street.wall.at || street.putting || street.caring || street.magic || street.fight.view || street.tense || street.angling.view || hasLive ? [] : prompts as thing (thing.id)}
+    {#each street.build.active || street.arrange.active || street.wall.at || street.putting || street.caring || street.magic || street.fight.view || street.tense || street.angling.view || hasLive ? [] : prompts as thing (thing.id)}
       <div class="prompt" data-testid={thing.kind === 'door' || thing.kind === 'station' ? `world-${thing.kind}-prompt` : 'world-prompt'}>
         <span>
           <strong>{thing.label}</strong>
@@ -436,5 +437,9 @@
       position: static;
       max-width: 100%;
     }
+  }
+  .reach.arranging {
+    left: 0.5rem;
+    right: 0.5rem;
   }
 </style>

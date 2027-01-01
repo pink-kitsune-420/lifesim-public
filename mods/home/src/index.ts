@@ -31,7 +31,7 @@ import {
 } from '@lifesim/mod-core-life';
 
 import { designsLeft, registerArranging } from './arrange';
-import { canFurnishPlace, DESIGN_COST, furnitureAt, type FurnitureDef } from './placed';
+import { canFurnishPlace, DESIGN_COST, furnitureAt, type FurnitureDef, MAX_DESIGNS } from './placed';
 
 export { externalFurnitureById, externalFurnitureOf, registerExternalFurniture, unregisterExternalFurniture };
 export { DESIGN_COST, furnitureAt, type FurnitureDef };
@@ -257,7 +257,6 @@ export function scrapDesign(game: Game, id: string): { ok: boolean; message: str
   game.emit('home.design.remove', { id });
   return { ok: true, message: `Scrapped ${own.design.name}.` };
 }
-const MAX_DESIGNS = 60;
 
 export function registerFurniture(api: ModApi, def: FurnitureDef, label: string, price: number, description: string): void {
   api.registry<FurnitureDef>('furniture').add(def);

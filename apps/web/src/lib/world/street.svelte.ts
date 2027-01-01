@@ -86,6 +86,7 @@ import { heldNow, type HeldNow } from './held-here';
 import { CLIMB, galeTrees, treeCare } from './cut-trees';
 import { BUILD_HAND, cargoCare, DRAW, houseCare, landAhead, workMotion } from './house-site';
 import { HouseBuildState } from './house-build.svelte';
+import { arranger } from './room-arrange.svelte';
 import { bedCare, bedWants, groundCare, savedBed } from './growing';
 import { shortActorLabel } from '../../components/world/world-stage-state';
 import { Trail } from './leave-marks';
@@ -350,6 +351,8 @@ export class StreetState {
       this.insideRooms = [];
     }
     this.build.update(ctrl);
+    // The stage with words and pictures has nowhere to drag things about.
+    if (!this.everything) this.arrange.update(ctrl);
     const me = ctrl.getPlayer();
     const area = ctrl.isOutside ? (ctrl.getOpenAirHere()?.label ?? ctrl.getOpenWorld().areaAt(me.x, me.z)) : null;
     if (this.area !== area) this.area = area;
@@ -1474,6 +1477,7 @@ export class StreetState {
   /** X held near someone, and the numbers when there is something to decide. True when the key was one of these. */
   press(e: KeyboardEvent): boolean {
     if (this.fight.view) return false;
+    if (this.arrange.press(e)) return true;
     if (this.build.press(e, this.ctrl ?? undefined)) return true;
     const k = e.key.toLowerCase();
     if (k === 'h' && !e.repeat && this.ctrl?.isOutside) {
@@ -1713,6 +1717,8 @@ export class StreetState {
   /** Drawing on walls and signs. */
   readonly wall = new WallState();
   readonly build = new HouseBuildState();
+  /** Arranging the room one is in. */
+  readonly arrange = arranger;
   /** Cast a line; or, where that is chosen and not played, do the next thing about it. */
   private async fish(i: Interactable): Promise<void> {
     if (this.busy || !this.ctrl) return;

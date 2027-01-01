@@ -120,6 +120,7 @@
   import { adriftBody, fightBody, outOf, type FightBody } from '../lib/world/fight-body';
   import { Tackle3D } from '../lib/world/tackle-3d';
   import { Fields3D } from '../lib/world/fields-3d';
+  import type { Ray } from '../lib/world/room-arrange';
   import { LooseThings3D } from '../lib/world/loose-things-3d';
   import { ShadowsBelow } from '../lib/world/shadows-below';
   import { OWN_DRONE } from '../lib/world/drones';
@@ -1730,12 +1731,25 @@
     return best;
   }
 
+  /** The line of sight through a point on the picture. */
+  function rayAt(e: PointerEvent): Ray | null {
+    if (!canvasEl || !perspCam || !orthoCam) return null;
+    const rect = canvasEl.getBoundingClientRect();
+    const at = new THREE.Vector2(
+      ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+      1 - ((e.clientY - rect.top) / Math.max(1, rect.height)) * 2,
+    );
+    sight.setFromCamera(at, cameraMode === 'isometric-25d' ? orthoCam : perspCam);
+    return { from: { ...sight.ray.origin }, to: { ...sight.ray.direction } };
+  }
+
   function handleCanvasClick(e: MouseEvent) {
     if (dragMoved || !canvasEl || !perspCam || !orthoCam || !worldCtrl || worldCtrl.getDrone()) return;
     const rect = canvasEl.getBoundingClientRect();
     const clickX = e.clientX - rect.left;
     const clickY = e.clientY - rect.top;
     const activeCam = cameraMode === 'isometric-25d' ? orthoCam : perspCam;
+    if (street.arrange.active) return street.arrange.miss();
     if (street.build.active && street.build.cursor) {
       const ndcX = (clickX / Math.max(1, rect.width)) * 2 - 1;
       const ndcY = -(clickY / Math.max(1, rect.height)) * 2 + 1;
@@ -2273,6 +2287,7 @@
         camCtrl.setOptions({ yawRad: cur + diff * (1 - Math.exp(-rawDt * 4)) });
       }
       const camYaw = camCtrl.getOptions().yawRad;
+      street.arrange.heading = camYaw;
       const walk = computeWalkMoveVector(keysHeld, joystickVec, camYaw);
       const isFpv = cameraMode === 'first-person';
       const tStep0 = perfProfiler.begin('sim.step');
@@ -3192,6 +3207,7 @@
   let forgetUnplaced = () => {};
   onDestroy(() => {
     forgetUnplaced();
+    street.arrange.leave(worldCtrl);
     clearBuildPreview();
     unsubPerfPresets3D();
     unsubChoreo?.();
@@ -3321,6 +3337,14 @@
         onclick={handleCanvasClick}
         onpointerdown={(e) => {
           fingers.down(e);
+          if (street.arrange.active && e.button === 0) {
+            const ray = rayAt(e);
+            if (ray && street.arrange.down(ray)) {
+              e.currentTarget.setPointerCapture?.(e.pointerId);
+              dragMoved = true;
+              return;
+            }
+          }
           dragging = true;
           dragMoved = false;
           hoveredTarget = null;
@@ -3332,8 +3356,14 @@
             camCtrl.applyLookDelta(e.movementX, e.movementY);
             return;
           }
+          if (street.arrange.dragging && !fingers.pinched) {
+            const ray = rayAt(e);
+            if (ray) street.arrange.move(ray);
+            return;
+          }
           const pinch = fingers.move(e);
           if (pinch !== null) {
+            street.arrange.drop();
             dragMoved = true;
             zoomBy(1 / pinch);
             return;
@@ -3379,12 +3409,14 @@
         }}
         onpointerup={(e) => {
           fingers.up(e);
+          street.arrange.drop();
           dragging = false;
           if (e.currentTarget.hasPointerCapture?.(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
           snapIsoYaw();
         }}
         onpointercancel={(e) => {
           fingers.up(e);
+          street.arrange.drop();
           dragging = false;
           snapIsoYaw();
         }}

@@ -45,3 +45,6 @@ export function canFurnishPlace(game: Game, who: Id, placeId: Id): boolean {
   const bizMap = (game.world.flags.businesses as { businesses?: Record<string, { placeId?: Id; ownerId?: Id }> } | undefined)?.businesses ?? {};
   return Object.values(bizMap).some((b) => b.placeId === placeId && (!b.ownerId || b.ownerId === who));
 }
+
+/** How many designs a life can hold. */
+export const MAX_DESIGNS = 60;

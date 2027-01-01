@@ -45,6 +45,7 @@
   import { designOfRecord } from '../lib/creator/furniture-edit';
   import { needsRoom, type Unplaced } from '../lib/world/furniture-parts';
   import { designPicture } from '../lib/world/furniture-picture';
+  import { arranger } from '../lib/world/room-arrange.svelte';
   import { unplacedHere } from '../lib/world/unplaced';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
@@ -75,6 +76,17 @@
     return () => clearInterval(t);
   });
   onDestroy(() => offAssets());
+  /** Why the room can't be arranged from here, or null. */
+  const arrangeNo = $derived.by(() => {
+    session.version;
+    arranger.ready;
+    return arranger.whyNot();
+  });
+  function startArranging() {
+    const no = arranger.start();
+    if (no) note = no;
+    else ui.close();
+  }
 
   $effect(() => {
     tab = initialTab;
@@ -702,6 +714,11 @@
       </section>
     {:else if tab === 'furnish'}
       <section class="sp-section">
+        {#if arrangeNo === null}
+          <button type="button" class="act-btn primary" data-testid="arrange-room" onclick={startArranging}>Arrange this room</button>
+        {:else}
+          <p class="empty">{arrangeNo}</p>
+        {/if}
         <h3 class="sub-head">Ready to Place ({data.readyFurn.length})</h3>
         {#if data.readyFurn.length === 0}
           <p class="empty">Buy furniture or kitchen appliances at the Furniture Shop to place them in your rooms.</p>

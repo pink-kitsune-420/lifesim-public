@@ -15,15 +15,17 @@ import {
   ownedDesigns,
   pay,
   readArrangement,
+  readFurnitureDesign,
   roomFurniture,
   roomLayout,
   roomsOfPlace,
   sandboxRulesOf,
   vehicleCargoSummary,
+  type FurnitureDesign,
   type MovedPile,
   type RoomArrangement,
 } from '@lifesim/mod-core-life';
-import { canFurnishPlace, DESIGN_COST, furnitureAt, type FurnitureDef } from './placed';
+import { canFurnishPlace, DESIGN_COST, furnitureAt, MAX_DESIGNS, type FurnitureDef } from './placed';
 
 /** World option: where one may arrange rooms. */
 export const ARRANGE_WHERE = 'home.arrange-where';
@@ -103,7 +105,13 @@ function onHand(game: Game, who: Id, placeId: Id, id: string): { count: number; 
   ];
 }
 
-export function arrangeBill(game: Game, who: Id, placeId: Id, roomId: string, next: RoomArrangement | null): ArrangeBill {
+/** How many of a bought thing are at hand: carried, in the home stash, or in a vehicle outside. */
+export const atHand = (game: Game, who: Id, placeId: Id, id: string): number => onHand(game, who, placeId, id).reduce((sum, h) => sum + h.count, 0);
+
+/** Designs an arrangement brings along that aren't in this life yet, by id. */
+export type DesignsAlong = Readonly<Record<string, FurnitureDesign>>;
+
+export function arrangeBill(game: Game, who: Id, placeId: Id, roomId: string, next: RoomArrangement | null, along: DesignsAlong = {}): ArrangeBill {
   const now = countOf(
     roomFurniture(game, placeId)
       .filter((f) => f.roomId === roomId)
@@ -117,11 +125,13 @@ export function arrangeBill(game: Game, who: Id, placeId: Id, roomId: string, ne
   for (const [id, n] of want) {
     const more = n - (now.get(id) ?? 0);
     if (more <= 0) continue;
-    if (!furnitureDefOf<FurnitureDef>(game, id, age)) {
+    const fresh = Object.hasOwn(along, id) ? along[id] : undefined;
+    const known = furnitureDefOf<FurnitureDef>(game, id, age);
+    if (!known && !fresh) {
       bill.unknown.push(id);
       continue;
     }
-    const design = Object.hasOwn(ownedDesigns(game.world), id) ? ownedDesigns(game.world)[id]!.design : undefined;
+    const design = Object.hasOwn(ownedDesigns(game.world), id) ? ownedDesigns(game.world)[id]!.design : known ? undefined : fresh;
     const paidDesigns = game.content.worldOptions.has(DESIGN_COST) && game.option<string>(DESIGN_COST) === 'paid';
     const have = design ? designsLeft(game, id) : onHand(game, who, placeId, id).reduce((sum, h) => sum + h.count, 0);
     const price = design
@@ -131,7 +141,7 @@ export function arrangeBill(game: Game, who: Id, placeId: Id, roomId: string, ne
       : (externalFurnitureById(id, age)?.price ?? game.content.items.get(id)?.price ?? 0);
     const fetched = Math.min(more, have);
     const each = free ? 0 : price;
-    bill.lines.push({ id, label: furnitureLabel(game, id, id), more, fetched, each });
+    bill.lines.push({ id, label: furnitureLabel(game, id, design?.name ?? id), more, fetched, each });
     bill.total += (more - fetched) * each;
   }
   for (const [id, n] of now) if (n > (want.get(id) ?? 0)) bill.packed[id] = n - (want.get(id) ?? 0);
@@ -149,6 +159,7 @@ export function arrangeRoom(
   roomId: string,
   next: RoomArrangement | null,
   piles: readonly MovedPile[] = [],
+  along: DesignsAlong = {},
 ): { ok: boolean; message: string } {
   const no = whyNotArrange(game, who, placeId);
   if (no) return { ok: false, message: no };
@@ -161,10 +172,21 @@ export function arrangeRoom(
   }
   const { arrangement } = readArrangement(next);
   if (!arrangement) return { ok: false, message: 'This is not an arranged room.' };
-  const bill = arrangeBill(game, who, placeId, roomId, arrangement);
+  const designs: Record<string, FurnitureDesign> = {};
+  for (const [id, raw] of Object.entries(along)) {
+    const { design } = readFurnitureDesign(raw, furnitureBookOf(game.content));
+    if (design?.id === id) designs[id] = design;
+  }
+  const bill = arrangeBill(game, who, placeId, roomId, arrangement, designs);
   if (bill.unknown.length) return { ok: false, message: `This world has no ${bill.unknown.join(', ')}.` };
   if (bill.total > 0 && game.content.stats.has('money') && game.stat(who, 'money') < bill.total)
     return { ok: false, message: `This costs ${money(bill.total)}, and you have ${money(game.stat(who, 'money'))}.` };
+
+  const fresh = bill.lines.filter(
+    (l) => !Object.hasOwn(ownedDesigns(game.world), l.id) && !furnitureDefOf(game, l.id) && Object.hasOwn(designs, l.id),
+  );
+  if (fresh.length && Object.keys(ownedDesigns(game.world)).length + fresh.length > MAX_DESIGNS)
+    return { ok: false, message: `A life can hold ${MAX_DESIGNS} designs. Scrap one first.` };
 
   const general = homeContainerId(placeId, 'general');
   const standing = roomFurniture(game, placeId).filter((f) => f.roomId === roomId);
@@ -180,13 +202,15 @@ export function arrangeRoom(
   for (const line of bill.lines) {
     const own = Object.hasOwn(ownedDesigns(game.world), line.id) ? ownedDesigns(game.world)[line.id] : undefined;
     const bought = line.more - line.fetched;
+    const isFresh = fresh.includes(line);
+    if (isFresh) game.emit('home.design.add', { id: line.id, design: designs[line.id]!, paid: line.each, ...(bought > 1 ? { made: bought } : {}) });
     if (own && bought) {
       const made = own.made ?? 1;
       const paid = Math.round((own.paid * made + line.each * bought) / (made + bought));
       game.emit('home.design.add', { id: line.id, design: own.design, paid, made: made + bought });
     }
     for (let i = 0; i < line.more; i++) {
-      if (!own && i < line.fetched)
+      if (!own && !isFresh && i < line.fetched)
         onHand(game, who, placeId, line.id)
           .find((h) => h.count > 0)
           ?.take();
