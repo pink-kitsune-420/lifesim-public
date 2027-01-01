@@ -1,6 +1,6 @@
 import { placesOn, type FurnitureUse } from '@lifesim/bundled';
 import type { RoomSpotDef } from '@lifesim/engine';
-import { kindOfUse, servesAs, usesFor } from './furniture-parts';
+import { hipsOn, kindOfUse, servesAs, usesFor } from './furniture-parts';
 import type { PropKind } from './prop-parts';
 import type { PlacedProp } from './scene-plan';
 import type { ActPlace } from './player-act';
@@ -109,11 +109,12 @@ function nearest(kinds: readonly PropKind[], side: Side, at: Point, props: reado
           const deep = ((u.turns ?? 0) % 2 ? u.w : u.d) / 2 + GAP;
           const n = side === 'on' ? placesOn(u) : Math.max(1, Math.floor(wide / 0.72));
           const out = side === 'on' ? 0 : side === 'front' ? deep : -deep;
+          const mid = side === 'on' ? hipsOn(u) : u;
           return Array.from({ length: n }, (_, i) => {
             const k = ((i + 0.5) / n - 0.5) * wide;
             return {
-              x: prop.x + u.x + Math.sin(yaw) * out + Math.cos(yaw) * k,
-              z: prop.z + u.z + Math.cos(yaw) * out - Math.sin(yaw) * k,
+              x: prop.x + mid.x + Math.sin(yaw) * out + Math.cos(yaw) * k,
+              z: prop.z + mid.z + Math.cos(yaw) * out - Math.sin(yaw) * k,
               yaw: side === 'front' ? yaw + Math.PI : yaw,
               prop,
               use: u,

@@ -479,3 +479,16 @@ export function sync2DLayersTo3DActors(layers: readonly Layer[], existing: reado
     };
   });
 }
+
+// Something from My Library on its way to the 3D stage, and the stage as it was last left, so that it joins what was there.
+let waiting: string | null = null;
+let parked: Scene3DProject | null = null;
+export const offerProp = (libraryId: string): void => void (waiting = libraryId);
+export const propWaits = (): boolean => waiting !== null;
+export function takeProp(): string | null {
+  const id = waiting;
+  waiting = null;
+  return id;
+}
+export const parkScene3D = (project: Scene3DProject): void => void (parked = project);
+export const parkedScene3D = (): Scene3DProject | null => parked;

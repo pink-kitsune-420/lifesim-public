@@ -110,8 +110,11 @@ export interface FurniturePartDef {
   size: { w: number; h: number; d: number };
   options?: readonly PartOption[];
   recipe: readonly RecipeSolid[];
-  /** What it is for, unless a design says otherwise: where the top of the seat or board is, as a share of its height. */
-  gives?: { use: FurnitureUseKind; top?: number };
+  /**
+   * What it is for, unless a design says otherwise: where the top of the seat or board is, as a share of its height.
+   * `also`: what it is for as well while one of its options is on.
+   */
+  gives?: { use: FurnitureUseKind; top?: number; also?: Readonly<Record<string, FurnitureUseKind>> };
   /** What kind of material suits it. */
   likes?: string;
 }
@@ -267,8 +270,8 @@ export const FURNITURE_PARTS: readonly FurniturePartDef[] = [
     group: 'Surface',
     size: { w: 1.2, h: 0.035, d: 0.7 },
     likes: 'wood',
-    gives: { use: 'surface', top: 1 },
-    options: [flag('round', 'Round')],
+    gives: { use: 'surface', top: 1, also: { work: 'work' } },
+    options: [flag('round', 'Round'), flag('work', 'To work at')],
     recipe: [
       { s: 'box', w: [1], h: [1], d: [1], unless: 'round' },
       { s: 'cyl', w: [1], h: [1], d: [1], when: 'round' },
@@ -581,7 +584,7 @@ export const FURNITURE_STARTERS: readonly FurnitureStarterDef[] = [
   starter('desk', 'Desk', ['desk', 'writing desk', 'workstation'], KNOBS, [
     p('legs', [0, 0, 0], [1.26, 0.71, 0.58], 'wood'),
     p('drawers', [0.42, 0.25, 0], [0.36, 0.46, 0.54], 'wood', { trim: 'trim', opts: { n: 3 } }),
-    p('top', [0, 0.71, 0], [1.35, 0.035, 0.66], 'wood'),
+    p('top', [0, 0.71, 0], [1.35, 0.035, 0.66], 'wood', { opts: { work: true } }),
   ]),
   starter('bookcase', 'Bookcase', ['bookcase', 'bookshelf', 'shelf', 'shelves', 'rack'], WOOD, [
     p('shelves', [0, 0, 0], [0.95, 1.8, 0.32], 'wood', { opts: { n: 5 } }),
@@ -763,9 +766,10 @@ export function designUses(design: FurnitureDesign, book: FurnitureBook = BUILTI
   if (design.uses) return design.uses;
   const out: FurnitureUse[] = [];
   for (const part of design.parts) {
-    const gives = book.part(part.kind)?.gives;
+    const def = book.part(part.kind);
+    const gives = def?.gives;
     if (!gives) continue;
-    const use: FurnitureUse = {
+    const at: FurnitureUse = {
       kind: gives.use,
       x: part.x,
       y: part.y + part.h * (gives.top ?? 1),
@@ -774,8 +778,11 @@ export function designUses(design: FurnitureDesign, book: FurnitureBook = BUILTI
       d: part.d,
       ...(part.turns ? { turns: part.turns } : {}),
     };
-    out.push(use);
-    if (part.mirror) out.push({ ...use, x: -use.x, ...(use.turns && use.turns % 2 ? { turns: (4 - use.turns) as Turns } : {}) });
+    const more = Object.entries(gives.also ?? {}).filter(([option]) => optionOf(def, part, option) === true);
+    for (const kind of [gives.use, ...more.map(([, k]) => k)]) {
+      out.push({ ...at, kind });
+      if (part.mirror) out.push({ ...at, kind, x: -at.x, ...(at.turns && at.turns % 2 ? { turns: (4 - at.turns) as Turns } : {}) });
+    }
   }
   return out.slice(0, FURNITURE_LIMITS.uses);
 }
@@ -1009,6 +1016,9 @@ export function readFurniturePart(raw: unknown): { def: FurniturePartDef | null;
   }
   const gives = isObj(raw.gives) ? raw.gives : null;
   if (gives && !FURNITURE_USES.includes(gives.use as FurnitureUseKind)) problems.push(`gives.use must be one of ${FURNITURE_USES.join(', ')}`);
+  const also = Object.entries(isObj(gives?.also) ? gives.also : {});
+  for (const [option, use] of also)
+    if (!has(option) || !FURNITURE_USES.includes(use as FurnitureUseKind)) problems.push(`gives.also.${option} must be an option of it, with a use`);
   if (problems.length) return { def: null, problems };
   return {
     def: {
@@ -1018,7 +1028,15 @@ export function readFurniturePart(raw: unknown): { def: FurniturePartDef | null;
       size: { w: w!, h: h!, d: d! },
       ...(options.length ? { options } : {}),
       recipe,
-      ...(gives ? { gives: { use: gives.use as FurnitureUseKind, top: finite(gives.top, 0, 1) ?? 1 } } : {}),
+      ...(gives
+        ? {
+            gives: {
+              use: gives.use as FurnitureUseKind,
+              top: finite(gives.top, 0, 1) ?? 1,
+              ...(also.length ? { also: Object.fromEntries(also) as Record<string, FurnitureUseKind> } : {}),
+            },
+          }
+        : {}),
       ...(text(raw.likes, 40) ? { likes: text(raw.likes, 40) } : {}),
     },
     problems,
@@ -1124,7 +1142,7 @@ export const designWeight = (design: FurnitureDesign, book: FurnitureBook = BUIL
 // ------------------------------------------------------------------------------------------------- would it work?
 
 export interface DesignIssue {
-  id: 'floating' | 'off-ground' | 'tips' | 'seat-height' | 'no-seat' | 'door';
+  id: 'floating' | 'off-ground' | 'tips' | 'seat-height' | 'no-seat' | 'door' | 'body';
   /** In plain words. */
   text: string;
   /** Which part it is about. */
@@ -1143,7 +1161,8 @@ const GAP = 0.012;
 export function checkDesign(
   design: FurnitureDesign,
   book: FurnitureBook = BUILTIN_FURNITURE,
-  body: { seatHeightM?: number; doorW?: number; doorH?: number } = {},
+  /** `longM`: how long somebody is who can't sit on a seat, such as a centaur. */
+  body: { seatHeightM?: number; doorW?: number; doorH?: number; longM?: number } = {},
 ): DesignIssue[] {
   const out: DesignIssue[] = [];
   const solids = designSolids(design, book);
@@ -1165,6 +1184,10 @@ export function checkDesign(
       text: `It hangs ${cm(low)} above the floor.`,
       fix: { label: 'Set it on the floor', design: move(() => true, -low) },
     });
+
+  const uses = designUses(design, book);
+  if (body.longM && uses.some((u) => u.kind === 'sit') && !uses.some((u) => u.kind === 'lie'))
+    out.push({ id: 'body', text: `A body ${cm(body.longM)} long can’t sit on this. It needs something to lie down on.` });
 
   const touch = (a: DesignSolid, b: DesignSolid) =>
     Math.abs(a.x - b.x) <= (a.w + b.w) / 2 + GAP && Math.abs(a.z - b.z) <= (a.d + b.d) / 2 + GAP && a.y <= b.y + b.h + GAP && b.y <= a.y + a.h + GAP;

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tellUnplaced } from '../lib/world/unplaced';
   import { talkPartnerOf } from '../lib/world/world-talk';
   import WorldCameraMenu from './world/WorldCameraMenu.svelte';
   import CreatorExportModal, { type CollectedExportScene } from './world/CreatorExportModal.svelte';
@@ -2017,6 +2018,7 @@
     if (!canvasEl || !session.game) return;
     boundGame = session.game;
     worldCtrl = new WorldController(session.game, activeWear);
+    forgetUnplaced = tellUnplaced(() => worldCtrl?.getUnplaced() ?? []);
     choreoActiveLabel = worldChoreographySession.active ? (worldChoreographySession.graph?.label ?? 'Activity') : null;
     unsubChoreo = worldChoreographySession.subscribe(() => {
       choreoActiveLabel = worldChoreographySession.active ? (worldChoreographySession.graph?.label ?? 'Activity') : null;
@@ -3184,7 +3186,9 @@
     addGhost(cur.previewParts, 0.64);
   }
 
+  let forgetUnplaced = () => {};
   onDestroy(() => {
+    forgetUnplaced();
     clearBuildPreview();
     unsubPerfPresets3D();
     unsubChoreo?.();

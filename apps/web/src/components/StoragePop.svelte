@@ -8,28 +8,44 @@
     buildSingleItemRecipe,
     carrySummary,
     checkRecipe,
+    buildDesign,
     containerContents,
+    designCost,
     currentRoomOf,
     discardSpoiledFood,
     eatKitchenItem,
     executeCookRecipe,
     freshnessOf,
     furnitureInPlace,
+    furnitureBookOf,
+    furnitureDefOf,
+    furnitureLabel,
     homeContainerId,
     homeStorageSummary,
     isPerishableItem,
     isReadyToEatItem,
     moveFurnitureToRoom,
+    ownedDesigns,
     packUpFurniture,
     placeFurnitureInRoom,
     pocketDevicesRegistry,
     resolveItemAsset,
     roomsOfPlace,
+    scrapDesign,
     setEquippedBag,
     transferStorageItem,
     vehicleCargoSummary,
+    worldKitOf,
     type FurnitureDef,
+    type FurnitureDesign,
+    type WorldKitId,
   } from '@lifesim/bundled';
+  import { money } from '@lifesim/engine';
+  import { creatorLibrary } from '../lib/creator/creator-library';
+  import { designOfRecord } from '../lib/creator/furniture-edit';
+  import { needsRoom, type Unplaced } from '../lib/world/furniture-parts';
+  import { designPicture } from '../lib/world/furniture-picture';
+  import { unplacedHere } from '../lib/world/unplaced';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
   import Pop from './Pop.svelte';
@@ -42,6 +58,22 @@
   let busy = $state(false);
   let assetTick = $state(0);
   const offAssets = assetStore.onChange(() => assetTick++);
+  let libTick = $state(0);
+  void creatorLibrary.hydrate().then(() => libTick++);
+  const offLibrary = creatorLibrary.subscribe(() => libTick++);
+  onDestroy(offLibrary);
+  /** What the open view of the room found no place for. It is laid out there a moment after something changes. */
+  let noRoom = $state.raw<readonly Unplaced[]>([]);
+  $effect(() => {
+    if (tab !== 'furnish') return;
+    const look = () => {
+      const now = unplacedHere();
+      if (now.map((u) => u.id).join() !== noRoom.map((u) => u.id).join()) noRoom = now;
+    };
+    look();
+    const t = setInterval(look, 500);
+    return () => clearInterval(t);
+  });
   onDestroy(() => offAssets());
 
   $effect(() => {
@@ -82,6 +114,25 @@
             }))
         : [];
 
+    // Designs of one's own: packed up ones of this life, and ones from the library that aren't in it yet.
+    libTick;
+    const book = furnitureBookOf(g.content);
+    const own = ownedDesigns(g.world);
+    const canBuild = atHome && !place.tags.includes('dorm');
+    const placedAnywhere = new Set(Object.values((g.world.flags.furniture as Record<string, string[]> | undefined) ?? {}).flat());
+    const packedDesigns = canBuild
+      ? Object.keys(own)
+          .filter((id) => !placedAnywhere.has(id))
+          .map((id) => ({ id, label: furnitureLabel(g, id, own[id]!.design.name) }))
+      : [];
+    const libraryDesigns =
+      canBuild && !session.shared
+        ? creatorLibrary.byKind('prop').flatMap((r) => {
+            const design = r.payload.design ? designOfRecord(r, book) : null;
+            return design && !Object.hasOwn(own, design.id) ? [{ design, cost: designCost(g, design) }] : [];
+          })
+        : [];
+
     // Wardrobe & outfits
     const opts = g.options();
     const slots = ((g.content.customRegistry<WardrobeSlotDef>('wardrobe-slots')?.all() ?? []) as WardrobeSlotDef[])
@@ -114,6 +165,8 @@
     );
 
     const thumb = (itemId: string) => {
+      const design = furnitureDefOf<FurnitureDef>(g, itemId)?.design;
+      if (design) return designPicture(design, book, worldKitOf(g.world)?.id as WorldKitId | undefined);
       const def = g.content.items.get(itemId);
       return def ? resolveItemAsset(def).url : '';
     };
@@ -128,6 +181,9 @@
 
     return {
       place,
+      packedDesigns,
+      libraryDesigns,
+      pictureOf: (design: FurnitureDesign) => designPicture(design, book, worldKitOf(g.world)?.id as WorldKitId | undefined),
       atHome,
       homeId,
       isDorm: place.tags.includes('dorm'),
@@ -209,6 +265,13 @@
       const res = placeFurnitureInRoom(g, g.player.id, g.player.location, itemId, roomId);
       note = res.message;
     });
+  }
+
+  function doBuild(design: FurnitureDesign, roomId?: string) {
+    session.mutate((g) => (note = buildDesign(g, g.player.id, g.player.location, design, roomId).message));
+  }
+  function doScrap(id: string) {
+    session.mutate((g) => (note = scrapDesign(g, id).message));
   }
 
   function doMoveFurn(itemId: string, roomId: string) {
@@ -663,6 +726,40 @@
           </ul>
         {/if}
 
+        {#if data.packedDesigns.length || data.libraryDesigns.length}
+          <h3 class="sub-head">Made by you</h3>
+          <ul class="item-list" data-testid="own-designs">
+            {#each data.packedDesigns as d (d.id)}
+              <li class="item-row">
+                <img class="thumb" src={data.thumb(d.id)} alt="" />
+                <div class="item-info"><strong>{d.label}</strong><small>Packed up</small></div>
+                <div class="item-actions">
+                  <button type="button" class="act-btn primary" onclick={() => doPlaceFurn(d.id, data.activeRoom?.id)}>
+                    Place in {data.activeRoom?.name ?? data.place.name}
+                  </button>
+                  <button type="button" class="act-btn" onclick={() => doScrap(d.id)}>Scrap</button>
+                </div>
+              </li>
+            {/each}
+            {#each data.libraryDesigns as { design, cost } (design.id)}
+              <li class="item-row">
+                <img class="thumb" src={data.pictureOf(design)} alt="" />
+                <div class="item-info"><strong>{design.name}</strong><small>From My Library{cost ? ` · ${money(cost)}` : ''}</small></div>
+                <div class="item-actions">
+                  <button type="button" class="act-btn primary" onclick={() => doBuild(design, data.activeRoom?.id)}>
+                    Place in {data.activeRoom?.name ?? data.place.name}
+                  </button>
+                </div>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        {#if !data.isDorm}
+          <button type="button" class="act-btn" data-testid="design-furniture" onclick={() => (window.location.hash = '#creator-studio/props')}>
+            Make your own furniture
+          </button>
+        {/if}
+
         <h3 class="sub-head">Placed in {data.place.name} ({data.placedFurn.length})</h3>
         {#if data.placedFurn.length === 0}
           <p class="empty">Bare walls for now — once you place furniture, you can move it between rooms right here.</p>
@@ -674,6 +771,7 @@
                 <div class="item-info">
                   <strong>{pf.label}</strong>
                   <small>{pf.bonusSummary || 'Home comfort'}</small>
+                  {#each noRoom.filter((u) => u.id === pf.id) as u (u.id)}<small class="no-room" role="status">{needsRoom(u)}</small>{/each}
                   <div class="room-move-pills">
                     {#each data.rooms as rm (rm.id)}
                       <button
@@ -965,6 +1063,9 @@
     color: #171b24;
     border-color: transparent;
     font-weight: 700;
+  }
+  .no-room {
+    color: var(--warn, #f0b35a);
   }
   .empty {
     margin: 0.25rem 0;

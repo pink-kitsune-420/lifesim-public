@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { rigPaletteFromVisualSpec } from '@lifesim/bundled';
+import { BUILTIN_FURNITURE, designUses, rigPaletteFromVisualSpec } from '@lifesim/bundled';
 import {
   computeShotPreset,
   createDefaultScene3DProject,
   lerpAngleDeg,
   parseScene3DProject,
+  freeSpot,
+  propSpots,
   sampleActorTrack,
   sampleCameraTrack,
   serializeScene3DProject,
@@ -20,6 +22,36 @@ import { initial } from '../src/lib/scene2d/project';
 
 describe('3D Scene Studio types & interpolation', () => {
   const pal = rigPaletteFromVisualSpec({}, { actorId: 'test', age: 24, dressState: 'clothed' });
+
+  it('keeps furniture with the scene, cleans it, and has places to sit on it', () => {
+    const design = structuredClone(BUILTIN_FURNITURE.starters().find((q) => q.id === 'armchair')!.design);
+    const project = createDefaultScene3DProject(pal);
+    const at = { label: 'Chair', x: 2, y: 0, z: 1, yawDeg: 0, scale: 1 };
+    project.props = [
+      { id: 'a', ...at, design },
+      { id: 'b', ...at, yawDeg: 90, design },
+      { id: 'c', ...at, design: { parts: 'nonsense' } as never },
+    ];
+    const read = parseScene3DProject(JSON.stringify(project));
+    expect(read.props[0]!.design).toEqual(design);
+    expect(read.props[2]!.design).toBeUndefined();
+    const clear = freeSpot({ actors: [], props: read.props.slice(0, 2) }, 1, 1);
+    expect(Math.hypot(clear.x - 2, clear.z - 1)).toBeGreaterThan(0.8);
+    const beside = freeSpot({ actors: [{ ...project.actors[0]!, keys: [{ ...project.actors[0]!.keys[0]!, x: 0, z: 0 }] }], props: [] }, 1, 1);
+    expect(Math.hypot(beside.x, beside.z)).toBeGreaterThan(0.8);
+    const spots = propSpots(read.props);
+    const [a, b] = ['a', 'b'].map((id) => spots.find((q) => q.id.startsWith(`${id}:sit`))!);
+    expect(a).toMatchObject({ kind: 'couch', suggestedClip: 'seated', yawDeg: 0, y: 0 });
+    // The height of the seat goes with the actor, and into the file.
+    expect(a!.seatM).toBeCloseTo(designUses(design).find((u) => u.kind === 'sit')!.y, 2);
+    const actor = { ...project.actors[0]!, keys: [{ ...project.actors[0]!.keys[0]!, seatM: a!.seatM }] };
+    const again = parseScene3DProject(JSON.stringify({ ...project, actors: [actor] }));
+    expect(sampleActorTrack(again.actors[0]!, 40).seatM).toBe(a!.seatM);
+    expect(b!.yawDeg).toBe(90);
+    // A quarter turn carries the front of the seat from +z round to +x.
+    expect(b!.x - 2).toBeCloseTo(a!.z - 1, 1);
+    expect(spots.some((q) => q.id.startsWith('c'))).toBe(false);
+  });
 
   it('round-trips .lifesim-scene3d.json and rejects malformed input', () => {
     const proj = createDefaultScene3DProject(pal);

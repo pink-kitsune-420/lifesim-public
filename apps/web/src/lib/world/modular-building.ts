@@ -73,8 +73,10 @@ import {
   designStations,
   designSurfaces,
   placeDesign,
+  frontsOf,
   standDesign,
   standsInFor,
+  type FloorBox,
   unplaced,
   waysThrough,
   type DrawnDesign,
@@ -3347,6 +3349,7 @@ export function buildModularInterior(
       occ.doorZones.push({ id: `${rm.id}:middle`, minX: rm.rect.x - 0.5, maxX: rm.rect.x + 0.5, minZ: rm.rect.z - 0.5, maxZ: rm.rect.z + 0.5 });
     const replaced = new Set<string>();
     const theirs: RoomAABB2D[] = [];
+    const fronts: FloorBox[] = [];
     for (const { drawn } of own.filter((o) => o.roomId === rm.id).sort((a, b) => b.drawn.w * b.drawn.d - a.drawn.w * a.drawn.d)) {
       const floor = {
         ...occ.bounds,
@@ -3354,7 +3357,8 @@ export function buildModularInterior(
           ![...occ.doorZones, ...occ.obstacles, ...(h > 1.1 ? windowZones : [])].some((o) => overlaps2D({ ...q, id: '' }, o, 0.02)),
       };
       const doorsHere = ways.map((z) => ({ x: (z.minX + z.maxX) / 2, z: (z.minZ + z.maxZ) / 2 }));
-      const at = standDesign({ ...floor, passable: waysThrough(occ, doorsHere) }, drawn) ?? standDesign(floor, drawn);
+      const at =
+        standDesign({ ...floor, passable: waysThrough(occ, doorsHere) }, drawn, undefined, fronts) ?? standDesign(floor, drawn, undefined, fronts);
       if (!at) {
         noRoom.push({ ...unplaced(drawn), roomId: rm.id });
         continue;
@@ -3362,6 +3366,7 @@ export function buildModularInterior(
       const usual = standsInFor(drawn);
       if (usual) replaced.add(usual);
       const p = placeDesign(drawn, at.x, at.z, at.turns);
+      fronts.push(...frontsOf(p));
       const aabb = { id: p.id, minX: p.x - p.w / 2, maxX: p.x + p.w / 2, minZ: p.z - p.d / 2, maxZ: p.z + p.d / 2 };
       occ.obstacles.push(aabb);
       theirs.push(aabb);
@@ -3382,6 +3387,7 @@ export function buildModularInterior(
       surfaces.push(...designSurfaces(it, floorY).map((t) => ({ ...t, id: `bldg:${bp.id}:${rm.id}:${t.id}`, roomId: rm.id })));
       workProps.push({ ...it, parts: [], roomId: rm.id });
     }
+    fronts.forEach((f, i) => occ.doorZones.push({ ...f, id: `${rm.id}:front:${i}` }));
     const setter = new RoomSetter(
       occ,
       windowZones,

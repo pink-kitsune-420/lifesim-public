@@ -2094,6 +2094,10 @@ export {
 } from '@lifesim/mod-core-life';
 export {
   BUILTIN_FURNITURE,
+  BUILTIN_SCALE_TRADITIONS,
+  architectureForTradition,
+  scaleTraditionsOf,
+  type ScaleTraditionDef,
   FURNITURE_FORMAT,
   FURNITURE_LIMITS,
   FURNITURE_USES,

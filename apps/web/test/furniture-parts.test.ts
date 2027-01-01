@@ -1,9 +1,12 @@
 import {
+  BUILDING_BLUEPRINTS,
   BUILTIN_FURNITURE,
   BUNDLED_MODS,
   DEFAULT_MODS,
   buildDesign,
   designSize,
+  HOUSE_PARTS,
+  newHouse,
   resizeDesign,
   roomFurniture,
   roomsOfPlace,
@@ -12,7 +15,8 @@ import {
 import { Game, loadMods } from '@lifesim/engine';
 import { describe, expect, it } from 'vitest';
 import { finishNumber } from '../src/lib/world/finish-3d';
-import { designStations, designSurfaces, drawDesign, placeDesign, standDesign } from '../src/lib/world/furniture-parts';
+import { designStations, designSurfaces, drawDesign, frontsOf, placeDesign, standDesign } from '../src/lib/world/furniture-parts';
+import { furnishHouse, roomListOfHouse } from '../src/lib/world/house-furnish';
 import { actPerch, perchFor } from '../src/lib/world/perches';
 import type { PropPart } from '../src/lib/world/prop-parts';
 import { glowOf } from '../src/lib/world/scene-plan';
@@ -153,9 +157,47 @@ describe('a design in a room', () => {
     expect(turned.design!.uses[0]!.turns).toBe((table.turns + 1) % 4);
   });
 
+  it('leaves the floor before a seat free while there is room elsewhere', () => {
+    const zone = living([starter('armchair'), starter('bench'), starter('desk')]);
+    const mine = zone.plan!.props.filter((p) => p.design);
+    expect(mine).toHaveLength(3);
+    for (const p of mine)
+      for (const f of frontsOf(p))
+        for (const o of mine.filter((q) => q !== p))
+          expect(
+            clash(o, { x: (f.minX + f.maxX) / 2, z: (f.minZ + f.maxZ) / 2, w: f.maxX - f.minX, d: f.maxZ - f.minZ }),
+            `${o.id} before ${p.id}`,
+          ).toBe(false);
+  });
+
   it('keeps a way through a full room', () => {
     const at = standDesign({ minX: 0, maxX: 1, minZ: 0, maxZ: 1, free: () => true }, drawDesign(starter('sofa')));
     expect(at).toBeNull();
+  });
+});
+
+describe('a design in a house somebody built', () => {
+  it('stands in the room it was moved to', () => {
+    const g = game();
+    const byId = new Map(HOUSE_PARTS.map((p) => [p.id, p]));
+    const look = { part: (id?: string) => byId.get(id ?? ''), fall: 0, windows: 'glass' as const, light: null, seed: 1, fittings: {} };
+    const houses = BUILDING_BLUEPRINTS.map((bp) => {
+      const h = newHouse(g, g.player.id, { x: 80, z: 80, district: 'oldtown' }, bp.build(g));
+      return { ...h, frame: { ...h.draft }, draft: {}, place: 'built.test' };
+    });
+    const big = (h: (typeof houses)[number]) => roomListOfHouse(g.world, h, 0, 0).filter((r) => r.maxX - r.minX > 2.8 && r.maxZ - r.minZ > 2.8);
+    const house = houses.find((h) => big(h).length > 1)!;
+    const bench = starter('bench');
+    for (const room of big(house).slice(0, 2)) {
+      const world = structuredClone(g.world);
+      world.flags.furniture = { 'built.test': [bench.id] };
+      world.flags.furnitureRooms = { 'built.test': { [bench.id]: room.roomId } };
+      const made = furnishHouse(world, house, look, 0, () => ({ id: bench.id, slot: 'decor', name: bench.name, design: bench }) as never);
+      expect(made.unplaced ?? []).toEqual([]);
+      const seats = made.stations.filter((s) => s.label === 'Bench');
+      expect(seats.length).toBeGreaterThan(0);
+      expect(seats.every((s) => s.roomId === room.roomId)).toBe(true);
+    }
   });
 });
 

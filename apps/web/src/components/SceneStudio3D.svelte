@@ -1,13 +1,14 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import { resolveArtStyle } from '@lifesim/bundled';
+  import { designSize, furnitureBookOf, resolveArtStyle } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
   import { currentArtStyle } from '../lib/art-style.svelte';
   import { BODY_ANIMATION_CATALOG } from '../lib/rig3d/animation-catalog';
   import { rig3DAnimationHooksOf } from '../lib/rig3d/mod-hooks';
   import { CREATOR_ASSET_CATALOG } from '../lib/export/asset-catalog-exporter';
   import { customAssetOverrides } from '../lib/export/asset-importer';
-  import { creatorLibrary, type CreatorPropPayload } from '../lib/creator/creator-library';
+  import { creatorLibrary, type CreatorAssetRecord, type CreatorPropPayload } from '../lib/creator/creator-library';
+  import { designOfRecord } from '../lib/creator/furniture-edit';
   import { triggerBlobDownload, slugifyExportName } from '../lib/export/scene-exporter';
   import { Scene3DEngine } from '../lib/scene3d/scene3d-engine';
   import {
@@ -16,6 +17,7 @@
     listNpcsForWorld,
     listStudioWorldPacks,
     resolveStudioWorldGame,
+    takeProp,
   } from '../lib/scene3d/scene3d-bridge';
   import {
     SCENE3D_SHADER_OPTIONS,
@@ -23,6 +25,8 @@
     SCENE3D_WEATHER_OPTIONS,
     computeShotPreset,
     parseScene3DProject,
+    freeSpot,
+    propSpots,
     sampleActorTrack,
     sampleCameraTrack,
     serializeScene3DProject,
@@ -189,6 +193,7 @@
       clip: string;
       expression: string;
       anchorId: string | null;
+      seatM: number | undefined;
       easing: Scene3DEasing;
     }>,
   ) {
@@ -207,6 +212,7 @@
         clip: patch.clip ?? sampled.clip,
         expression: patch.expression ?? sampled.expression,
         anchorId: patch.anchorId !== undefined ? patch.anchorId : sampled.anchorId,
+        seatM: 'seatM' in patch ? patch.seatM : sampled.seatM,
         easing: patch.easing ?? 'smooth',
       });
       activeActor.keys.sort((a, b) => a.frame - b.frame);
@@ -215,7 +221,7 @@
 
   function snapToHotspot(spot: FurnitureHotspot) {
     if (!activeActor) return;
-    upsertActorKey({ x: spot.x, y: spot.y, z: spot.z, yawDeg: spot.yawDeg, clip: spot.suggestedClip, anchorId: spot.id });
+    upsertActorKey({ x: spot.x, y: spot.y, z: spot.z, yawDeg: spot.yawDeg, clip: spot.suggestedClip, anchorId: spot.id, seatM: spot.seatM });
     status = `Snapped ${activeActor.name} to ${spot.label}`;
   }
 
@@ -278,6 +284,29 @@
       project.cameraKeys.sort((a, b) => a.frame - b.frame);
     }
     status = `Camera keyed at frame ${frame + 1}`;
+  }
+
+  const spots = $derived([...hotspots, ...propSpots(project.props, worldGame ? furnitureBookOf(worldGame.content) : undefined)]);
+
+  /** Something from My Library, on clear floor. Furniture comes with its parts, so that it can be sat on. */
+  function dropLibraryProp(lp: CreatorAssetRecord) {
+    const payload = lp.payload as Partial<CreatorPropPayload>;
+    const design = designOfRecord(lp, worldGame ? furnitureBookOf(worldGame.content) : undefined);
+    const id = `prop-${Date.now().toString(36)}`;
+    const size = design ? designSize(design) : { w: 0.9, d: 0.9 };
+    const at = freeSpot(project, size.w, size.d);
+    project.props.push({
+      id,
+      label: lp.name,
+      ...(design ? { design } : { catalogId: payload.baseCatalogId, customSlotKey: lp.customSlotKey ?? payload.customSlotKey }),
+      x: at.x,
+      y: 0,
+      z: at.z,
+      yawDeg: 0,
+      scale: design ? 1 : (payload.scale ?? 1),
+    });
+    selectedPropId = id;
+    status = `Placed "${lp.name}" from My Library`;
   }
 
   function dropCatalogProp(catalogId: string) {
@@ -370,6 +399,13 @@
     engine = new Scene3DEngine(canvasEl);
     resizeViewport();
     refreshSceneLocation();
+    const offered = takeProp();
+    if (offered)
+      void creatorLibrary.hydrate().then(() => {
+        const it = creatorLibrary.get(offered);
+        if (it) dropLibraryProp(it);
+        tab = 'props';
+      });
     const ro = new ResizeObserver(() => resizeViewport());
     if (canvasEl.parentElement) ro.observe(canvasEl.parentElement);
 
@@ -621,12 +657,12 @@
                   aria-label="Snap actor to furniture"
                   value={activeActorSample.anchorId ?? ''}
                   onchange={(e) => {
-                    const spot = hotspots.find((h) => h.id === e.currentTarget.value);
+                    const spot = spots.find((h) => h.id === e.currentTarget.value);
                     if (spot) snapToHotspot(spot);
                   }}
                 >
                   <option value="">Choose spot…</option>
-                  {#each hotspots as h (h.id)}<option value={h.id}>{h.label}</option>{/each}
+                  {#each spots as h (h.id)}<option value={h.id}>{h.label}</option>{/each}
                 </select>
               </label>
             </div>
@@ -718,27 +754,7 @@
             <span class="s3d-label">From My Library (Solo-Active)</span>
             <div class="s3d-prop-list">
               {#each libraryProps as lp (lp.id)}
-                {@const payload = lp.payload as Partial<CreatorPropPayload>}
-                <button
-                  type="button"
-                  class="s3d-prop-item"
-                  onclick={() => {
-                    const id = `prop-${Date.now().toString(36)}`;
-                    project.props.push({
-                      id,
-                      label: lp.name,
-                      catalogId: payload.baseCatalogId,
-                      customSlotKey: lp.customSlotKey ?? payload.customSlotKey,
-                      x: 0,
-                      y: 0,
-                      z: 0,
-                      yawDeg: 0,
-                      scale: payload.scale ?? 1,
-                    });
-                    selectedPropId = id;
-                    status = `Placed "${lp.name}" from My Library`;
-                  }}
-                >
+                <button type="button" class="s3d-prop-item" onclick={() => dropLibraryProp(lp)}>
                   <span>{lp.name}</span><small>{lp.era}</small>
                 </button>
               {/each}

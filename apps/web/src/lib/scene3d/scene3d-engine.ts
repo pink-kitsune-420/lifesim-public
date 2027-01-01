@@ -1,5 +1,18 @@
 import * as THREE from 'three';
-import { districtKitOf, floorplanOfPlace, resolveWorldProfile, roomsOfPlace, worldKitOf, type ArtStylePreset } from '@lifesim/bundled';
+import {
+  designStamp,
+  districtKitOf,
+  floorplanOfPlace,
+  furnitureBookOf,
+  resolveWorldProfile,
+  roomFurniture,
+  roomsOfPlace,
+  worldKitOf,
+  type ArtStylePreset,
+  type FurnitureBook,
+  type FurnitureDesign,
+  type WorldKitId,
+} from '@lifesim/bundled';
 import { ADULT_AGE, type Game, type Place } from '@lifesim/engine';
 import { buildProceduralAnimeRig } from '../rig3d/procedural-anime-rig';
 import { getActiveAnatomyDetail } from '../rig3d/anatomy-detail';
@@ -15,7 +28,9 @@ import { buildArchitecturalRoom, type BuiltArchitecturalRoom } from '../world/ro
 import { buildRoomActivityStations } from '../world/activity-stations';
 import { StreetScene } from '../world/street-scene';
 import { OpenWorld } from '../world/open-world';
-import { createWorldMaterials, type WorldMaterials } from '../world/prop-mesh';
+import { createWorldMaterials, disposeParts, type WorldMaterials } from '../world/prop-mesh';
+import { seatLift } from '../world/chibi-figure';
+import { designGroup } from '../world/furniture-mesh';
 import { propEraForKit } from '../world/era-props';
 import { skyAt } from '../sky';
 import { aimSun, colourSun, sunlightAt } from '../world/sunlight';
@@ -48,6 +63,7 @@ interface MountedActor {
   hitMesh: THREE.Mesh;
   name: string;
   lastClip: string;
+  lastSeat?: number;
   lastExpr: string;
 }
 
@@ -57,6 +73,8 @@ interface MountedProp {
   group: THREE.Group;
   dispose: () => void;
 }
+
+type Piece = { id: string; slot: string; name: string; design?: FurnitureDesign };
 
 export class Scene3DEngine {
   readonly renderer: THREE.WebGLRenderer;
@@ -88,6 +106,8 @@ export class Scene3DEngine {
   private loadedLocKey = '';
   private currentEra: ReturnType<typeof propEraForKit> = 'modern';
   private currentRoom: InteriorZone | null = null;
+  private currentKit: WorldKitId | null = null;
+  private book?: FurnitureBook;
   hotspots: FurnitureHotspot[] = [];
 
   private mountedActors = new Map<string, MountedActor>();
@@ -191,14 +211,18 @@ export class Scene3DEngine {
     const wp = resolveWorldProfile(game, place?.district);
     const kit = (place?.district ? districtKitOf(game.world, place.district) : worldKitOf(game.world))?.id ?? null;
     this.currentEra = propEraForKit(wp.eraFamily);
+    this.currentKit = kit;
+    this.book = furnitureBookOf(game.content);
 
     if (loc.mode === 'interior' && place) {
       const rooms = roomsOfPlace(place);
       const room = (loc.roomId ? rooms.find((r) => r.id === loc.roomId) : rooms[0]) ?? rooms[0];
       if (room) {
         const fp = floorplanOfPlace(place);
+        // What somebody made themselves stands where they put it in their life.
+        const designs = roomFurniture<Piece>(game, place.id).filter((f) => f.roomId === room.id && f.def.design);
         const fpRoom = fp?.rooms.find((r) => r.room.id === room.id);
-        const zone = buildInteriorZone(place, room, fpRoom, [], kit);
+        const zone = buildInteriorZone(place, room, fpRoom, designs, kit, [], undefined, undefined, undefined, this.book);
         this.currentRoom = zone;
         const allowOverrides = canRenderCustomMeshOverrides(!!opts.mpConnected);
         const built = buildArchitecturalRoom({
@@ -241,16 +265,17 @@ export class Scene3DEngine {
                 : st.kind === 'wash' || st.kind === 'toilet' || st.kind === 'grooming'
                   ? 'idle'
                   : 'talking';
-          const y = st.posture === 'lie' ? 0.42 : st.posture === 'sit' ? 0.05 : 0;
+          const seatM = st.posture === 'lie' ? (st.seatHeightM ?? 0.5) : st.posture === 'sit' ? (st.seatHeightM ?? 0.45) : undefined;
           const spot: FurnitureHotspot = {
             id: st.id,
             label: st.label,
             kind: st.furnitureType ?? st.kind,
             x: Math.round(st.x * 100) / 100,
-            y,
+            y: 0,
             z: Math.round(st.z * 100) / 100,
-            yawDeg: Math.round(((Math.atan2(-st.x, -st.z) * 180) / Math.PI + 360) % 360),
+            yawDeg: Math.round((((st.yaw ?? Math.atan2(-st.x, -st.z)) * 180) / Math.PI + 360) % 360),
             suggestedClip: clip,
+            ...(seatM === undefined ? {} : { seatM }),
           };
           spots.push(spot);
           const markerMat = new THREE.MeshBasicMaterial({
@@ -390,7 +415,7 @@ export class Scene3DEngine {
     }
     const allowOverrides = canRenderCustomMeshOverrides(mpConnected);
     for (const prop of props) {
-      const sig = `${prop.catalogId ?? ''}|${allowOverrides ? (prop.customSlotKey ?? '') : ''}|${this.currentEra}`;
+      const sig = `${prop.design ? `${designStamp(prop.design)}:${this.currentKit}` : (prop.catalogId ?? '')}|${allowOverrides ? (prop.customSlotKey ?? '') : ''}|${this.currentEra}`;
       let mounted = this.mountedProps.get(prop.id);
       if (!mounted || mounted.sig !== sig) {
         if (mounted) {
@@ -402,7 +427,12 @@ export class Scene3DEngine {
         wrapper.userData = { selectKind: 'prop', selectId: prop.id };
         let disposeFn = () => {};
         const entry = prop.catalogId ? CREATOR_ASSET_CATALOG.find((e) => e.id === prop.catalogId) : undefined;
-        if (entry && this.mats) {
+        if (prop.design && this.mats) {
+          const group = designGroup(prop.design, this.mats, { book: this.book, kit: this.currentKit });
+          group.traverse((o) => Object.assign(o.userData, { selectKind: 'prop', selectId: prop.id }));
+          wrapper.add(group);
+          disposeFn = () => disposeParts(group);
+        } else if (entry && this.mats) {
           const built = buildCatalogAssetMesh(entry, { era: this.currentEra, mats: this.mats });
           built.group.traverse((o) => {
             o.userData.selectKind = 'prop';
@@ -610,6 +640,11 @@ export class Scene3DEngine {
         });
         const mod = modHooks.find((h) => `mod:${h.id}` === st.clip);
         const loop = (mod ? mod.bodyLoop : st.clip) as BodyAnimationId;
+        const on = st.seatM !== undefined && (loop === 'seated' || loop === 'lying') ? st.seatM : undefined;
+        if (mounted.lastSeat !== on || mounted.lastClip !== st.clip) {
+          mounted.rig.setFurnitureSupport?.(on === undefined ? undefined : { bodyLoop: loop, seatHeightM: on });
+          mounted.lastSeat = on;
+        }
         if (mounted.lastClip !== st.clip || mounted.lastExpr !== st.expression) {
           mounted.rig.setAnimationState?.({ bodyLoop: loop, activeModAnimationId: mod?.id ?? null, localFloor: true });
           mounted.rig.setExpression?.(st.expression);
@@ -617,6 +652,12 @@ export class Scene3DEngine {
           mounted.lastExpr = st.expression;
         }
         mounted.rig.update(Math.max(0.016, dt), tSec, undefined, false);
+        // A body that can't be fitted to a seat rests on it at the height of its hips.
+        if (on !== undefined && !mounted.rig.setFurnitureSupport) {
+          mounted.root.updateMatrixWorld(true);
+          const { lHip, rHip } = mounted.rig.getJointWorldPositions();
+          if (lHip && rHip) mounted.root.position.y += seatLift(loop, (lHip.y + rHip.y) / 2 - st.y, on);
+        }
       }
       if (this.selected?.kind === 'actor' && this.selected.id === actor.id) {
         this.selectionRing.position.set(st.x, st.y + 0.025, st.z);

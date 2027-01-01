@@ -22,9 +22,12 @@
     type ProportionConfig,
   } from '../lib/creator/proportion-presets';
   import { BODY_ANIMATION_CATALOG } from '../lib/rig3d/animation-catalog';
-  import { creatorLibrary, type CreatorAssetKind, type CreatorAssetRecord, type CreatorPropPayload } from '../lib/creator/creator-library';
+  import { creatorLibrary, type CreatorAssetKind, type CreatorAssetRecord } from '../lib/creator/creator-library';
   import { exportCreatorBundleZip, exportSingleAssetJson, importCreatorFile } from '../lib/creator/creator-bundle';
+  import { offerProp } from '../lib/scene3d/scene3d-bridge';
   import { session } from '../lib/session.svelte';
+  import { designOfRecord } from '../lib/creator/furniture-edit';
+  import type FurnitureBuilder from './creator/FurnitureBuilder.svelte';
   import StudioPreviewStage, { type PreviewMode, type PreviewTimePreset } from './creator/StudioPreviewStage.svelte';
   import StudioTransportBar from './creator/StudioTransportBar.svelte';
   import StudioAssetShelf from './creator/StudioAssetShelf.svelte';
@@ -48,6 +51,14 @@
   // Lazy-mounted full editors so CreatorHub loads instantaneously.
   let SceneStudioComp = $state<Component | null>(null);
   let AnimationLabComp = $state<Component | null>(null);
+  let FurnitureBuilderComp = $state<typeof FurnitureBuilder | null>(null);
+  let furniture = $state<FurnitureBuilder>();
+  let furnitureToOpen = $state.raw<CreatorAssetRecord | null>(null);
+  $effect(() => {
+    if (!furniture || !furnitureToOpen) return;
+    furniture.openRecord(furnitureToOpen);
+    furnitureToOpen = null;
+  });
 
   // Shared preview & transport state (Characters tab)
   let previewMode = $state<PreviewMode>('split');
@@ -91,15 +102,10 @@
     };
   });
 
-  // Quick Modular Prop Builder state
+  // Built-in props and vehicles, for export
   let propSearch = $state('');
   let propBaseId = $state(CREATOR_ASSET_CATALOG[0]?.id ?? '');
-  let propName = $state('Cozy Cafe Stool');
   let propEra = $state('modern');
-  let propPosture = $state<'stand' | 'sit' | 'lie'>('sit');
-  let propScale = $state(1);
-  let propColor = $state('#b45309');
-  let propGlbFile = $state<File | null>(null);
 
   // Library manager state
   let libFilter = $state<CreatorAssetKind | 'all'>('all');
@@ -122,6 +128,9 @@
   $effect(() => {
     if (activeTab === 'scenes' && !SceneStudioComp) {
       void import('./SceneStudio.svelte').then((m) => (SceneStudioComp = m.default));
+    }
+    if (activeTab === 'props' && !FurnitureBuilderComp) {
+      void import('./creator/FurnitureBuilder.svelte').then((m) => (FurnitureBuilderComp = m.default));
     }
     if (activeTab === 'animations' && !AnimationLabComp) {
       void import('./AnimationLab.svelte').then((m) => (AnimationLabComp = m.default));
@@ -172,11 +181,6 @@
       return !q || e.label.toLowerCase().includes(q) || e.category.toLowerCase().includes(q);
     }).slice(0, 32),
   );
-
-  const savedProps = $derived.by(() => {
-    void libRev;
-    return creatorLibrary.byKind('prop');
-  });
 
   const libraryItems = $derived.by(() => {
     void libRev;
@@ -323,11 +327,7 @@
     const mats = createWorldMaterials({ cel: false, ink: null });
     const built = buildCatalogAssetMesh(entry, { era: propEra as 'modern' | 'medieval' | 'scifi', mats });
     try {
-      built.group.scale.setScalar(propScale);
-      const res = await exportScene(
-        { furnitureAndProps: [built.group] },
-        { name: propName.trim() || entry.label, format: kind === 'blender' ? 'blender-zip' : kind },
-      );
+      const res = await exportScene({ furnitureAndProps: [built.group] }, { name: entry.label, format: kind === 'blender' ? 'blender-zip' : kind });
       triggerBlobDownload(res.blob, res.filename);
       status = `Exported ${res.filename} (${(res.byteLength / 1024).toFixed(1)} KB)`;
     } catch (e) {
@@ -353,46 +353,6 @@
     const blob = new Blob([JSON.stringify(card, null, 2)], { type: 'application/json' });
     triggerBlobDownload(blob, `${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'character'}.lifesim-character.json`);
     status = `Exported ${cleanName} OC Passport JSON.`;
-  }
-
-  async function savePropToLibrary() {
-    const name = propName.trim() || 'Custom Prop';
-    let customSlotKey: string | undefined;
-    if (propGlbFile) {
-      const buf = await propGlbFile.arrayBuffer();
-      const res = await validateAndNormalizeGlb(buf, { filename: propGlbFile.name });
-      if (!res.ok) {
-        status = res.error;
-        return;
-      }
-      const slug =
-        name
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '-')
-          .slice(0, 24) || 'prop';
-      customSlotKey = makeOverrideSlotKey('prop', slug);
-      await customAssetOverrides.setOverride({ ...res.meta, slotKey: customSlotKey, category: 'prop', targetId: slug, label: name }, buf);
-    }
-    const baseEntry = CREATOR_ASSET_CATALOG.find((e) => e.id === propBaseId);
-    const payload: CreatorPropPayload = {
-      baseCatalogId: propBaseId || undefined,
-      category: baseEntry?.category ?? 'furniture',
-      posture: propPosture,
-      scale: propScale,
-      colorHex: propColor,
-      ...(customSlotKey ? { customSlotKey } : {}),
-    };
-    creatorLibrary.save({
-      kind: 'prop',
-      name,
-      description: `${propEra} · ${propPosture} · ${propScale.toFixed(1)}×`,
-      tags: [propEra, propPosture, payload.category],
-      era: propEra,
-      customSlotKey,
-      payload: payload as unknown as Record<string, unknown>,
-    });
-    propGlbFile = null;
-    status = `Saved prop "${name}" to My Library (ready in 3D Scene Studio).`;
   }
 
   function saveQuickClip() {
@@ -451,6 +411,10 @@
       }
       setTab('characters');
       status = `Loaded character "${rec.name}".`;
+    } else if (rec.kind === 'prop' && designOfRecord(rec)) {
+      furnitureToOpen = rec;
+      setTab('props');
+      status = `Opened "${rec.name}" in the furniture builder.`;
     } else if (rec.kind === 'prop') {
       setTab('scenes');
       status = `Open 3D Stage → Props to place "${rec.name}".`;
@@ -638,100 +602,47 @@
           </div>
         </div>
       {:else if activeTab === 'props'}
-        <div class="hub-pad">
-          <div class="hub-two-col">
-            <section class="hub-card">
-              <h2>Modular Prop &amp; Furniture Builder</h2>
-              <label>Prop Name<input type="text" maxlength="64" bind:value={propName} /></label>
-              <label>
-                Base Asset
-                <select bind:value={propBaseId}>
-                  {#each CREATOR_ASSET_CATALOG as entry (entry.id)}
-                    <option value={entry.id}>{entry.label} ({entry.category})</option>
-                  {/each}
-                </select>
-              </label>
-              <div class="hub-grid2">
-                <label>
-                  Era
-                  <select bind:value={propEra}>
-                    <option value="modern">Modern</option>
-                    <option value="medieval">Medieval</option>
-                    <option value="scifi">Sci-Fi</option>
-                    <option value="any">Universal</option>
-                  </select>
-                </label>
-                <label>
-                  Interaction Posture
-                  <select bind:value={propPosture}>
-                    <option value="stand">Stand</option>
-                    <option value="sit">Sit</option>
-                    <option value="lie">Lie</option>
-                  </select>
-                </label>
-                <label>Scale · {propScale.toFixed(2)}×<input type="range" min="0.4" max="2.5" step="0.1" bind:value={propScale} /></label>
-                <label>Tint<input type="color" bind:value={propColor} /></label>
-              </div>
-              <label>
-                Optional Custom Mesh (.glb)
-                <input type="file" accept=".glb,.vrm" onchange={(e) => (propGlbFile = e.currentTarget.files?.[0] ?? null)} />
-              </label>
-              <button type="button" class="hub-btn amber" data-testid="hub-save-prop" onclick={() => void savePropToLibrary()}>
-                Save Prop to My Library
+        {#if FurnitureBuilderComp}
+          <FurnitureBuilderComp bind:this={furniture} onStage={(rec) => (offerProp(rec.id), setTab('scenes'))} />
+        {:else}
+          <p class="hub-pad muted">Opening the builder…</p>
+        {/if}
+        <details class="hub-pad">
+          <summary>Export a built-in prop or vehicle</summary>
+          <section class="hub-card">
+            <div class="hub-grid2">
+              <input
+                type="search"
+                aria-label="Search built-in props and vehicles"
+                placeholder="Search built-in props & vehicles…"
+                bind:value={propSearch}
+              />
+              <select aria-label="Era" bind:value={propEra}>
+                <option value="modern">Modern</option>
+                <option value="medieval">Medieval</option>
+                <option value="scifi">Sci-Fi</option>
+              </select>
+            </div>
+            <div class="hub-chip-grid">
+              {#each filteredCatalog as entry (entry.id)}
+                <button type="button" class="hub-chip" class:active={propBaseId === entry.id} onclick={() => (propBaseId = entry.id)}>
+                  {entry.label}
+                </button>
+              {/each}
+            </div>
+            <div class="hub-grid3">
+              <button type="button" class="hub-btn" data-testid="hub-prop-export-blender" onclick={() => void exportPropExternal('blender')}>
+                Blender (.zip)
               </button>
-              <div class="hub-grid3">
-                <button type="button" class="hub-btn" data-testid="hub-prop-export-blender" onclick={() => void exportPropExternal('blender')}>
-                  Blender (.zip)
-                </button>
-                <button type="button" class="hub-btn" data-testid="hub-prop-export-glb" onclick={() => void exportPropExternal('glb')}>
-                  3D (.glb)
-                </button>
-                <button type="button" class="hub-btn" data-testid="hub-prop-export-stl" onclick={() => void exportPropExternal('stl')}>
-                  Print (.stl)
-                </button>
-              </div>
-            </section>
-
-            <section class="hub-card">
-              <h2>Saved Modular Props ({savedProps.length})</h2>
-              {#if savedProps.length === 0}
-                <p class="muted">Save your first modular prop on the left—it immediately appears in 3D Scene Studio → Props.</p>
-              {:else}
-                <div class="hub-list">
-                  {#each savedProps as pr (pr.id)}
-                    <div class="hub-row-card">
-                      <div>
-                        <strong>{pr.name}</strong>
-                        <small>{pr.description}</small>
-                      </div>
-                      <div class="hub-row-actions">
-                        <button type="button" class="hub-btn" onclick={() => setTab('scenes')}>Use in 3D</button>
-                        <button type="button" class="hub-btn" onclick={() => creatorLibrary.remove(pr.id)}>Remove</button>
-                      </div>
-                    </div>
-                  {/each}
-                </div>
-              {/if}
-              <h3>Built-In Catalog Preview</h3>
-              <input type="search" placeholder="Search built-in props & vehicles…" bind:value={propSearch} />
-              <div class="hub-chip-grid">
-                {#each filteredCatalog as entry (entry.id)}
-                  <button
-                    type="button"
-                    class="hub-chip"
-                    class:active={propBaseId === entry.id}
-                    onclick={() => {
-                      propBaseId = entry.id;
-                      propName = `Custom ${entry.label}`;
-                    }}
-                  >
-                    {entry.label}
-                  </button>
-                {/each}
-              </div>
-            </section>
-          </div>
-        </div>
+              <button type="button" class="hub-btn" data-testid="hub-prop-export-glb" onclick={() => void exportPropExternal('glb')}>
+                3D (.glb)
+              </button>
+              <button type="button" class="hub-btn" data-testid="hub-prop-export-stl" onclick={() => void exportPropExternal('stl')}>
+                Print (.stl)
+              </button>
+            </div>
+          </section>
+        </details>
       {:else if activeTab === 'worlds'}
         <div class="hub-pad">
           <WorldContentStudio embedded={true} initialTab={session.game ? 'live' : 'packs'} />
@@ -960,11 +871,6 @@
     gap: 10px;
     min-width: 0;
   }
-  .hub-two-col {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-    gap: 14px;
-  }
   .hub-card {
     background: #181e2b;
     border: 1px solid #2b3446;
@@ -1031,27 +937,6 @@
     background: #ffb64d;
     color: #221704;
     border-color: #ffb64d;
-  }
-  .hub-list {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .hub-row-card {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 10px;
-    background: #121722;
-    border: 1px solid #2b3446;
-    border-radius: 8px;
-  }
-  .hub-row-card small {
-    display: block;
-    color: #9aa8bf;
-    font-size: 11px;
   }
   .hub-row-actions {
     display: flex;

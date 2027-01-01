@@ -6,6 +6,15 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+- Added a **Furniture builder** to the Creator Hub (Props & Builds). Build a piece from parts such as legs, tops, seats, drawers and lamps, or start from a ready-made or built-in one. It shows the piece live in 3D and 2D beside a person of any body type, takes exact sizes and materials, has undo, and checks whether the piece stands, can be sat on and fits through the door.
+- Describe a piece in words ("low oak bench, 140 cm") to get a draft. This works offline; asking an AI model of your own is optional, and nothing changes until you accept the draft.
+- Put your own furniture in your home from the builder or the furnish screen. It stands at its real size in every view, can be sat on, lain on, worked at or stored in, and is kept in the save. A piece that has no room says how much floor it needs.
+- Use your furniture in Scene Studio, with places to sit and lie. Export it as a LifeSim file, a mod pack, GLB, a Blender bundle (a named object for every part, a material for every slot) or STL.
+- Packs can add furniture parts, materials, starting points and designs. See [Furniture made of parts](docs/MODDING.md#furniture-made-of-parts).
+- Fixed seats in Scene Studio: actors now sit on sofas, chairs and beds instead of sinking to the floor beside them.
+- Fixed furniture moved to another room of a player-built house staying in the first room.
+- Fixed the prop form's Tint and Posture, which did nothing. The builder takes their place, and saved props still open.
+
 ## [0.12.9-alpha] - 2026-12-31
 
 - Added the unified **Creator Hub** (`#creator-studio`) bringing together **Characters**, **Scenes (2D/3D)**, **Animations**, **Props & Builds**, **Worlds & Packs**, and **My Library**, powered by shared `StudioPreviewStage` (`Split 3D | 2D` · `3D` · `2D`), `StudioTransportBar`, and collapsible `StudioAssetShelf` widgets.

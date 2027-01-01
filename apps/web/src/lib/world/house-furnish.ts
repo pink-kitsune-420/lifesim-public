@@ -23,8 +23,10 @@ import {
   designStations,
   drawDesign,
   placeDesign,
+  frontsOf,
   standDesign,
   standsInFor,
+  type FloorBox,
   unplaced,
   waysThrough,
   type DrawnDesign,
@@ -585,12 +587,13 @@ export function furnishHouse(
 
     // What people designed themselves first, at its real size; the rest stands round it.
     const replaced = new Set<string>();
+    const fronts: FloorBox[] = [];
     for (const drawn of designed.sort((a, b) => b.w * b.d - a.w * a.d)) {
       const floor = {
         ...occBounds,
         free: (q: Omit<RoomAABB2D, 'id'>) => ![...occ.doorZones, ...occ.obstacles].some((o) => overlaps2D({ ...q, id: '' }, o, 0.02)),
       };
-      const at = standDesign({ ...floor, passable: waysThrough(occ) }, drawn) ?? standDesign(floor, drawn);
+      const at = standDesign({ ...floor, passable: waysThrough(occ) }, drawn, undefined, fronts) ?? standDesign(floor, drawn, undefined, fronts);
       if (!at) {
         noRoom.push({ ...unplaced(drawn), roomId: r.roomId });
         continue;
@@ -598,6 +601,7 @@ export function furnishHouse(
       const usual = standsInFor(drawn);
       if (usual) replaced.add(usual);
       const p = placeDesign(drawn, at.x, at.z, at.turns);
+      fronts.push(...frontsOf(p));
       const aabb = { minX: p.x - p.w / 2, maxX: p.x + p.w / 2, minZ: p.z - p.d / 2, maxZ: p.z + p.d / 2 };
       occ.obstacles.push({ id: p.id, ...aabb });
       taken.push(aabb);
@@ -605,6 +609,7 @@ export function furnishHouse(
       if (p.solid) solids.push({ ...aabb, baseM: r.floorY, heightM: Math.max(0.4, p.h) });
       stations.push(...designStations(p, r.roomId, `house:${h.id}:`, r.floorY));
     }
+    fronts.forEach((f, i) => occ.doorZones.push({ ...f, id: `${r.roomId}:front:${i}` }));
     const specs = [...ownedHere, ...defaults.filter((s) => !replaced.has(s.shape))];
     const tryPlace = (spec: Spec): { x: number; z: number; turns: number; fw: number; fd: number; aabb: RoomAABB2D } | null => {
       if (spec.w > rw - pad * 2 && spec.d > rw - pad * 2) return null;

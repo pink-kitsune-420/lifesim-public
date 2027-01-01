@@ -172,6 +172,17 @@ export const boxAt = (x: number, z: number, w: number, d: number): FloorBox => (
 });
 
 const GAP = 0.03;
+const overlap = (a: FloorBox, b: FloorBox) => a.minX < b.maxX && a.maxX > b.minX && a.minZ < b.maxZ && a.maxZ > b.minZ;
+/** The floor before what one sits on, opens or works at, which is no use with something standing there. */
+export function frontsOf(p: PlacedProp): FloorBox[] {
+  return (p.design?.uses ?? []).flatMap((u) => {
+    if (u.kind === 'lie' || u.kind === 'light' || u.kind === 'surface') return [];
+    const t = u.turns ?? 0;
+    const [fx, fz] = [t === 1 ? 1 : t === 3 ? -1 : 0, t === 0 ? 1 : t === 2 ? -1 : 0];
+    const deep = (fx ? u.w : u.d) / 2 + 0.3;
+    return [boxAt(p.x + u.x + fx * deep, p.z + u.z + fz * deep, fx ? 0.55 : u.w * 0.9, fz ? 0.55 : u.d * 0.9)];
+  });
+}
 /** What people do from the front of it, so that its back can go to a wall. */
 const BACKED: readonly FurnitureUseKind[] = ['lie', 'store', 'work', 'wash'];
 
@@ -179,7 +190,13 @@ const BACKED: readonly FurnitureUseKind[] = ['lie', 'store', 'work', 'wash'];
  * The best free place for a piece at its real size: what one uses from the front with its back to a wall, a table out
  * in the room. Null when there is none; nothing is ever shrunk to fit.
  */
-export function standDesign(floor: Floor, drawn: DrawnDesign, near?: { x: number; z: number }): { x: number; z: number; turns: Turns } | null {
+export function standDesign(
+  floor: Floor,
+  drawn: DrawnDesign,
+  near?: { x: number; z: number },
+  /** Where people sit down or stand at other pieces: only taken when there is nowhere else. */
+  fronts: readonly FloorBox[] = [],
+): { x: number; z: number; turns: Turns } | null {
   const kinds = new Set(drawn.uses.map((u) => u.kind));
   const backed = BACKED.some((k) => kinds.has(k)) || drawn.h > 1.1 || (kinds.has('sit') && drawn.w > 1.1);
   const [W, D] = [floor.maxX - floor.minX, floor.maxZ - floor.minZ];
@@ -206,7 +223,7 @@ export function standDesign(floor: Floor, drawn: DrawnDesign, near?: { x: number
         const middle = 1 - Math.hypot((x - floor.minX) / W - 0.5, (z - floor.minZ) / D - 0.55);
         // The front wall is cut away in most views, where one would only see its back.
         const score = (open ? 2 : 0) + (backed ? 1.6 - Math.min(1.6, behind * 2) : middle) - far * 3 - (turns === 2 ? 0.6 : 0) - (turns ? 0.05 : 0);
-        spots.push({ x, z, turns, box, score });
+        spots.push({ x, z, turns, box, score: fronts.some((f) => overlap(f, box)) ? score - 4 : score });
       }
   }
   spots.sort((a, b) => b.score - a.score);
@@ -279,6 +296,15 @@ export function restHeightAt(p: PlacedProp, x: number, z: number): { y: number; 
   return best;
 }
 
+/** From the edge of a seat to where one sits on it, so that the knees are over the edge. */
+const KNEES = 0.24;
+/** Where on a seat or mattress one's hips go: towards the front of a deep sofa, not in the middle of it. */
+export function hipsOn(u: FurnitureUse): { x: number; z: number } {
+  const forward = u.kind === 'sit' ? Math.max(0, ((u.turns ?? 0) % 2 ? u.w : u.d) / 2 - KNEES) : 0;
+  const yaw = ((u.turns ?? 0) * Math.PI) / 2;
+  return { x: u.x + Math.sin(yaw) * forward, z: u.z + Math.cos(yaw) * forward };
+}
+
 /** What can be done at it. `floorY`: where several storeys are one zone. */
 export function designStations(p: PlacedProp, roomId: string, prefix = '', floorY?: number): ActivityStation[] {
   const { design } = p;
@@ -295,7 +321,8 @@ export function designStations(p: PlacedProp, roomId: string, prefix = '', floor
       ...(design.fits ? { fits: design.fits } : {}),
       seats: 1,
     };
-    const rest = { seatHeightM: u.y, yaw, seats: placesOn(u) };
+    const hips = hipsOn(u);
+    const rest = { x: p.x + hips.x, z: p.z + hips.z, seatHeightM: u.y, yaw, seats: placesOn(u) };
     if (u.kind === 'sit')
       return [{ ...at, ...rest, kind: 'couch', furnitureType: 'couch', posture: 'sit', radiusM: u.w > 1.1 || u.d > 1.1 ? 1.55 : 1.15 }];
     if (u.kind === 'lie') return [{ ...at, ...rest, kind: 'sleep', furnitureType: 'bed', posture: 'lie', radiusM: 2.15 }];
@@ -319,7 +346,10 @@ export function designStations(p: PlacedProp, roomId: string, prefix = '', floor
 
 /** Its flat tops, for putting things on. */
 export function designSurfaces(p: PlacedProp, floorY = 0): Surface[] {
-  const tops = (p.design?.uses ?? []).filter((u) => u.kind === 'surface' || u.kind === 'work');
+  const all = p.design?.uses ?? [];
+  // A top to work at is both: it is still one top.
+  const same = (a: FurnitureUse, b: FurnitureUse) => a.x === b.x && a.y === b.y && a.z === b.z;
+  const tops = all.filter((u) => u.kind === 'surface' || (u.kind === 'work' && !all.some((q) => q.kind === 'surface' && same(q, u))));
   return tops.map((u, i) => {
     const round = p.parts.some((q) => q.s === 'cyl' && Math.abs(q.y + q.h - u.y) < 0.02 && q.w > u.w * 0.9 && Math.abs(q.x - u.x) < 0.02);
     const on = (q: PropPart) =>

@@ -13,6 +13,7 @@ import {
   designGlow,
   drawDesign,
   placeDesign,
+  frontsOf,
   standDesign,
   standsInFor,
   unplaced,
@@ -512,7 +513,9 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
       h,
     });
     const floor = { minX, maxX, minZ, maxZ, free: (b: FloorBox, h: number) => clear(as(b, h), was?.stationId, false) };
-    const at = standDesign({ ...floor, passable: (b, h) => clear(as(b, h), was?.stationId) }, drawn, was) ?? standDesign(floor, drawn, was);
+    const fronts = props.flatMap(frontsOf);
+    const at =
+      standDesign({ ...floor, passable: (b, h) => clear(as(b, h), was?.stationId) }, drawn, was, fronts) ?? standDesign(floor, drawn, was, fronts);
     if (at) props.push({ ...placeDesign(drawn, at.x, at.z, at.turns), ...(was?.stationId ? { stationId: was.stationId } : {}) });
     else {
       noRoom.push(unplaced(drawn));

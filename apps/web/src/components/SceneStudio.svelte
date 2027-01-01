@@ -10,6 +10,9 @@
     sync2DLayersTo3DActors,
     syncWorldLocation2DTo3D,
     syncWorldLocation3DTo2D,
+    parkScene3D,
+    parkedScene3D,
+    propWaits,
   } from '../lib/scene3d/scene3d-bridge';
   import { SCENE3D_TIME_PRESETS, SCENE3D_WEATHER_OPTIONS, createDefaultScene3DProject, type Scene3DProject } from '../lib/scene3d/scene3d-types';
   import { listWorld2DHotspots, renderWorld2DPlateDataUrl } from '../lib/scene2d/world-stage-2d';
@@ -96,6 +99,7 @@
     void reload().catch(notice);
     status = `Captured 3D backdrop from ${label}`;
   }
+  onDestroy(() => parkScene3D($state.snapshot(project3D) as Scene3DProject));
   onMount(() => {
     const handoff2D = consumeScene2DHandoff();
     if (handoff2D) {
@@ -116,6 +120,9 @@
       project3D = handoff.project;
       p.worldScene = syncWorldLocation3DTo2D(handoff.project, p.worldScene);
       if (handoff.openIn3D) studioMode = '3d';
+    } else if (propWaits()) {
+      project3D = parkedScene3D() ?? project3D;
+      studioMode = '3d';
     }
   });
 

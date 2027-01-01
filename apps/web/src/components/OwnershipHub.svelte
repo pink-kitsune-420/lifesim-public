@@ -16,6 +16,8 @@
     designateAdultHeir,
     eligibleBusinessCandidates,
     fireBusinessStaff,
+    furnitureBookOf,
+    furnitureDefOf,
     hireBusinessStaff,
     homeContainerId,
     homeStorageSummary,
@@ -33,8 +35,10 @@
     vehicleCargoSummary,
     type BusinessShift,
     type BusinessStaffRole,
+    type FurnitureDesign,
     type HouseholdChoreTask,
   } from '@lifesim/bundled';
+  import { designPicture } from '../lib/world/furniture-picture';
   import { session } from '../lib/session.svelte';
   import WorkshopPlantPanel from './WorkshopPlantPanel.svelte';
   import RoleComposerPanel from './RoleComposerPanel.svelte';
@@ -56,6 +60,7 @@
     mealBonus?: number;
     skillBonus?: Record<string, number>;
     storage?: { kind: 'closet' | 'pantry' | 'general'; capacity: number };
+    design?: FurnitureDesign;
   }
   interface VehicleMeta {
     id: string;
@@ -143,7 +148,7 @@
     const homeId = me.homeId ?? '';
     const homePlace = g.world.places[homeId];
     const placedIds = ((g.world.flags.furniture as Record<string, string[]> | undefined) ?? {})[homeId] ?? [];
-    const placedFurn = placedIds.map((id) => furnReg?.get(id)).filter((d): d is FurnitureMeta => !!d);
+    const placedFurn = placedIds.map((id) => furnitureDefOf<FurnitureMeta>(g, id)).filter((d): d is FurnitureMeta => !!d);
     const vehicleCargo = vehicleCargoSummary(g, me.id);
     const parkedHereCargo = vehicleCargo.filter((v) => v.here);
     const invFurn = furnReg
@@ -707,7 +712,9 @@
                 <div class="title-with-art">
                   <img
                     class="own-thumb"
-                    src={resolveItemAsset({ id: f.id, label: f.name, category: 'Furniture', slot: f.slot }).url}
+                    src={f.design && session.game
+                      ? designPicture(f.design, furnitureBookOf(session.game.content))
+                      : resolveItemAsset({ id: f.id, label: f.name, category: 'Furniture', slot: f.slot }).url}
                     alt=""
                     loading="lazy"
                   />

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tellUnplaced } from '../../lib/world/unplaced';
   import { reducedMotionNow } from '../../lib/display';
   import { paintRain, paintSnow, rainAround, snowAround } from '../../lib/world/rain';
   import { skylineAt } from '../../lib/world/skyline';
@@ -269,6 +270,7 @@
     if (!canvasEl || !session.game) return;
     boundGame = session.game;
     worldCtrl = new WorldController(session.game, activeWear);
+    forgetUnplaced = tellUnplaced(() => worldCtrl?.getUnplaced() ?? []);
     choreoActiveLabel = worldChoreographySession.active ? (worldChoreographySession.graph?.label ?? 'Activity') : null;
     unsubChoreo = worldChoreographySession.subscribe(() => {
       choreoActiveLabel = worldChoreographySession.active ? (worldChoreographySession.graph?.label ?? 'Activity') : null;
@@ -468,7 +470,9 @@
     rafId = requestAnimationFrame(loop);
   });
 
+  let forgetUnplaced = () => {};
   onDestroy(() => {
+    forgetUnplaced();
     unsubChoreo?.();
     unregChoreoProbe?.();
     cancelAnimationFrame(rafId);

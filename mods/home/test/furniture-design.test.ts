@@ -125,6 +125,9 @@ describe('furniture designs', () => {
     expect(checkDesign(high.fix!.design).some((i) => i.id === 'seat-height')).toBe(false);
     expect(checkDesign(chair, undefined, { seatHeightM: 0.26 }).some((i) => i.id === 'seat-height')).toBe(true);
 
+    expect(checkDesign(chair, undefined, { longM: 2.1 }).some((i) => i.id === 'body')).toBe(true);
+    expect(checkDesign(starter('bed'), undefined, { longM: 2.1 }).some((i) => i.id === 'body')).toBe(false);
+
     const arm = { ...chair, parts: [...chair.parts, { id: 'z', kind: 'block', x: 1.2, y: 0.42, z: 0, w: 2, h: 0.3, d: 0.4, slot: 'wood' }] };
     expect(checkDesign(arm).map((i) => i.id)).toContain('tips');
     expect(checkDesign(resizeDesign(starter('table'), { w: 4, h: 1.5, d: 3 })).map((i) => i.id)).toContain('door');

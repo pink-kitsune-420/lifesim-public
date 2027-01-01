@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tellUnplaced } from '../../lib/world/unplaced';
   import { tackleLayers } from './paint-tackle-2d';
   import { fieldRows, type FieldRow } from './paint-fields-2d';
   import { skylineAt } from '../../lib/world/skyline';
@@ -959,6 +960,7 @@
     if (!canvasEl || !session.game) return;
     boundGame = session.game;
     worldCtrl = new WorldController(session.game, activeWear);
+    forgetUnplaced = tellUnplaced(() => worldCtrl?.getUnplaced() ?? []);
     glRenderer = new Illustrated2DRenderer();
     usingWebGL = glRenderer.available;
     if (usingWebGL) picture?.append(glRenderer.canvas);
@@ -3925,7 +3927,9 @@
     rafId = requestAnimationFrame(loop);
   });
 
+  let forgetUnplaced = () => {};
   onDestroy(() => {
+    forgetUnplaced();
     unsubPerfPresets2D?.();
     unsubChoreo?.();
     unregChoreoProbe?.();

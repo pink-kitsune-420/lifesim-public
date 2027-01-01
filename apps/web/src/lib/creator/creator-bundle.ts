@@ -1,12 +1,13 @@
 // Unified `.lifesim-bundle.zip` & single-asset `.json` export/import pipeline.
 // Auto-detects LifeSim Creator Bundles, single Creator Assets, OC Passports, Building Blueprints,
 // World Packs, standalone ActivityGraphs, and `.glb`/`.vrm` meshes.
-import { zipEntries } from '@lifesim/bundled';
+import { BUILTIN_FURNITURE, FURNITURE_FORMAT, readFurnitureDesign, zipEntries } from '@lifesim/bundled';
 import { parseCharacterCard, type CharacterCard } from '@lifesim/engine';
 import { customAssetOverrides, makeOverrideSlotKey, validateAndNormalizeGlb } from '../export/asset-importer';
 import { BUILDING_BLUEPRINT_FORMAT } from '../export/asset-catalog-exporter';
 import { validateActivityGraph, type ActivityGraph } from '../rig3d/choreography';
 import { createZipBlob, type ZipInputFile } from '../rig3d/zip-store';
+import { copyOf, libraryDraft } from './furniture-edit';
 import { creatorLibrary, type CreatorAssetKind, type CreatorAssetRecord } from './creator-library';
 
 export const CREATOR_BUNDLE_FORMAT = 'lifesim-creator-bundle' as const;
@@ -150,6 +151,21 @@ function importParsedJsonObject(filename: string, obj: Record<string, unknown>, 
     }
     if (count > 0) out.notes.push(`Imported ${count} OC Passport(s) from ${filename}`);
     else out.errors.push(`${filename}: no valid OC Passports found.`);
+    return;
+  }
+
+  if (obj.format === FURNITURE_FORMAT) {
+    const { design, notes } = readFurnitureDesign(obj);
+    if (!design) {
+      out.errors.push(`${filename}: ${notes.join(' ')}`);
+      return;
+    }
+    // Somebody else's piece mustn't take the place of one's own that happens to have the same id.
+    const own = creatorLibrary.get(`furniture-${design.id}`);
+    const same = own && JSON.stringify(own.payload.design) === JSON.stringify(design);
+    const saved = creatorLibrary.save(libraryDraft(own && !same ? copyOf(design) : design, BUILTIN_FURNITURE));
+    out.imported.push(saved);
+    out.notes.push([`Imported furniture: ${saved.name}`, ...notes].join('. '));
     return;
   }
 

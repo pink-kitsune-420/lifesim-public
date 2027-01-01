@@ -361,6 +361,59 @@ Individual characters can carry their own figure and art/shading override across
 - `artStyleForCharacter(game, who, baseArt)` returns `baseArt` by reference when unset, or the character's memoized `ArtStylePreset` across 2D Side, 2D Top, 2.5D, 3D, and portraits.
 - `lifesim-pack` data packs accept optional `castStyle` (top-level) and `people[].characterStyle`; `UniverseBlueprint` accepts optional `castStyle`; `PlayerSpec` accepts optional `characterStyle`.
 
+### Furniture made of parts
+
+A piece of furniture can carry a `design`: which parts it has, how big they are and what they are made of. The 3D and 2D views, Scene Studio,
+saves and exports all read the same design, so there is no model to keep in step. The **Furniture builder** (Creator Hub → Props & Builds)
+writes these for you: **Export… → LifeSim pack** gives a file you can share or go on with by hand.
+
+```json
+{
+  "format": "lifesim-pack",
+  "id": "crystal-home",
+  "name": "Crystal home",
+  "version": "0.1.0",
+  "furnitureMaterials": [
+    {
+      "id": "crystal-home.crystal", "label": "Crystal", "color": "#9fd8e8", "surface": "glass", "price": 9, "weight": 2.6,
+      "worlds": { "medieval": { "material": "stone" } }
+    }
+  ],
+  "furnitureParts": [
+    {
+      "id": "crystal-home.spire", "label": "Spire", "group": "Support", "size": { "w": 0.1, "h": 0.4, "d": 0.1 },
+      "options": [{ "id": "point", "label": "Point", "type": "number", "min": 0.1, "max": 1, "step": 0.1, "default": 0.5 }],
+      "recipe": [{ "s": "cyl", "w": [1], "h": [1], "d": [1], "taper": "point" }]
+    }
+  ],
+  "furniture": [
+    {
+      "id": "crystal-home.stool", "label": "Crystal stool", "name": "a crystal stool", "slot": "seat", "price": 60,
+      "design": {
+        "id": "crystal-home.stool", "name": "Crystal stool",
+        "slots": { "body": { "material": "crystal-home.crystal" } },
+        "parts": [
+          { "id": "foot", "kind": "crystal-home.spire", "slot": "body", "x": 0, "y": 0, "z": 0, "w": 0.2, "h": 0.42, "d": 0.2 },
+          { "id": "seat", "kind": "seat", "slot": "body", "x": 0, "y": 0.42, "z": 0, "w": 0.4, "h": 0.04, "d": 0.4 }
+        ]
+      }
+    }
+  ]
+}
+```
+
+- **Measures** are metres. `x` and `z` are a part's middle, `y` is its foot, and the front faces +z. A part is 0.01 to 6 m, and a design has at
+  most 48 parts.
+- **What it is for** comes from the parts, never from the name: a part's `gives.use` is `sit`, `lie`, `surface`, `store`, `light`, `work` or
+  `wash`. `gives.top` is where the seat or board is, as a share of the part's height. `gives.also` adds a use while an option is on, as in
+  `{ "use": "surface", "top": 1, "also": { "work": "work" } }` for a top one can work at. A design's own `uses` take the place of these.
+- **Recipes** are built from `box`, `cyl` and `ball`. A length is metres, or `[share of the part's size, metres, option, times]`. `repeat` makes
+  rows, such as shelves or bars.
+- **Materials** change with the world for a design with `"matchWorld": true`: `worlds` says what each becomes, by world kit.
+- `furnitureStarters[]` adds starting points to the builder: `id`, `label`, `words` (what people might call it) and `design`.
+- A piece stands at its real size. Where there is no floor for it, the furnish screen says how much it needs.
+- A piece somebody puts in their home is copied into that life's save, so it stays when the pack or library entry is gone.
+
 ### The walkable world
 
 Every view draws one world that the engine keeps. A mod changes it through events and actions, never through a view.

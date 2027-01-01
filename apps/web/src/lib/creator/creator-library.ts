@@ -1,7 +1,7 @@
 // Persistent, offline-first Modular Creator Library for LifeSim.
 // Backed by IndexedDB ('lifesim_creator_library_v1') with graceful localStorage and in-memory fallback.
 // Automatically registers enabled Solo creations into ChoreographyRegistry and Rig3D animation hooks.
-import { isAdultHooksAllowed } from '@lifesim/bundled';
+import { isAdultHooksAllowed, type FurnitureDesign } from '@lifesim/bundled';
 import { ADULT_AGE } from '@lifesim/engine';
 import { exportCharacterCard, parseCharacterCard, type CharacterCard } from '@lifesim/engine';
 import { registerActivityGraph, unregisterActivityGraphsByOwner, validateActivityGraph, type ActivityGraph } from '../rig3d/choreography';
@@ -17,6 +17,8 @@ export interface CreatorPropPayload {
   scale?: number;
   colorHex?: string;
   customSlotKey?: string;
+  /** A piece of furniture made of parts. Read it with `designOfRecord`, which checks it. */
+  design?: FurnitureDesign;
 }
 
 export interface CreatorAnimationPayload {

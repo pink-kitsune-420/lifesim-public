@@ -1,4 +1,5 @@
-import type { RigPalette } from '@lifesim/bundled';
+import { designSize, designUses, readFurnitureDesign, type FurnitureBook, type FurnitureDesign, type RigPalette } from '@lifesim/bundled';
+import { hipsOn } from '../world/furniture-parts';
 
 export const SCENE3D_FORMAT = 'lifesim-scene3d' as const;
 export const SCENE3D_VERSION = 1 as const;
@@ -28,6 +29,8 @@ export interface Scene3DActorKey {
   clip: string;
   expression: string;
   anchorId?: string | null;
+  /** How high what they sit or lie on is, in metres over `y`. Without it, they settle on the floor. */
+  seatM?: number;
   easing?: Scene3DEasing;
 }
 
@@ -54,6 +57,8 @@ export interface Scene3DProp {
   label: string;
   catalogId?: string;
   customSlotKey?: string;
+  /** Furniture made of parts, kept with the scene so that it opens anywhere. */
+  design?: FurnitureDesign;
   x: number;
   y: number;
   z: number;
@@ -94,6 +99,7 @@ export interface FurnitureHotspot {
   z: number;
   yawDeg: number;
   suggestedClip: string;
+  seatM?: number;
 }
 
 export interface SampledActorState {
@@ -104,6 +110,7 @@ export interface SampledActorState {
   clip: string;
   expression: string;
   anchorId: string | null;
+  seatM?: number;
 }
 
 export interface SampledCameraState {
@@ -220,6 +227,7 @@ export function sampleActorTrack(actor: Scene3DActor, frame: number): SampledAct
       clip: first.clip,
       expression: first.expression,
       anchorId: first.anchorId ?? null,
+      seatM: first.seatM,
     };
   }
   const last = sorted[sorted.length - 1]!;
@@ -232,6 +240,7 @@ export function sampleActorTrack(actor: Scene3DActor, frame: number): SampledAct
       clip: last.clip,
       expression: last.expression,
       anchorId: last.anchorId ?? null,
+      seatM: last.seatM,
     };
   }
   for (let i = 0; i < sorted.length - 1; i++) {
@@ -248,6 +257,7 @@ export function sampleActorTrack(actor: Scene3DActor, frame: number): SampledAct
         clip: a.clip,
         expression: a.expression,
         anchorId: a.anchorId ?? null,
+        seatM: a.seatM,
       };
     }
   }
@@ -259,6 +269,7 @@ export function sampleActorTrack(actor: Scene3DActor, frame: number): SampledAct
     clip: last.clip,
     expression: last.expression,
     anchorId: last.anchorId ?? null,
+    seatM: last.seatM,
   };
 }
 
@@ -367,6 +378,59 @@ function isVec3(v: unknown): v is [number, number, number] {
   return Array.isArray(v) && v.length === 3 && v.every(isFiniteNum);
 }
 
+/** A scene from a file is from anybody: its furniture is read like any other. */
+function withDesign(raw: unknown): { design?: FurnitureDesign } {
+  const design = raw === undefined ? null : readFurnitureDesign(raw).design;
+  return design ? { design } : {};
+}
+
+/** The nearest clear floor for something new `w` by `d` metres, so that it doesn't land on anybody or on the last piece. */
+export function freeSpot(project: Pick<Scene3DProject, 'actors' | 'props'>, w: number, d: number): { x: number; z: number } {
+  const taken = [
+    ...project.actors.flatMap((a) => a.keys.map((k) => ({ x: k.x, z: k.z, w: 0.6, d: 0.6 }))),
+    ...project.props.map((p) => {
+      const size = p.design ? designSize(p.design) : { w: 0.9, d: 0.9 };
+      const across = Math.round(p.yawDeg / 90) % 2 !== 0;
+      return { x: p.x, z: p.z, w: (across ? size.d : size.w) * p.scale, d: (across ? size.w : size.d) * p.scale };
+    }),
+  ];
+  const clear = (x: number, z: number) => taken.every((t) => Math.abs(t.x - x) >= (t.w + w) / 2 + 0.05 || Math.abs(t.z - z) >= (t.d + d) / 2 + 0.05);
+  for (let r = 0; r <= 3; r += 0.3)
+    for (let i = 0; i < 16; i++) {
+      const turn = (i * Math.PI) / 8;
+      const at = { x: Math.round(Math.sin(turn) * r * 100) / 100, z: Math.round(Math.cos(turn) * r * 100) / 100 };
+      if (clear(at.x, at.z)) return at;
+    }
+  return { x: 0, z: 0 };
+}
+
+/** Where one can sit or lie on the furniture somebody put in a scene. */
+export function propSpots(props: readonly Scene3DProp[], book?: FurnitureBook): FurnitureHotspot[] {
+  const cm = (v: number) => Math.round(v * 100) / 100;
+  return props.flatMap((p) => {
+    if (!p.design) return [];
+    const turn = (p.yawDeg * Math.PI) / 180;
+    return designUses(p.design, book).flatMap((u, i): FurnitureHotspot[] => {
+      if (u.kind !== 'sit' && u.kind !== 'lie') return [];
+      const at = hipsOn(u);
+      const lies = u.kind === 'lie';
+      return [
+        {
+          id: `${p.id}:${u.kind}:${i}`,
+          label: `${p.label} (${lies ? 'lie' : 'sit'})`,
+          kind: lies ? 'bed' : 'couch',
+          x: cm(p.x + (Math.cos(turn) * at.x + Math.sin(turn) * at.z) * p.scale),
+          y: cm(p.y),
+          z: cm(p.z + (Math.cos(turn) * at.z - Math.sin(turn) * at.x) * p.scale),
+          yawDeg: Math.round((((p.yawDeg + (u.turns ?? 0) * 90) % 360) + 360) % 360),
+          suggestedClip: lies ? 'lying' : 'seated',
+          seatM: cm(u.y * p.scale),
+        },
+      ];
+    });
+  });
+}
+
 export function parseScene3DProject(raw: string): Scene3DProject {
   const data = JSON.parse(raw) as Record<string, unknown>;
   if (!data || typeof data !== 'object' || data.format !== SCENE3D_FORMAT || data.version !== SCENE3D_VERSION) {
@@ -428,8 +492,9 @@ export function parseScene3DProject(raw: string): Scene3DProject {
       wear: a.wear === 'basewear' || a.wear === 'uncensored' ? a.wear : 'clothed',
       keys: Array.isArray(a.keys) && a.keys.length ? a.keys : [{ frame: 0, x: 0, y: 0, z: 0, yawDeg: 0, clip: 'idle', expression: 'neutral' }],
     })),
-    props: (data.props as Scene3DProp[]).map((p, idx) => ({
+    props: (data.props as Scene3DProp[]).map(({ design, ...p }, idx) => ({
       ...p,
+      ...withDesign(design),
       id: typeof p.id === 'string' && p.id ? p.id : `prop-${idx + 1}`,
       label: typeof p.label === 'string' ? p.label.slice(0, 40) : 'Prop',
       scale: isFiniteNum(p.scale) ? Math.max(0.15, Math.min(5, p.scale)) : 1,
