@@ -17,6 +17,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Fixed the prop form's Tint and Posture, which did nothing. The builder takes their place, and saved props still open.
 - Fixed the clothing tools in Animation Lab on phones, which were squeezed into a strip too narrow to read or press, and gave the settings below them more room.
 - Fixed the Day 1 guide covering the buttons on the jail screen on phones. It now waits until you're out.
+- Fixed shops selling things nobody has made yet: no more smartphones in Glimmerfell or Ironbridge, laptops in 1978, or longswords at the river camp. Anything you already own stays yours.
+- Redrew the pictures for items and vehicles. Each now shows what the thing is, where many used to be a lettered tile or the wrong thing (olive oil was a pair of trousers). The wiki shows them too.
 
 ## [0.12.9-alpha] - 2026-12-31
 

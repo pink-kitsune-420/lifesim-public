@@ -11,6 +11,7 @@ test('the wiki opens from the title, finds things, and sticks to one world', asy
   await page.getByRole('option', { name: /Unsalted Butter/ }).click();
   const butter = page.locator('[id="ing.butter"]');
   await expect(butter).toBeInViewport();
+  await expect.poll(() => butter.locator('img').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
   await butter.getByText('18 in all').click();
   await expect(butter.getByRole('link', { name: 'The Starlit Stag' })).toBeVisible();
 

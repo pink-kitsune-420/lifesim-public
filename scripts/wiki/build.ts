@@ -3,7 +3,17 @@ import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BUNDLED_MODS, DEFAULT_MODS, WIKI_KINDS, wikiOf, wikiWorlds, type WikiEntry, type WikiFact, type WikiText } from '@lifesim/bundled';
+import {
+  BUNDLED_MODS,
+  DEFAULT_MODS,
+  itemArtSvg,
+  WIKI_KINDS,
+  wikiOf,
+  wikiWorlds,
+  type WikiEntry,
+  type WikiFact,
+  type WikiText,
+} from '@lifesim/bundled';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '../..');
@@ -16,7 +26,16 @@ const anchor = (id: string) => id.slice(id.indexOf('/') + 1);
 const href = (id: string) => `${id.slice(0, id.indexOf('/'))}.html#${encodeURIComponent(anchor(id))}`;
 const slug = (s: string) => `g-${s.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
 
-const entries = wikiOf(wikiWorlds(BUNDLED_MODS, [...DEFAULT_MODS]));
+const games = wikiWorlds(BUNDLED_MODS, [...DEFAULT_MODS]);
+const entries = wikiOf(games);
+/** The same pictures the shops show, a file each so a page only fetches the ones on screen. */
+const pictures = new Map<string, string>(
+  games.flatMap(({ game }) =>
+    game.content.items.all().map((i) => [`items/${i.id}`, itemArtSvg({ id: i.id, label: i.label, tags: i.tags })] as const),
+  ),
+);
+const picture = (e: WikiEntry) =>
+  pictures.has(e.id) ? `<img src="items/${encodeURIComponent(anchor(e.id))}.svg" alt="" width="72" height="72" loading="lazy">\n` : '';
 const worlds = entries.filter((e) => e.kind === 'worlds');
 const nameOf = new Map(worlds.map((w) => [anchor(w.id), w.title]));
 
@@ -45,7 +64,7 @@ function found(e: WikiEntry): string {
 }
 const article = (e: WikiEntry) =>
   `<article id="${esc(anchor(e.id))}" data-worlds="${e.worlds.join(' ')}"${e.spoiler ? ' class="spoiler"' : ''}>
-<h3><a href="${href(e.id)}">${esc(e.title)}</a></h3>
+${picture(e)}<h3><a href="${href(e.id)}">${esc(e.title)}</a></h3>
 ${e.about ? `<p>${esc(e.about)}</p>\n` : ''}<dl>${e.facts.map(fact).join('')}${found(e)}</dl>
 </article>`;
 
@@ -123,6 +142,11 @@ files.push([
   `window.WIKI=${JSON.stringify(entries.map((e) => [e.title, WIKI_KINDS.find((k) => k.id === e.kind)!.one, e.group, href(e.id), e.spoiler ? 1 : 0])).replace(/</g, '\\u003c')};\n`,
 ]);
 for (const [name, text] of files) writeFileSync(join(out, name), text);
+mkdirSync(join(out, 'items'), { recursive: true });
+for (const e of entries.filter((e) => pictures.has(e.id))) {
+  const url = pictures.get(e.id)!;
+  writeFileSync(join(out, 'items', `${anchor(e.id)}.svg`), decodeURIComponent(url.slice(url.indexOf(',') + 1)));
+}
 for (const f of ['wiki.css', 'wiki.js']) copyFileSync(join(here, f), join(out, f));
 const need = createRequire(join(root, 'apps/web/package.json'));
 const fonts = {
