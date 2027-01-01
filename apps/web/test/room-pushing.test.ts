@@ -91,6 +91,18 @@ describe('pushing furniture about', () => {
     expect(l.room().standing.length).toBe(roomLayout(l.game.world, l.room().place, l.room().room)!.pieces.filter((q) => !q.hidden).length);
     expect(Game.replay(content, l.game.log).world).toEqual(l.game.world);
   });
+  it('takes a bump for a bump: a heavy thing only moves when somebody keeps at it', () => {
+    const l = life();
+    const sofa = l.room().standing.find((p) => p.of === 'sofa')!;
+    const go = behind(l, sofa);
+    const events = l.game.log.length;
+    walk(l, go, 0.5);
+    rest(l);
+    expect(standing(l, 'sofa')).toMatchObject({ x: sofa.x, z: sofa.z, turn: sofa.turn });
+    expect(l.game.log.slice(events).filter((e) => e.type.startsWith('home.'))).toEqual([]);
+    walk(l, go, 1.6);
+    expect(far(at(l, 'sofa'), sofa)).toBeGreaterThan(0.1);
+  });
   it('ends the same way for the same steps', () => {
     const run = () => {
       const l = life();

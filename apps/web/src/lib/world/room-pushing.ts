@@ -43,9 +43,9 @@ export interface Pushed {
 }
 /** As fast as anybody walks with their weight against something. */
 const PACE = 1.4;
-/** Long enough to have meant it. */
-const MEANT_S = 0.25;
-const TRIED_S = 1;
+/** How long they keep walking into it before it is meant: longer for something heavy, which people mostly just walk up to. */
+const meantFor = (kg: number): number => Math.max(0.2, Math.min(0.75, 0.15 + kg * 0.01));
+const TRIED_S = 1.2;
 const REACH = 0.1;
 const DEG = 180 / Math.PI;
 
@@ -66,7 +66,7 @@ export class RoomPushing {
   private lifted = new Map<string, Pose>();
   private piles = new Map<string, PileOn>();
   private draft: RoomDraft | null = null;
-  private trying: { key: string; for: number; said: boolean } | null = null;
+  private trying: { key: string; for: number; meant: number; said: boolean } | null = null;
   private clock = 0;
   private quiet = 0;
 
@@ -120,11 +120,11 @@ export class RoomPushing {
       return null;
     }
     if (on && !this.hold) {
-      if (this.trying?.key !== on.key) this.trying = { key: on.key, for: 0, said: false };
+      if (this.trying?.key !== on.key) this.trying = { key: on.key, for: 0, meant: meantFor(heftOf(this.game, room.place, on).kg), said: false };
       this.trying.for += dt;
     } else if (!on) this.trying = null;
     if (on && go) this.ripe = false;
-    const means = !!on && !!go && (!!this.hold || this.trying!.for > MEANT_S);
+    const means = !!on && !!go && (!!this.hold || this.trying!.for > this.trying!.meant);
     if (means && !this.physics && !this.begin(room, input)) return null;
     const { physics } = this;
     if (!physics) return null;
@@ -194,7 +194,8 @@ export class RoomPushing {
     const now = this.standing();
     const moves = now.flatMap((p): RoomPieceMove[] => {
       const old = this.first.find((q) => q.key === p.key)!;
-      if (Math.hypot(p.x - old.x, p.z - old.z) < 0.004 && Math.abs(p.turn - old.turn) < 0.2) return [];
+      // Bumped into and no more: it stands as it stood.
+      if (Math.hypot(p.x - old.x, p.z - old.z) < 0.015 && Math.abs(((p.turn - old.turn + 540) % 360) - 180) < 1) return [];
       return [{ key: p.key, x: p.x, z: p.z, turn: p.turn }];
     });
     if (!moves.length) return;
