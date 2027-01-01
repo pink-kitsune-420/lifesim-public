@@ -7,6 +7,7 @@ import {
   backedAt,
   carriedTo,
   contractAcuteAilment,
+  currentRoomOf,
   diceFor,
   digestionOf,
   dryAt,
@@ -105,8 +106,7 @@ const blockedLateralInRoom = (ctx: Pick<ActionCtx, 'game' | 'place' | 'actor'>):
   if (beside && lateralBackedAt(ctx.game.world, beside)) return beside;
   if (lateralBackedAt(ctx.game.world, ctx.place.id)) return ctx.place.id;
   if (ctx.place.kind === 'sewer') {
-    const roomId = (ctx.actor.flags.rooms as Record<string, string> | undefined)?.[ctx.place.id];
-    const room = ctx.place.rooms?.find((r) => r.id === roomId) ?? ctx.place.rooms?.[0];
+    const room = currentRoomOf(ctx.game, ctx.place.id);
     for (const tag of room?.tags ?? []) {
       const parsed = parseLateralTag(tag);
       if (parsed && lateralBackedAt(ctx.game.world, parsed.placeId)) return parsed.placeId;

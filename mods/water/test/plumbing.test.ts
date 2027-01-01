@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Game, loadMods } from '@lifesim/engine';
-import { BUNDLED_MODS, DEFAULT_MODS, modsForSetting } from '@lifesim/bundled';
+import { enterRoom, BUNDLED_MODS, DEFAULT_MODS, modsForSetting } from '@lifesim/bundled';
 import { breakLine, mendLines, shutOffGas } from '@lifesim/mod-power';
 import { backedAt, dryAt, hotWaterAt, isStopcockOff, lateralBackedAt, waterStops } from '@lifesim/mod-core-life';
 import {
@@ -111,7 +111,7 @@ describe('connected building plumbing', () => {
     const room = sewer.rooms!.find((r) => (r.tags ?? []).some((t) => parseLateralTag(t)?.placeId === id))!;
     expect(room).toBeTruthy();
     g.emit('move', { who: g.player.id, to: sewerId(dist) });
-    g.setFlag(g.player.id, 'rooms', { [sewerId(dist)]: room.id } as never);
+    enterRoom(g, sewerId(dist), room.id);
     g.setStats(g.player.id, { 'need.energy': 90 });
     const sewerClear = g.options(g.player.id, { action: 'water.clear-lateral' })[0]!;
     expect(sewerClear.enabled).toBe(true);
