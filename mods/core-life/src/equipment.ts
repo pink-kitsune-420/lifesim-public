@@ -6,6 +6,7 @@ import { hasEquipmentTag, pay, registerEquipment } from './index';
 export function registerCoreEquipment(api: ModApi): void {
   registerEquipment(api, {
     id: 'laptop',
+    tags: ['from:connected'],
     label: 'Refurbished Laptop',
     slot: 'tech',
     price: 320,
@@ -23,6 +24,7 @@ export function registerCoreEquipment(api: ModApi): void {
 
   registerEquipment(api, {
     id: 'film-camera',
+    tags: ['from:digital'],
     label: '35mm Film Camera',
     slot: 'hobby',
     price: 145,
@@ -55,6 +57,7 @@ export function registerCoreEquipment(api: ModApi): void {
 
   registerEquipment(api, {
     id: 'espresso-maker',
+    tags: ['from:digital'],
     label: 'Compact Espresso Maker',
     slot: 'appliance',
     price: 95,
@@ -86,6 +89,7 @@ export function registerCoreEquipment(api: ModApi): void {
 
   registerEquipment(api, {
     id: 'air-fryer',
+    tags: ['from:connected'],
     label: 'Countertop Air Fryer',
     slot: 'appliance',
     price: 115,
@@ -101,6 +105,7 @@ export function registerCoreEquipment(api: ModApi): void {
 
   registerEquipment(api, {
     id: 'slow-cooker',
+    tags: ['from:connected'],
     label: 'Smart Rice & Slow Cooker',
     slot: 'appliance',
     price: 88,
@@ -116,6 +121,7 @@ export function registerCoreEquipment(api: ModApi): void {
 
   registerEquipment(api, {
     id: 'diving-gear',
+    tags: ['from:electric'],
     label: 'Diving Gear',
     slot: 'carry',
     price: 240,
@@ -129,6 +135,7 @@ export function registerCoreEquipment(api: ModApi): void {
 
   registerEquipment(api, {
     id: 'umbrella',
+    tags: ['from:renaissance'],
     label: 'Sturdy Umbrella',
     slot: 'carry',
     price: 18,
@@ -144,6 +151,7 @@ export function registerCoreEquipment(api: ModApi): void {
 
   registerEquipment(api, {
     id: 'gym-gear',
+    tags: ['from:electric'],
     label: 'Gym Duffle & Gear',
     slot: 'carry',
     price: 35,

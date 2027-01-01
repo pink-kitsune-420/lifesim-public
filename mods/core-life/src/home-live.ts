@@ -59,6 +59,8 @@ export interface ToiletryItemDef {
   price: number;
   weightKg: number;
   description: string;
+  /** The age it was first made in, when it hasn't always been about. */
+  from?: string;
 }
 export const TOILETRY_ITEMS: readonly ToiletryItemDef[] = [
   { id: 'care.hand-soap', label: 'Hand Soap', price: 3, weightKg: 0.25, description: 'Everyday soap for clean hands and a quick sink wash.' },
@@ -69,8 +71,22 @@ export const TOILETRY_ITEMS: readonly ToiletryItemDef[] = [
     weightKg: 0.15,
     description: 'Soft-bristle brush and mint toothpaste for daily oral care.',
   },
-  { id: 'care.dental-floss', label: 'Dental Floss', price: 4, weightKg: 0.05, description: 'Helps prevent cavities and toothaches between meals.' },
-  { id: 'care.mouthwash', label: 'Mint Mouthwash', price: 6, weightKg: 0.5, description: 'Freshens breath and boosts daily oral hygiene.' },
+  {
+    id: 'care.dental-floss',
+    from: 'electric',
+    label: 'Dental Floss',
+    price: 4,
+    weightKg: 0.05,
+    description: 'Helps prevent cavities and toothaches between meals.',
+  },
+  {
+    id: 'care.mouthwash',
+    from: 'electric',
+    label: 'Mint Mouthwash',
+    price: 6,
+    weightKg: 0.5,
+    description: 'Freshens breath and boosts daily oral hygiene.',
+  },
   {
     id: 'care.face-cleanser',
     label: 'Gentle Face Cleanser',
@@ -80,6 +96,7 @@ export const TOILETRY_ITEMS: readonly ToiletryItemDef[] = [
   },
   {
     id: 'care.acne-gel',
+    from: 'digital',
     label: 'Acne Spot Gel',
     price: 12,
     weightKg: 0.08,
@@ -1565,7 +1582,7 @@ export function registerHomeLive(api: ModApi): void {
       price: item.price,
       size: 'small',
       weightKg: item.weightKg,
-      tags: ['personal-care', 'sold:market'],
+      tags: ['personal-care', 'sold:market', ...(item.from ? [`from:${item.from}`] : [])],
       description: item.description,
     });
   }

@@ -212,9 +212,9 @@ const sold = (id: Id, label: string, price: number, description: string, ...tags
 export const RANGED_ITEMS: readonly ItemDef[] = [
   sold('hunting-bow', 'Hunting bow', 60, 'Short enough for the woods. Quick to draw, and kind to the arms.'),
   sold('longbow', 'Longbow', 150, 'Yew, and as tall as you are. It takes a strong back and goes through most coats.'),
-  sold('crossbow', 'Crossbow', 230, 'Anyone can hit with it. Then comes the slow part.'),
+  sold('crossbow', 'Crossbow', 230, 'Anyone can hit with it. Then comes the slow part.', 'from:ancient'),
   sold('sheaf-of-arrows', 'Sheaf of arrows', 10, 'Twelve, goose-feathered, tied with a cord.'),
-  sold('case-of-bolts', 'Case of bolts', 12, 'Twelve short, heavy bolts for a crossbow.'),
+  sold('case-of-bolts', 'Case of bolts', 12, 'Twelve short, heavy bolts for a crossbow.', 'from:ancient'),
   { id: 'arrow', label: 'Arrow', tags: ['arms', 'carry:72'], description: 'Ash and goose feather.' },
   { id: 'bolt', label: 'Crossbow bolt', tags: ['arms', 'carry:72'], description: 'Short, thick and heavier than it looks.' },
 ];

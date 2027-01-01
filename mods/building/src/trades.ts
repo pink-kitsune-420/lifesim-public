@@ -48,7 +48,7 @@ export const TRADE_TOOLS: readonly ItemDef[] = [
     price: 34,
     weightKg: 1.4,
     size: 'small',
-    tags: ['tool', 'tool:solder', 'tool:plumbing', 'sold:gear'],
+    tags: ['from:steam', 'tool', 'tool:solder', 'tool:plumbing', 'sold:gear'],
     description: 'Handheld brazing torch for fluxing and sweating watertight copper joints.',
   },
   {
@@ -57,7 +57,7 @@ export const TRADE_TOOLS: readonly ItemDef[] = [
     price: 28,
     weightKg: 0.4,
     size: 'small',
-    tags: ['tool', 'tool:electrical', 'sold:gear'],
+    tags: ['from:electric', 'tool', 'tool:electrical', 'sold:gear'],
     description: 'Non-contact tester and multimeter for confirming dead circuits before wiring.',
   },
   {

@@ -142,7 +142,13 @@ export const ARMS_ITEMS: readonly ItemDef[] = [
     tags: ['arms', 'sold:smith'],
     description: 'Ash, with a weight in the grip. It teaches the same lessons as steel and lets you keep the arm.',
   },
-  { id: LENT_SHIELD, label: 'Round shield', price: 24, tags: ['arms', 'sold:smith'], description: 'Lime planks, a rawhide rim and an iron boss.' },
+  {
+    id: LENT_SHIELD,
+    label: 'Round shield',
+    price: 24,
+    tags: ['arms', 'sold:smith', 'from:ancient'],
+    description: 'Lime planks, a rawhide rim and an iron boss.',
+  },
   {
     id: LENT_COAT,
     label: 'Padded coat',
@@ -154,15 +160,15 @@ export const ARMS_ITEMS: readonly ItemDef[] = [
     id: 'mail-shirt',
     label: 'Mail shirt',
     price: 180,
-    tags: ['arms', 'sold:smith'],
+    tags: ['arms', 'sold:smith', 'from:ancient'],
     description: 'Thousands of riveted rings. Turns an edge, and does very little about a hammer.',
   },
-  { id: 'iron-cap', label: 'Iron cap', price: 55, tags: ['arms', 'sold:smith'], description: 'Plain, heavy and lined with wool.' },
+  { id: 'iron-cap', label: 'Iron cap', price: 55, tags: ['arms', 'sold:smith', 'from:ancient'], description: 'Plain, heavy and lined with wool.' },
   {
     id: 'arming-sword',
     label: 'Arming sword',
     price: 260,
-    tags: ['arms', 'sold:smith'],
+    tags: ['arms', 'sold:smith', 'from:medieval'],
     description: 'Straight, sharp on both sides, and not for the yard.',
   },
   {
@@ -176,7 +182,7 @@ export const ARMS_ITEMS: readonly ItemDef[] = [
     id: 'longsword',
     label: 'Longsword',
     price: 390,
-    tags: ['arms', 'sold:smith'],
+    tags: ['arms', 'sold:smith', 'from:medieval'],
     description: 'Two hands, one long blade and no shield to hide behind.',
   },
   {

@@ -35,7 +35,8 @@ describe('the wiki', () => {
   });
 
   it('keeps later things out of earlier worlds', () => {
-    expect(entry('items/laptop').worlds).toContain('city');
-    expect(entry('items/laptop').worlds).not.toContain('stone-hearth');
+    expect(entry('items/laptop').worlds.sort()).toEqual(['city', 'sunreach', 'town']);
+    expect(entry('items/budget-smartphone').worlds).not.toContain('glimmerfell');
+    expect(entry('items/longsword').worlds).not.toContain('stone-hearth');
   });
 });

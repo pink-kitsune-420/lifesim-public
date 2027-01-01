@@ -86,11 +86,14 @@ export interface PortableGearMeta {
   size: 'tiny' | 'small' | 'medium';
   weightKg: number;
   description: string;
+  /** The age it was first made in. */
+  from: string;
 }
 
 export const PORTABLE_FITNESS_GEAR: readonly PortableGearMeta[] = [
   {
     id: 'eq.jump-rope',
+    from: 'electric',
     label: 'Speed Jump Rope',
     price: 14,
     size: 'tiny',
@@ -99,6 +102,7 @@ export const PORTABLE_FITNESS_GEAR: readonly PortableGearMeta[] = [
   },
   {
     id: 'eq.resistance-bands',
+    from: 'digital',
     label: 'Resistance Band Set',
     price: 16,
     size: 'tiny',
@@ -107,6 +111,7 @@ export const PORTABLE_FITNESS_GEAR: readonly PortableGearMeta[] = [
   },
   {
     id: 'eq.kettlebell',
+    from: 'steam',
     label: '12kg Cast-Iron Kettlebell',
     price: 38,
     size: 'medium',
@@ -115,6 +120,7 @@ export const PORTABLE_FITNESS_GEAR: readonly PortableGearMeta[] = [
   },
   {
     id: 'eq.ab-roller',
+    from: 'digital',
     label: 'Core Ab Roller Wheel',
     price: 18,
     size: 'small',
@@ -123,6 +129,7 @@ export const PORTABLE_FITNESS_GEAR: readonly PortableGearMeta[] = [
   },
   {
     id: 'eq.foam-roller',
+    from: 'digital',
     label: 'Deep-Tissue Foam Roller',
     price: 22,
     size: 'small',
@@ -131,6 +138,7 @@ export const PORTABLE_FITNESS_GEAR: readonly PortableGearMeta[] = [
   },
   {
     id: 'eq.boxing-gloves',
+    from: 'steam',
     label: 'Boxing Gloves & Hand Wraps',
     price: 42,
     size: 'small',
@@ -2451,7 +2459,7 @@ export function registerExerciseSystem(api: ModApi): void {
       price: g.price,
       size: g.size,
       weightKg: g.weightKg,
-      tags: ['gear', 'fitness-gear', 'sold:gear'],
+      tags: ['gear', 'fitness-gear', 'sold:gear', `from:${g.from}`],
       description: g.description,
     });
   }

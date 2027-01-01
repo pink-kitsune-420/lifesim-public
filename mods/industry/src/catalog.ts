@@ -255,7 +255,7 @@ export const INDUSTRY_ITEMS: readonly ItemDef[] = [
     id: 'electronics-kit',
     label: 'Circuit & electronics kit',
     price: 64,
-    tags: ['material', 'industry:goods', 'sold:gear'],
+    tags: ['material', 'industry:goods', 'sold:gear', 'from:digital'],
     description: 'Assembled wiring harness, relays, and circuit modules.',
   },
   {

@@ -45,7 +45,7 @@ export const FIRE_TOOLS: readonly ItemDef[] = [
     id: 'fire-extinguisher',
     label: 'Fire extinguisher',
     price: 38,
-    tags: ['tool', 'fire:douse', 'sold:gear', 'sold:hardware'],
+    tags: ['from:electric', 'tool', 'fire:douse', 'sold:gear', 'sold:hardware'],
     description: 'Pressurized dry-chemical cylinder for knocking down house and shop fires fast.',
   },
   {
@@ -66,7 +66,7 @@ export const FIRE_TOOLS: readonly ItemDef[] = [
     id: 'halon-suppressor',
     label: 'Halon foam suppressor',
     price: 65,
-    tags: ['tool', 'fire:douse', 'sold:gear'],
+    tags: ['from:digital', 'tool', 'fire:douse', 'sold:gear'],
     description: 'Compact sealed-environment foam unit for stations, domes, and pressurized habitats.',
   },
 ];

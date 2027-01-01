@@ -35,6 +35,8 @@ export interface PocketDeviceDef {
   capabilities: DeviceCapability[];
   /** Setting/era hints used to choose the default starter device and upgrade path. */
   eras?: string[];
+  /** The age it was first made in: no shop has it before. */
+  from?: string;
   /** Marks this device as the default starter for its matching era. */
   defaultStarter?: boolean;
   /** Optional custom interactive apps rendered on this device's home grid. */
@@ -63,6 +65,7 @@ export const BUILTIN_POCKET_DEVICES: PocketDeviceDef[] = [
     label: 'Budget Smartphone',
     shortLabel: 'Phone',
     frame: 'smartphone',
+    from: 'connected',
     tier: 1,
     price: 75,
     soldAt: 'gear',
@@ -79,6 +82,7 @@ export const BUILTIN_POCKET_DEVICES: PocketDeviceDef[] = [
     label: 'Midrange Smartphone',
     shortLabel: 'Phone',
     frame: 'smartphone',
+    from: 'connected',
     tier: 2,
     price: 290,
     soldAt: 'gear',
@@ -97,6 +101,7 @@ export const BUILTIN_POCKET_DEVICES: PocketDeviceDef[] = [
     label: 'Flagship Smartphone',
     shortLabel: 'Phone',
     frame: 'smartphone',
+    from: 'connected',
     tier: 3,
     price: 780,
     soldAt: 'gear',
@@ -196,7 +201,7 @@ export function registerPocketDevice(api: ModApi, def: PocketDeviceDef): void {
     description: def.description,
     resaleRatio: def.resaleRatio ?? 0.5,
     effects: def.effects,
-    tags: ['pocket-device', `device-tier:${def.tier}`],
+    tags: ['pocket-device', `device-tier:${def.tier}`, ...(def.from ? [`from:${def.from}`] : [])],
   });
 }
 

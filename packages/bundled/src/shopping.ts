@@ -147,7 +147,15 @@ export function shoppingPresetsForPlace(game: Game, placeId: Id): ShoppingPreset
   if (!place) return [];
   const custom = (game.content.customRegistry<ShoppingPresetDef>('shopping-presets')?.all() ?? []) as ShoppingPresetDef[];
   const all = [...DEFAULT_SHOPPING_PRESETS, ...custom];
-  return all.filter((p) => place.tags.includes(p.shopTag) && Object.keys(p.items).some((id) => game.content.items.has(id)));
+  // What isn't made yet is left off the list, and a list with nothing on it is left out.
+  const sold = (id: Id) => {
+    const item = game.content.items.get(id);
+    return !!item && ofThisAge(game, item);
+  };
+  return all
+    .filter((p) => place.tags.includes(p.shopTag))
+    .map((p) => ({ ...p, items: Object.fromEntries(Object.entries(p.items).filter(([id]) => sold(id))) }))
+    .filter((p) => Object.keys(p.items).length);
 }
 
 /** All items sold at `placeId`, including the full 32-item supermarket aisle catalog when `shop:groceries` is present. */
