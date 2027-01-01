@@ -7,6 +7,7 @@
   import { rig3DAnimationHooksOf } from '../lib/rig3d/mod-hooks';
   import { CREATOR_ASSET_CATALOG } from '../lib/export/asset-catalog-exporter';
   import { customAssetOverrides } from '../lib/export/asset-importer';
+  import { creatorLibrary, type CreatorPropPayload } from '../lib/creator/creator-library';
   import { triggerBlobDownload, slugifyExportName } from '../lib/export/scene-exporter';
   import { Scene3DEngine } from '../lib/scene3d/scene3d-engine';
   import {
@@ -53,6 +54,13 @@
   let hotspots = $state<FurnitureHotspot[]>([]);
   let propSearch = $state('');
   let npcPickId = $state('');
+  let libRev = $state(0);
+  const unsubLib = creatorLibrary.subscribe(() => (libRev += 1));
+  onDestroy(() => unsubLib());
+  const libraryProps = $derived.by(() => {
+    void libRev;
+    return creatorLibrary.enabledProps();
+  });
   let status = $state('');
   let busy = $state(false);
   let abortCtrl: AbortController | null = null;
@@ -706,6 +714,36 @@
             {/each}
           </div>
         {:else if tab === 'props'}
+          {#if libraryProps.length > 0}
+            <span class="s3d-label">From My Library (Solo-Active)</span>
+            <div class="s3d-prop-list">
+              {#each libraryProps as lp (lp.id)}
+                {@const payload = lp.payload as Partial<CreatorPropPayload>}
+                <button
+                  type="button"
+                  class="s3d-prop-item"
+                  onclick={() => {
+                    const id = `prop-${Date.now().toString(36)}`;
+                    project.props.push({
+                      id,
+                      label: lp.name,
+                      catalogId: payload.baseCatalogId,
+                      customSlotKey: lp.customSlotKey ?? payload.customSlotKey,
+                      x: 0,
+                      y: 0,
+                      z: 0,
+                      yawDeg: 0,
+                      scale: payload.scale ?? 1,
+                    });
+                    selectedPropId = id;
+                    status = `Placed "${lp.name}" from My Library`;
+                  }}
+                >
+                  <span>{lp.name}</span><small>{lp.era}</small>
+                </button>
+              {/each}
+            </div>
+          {/if}
           <input class="s3d-input" type="search" placeholder="Search props & vehicles…" bind:value={propSearch} />
           <div class="s3d-prop-list">
             {#each filteredCatalog as entry (entry.id)}

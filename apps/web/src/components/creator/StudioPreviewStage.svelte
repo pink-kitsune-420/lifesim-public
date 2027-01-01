@@ -1,0 +1,406 @@
+<script lang="ts">
+  import * as THREE from 'three';
+  import { onDestroy, onMount } from 'svelte';
+  import { BUILTIN_POSES, type RigPalette } from '@lifesim/bundled';
+  import { currentArtStyle } from '../../lib/art-style.svelte';
+  import { evaluateRig2DFrame } from '../../lib/rig2d/rig2d-skeleton';
+  import { paintRigActor } from '../../lib/rig2d/rig2d-puppet';
+  import { illustrationForFlatStyle } from '../../lib/rig2d/illustration';
+  import { getActiveAnatomyDetail } from '../../lib/rig3d/anatomy-detail';
+  import { buildProceduralAnimeRig } from '../../lib/rig3d/procedural-anime-rig';
+  import type { BodyAnimationId, Rig3DInstance } from '../../lib/rig3d/rig3d-types';
+  import { canUseWearMode } from '../../lib/scene3d/scene3d-bridge';
+
+  export type PreviewMode = '3d' | '2d' | 'chibi' | 'split';
+  export type PreviewTimePreset = 'dawn' | 'noon' | 'golden' | 'night';
+
+  let {
+    palette,
+    clip = 'idle',
+    expression = 'neutral',
+    frame = 0,
+    fps = 30,
+    mode = $bindable<PreviewMode>('split'),
+    timePreset = $bindable<PreviewTimePreset>('golden'),
+    wear = $bindable<'clothed' | 'basewear' | 'uncensored'>('clothed'),
+    label = '',
+  }: {
+    palette: RigPalette;
+    clip?: string;
+    expression?: string;
+    frame?: number;
+    fps?: number;
+    mode?: PreviewMode;
+    timePreset?: PreviewTimePreset;
+    wear?: 'clothed' | 'basewear' | 'uncensored';
+    label?: string;
+  } = $props();
+
+  const LIGHT_PRESETS: Record<PreviewTimePreset, { bg: string; key: number; keyHex: number; hemi: number; rim: number; label: string }> = {
+    dawn: { bg: '#2c3552', key: 1.75, keyHex: 0xffd2b8, hemi: 0.95, rim: 1.2, label: 'Dawn' },
+    noon: { bg: '#2c3b52', key: 2.3, keyHex: 0xfff8ee, hemi: 1.25, rim: 0.9, label: 'Noon' },
+    golden: { bg: '#2b2838', key: 2.4, keyHex: 0xffc684, hemi: 1.0, rim: 1.5, label: 'Golden' },
+    night: { bg: '#111624', key: 0.95, keyHex: 0x8fb4ff, hemi: 0.45, rim: 1.35, label: 'Night' },
+  };
+
+  let canvas3D = $state<HTMLCanvasElement | undefined>();
+  let canvas2D = $state<HTMLCanvasElement | undefined>();
+  let renderer: THREE.WebGLRenderer | null = null;
+  let scene: THREE.Scene | null = null;
+  let camera: THREE.PerspectiveCamera | null = null;
+  let keyLight: THREE.DirectionalLight | null = null;
+  let hemiLight: THREE.HemisphereLight | null = null;
+  let rimLight: THREE.DirectionalLight | null = null;
+  let rig: Rig3DInstance | null = null;
+  let lastRigSig = '';
+  let orbitYaw = $state(0.32);
+  let orbiting = false;
+  let lastPtrX = 0;
+  let webglError = $state('');
+
+  const show3D = $derived(mode === '3d' || mode === 'split');
+  const show2D = $derived(mode === '2d' || mode === 'chibi' || mode === 'split');
+  const adultWearAllowed = $derived(canUseWearMode(palette, 'uncensored'));
+
+  function dispose3D() {
+    rig?.dispose();
+    rig = null;
+    lastRigSig = '';
+    renderer?.dispose();
+    renderer = null;
+    scene = null;
+    camera = null;
+  }
+
+  function ensure3D() {
+    if (!canvas3D || renderer) return;
+    try {
+      renderer = new THREE.WebGLRenderer({ canvas: canvas3D, antialias: true, alpha: false, preserveDrawingBuffer: true });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      scene = new THREE.Scene();
+      camera = new THREE.PerspectiveCamera(36, Math.max(0.5, canvas3D.clientWidth / Math.max(1, canvas3D.clientHeight)), 0.08, 40);
+      camera.position.set(0, 1.15, 3.6);
+      camera.lookAt(0, 0.92, 0);
+
+      keyLight = new THREE.DirectionalLight(0xffc684, 2.2);
+      keyLight.position.set(3, 5, 4);
+      rimLight = new THREE.DirectionalLight(0x9fc2ff, 1.2);
+      rimLight.position.set(-3, 4, -3);
+      hemiLight = new THREE.HemisphereLight(0xdce8ff, 0x3b384c, 1.0);
+      const floor = new THREE.Mesh(
+        new THREE.CircleGeometry(1.4, 36),
+        new THREE.MeshStandardMaterial({ color: 0x262d3d, roughness: 0.9, metalness: 0.05 }),
+      );
+      floor.rotation.x = -Math.PI / 2;
+      scene.add(keyLight, rimLight, hemiLight, floor);
+      webglError = '';
+    } catch {
+      webglError = 'WebGL unavailable — showing 2D preview.';
+      dispose3D();
+    }
+  }
+
+  function render3D() {
+    if (!show3D || !canvas3D) return;
+    ensure3D();
+    if (!renderer || !scene || !camera || !keyLight || !hemiLight || !rimLight) return;
+    const w = Math.max(180, Math.round(canvas3D.clientWidth || 420));
+    const h = Math.max(180, Math.round(canvas3D.clientHeight || 360));
+    if (canvas3D.width !== w || canvas3D.height !== h) {
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h, false);
+    }
+
+    const safeWear = canUseWearMode(palette, wear) ? wear : 'clothed';
+    const art = currentArtStyle();
+    const sig = `${palette.speciesModel ?? 'human'}|${palette.hair}|${palette.top}|${palette.bottom}|${palette.skin}|${safeWear}|${art.id}`;
+    if (!rig || lastRigSig !== sig) {
+      rig?.dispose();
+      rig = buildProceduralAnimeRig({ ...palette, dressState: safeWear }, art.render, {
+        detailPreset: { ...getActiveAnatomyDetail(), regionSubdivision: 0, adaptiveNearCamera: false },
+      });
+      rig.setDetailViewDistance?.(2.0);
+      scene.add(rig.root);
+      lastRigSig = sig;
+    }
+
+    const lp = LIGHT_PRESETS[timePreset];
+    scene.background = new THREE.Color(lp.bg);
+    keyLight.color.setHex(lp.keyHex);
+    keyLight.intensity = lp.key;
+    hemiLight.intensity = lp.hemi;
+    rimLight.intensity = lp.rim;
+
+    const secs = frame / Math.max(1, fps);
+    rig.setAnimationState?.({ bodyLoop: clip as BodyAnimationId });
+    rig.setExpression?.(expression);
+    rig.update(0.016, secs, undefined, false);
+    rig.root.rotation.y = orbitYaw;
+    renderer.render(scene, camera);
+  }
+
+  function render2D() {
+    if (!show2D || !canvas2D) return;
+    const ctx = canvas2D.getContext('2d');
+    if (!ctx) return;
+    const w = Math.max(180, Math.round(canvas2D.clientWidth || 420));
+    const h = Math.max(180, Math.round(canvas2D.clientHeight || 360));
+    if (canvas2D.width !== w || canvas2D.height !== h) {
+      canvas2D.width = w;
+      canvas2D.height = h;
+    }
+    const lp = LIGHT_PRESETS[timePreset];
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, lp.bg);
+    grad.addColorStop(1, '#141821');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle studio floor ellipse
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    ctx.beginPath();
+    ctx.ellipse(w * 0.5, h * 0.88, Math.min(w * 0.34, 150), 16, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const safeWear = canUseWearMode(palette, wear) ? wear : 'clothed';
+    const art = currentArtStyle();
+    const isChibi = mode === 'chibi';
+    const figH = Math.min(h * (isChibi ? 0.66 : 0.78), 380);
+    const rigFrame = evaluateRig2DFrame({
+      actorId: 'creator-preview',
+      pose: BUILTIN_POSES['studio-stand']!,
+      palette: { ...palette, dressState: safeWear },
+      stageWidth: w,
+      stageHeight: h,
+      centerX: w * 0.5,
+      groundY: h * 0.88,
+      figureHeightPx: figH,
+      representationMode: isChibi ? 'chibi' : 'anime',
+      yawDeg: Math.round((orbitYaw * 180) / Math.PI),
+      elapsedSeconds: frame / Math.max(1, fps),
+      animationState: { bodyLoop: clip as BodyAnimationId },
+      expressionOverride: expression,
+    });
+    paintRigActor(
+      ctx,
+      rigFrame,
+      {
+        palette: { ...palette, dressState: safeWear },
+        illustration: illustrationForFlatStyle('auto', art.render),
+        pose: BUILTIN_POSES['studio-stand']!,
+        actorAge: palette.age ?? 24,
+      },
+      art,
+    );
+  }
+
+  onMount(() => {
+    const ro = new ResizeObserver(() => {
+      render3D();
+      render2D();
+    });
+    if (canvas3D) ro.observe(canvas3D);
+    if (canvas2D) ro.observe(canvas2D);
+    render3D();
+    render2D();
+    return () => {
+      ro.disconnect();
+      dispose3D();
+    };
+  });
+
+  onDestroy(() => dispose3D());
+
+  $effect(() => {
+    void mode;
+    void timePreset;
+    void wear;
+    void palette;
+    void clip;
+    void expression;
+    void frame;
+    void orbitYaw;
+    void canvas3D;
+    void canvas2D;
+    if (mode === '2d' || mode === 'chibi') dispose3D();
+    render3D();
+    render2D();
+  });
+</script>
+
+<div class="sps" data-testid="studio-preview-stage">
+  <div class="sps-bar">
+    <div class="sps-pills" role="group" aria-label="Preview render mode">
+      {#each [['split', 'Split 3D | 2D'], ['3d', '3D'], ['2d', '2D'], ['chibi', 'Chibi']] as [id, text]}
+        <button type="button" data-testid={`preview-mode-${id}`} class:active={mode === id} onclick={() => (mode = id as PreviewMode)}>
+          {text}
+        </button>
+      {/each}
+    </div>
+    <div class="sps-pills" role="group" aria-label="Preview lighting">
+      {#each Object.entries(LIGHT_PRESETS) as [id, info]}
+        <button type="button" class:active={timePreset === id} onclick={() => (timePreset = id as PreviewTimePreset)}>
+          {info.label}
+        </button>
+      {/each}
+    </div>
+    <select aria-label="Preview wear mode" bind:value={wear}>
+      <option value="clothed">Outfit</option>
+      <option value="basewear">Basewear</option>
+      {#if adultWearAllowed}<option value="uncensored">Figure (18+)</option>{/if}
+    </select>
+  </div>
+
+  <div class="sps-panes" class:split={mode === 'split'}>
+    {#if show3D}
+      <div
+        class="sps-pane"
+        role="img"
+        aria-label="3D character preview stage — drag horizontally to rotate"
+        onpointerdown={(e) => {
+          orbiting = true;
+          lastPtrX = e.clientX;
+        }}
+        onpointermove={(e) => {
+          if (!orbiting) return;
+          orbitYaw += (e.clientX - lastPtrX) * 0.012;
+          lastPtrX = e.clientX;
+        }}
+        onpointerup={() => (orbiting = false)}
+        onpointercancel={() => (orbiting = false)}
+      >
+        <span class="sps-tag">3D{label ? ` · ${label}` : ''}</span>
+        {#if webglError}
+          <div class="sps-fallback">{webglError}</div>
+        {:else}
+          <canvas bind:this={canvas3D} data-testid="preview-canvas-3d" aria-label="3D character preview"></canvas>
+        {/if}
+      </div>
+    {/if}
+    {#if show2D}
+      <div
+        class="sps-pane"
+        role="img"
+        aria-label="2D character preview stage — drag horizontally to rotate"
+        onpointerdown={(e) => {
+          orbiting = true;
+          lastPtrX = e.clientX;
+        }}
+        onpointermove={(e) => {
+          if (!orbiting) return;
+          orbitYaw += (e.clientX - lastPtrX) * 0.012;
+          lastPtrX = e.clientX;
+        }}
+        onpointerup={() => (orbiting = false)}
+        onpointercancel={() => (orbiting = false)}
+      >
+        <span class="sps-tag">{mode === 'chibi' ? 'Chibi 2D' : 'Illustrated 2D'}</span>
+        <canvas bind:this={canvas2D} data-testid="preview-canvas-2d" aria-label="2D character preview"></canvas>
+      </div>
+    {/if}
+  </div>
+</div>
+
+<style>
+  .sps {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+  .sps-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .sps-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    background: #141821;
+    padding: 3px;
+    border: 1px solid #2b3446;
+    border-radius: 8px;
+  }
+  .sps-pills button {
+    background: transparent;
+    color: #b7c3d8;
+    border: 0;
+    border-radius: 5px;
+    padding: 4px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .sps-pills button.active {
+    background: #ffb64d;
+    color: #221704;
+  }
+  .sps-bar select {
+    background: #1d2330;
+    color: #f4f1ea;
+    border: 1px solid #334057;
+    border-radius: 7px;
+    padding: 5px 8px;
+    font-size: 12px;
+  }
+  .sps-panes {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    min-width: 0;
+  }
+  .sps-panes.split {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sps-pane {
+    position: relative;
+    height: 360px;
+    background: #141821;
+    border: 1px solid #2b3446;
+    border-radius: 12px;
+    overflow: hidden;
+    cursor: ew-resize;
+    touch-action: pan-y;
+  }
+  .sps-pane canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  .sps-tag {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    z-index: 2;
+    padding: 3px 8px;
+    font-size: 11px;
+    font-weight: 700;
+    border-radius: 999px;
+    background: rgba(15, 20, 30, 0.78);
+    color: #f4f1ea;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    pointer-events: none;
+  }
+  .sps-fallback {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    color: #9aa8bf;
+    font-size: 13px;
+    padding: 12px;
+    text-align: center;
+  }
+  @media (max-width: 680px) {
+    .sps-panes.split {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .sps-pane {
+      height: 260px;
+    }
+  }
+</style>

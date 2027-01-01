@@ -6,6 +6,12 @@ main.scene {
   --bed: var(--stage-bg);
   position: fixed;
   inset: 0;
+  &.embedded {
+    position: relative;
+    inset: auto;
+    height: 100%;
+    min-height: 0;
+  }
   isolation: isolate;
   background: var(--bed);
   color: var(--paper);

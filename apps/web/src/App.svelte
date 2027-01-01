@@ -6,20 +6,33 @@
   import Play from './components/Play.svelte';
   import Title from './components/Title.svelte';
   import SharedLifeDoor from './components/SharedLifeDoor.svelte';
+  import { creatorLibrary, registerCreatorPassportBridge } from './lib/creator/creator-library';
+  import { passports } from './lib/passports.svelte';
   let sceneStudio = $state(window.location.hash === '#scene-studio');
   let animationLab = $state(window.location.hash === '#animation-lab');
+  let creatorHub = $state(window.location.hash === '#creator-studio' || window.location.hash.startsWith('#creator-studio/'));
   let SceneStudioComp = $state<Component | null>(null);
   let AnimationLabComp = $state<Component | null>(null);
+  let CreatorHubComp = $state<Component | null>(null);
   let studioLoadError = $state<string | null>(null);
   onMount(() => {
+    registerCreatorPassportBridge({ entries: () => passports.entries, save: (card, id) => passports.save(card, id) });
+    void creatorLibrary.hydrate();
     const syncPage = () => {
       sceneStudio = window.location.hash === '#scene-studio';
       animationLab = window.location.hash === '#animation-lab';
+      creatorHub = window.location.hash === '#creator-studio' || window.location.hash.startsWith('#creator-studio/');
     };
     window.addEventListener('hashchange', syncPage);
     return () => window.removeEventListener('hashchange', syncPage);
   });
   $effect(() => {
+    if (creatorHub && !CreatorHubComp) {
+      studioLoadError = null;
+      import('./components/CreatorHub.svelte')
+        .then((m) => (CreatorHubComp = m.default))
+        .catch(() => (studioLoadError = 'Could not load Creator Hub.'));
+    }
     if (sceneStudio && !SceneStudioComp) {
       studioLoadError = null;
       import('./components/SceneStudio.svelte')
@@ -34,7 +47,7 @@
     }
   });
   $effect(() => {
-    if (!observer.enabled || animationLab || sceneStudio) return;
+    if (!observer.enabled || animationLab || sceneStudio || creatorHub) return;
     observer.record('view', {
       screen: session.game ? 'play' : 'title',
       panel: ui.pop?.kind,
@@ -46,7 +59,15 @@
   });
 </script>
 
-{#if sceneStudio}
+{#if creatorHub}
+  {#if CreatorHubComp}
+    <CreatorHubComp />
+  {:else if studioLoadError}
+    <main><p role="alert">{studioLoadError}</p></main>
+  {:else}
+    <main><p role="status" aria-label="Loading Creator Hub">Loading Creator Hub…</p></main>
+  {/if}
+{:else if sceneStudio}
   {#if SceneStudioComp}
     <SceneStudioComp />
   {:else if studioLoadError}
@@ -70,9 +91,9 @@
   <Title />
 {/if}
 
-{#if !animationLab && !sceneStudio}<SharedLifeDoor />{/if}
+{#if !animationLab && !sceneStudio && !creatorHub}<SharedLifeDoor />{/if}
 
-{#if !animationLab && !sceneStudio && session.takenOver}
+{#if !animationLab && !sceneStudio && !creatorHub && session.takenOver}
   <div class="taken" role="alertdialog" aria-modal="true" aria-labelledby="taken-title" aria-describedby="taken-text">
     <div class="box">
       <h2 id="taken-title">Playing on another device</h2>

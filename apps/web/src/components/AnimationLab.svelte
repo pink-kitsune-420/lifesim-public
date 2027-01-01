@@ -2346,6 +2346,7 @@
       </a>
       <div class="title-row">
         <h1>Animation Lab</h1>
+        <a href="#creator-studio">Creator Hub ↗</a>
         <a href="#scene-studio">2D Scene Studio ↗</a>
         <button
           type="button"

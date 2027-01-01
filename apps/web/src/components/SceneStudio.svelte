@@ -1,4 +1,5 @@
 <script lang="ts">
+  let { embedded = false }: { embedded?: boolean } = $props();
   import SceneStudio3D from './SceneStudio3D.svelte';
   import {
     consumeScene2DHandoff,
@@ -749,7 +750,7 @@
     /><output>{Math.round(val)}{suffix}</output>
   </label>
 {/snippet}
-<main class="scene" class:editing>
+<main class="scene" class:editing class:embedded>
   <header>
     <a
       class="home"
@@ -929,6 +930,7 @@
         {editing ? 'Back to inspector' : 'Edit scene style'}
       </button>
       <small class="style-scope">Lighting, grade and finish for the whole scene. Actors follow it unless they have their own style.</small>
+      <a href="#creator-studio">Creator Hub ↗</a>
       <a href="#animation-lab">Animation Lab ↗</a>
     </aside>
     <section class="viewport">
