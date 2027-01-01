@@ -4721,14 +4721,16 @@ export class WorldController {
     // Nobody walks that fast: they were put somewhere else.
     const jumped = Math.hypot(vx, vz) > 12;
     const walker = walks && !jumped ? { x: me.x, y: me.y, z: me.z, vx, vz } : null;
-    tumbling.step(
-      dt,
-      this.carriedAlong(this.lyingAbout()),
-      () => this.aroundThings(),
-      walker,
-      pushing.active ? pushing.moving() : [],
-      this.outside.active ? '' : this.zone.zoneId,
-    );
+    // Nobody kicks anything from behind the wheel, and where the car stood is no obstacle to the car.
+    if (!this.outside.ride || tumbling.active)
+      tumbling.step(
+        dt,
+        this.carriedAlong(this.lyingAbout()),
+        () => this.aroundThings(),
+        walker,
+        pushing.active ? pushing.moving() : [],
+        this.outside.active ? '' : this.zone.zoneId,
+      );
     this.handle(dt, walks && !jumped && Math.hypot(vx, vz) > 0.05);
   }
   private armsFor = 0;

@@ -21,6 +21,14 @@ const panel = (g: Game) => g.panels(SLOTS.act, { viewer: 'player' }).find((p) =>
 const buttons = (g: Game) => panel(g).blocks.flatMap((b) => (b.type === 'actions' ? b.actions : []));
 
 describe('say what you do: word matching (no model)', () => {
+  it('keeps places to go on the list, however much they carry', () => {
+    const g = at(null, 18);
+    for (const { id: item } of g.content.items.all()) g.emit('item.add', { who: 'player', item, qty: 1 });
+    const list = candidates(g, 'player');
+    expect(list).toHaveLength(80);
+    expect(list.filter((o) => o.category === 'Travel').length).toBeGreaterThanOrEqual(20);
+    expect(says(g, 'walk to the park')).toMatch(/Riverside Park/);
+  });
   it('maps everyday phrasing to the real options here', () => {
     const home = at(null, 18);
     expect(says(home, 'get something to eat')).toMatch(/^(Cook a meal|Eat )/);

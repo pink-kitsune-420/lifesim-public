@@ -15,9 +15,11 @@ export interface Proposal {
   seq?: number;
 }
 
+/** So many trips at least are on the list, if there are that many. */
+const TRIPS = 24;
 /** Options the typed line may map to: enabled, not a follow-up, not needing their own typed text, not this mod's. */
 /** Trips come last and once per destination (the first way there: walking, when you can). */
-export function candidates(game: Game, viewer: Id): ActionOption[] {
+export function candidates(game: Game, viewer: Id, most = 80): ActionOption[] {
   const open = game
     .options(viewer)
     .filter(
@@ -37,14 +39,16 @@ export function candidates(game: Game, viewer: Id): ActionOption[] {
     seen.add(to);
     return true;
   });
-  return [...open.filter((o) => o.category !== 'Travel'), ...trips].slice(0, 80);
+  // However much there is to do with what they carry, some of the places to go stay on the list.
+  const here = open.filter((o) => o.category !== 'Travel');
+  return [...here.slice(0, Math.max(0, most - Math.min(trips.length, TRIPS))), ...trips].slice(0, most);
 }
 const destination = (o: ActionOption) => o.key.match(/:([\w.-]+)$/)?.[1];
 
 // ---- word matching (no model): the engine's search words (T-1404), mods' `api.words` included ------------------
 
 /** The best option for a typed line by its words, or null when nothing shares a meaningful word with it. */
-export function matchWords(game: Game, viewer: Id, input: string, options = candidates(game, viewer)): ActionOption | null {
+export function matchWords(game: Game, viewer: Id, input: string, options = candidates(game, viewer, Infinity)): ActionOption | null {
   const want = wordsOf(input);
   if (!want.length) return null;
   let best: { o: ActionOption; score: number } | null = null;
