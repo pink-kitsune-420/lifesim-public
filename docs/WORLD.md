@@ -343,6 +343,24 @@ what it weighs and what you can do with it:
 **Loose things fall and roll.** Whatever you put down drops from your hand and comes to rest as it lands. Walk into it and it is kicked aside, unless it is
 heavy. What stands on furniture goes along when you move it gently, and may slide off when it is jerked or bumped. Everything stays where it came to rest.
 
+### Things in your hands
+
+| What | Keys | |
+| --- | --- | --- |
+| **Hold** | **Z**, or the button on a thing within reach | You carry it: small things in one hand, big ones in both arms. |
+| **Set down** | **F** | In front of you: on the table, or on a flat thing that lies there if there is room on it. |
+| **Throw** | hold **Z**, then let go | The longer you hold, the harder. Dots show the way, a ring where it lands. **Esc** calls it off. |
+| **Put in bag** | **V** | |
+| **Turn, higher, lower** | **Q** and **R**, **Page Up** and **Page Down** | |
+| **Push** | **Shift + Z**, or the button | With an empty hand. Flat things slide, tall ones fall over. |
+
+- **With the mouse or a finger**, press on a thing within reach and move: your hand takes it along. Let go to put it there, or flick to throw. The mouse
+  wheel holds it higher or lower, and turns it with **Shift**. **Shift** and drag across things sweeps them aside with an open hand.
+- How far you throw and how much you lift depend on your strength. Heavy things lag behind your hand. What is too heavy only drags.
+- What you hold stays yours. It is in your hand again when you come back to the game.
+- Somebody who is hit says so, but nobody gets hurt.
+- In the Text and Visual Novel views there are buttons for holding, setting down and throwing.
+
 **How things behave** depends on the world. Realistic ones are like real life. In Glimmerfell and Highspire things are lighter and you are stronger. On a
 moon everything weighs less, so you can drag a full wardrobe. You can choose for yourself under **Settings → World → How things behave**.
 

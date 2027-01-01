@@ -132,8 +132,8 @@ export const NARROW = '(max-width: 860px)';
 
 class Ui {
   pop = $state<Pop | null>(null);
-  /** They have hold of something in the world: F, G, Q, R and Esc are about that. */
-  handsFull = $state(false);
+  /** They have hold of something in the world: these keys are about that, and not about the menus. */
+  handKeys = $state.raw<readonly string[]>([]);
   /** The modal hub screen: null when closed, 'me', 'settings', or a section id. */
   pause = $state<string | null>(null);
   /** Which top-level hub is open inside the modal ('character' | 'settings'). */

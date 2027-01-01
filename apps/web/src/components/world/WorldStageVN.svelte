@@ -32,6 +32,7 @@
   import { ui } from '../../lib/ui.svelte';
   import type { Interactable } from '../../lib/world/interactables';
   import AnimalCare from './AnimalCare.svelte';
+  import HandsHud from './HandsHud.svelte';
   import HoldButton from './HoldButton.svelte';
   import TensePanel from './TensePanel.svelte';
   import FightHud from './FightHud.svelte';
@@ -571,6 +572,7 @@
         {street}
         compact
       />{:else if street.caring}<AnimalCare {street} compact />{/if}
+    {#if !showHistory && !aside && !street.putting && !street.caring}<HandsHud />{/if}
     {#if (around.length > 0 || street.caster) && !showHistory && !street.putting && !street.caring && !street.magic && !street.fight.view && !street.tense}
       <div class="vn-around" role="group" aria-label="Around you">
         {#each around as thing (thing.id)}

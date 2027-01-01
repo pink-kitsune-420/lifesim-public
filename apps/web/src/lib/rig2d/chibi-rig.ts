@@ -40,8 +40,9 @@ export function supportsChibi(p: RigPalette) {
   return (p.lowerBody ?? 'humanoid') === 'humanoid' && (!p.speciesModel || p.speciesModel === 'human') && (!p.headMorph || p.headMorph === 'human');
 }
 
-/** Let the hands clear the shirt and fan the legs out a little in a free gait. Leave activity targets alone. */
-export function chibiPose(from: JointWorldMap, rig: ChibiRig, walking: boolean): JointWorldMap {
+/** Let the hands clear the shirt and fan the legs out a little in a free gait. Leave activity targets alone, and hands that are on
+ *  something. */
+export function chibiPose(from: JointWorldMap, rig: ChibiRig, walking: boolean, hands?: { left?: unknown; right?: unknown }): JointWorldMap {
   const out = reshapeJoints(from, rig.body);
   if (out === from || !walking) return out;
   const k = rig.look.shape.compact / 100;
@@ -50,7 +51,7 @@ export function chibiPose(from: JointWorldMap, rig: ChibiRig, walking: boolean):
     const sh = out[`${s}Shoulder`],
       el = out[`${s}Elbow`],
       wr = out[`${s}Wrist`];
-    if (sh && el && wr) {
+    if (sh && el && wr && !(s === 'l' ? hands?.left : hands?.right)) {
       const a = sign * (0.57 + 0.24 * k),
         dx = el.x - sh.x,
         dy = el.y - sh.y;

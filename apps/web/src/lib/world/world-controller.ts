@@ -60,7 +60,7 @@ import { TownWalls } from './town-walls';
 import type { ShownDrawing } from './drawn-walls';
 import { SeenStains } from './leave-marks';
 import type { ShownStain } from './stain-shapes';
-import { FightFx } from './fight-fx';
+import { FightFx, type Blob } from './fight-fx';
 import type { Stance } from './fight-body';
 import { AFLOAT, isSwimming, WADE, type GoingBy } from './in-water';
 import {
@@ -188,6 +188,8 @@ import { clearView, handsFrom, hullAt, lineOf, lockOf, Loose, outThere, REACH_M,
 import { aloftRide, stepDrift, stepFlight, type Sky, type Stick } from './flying';
 import { boxesFor, canShift } from './shove';
 import { lyingAt } from './room-piles';
+import { Hands, type HandsEnv, type Holder } from './hands-on';
+import type { HandsAt } from './hand-body';
 import { ThingPhysics, type Around } from './thing-physics';
 import { RoomPushing, type HoldNow, type Pushed, type PushInput, type Someone } from './room-pushing';
 import { shovable, Shoving, shoves } from './shoving';
@@ -231,6 +233,8 @@ export interface WorldActorState {
   motion?: string;
   /** Sword and shield in hand: how they stand right now. */
   stance?: Stance;
+  /** Where their hands are, when those are on something. */
+  hands?: HandsAt;
   /** The height of what is under them, when they are above it. */
   floorY?: number;
   /** What they ride, and where they are if it has a deck. */
@@ -305,6 +309,8 @@ interface OutsideState {
   pushing: RoomPushing;
   /** Loose things that fall, roll and are kicked about. */
   tumbling: ThingPhysics;
+  /** What they have in their hands. */
+  hands: Hands;
   active: boolean;
   /** The game location this position belongs to. */
   placeId: string;
@@ -412,16 +418,21 @@ export function goToBuildingRoomForGame(game: Game, roomId: string): boolean {
   return enterRoom(game, placeId, roomId);
 }
 
+/** Both hands on the bar of a cart, or flat against the back of a car. */
+const HANDS_ON_CART: HandsAt = { left: { x: 0.22, y: 0.96, z: 0.4 }, right: { x: -0.22, y: 0.96, z: 0.4 } };
+
 /** Pick up the saved spot, the first time anything asks where this life is standing. */
 function openOutside(game: Game): OutsideState {
   const known = outsideOf.get(game);
   if (known) return known;
   const open = new OpenWorld(game.world, game.content.customRegistry<WildPlant>('wild-plants')?.all(), bookOf(game), scaleTraditionsOf(game.content));
+  const tumbling = new ThingPhysics(game);
   const out: OutsideState = {
     open,
     shoving: new Shoving(game, open),
     pushing: new RoomPushing(game, () => out.controller?.syncFromGame(false)),
-    tumbling: new ThingPhysics(game),
+    tumbling,
+    hands: new Hands(game, tumbling),
     active: false,
     placeId: '',
     x: 0,
@@ -546,6 +557,8 @@ export function settlePushing(game: Game): void {
   const out = outsideOf.get(game);
   // The furniture first: what has fallen off it lies somewhere else by now.
   out?.pushing.settle();
+  // What is in hand but not theirs is put down where it is.
+  out?.hands.letFall();
   out?.tumbling.settle();
 }
 
@@ -2109,8 +2122,9 @@ export class WorldController {
   /** Parked vehicles, dropped things, cut trees and so on around the player. */
   getLooseThings(): readonly LooseThing[] {
     const lifted = this.liftedThings();
+    const held = this.outside.hands.thing();
     const list = this.outside.tumbling.showing(this.carriedAlong(this.fallingAbout()));
-    return lifted.length ? [...list, ...lifted] : list;
+    return lifted.length || held ? [...list, ...lifted, ...(held ? [held] : [])] : list;
   }
   /** Out from under what was put down where they stand: the nearest free spot in the same room. */
   standClear(): void {
@@ -4715,6 +4729,91 @@ export class WorldController {
       pushing.active ? pushing.moving() : [],
       this.outside.active ? '' : this.zone.zoneId,
     );
+    this.handle(dt, walks && !jumped && Math.hypot(vx, vz) > 0.05);
+  }
+  private armsFor = 0;
+  /** What they have in their hands goes along, and their arms with it. */
+  private handle(dt: number, walking: boolean): void {
+    const { hands, pushing, shoving, ride } = this.outside;
+    const me = this.player;
+    const free =
+      me.posture === 'stand' && !ride && !this.flying && !this.swimming && !this.duel && !this.climbing && !me.stance && !me.motion && !pushing.hold;
+    // How strong they are changes slowly.
+    if (hands.busy && (this.armsFor += dt) > 5) {
+      this.armsFor = 0;
+      this.gather();
+    }
+    hands.step(dt, free ? this.holder() : null, () => this.handsEnv());
+    if (hands.notice) [this.height.notice, hands.notice] = [hands.notice, null];
+    const face = walking ? null : hands.facing();
+    if (face !== null) {
+      me.yawRad = stepShortestAngleYaw(me.yawRad, face, dt * 7).yawRad;
+      if (this.outside.active) this.outside.yawRad = me.yawRad;
+    }
+    const at = free ? hands.reach() : pushing.hold ? this.handsOnPiece() : shoving.hold ? HANDS_ON_CART : null;
+    if (at) me.hands = at;
+    else if (me.hands) delete me.hands;
+    this.fx.marks = this.throwMarks();
+  }
+  /** The way a throw would go: dots through the air, and a ring where it comes down. */
+  private throwMarks(): Blob[] {
+    const line = this.outside.hands.line();
+    if (!line) return [];
+    const above = (p: { x: number; y: number; z: number }) => ({ x: p.x, y: p.y - this.groundAt(p.x, p.z), z: p.z });
+    const end = line.at(-1)!;
+    return [
+      ...line.slice(1, -1).map((p, i) => ({ ...above(p), r: 0.022 + 0.0005 * i, c: '#ffe2a0', a: 0.95 })),
+      { ...above(end), r: 0.17, c: '#f59e0b', a: 0.55, flat: true },
+      { ...above(end), r: 0.07, c: '#fff3d0', a: 0.95, flat: true },
+    ];
+  }
+  /** How big they are drawn, next to an ordinary grown-up: the stage says so when it isn't by their height. */
+  handSize: number | null = null;
+  private holder(): Holder {
+    const { x, y, z, yawRad, physicalHeightM } = this.player;
+    return { x, y, z, yawRad, size: this.handSize ?? (physicalHeightM ?? 1.7) / 1.7 };
+  }
+  private handsOnPiece(): HandsAt | null {
+    const on = this.outside.pushing.gripNow();
+    const room = on && this.getRoomNow();
+    if (!on || !room) return null;
+    const me = this.holder();
+    const [c, s, k] = [Math.cos(me.yawRad), Math.sin(me.yawRad), me.size ?? 1];
+    const [x, z] = [room.mid.x + on.x - me.x, room.mid.z + on.z - me.z];
+    const at = { x: (x * c - z * s) / k, z: (z * c + x * s) / k };
+    const y = (room.mid.y + on.y - me.y) / k;
+    return { left: { x: at.x + 0.19, y, z: at.z }, right: { x: at.x - 0.19, y, z: at.z } };
+  }
+  private handsEnv(): HandsEnv {
+    if (this.might.age === Infinity) this.gather();
+    let around: Around | null = null;
+    return {
+      around: () => (around ??= this.aroundThings()),
+      things: this.getLooseThings(),
+      outside: this.outside.active,
+      lift: this.might.lift,
+      blocked: (x, y, z) => this.inWall(x, y, z),
+    };
+  }
+  /** Whether a thing that flies would hit a wall there. */
+  private inWall(x: number, y: number, z: number): boolean {
+    const room = this.getRoomNow();
+    if (room) return Math.abs(x - room.mid.x) > room.w / 2 - room.inset || Math.abs(z - room.mid.z) > room.d / 2 - room.inset;
+    return this.outside.active && this.outside.open.boxesNear(x, z, 0.1).some((b) => x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ && y > b.y0 && y < b.y1); // prettier-ignore
+  }
+  /** Changes whenever something in their hands or about them has moved. */
+  get handled(): string {
+    const { hands, tumbling } = this.outside;
+    const at = this.player.hands;
+    const fine = (p?: { x: number; y: number; z: number }) => (p ? `${p.x.toFixed(2)},${p.y.toFixed(2)},${p.z.toFixed(2)}` : '');
+    return `${tumbling.stirred}|${hands.busy}|${fine(at?.left)}|${fine(at?.right)}|${this.fx.marks.length}`;
+  }
+  getHands(): Hands {
+    return this.outside.hands;
+  }
+  /** What hands need to know about the world just now. */
+  getHandsEnv(): HandsEnv {
+    return this.handsEnv();
   }
   private aroundThings(): Around {
     const now = this.getRoomNow();
@@ -4725,6 +4824,10 @@ export class WorldController {
       ground: (x, z) => (this.outside.active ? open.groundAt(x, z) : 0),
       boxes: (x, z, r) => (this.outside.active ? open.boxesNear(x, z, r) : []),
       free: (x, z) => (this.outside.active ? open.nearestFree(x, z, 0.06) : this.zone.clampPosition(x, z, 0.06)),
+      people: () =>
+        [...this.residents.list(), ...this.peers.values()].filter(
+          (a) => a.posture !== 'lie' && Math.hypot(a.x - this.player.x, a.z - this.player.z) < 14,
+        ),
     };
   }
   private stepOnce(

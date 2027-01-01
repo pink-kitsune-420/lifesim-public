@@ -1,6 +1,6 @@
 import { gravityAt, groundPiles, physicsRulesOf, restThings, type RestingThing, type Surface } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
-import { SolidPhysics, type Pose, type SolidSpec } from '../physics/solid';
+import { SolidPhysics, STEP, type Pose, type SolidSpec } from '../physics/solid';
 import type { StandingPiece } from './arranged-room';
 import type { LooseThing } from './street-things';
 import type { MovingPiece } from './room-pushing';
@@ -30,7 +30,26 @@ export interface Around {
   boxes: (x: number, z: number, r: number) => readonly { minX: number; maxX: number; minZ: number; maxZ: number; y0: number; y1: number }[];
   /** The nearest spot out of doors that isn't inside something. */
   free: (x: number, z: number) => { x: number; z: number };
+  /** Whoever else is about: things bounce off them, and they notice. */
+  people?: () => readonly { id: string; x: number; y: number; z: number }[];
 }
+/** A hand on something: where it is wanted, by its middle, and how hard the hand can pull. */
+export interface Grip {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  /** Newtons. */
+  most: number;
+}
+/** Somebody was hit by something, this fast. */
+export interface Hit {
+  who: string;
+  id: string;
+  speed: number;
+}
+type Flying = { x: number; y: number; z: number; yawRad: number; v?: { x: number; y: number; z: number }; spin?: number };
 export interface Walker {
   x: number;
   y: number;
@@ -44,6 +63,8 @@ const NEAR_M = 3.5;
 /** From about as high as hands are. */
 const HANDS_M = 0.8;
 /** Nobody kicks aside what is heavier. */
+/** So long an open hand stays against what it pushes. */
+const SHOVE_S = 0.12;
 const KICKS_KG = 6;
 const KICKS_FROM = 0.4;
 /** After this long it is put to rest, whatever it still does. */
@@ -53,6 +74,14 @@ const JOLT = 0.35;
 /** And by this much in careful hands: nobody starts or stops that hard on purpose. */
 const JOLT_HELD = 1.4;
 const ME = 'me';
+const WHO = 'who:';
+/** A hand moves no faster than this, and is this eager to get there. */
+const HAND_MPS = 5;
+const EAGER = 14;
+/** What is hit at this speed is noticed. */
+const NOTICED = 1.6;
+/** So long after letting go of something their own body isn't in its way. */
+const CLEAR_S = 0.5;
 const FEET = 0.16;
 
 export class ThingPhysics {
@@ -71,11 +100,56 @@ export class ThingPhysics {
   private shown: { version: number; list: readonly LooseThing[]; out: readonly LooseThing[] } | null = null;
   /** Everything lies still: time to tell the game where. */
   ripe = false;
+  private grip: Grip | null = null;
+  private clear = 0;
+  /** Just laid down by the game, and where it really starts from. */
+  private readonly fresh = new Map<string, Flying>();
+  private hits: Hit[] = [];
+  private readonly shoves = new Map<string, { v: { x: number; z: number }; most: number; left: number }>();
 
   constructor(private readonly game: Game) {}
 
+  /** Goes up with everything that moves, so that views know when to draw again. */
+  get stirred(): number {
+    return this.version;
+  }
   get active(): boolean {
     return !!this.physics;
+  }
+
+  /** Take hold of something that lies there, or move the hand that has it. Null lets go: it goes on as fast as it went, or as `v` says. */
+  hold(grip: Grip | null, v?: { x: number; y: number; z: number }): void {
+    const b = this.grip && this.physics?.bodies.get(this.grip.id);
+    if (!grip && b) {
+      this.clear = CLEAR_S;
+      this.time = 0;
+      // A hand that opens lets go gently, unless it throws.
+      const slow = Math.min(1, 0.6 / (Math.hypot(b.vx, b.vy, b.vz) || 1));
+      [b.vx, b.vy, b.vz] = v ? [v.x, v.y, v.z] : [b.vx * slow, b.vy * slow, b.vz * slow];
+    }
+    this.grip = grip;
+  }
+  get holds(): string | null {
+    return this.grip?.id ?? null;
+  }
+  /** Where the middle of something is that is on the move, and how fast it goes. */
+  whereIs(id: string): { x: number; y: number; z: number; speed: number } | null {
+    const b = this.physics?.bodies.get(id);
+    return b ? { x: b.x + this.from.x, y: b.y + this.from.y, z: b.z + this.from.z, speed: Math.hypot(b.vx, b.vy, b.vz) } : null;
+  }
+  /** The game has just put it on the ground; it is really still in the air here, or flying. */
+  launch(id: string, from: Flying): void {
+    this.fresh.set(id, from);
+  }
+  /** An open hand that goes this way at this speed, against the upper part of something: what is tall falls over, what is
+   *  flat slides, and what is heavy hardly moves. `most` is how hard they can push, in newtons. */
+  shove(id: string, v: { x: number; z: number }, most: number): void {
+    this.shoves.set(id, { v, most, left: SHOVE_S });
+  }
+  takeHits(): Hit[] {
+    const { hits } = this;
+    if (hits.length) this.hits = [];
+    return hits;
   }
 
   /** On by `dt` seconds. `list` is what lies about, as the game has it. */
@@ -84,6 +158,7 @@ export class ThingPhysics {
     const ground = this.game.world.flags.groundItems ?? null;
     if (physicsRulesOf(this.game).still) {
       this.stop();
+      this.fresh.clear();
       this.seen = ground;
       return;
     }
@@ -94,6 +169,17 @@ export class ThingPhysics {
       return;
     }
     this.where = where;
+    for (const t of items) this.takeOff(items, around, t);
+    for (const id of this.shoves.keys()) {
+      const t = items.find((q) => q.id === id);
+      if (t) this.begin(items, around, t);
+      else this.shoves.delete(id);
+    }
+    if (this.grip && !this.looks.has(this.grip.id)) {
+      const t = items.find((q) => q.id === this.grip!.id);
+      if (t) this.begin(items, around, t);
+      else this.grip = null;
+    }
     this.notice(items, around, me);
     if (me && Math.hypot(me.vx, me.vz) > KICKS_FROM) this.kick(items, around, me);
     this.shake(items, around, moving);
@@ -105,21 +191,119 @@ export class ThingPhysics {
         physics.remove(id);
         this.looks.delete(id);
         this.moved.delete(id);
+        if (this.grip?.id === id) this.grip = null;
       }
+    this.clear = Math.max(0, this.clear - dt);
     const body = physics.bodies.get(ME)!;
-    if (!me || this.heavyAt(me)) body.put({ x: 1e4, y: 0, z: 0, q: [0, 0, 0, 1] });
+    if (!me || this.grip || this.clear || this.heavyAt(me)) body.put({ x: 1e4, y: 0, z: 0, q: [0, 0, 0, 1] });
     else {
       const at = { x: me.x - this.from.x, y: me.y - this.from.y, z: me.z - this.from.z };
       body.put({ ...at, q: [0, 0, 0, 1] });
       [body.vx, body.vz] = [me.vx, me.vz];
     }
     this.carry(moving);
-    this.time = moving.length ? 0 : this.time + dt;
-    const moves = physics.step(dt);
+    this.meet();
+    this.time = moving.length || this.grip ? 0 : this.time + dt;
+    // A hand looks where it is at every step, however long the picture took.
+    const parts = this.grip || this.shoves.size ? Math.max(1, Math.min(4, Math.round(dt / STEP))) : 1;
+    let moves = false;
+    for (let i = 0; i < parts; i++) {
+      if (this.grip) this.pull(this.grip);
+      this.pushOn(dt / parts);
+      moves = physics.step(dt / parts) || moves;
+      for (const { id, other, speed } of physics.impacts) {
+        const who = id.startsWith(WHO) ? id : other?.startsWith(WHO) ? other : null;
+        const thing = who === id ? other : id;
+        if (who && thing && speed > NOTICED) this.hits.push({ who: who.slice(WHO.length), id: thing, speed });
+      }
+    }
     for (const [id, b] of physics.bodies) if (b.awake && b.im) this.moved.add(id);
     if (moves) this.version++;
+    this.comeAcross(items, around);
     // While furniture is on its way, so is what stands on it.
-    this.ripe = !moving.length && (!physics.awake || this.time > LONGEST_S);
+    this.ripe = !moving.length && !this.grip && (!physics.awake || this.time > LONGEST_S);
+  }
+
+  /** Out of a hand: it starts where that was. */
+  private takeOff(items: readonly LooseThing[], around: () => Around, t: LooseThing): void {
+    const at = this.fresh.get(t.id);
+    if (!at) return;
+    this.fresh.delete(t.id);
+    this.begin(items, around, t, 6 + Math.hypot(at.v?.x ?? 0, at.v?.z ?? 0) * 1.5);
+    const b = this.physics!.bodies.get(t.id);
+    if (!b) return;
+    const { from } = this;
+    this.physics!.place(t.id, { x: at.x - from.x, y: at.y - from.y, z: at.z - from.z, q: yawed(at.yawRad) });
+    if (at.v) {
+      [b.vx, b.vy, b.vz] = [at.v.x, at.v.y, at.v.z];
+      // Forward over its top, the way it flies.
+      const [spin, l] = [at.spin ?? 0, Math.hypot(at.v.x, at.v.z) || 1];
+      [b.wx, b.wz] = [(at.v.z / l) * spin, (-at.v.x / l) * spin];
+    }
+    this.clear = CLEAR_S;
+    this.moved.add(t.id);
+  }
+  private pushOn(dt: number): void {
+    for (const [id, s] of this.shoves) {
+      const b = this.physics!.bodies.get(id);
+      if ((s.left -= dt) < 0 || !b?.im) {
+        this.shoves.delete(id);
+        continue;
+      }
+      const tall = this.looks.get(id)?.h ?? 0;
+      let [fx, fz] = [(b.mass * (s.v.x - b.vx)) / (3 * STEP), (b.mass * (s.v.z - b.vz)) / (3 * STEP)];
+      const size = Math.hypot(fx, fz);
+      if (size > s.most) [fx, fz] = [(fx * s.most) / size, (fz * s.most) / size];
+      // A hand only pushes, and never holds back what is already faster.
+      if (fx * s.v.x + fz * s.v.z > 0) this.physics!.push(id, { x: b.x, y: b.y + tall * 0.35, z: b.z }, { x: fx, y: 0, z: fz });
+    }
+  }
+  /** What a hand does: it pulls a thing to where it wants it, and keeps it upright, as hard as it can. */
+  private pull(g: Grip): void {
+    const b = this.physics!.bodies.get(g.id);
+    if (!b?.im) return;
+    this.physics!.wake(g.id);
+    this.moved.add(g.id);
+    const weight = b.mass * 9.81 * this.physics!.gravity;
+    const lifts = weight < g.most * 0.95;
+    const to = [g.x - this.from.x - b.x, lifts ? g.y - this.from.y - b.y : 0, g.z - this.from.z - b.z] as const;
+    const far = Math.hypot(...to);
+    const go = far > 1e-6 ? Math.min(far * EAGER, HAND_MPS) / far : 0;
+    let force = [b.vx, b.vy, b.vz].map((v, k) => (b.mass * (to[k]! * go - v)) / (3 * STEP)) as [number, number, number];
+    // What it weighs comes first, and what is left of their strength moves it. What is too heavy only slides.
+    force[1] = lifts ? force[1] + weight : 0;
+    const size = Math.hypot(...force);
+    if (size > g.most) force = force.map((f) => (f * g.most) / size) as [number, number, number];
+    [b.fx, b.fy, b.fz, b.forced] = [...force, true];
+    if (!lifts) return;
+    const e = both(yawed(g.yaw), [-b.q[0], -b.q[1], -b.q[2], b.q[3]]);
+    const s = e[3] < 0 ? -20 : 20;
+    const sure = 0.35 * (1 - (0.7 * weight) / g.most);
+    b.wx += (e[0] * s - b.wx) * sure;
+    b.wy += (e[1] * s - b.wy) * sure;
+    b.wz += (e[2] * s - b.wz) * sure;
+  }
+  /** Where everybody stands just now. */
+  private meet(): void {
+    const { physics, from } = this;
+    const now = this.around?.people?.() ?? [];
+    for (const id of physics!.bodies.keys()) if (id.startsWith(WHO) && !now.some((p) => WHO + p.id === id)) physics!.remove(id);
+    for (const p of now) {
+      const id = WHO + p.id;
+      const at = { x: p.x - from.x, y: p.y - from.y, z: p.z - from.z };
+      const b = physics!.bodies.get(id);
+      if (!b) physics!.add({ id, mass: Infinity, grip: 0.4, shapes: [{ kind: 'prism', r: 0.19, h: 1.6 }], ...at });
+      else if (Math.hypot(b.x - at.x, b.z - at.z) > 1e-4 || Math.abs(b.pose().y - at.y) > 1e-4) b.put({ ...at, q: [0, 0, 0, 1] });
+    }
+  }
+  /** What flies or rolls further gets to things that were too far off at first. */
+  private comeAcross(items: readonly LooseThing[], around: () => Around): void {
+    for (const id of [...this.looks.keys()]) {
+      const b = this.physics!.bodies.get(id);
+      if (!b?.awake || Math.hypot(b.vx, b.vz) < 0.3) continue;
+      const near = items.find((t) => !this.looks.has(t.id) && Math.hypot(t.x - this.from.x - b.x, t.z - this.from.z - b.z) < 1.5);
+      if (near) this.begin(items, around, near, 0, false);
+    }
   }
 
   /** What stands on a piece that is jerked about or stops dead, and what lies in its way. */
@@ -186,6 +370,7 @@ export class ThingPhysics {
       if (
         (had as object | null)?.[t.id as never] ||
         t.on ||
+        this.moved.has(t.id) ||
         pile(t.id)?.tilt ||
         Math.hypot(t.x - me.x, t.z - me.z) > 1.2 ||
         Math.abs(t.y - me.y) > 0.4
@@ -224,9 +409,9 @@ export class ThingPhysics {
     return pile ? pileWeight(this.game, pile) : Infinity;
   }
 
-  private begin(items: readonly LooseThing[], around: () => Around, first: LooseThing): void {
-    this.ripe = false;
-    this.time = 0;
+  /** `wide` is how far about it walls and trees count out of doors; `anew` that something has begun to move. */
+  private begin(items: readonly LooseThing[], around: () => Around, first: LooseThing, wide = 6, anew = true): void {
+    if (anew) [this.ripe, this.time] = [false, 0];
     if (!this.physics) {
       const here = (this.around = around());
       const { room } = here;
@@ -245,7 +430,7 @@ export class ThingPhysics {
               b.way ? [] : [{ id: `built:${i}`, mass: Infinity, x: b.x, z: b.z, shapes: [{ kind: 'box', w: b.w, h: 2.4, d: b.d }] }],
             ),
           ]
-        : here.boxes(first.x, first.z, 6).map((b, i) => ({
+        : here.boxes(first.x, first.z, wide).map((b, i) => ({
             id: `box:${i}`,
             mass: Infinity,
             x: (b.minX + b.maxX) / 2 - from.x,
@@ -354,6 +539,8 @@ export class ThingPhysics {
     this.around = null;
     this.shown = null;
     this.ripe = false;
+    this.grip = null;
+    this.clear = 0;
     this.looks.clear();
     this.moved.clear();
     this.version++;

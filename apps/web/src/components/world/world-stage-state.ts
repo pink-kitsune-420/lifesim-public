@@ -24,6 +24,7 @@ import type { BodyAnimationId } from '../../lib/rig3d/rig3d-types';
 import { daylightOver, skyOver, type Sky } from '../../lib/sky';
 import { actingFor, type Acting } from '../../lib/world/acting';
 import { fightBody, type FightBody, type Stance } from '../../lib/world/fight-body';
+import type { HandsAt } from '../../lib/world/hand-body';
 import type { ActivityStation } from '../../lib/world/activity-stations';
 import { hashText } from '../../lib/world/prop-parts';
 import { resolveRoomTemplateKind, resolveRoomThemePalette, type RoomTemplateKind, type RoomThemePalette } from '../../lib/world/room-themes';
@@ -61,6 +62,8 @@ export interface WorldStageActor {
   held: boolean;
   /** Sword and shield in hand. */
   fight?: { body: FightBody; stance: Stance };
+  /** Where their hands are, when those are on something. */
+  hands?: HandsAt;
   /** Lying where they fell. */
   fallen?: boolean;
   /** Not themselves, and swaying where they stand. */
@@ -576,6 +579,7 @@ export function projectWorldStageSnapshot(params: {
       ...(a.physicalHeightM !== undefined ? { physicalHeightM: a.physicalHeightM } : {}),
       ...(a.ducking ? { ducking: true } : {}),
       ...(fight ? { fight } : {}),
+      ...(a.hands ? { hands: a.hands } : {}),
       ...(a.motion === 'fallen' ? { fallen: true } : {}),
       ...(a.motion === 'adrift' && a.locomotion === 'idle' ? { adrift: true } : {}),
     };

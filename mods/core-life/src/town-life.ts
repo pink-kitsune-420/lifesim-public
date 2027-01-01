@@ -146,6 +146,18 @@ export function ambientChatterOf(world: World, placeId?: Id): AmbientChatterEntr
   return list.filter((e) => e.placeId === placeId || e.placeId === STREET);
 }
 
+/** Somebody says something in passing, over their head, for a minute. Nothing when the town keeps quiet. */
+export function remark(game: Game, who: Id, text: string): void {
+  const now = townLifeOf(game.world);
+  const placeId = game.world.characters[who]?.location;
+  if (!placeId || townLifeModeOf(game) === 'off') return;
+  const t = game.world.time;
+  const entry: AmbientChatterEntry = { id: `remark:${who}:${t}:${game.log.length}`, who, placeId, kind: 'daily', text, createdAt: t, until: t + 1 };
+  // Only the latest from each.
+  const chatter = [...now.chatter.filter((e) => e.until > t && !(e.who === who && e.id.startsWith('remark:'))), entry];
+  game.emit(TOWN_LIFE_MODE, { state: { ...now, chatter } });
+}
+
 interface DuckSignals {
   fires: { placeId: string; label: string; district?: string }[];
   storm: boolean;

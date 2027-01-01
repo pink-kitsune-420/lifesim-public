@@ -100,6 +100,7 @@ import { pilotOf } from './company';
 import type { FxKind } from './fight-fx';
 import { FightState } from './fight.svelte';
 import type { HoldNow } from './room-pushing';
+import { HandsState } from './hands.svelte';
 import { reachTo } from './surfaces';
 import { availableRides, tripOptions, type RideSpec, type TripOption } from './vehicles';
 import { gameMinutesPerRealSecond } from './world-clock';
@@ -553,6 +554,9 @@ export class StreetState {
     const tumbling = ctrl.getTumbling();
     if (tumbling.ripe && !pushing.active) session.mutate(() => tumbling.settle());
     this.lookAtHold(ctrl);
+    this.hands.update(ctrl);
+    const keys = this.holding ? ['f', 'escape'] : this.hands.keys;
+    if (keys.join() !== ui.handKeys.join()) ui.handKeys = keys;
     const me = ctrl.getPlayer();
     const high = ctrl.flying ? Math.max(0, Math.round(me.y - ctrl.groundAt(me.x, me.z))) : 0;
     if (this.heightM !== high) this.heightM = high;
@@ -1493,7 +1497,7 @@ export class StreetState {
     if (this.arrange.press(e)) return true;
     if (this.build.press(e, this.ctrl ?? undefined)) return true;
     const k = e.key.toLowerCase();
-    if (!e.ctrlKey && !e.metaKey && !e.altKey && this.pressHold(e, k)) return true;
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && (this.pressHold(e, k) || this.pressHands(e, k))) return true;
     if (k === 'h' && !e.repeat && this.ctrl?.isOutside) {
       const h = this.reach.find((i) => i.kind === 'house');
       if (h) {
@@ -1521,10 +1525,12 @@ export class StreetState {
     const k = e.key.toLowerCase();
     if (k === 'x') this.square(null);
     if (k === 'q' || k === 'r') this.turnPiece(0);
+    this.hands.release(k);
   }
   /** The window has lost the keyboard: nothing is held any more. */
   letGo(): void {
     this.turnPiece(0);
+    this.hands.letGo();
     this.square(null);
     this.fight.letGo();
   }
@@ -2070,12 +2076,12 @@ export class StreetState {
     this.ctrl?.setCruise(on);
   }
 
+  /** What they have in their hands. */
+  readonly hands = new HandsState((text) => (this.notice = text));
   /** The furniture they have hold of, and what can be done with it. */
   holding = $state.raw<HoldNow | null>(null);
   private heldAt = 0;
   private lookAtHold(ctrl: WorldController): void {
-    const full = !!ctrl.getPushing().hold;
-    if (ui.handsFull !== full) ui.handsFull = full;
     if (!ctrl.getPushing().hold) {
       if (this.holding) this.holding = null;
       return;
@@ -2093,6 +2099,8 @@ export class StreetState {
   private grabPiece(): void {
     const { ctrl } = this;
     if (!ctrl) return;
+    // That takes both hands.
+    if (this.hands.now) this.hands.stow();
     this.notice = ctrl.grabPiece() ? null : 'It’s out of reach.';
     this.heldAt = 0;
     this.lookAtHold(ctrl);
@@ -2103,7 +2111,7 @@ export class StreetState {
     pushing.turning = 0;
     pushing.letGo();
     this.holding = null;
-    ui.handsFull = false;
+    ui.handKeys = [];
   }
   liftPiece(): void {
     if (!this.ctrl) return;
@@ -2131,6 +2139,11 @@ export class StreetState {
     else if (held) this.letGoPiece();
     else this.grabPiece();
     return true;
+  }
+
+  private pressHands(e: KeyboardEvent, k: string): boolean {
+    if (!this.ctrl || this.tense || this.holding || this.magic || this.angling.view) return false;
+    return this.hands.press(e, k, this.reach.find((i) => i.kind === 'item')?.target);
   }
 
   /** Hands on a cart or a car, or something hitched up behind one's own. */

@@ -52,11 +52,13 @@ export function trouserFit(halfGap: number, thigh: number, hipHalf: number) {
   return { span, bridge: halfGap > thigh * 0.48 ? halfGap + thigh * 0.32 : 0 };
 }
 
-/** Rotate the relaxed arm at the shoulder so that wide hips do not swallow the hands. Never move an activity target. */
-export function regularPose(joints: JointWorldMap, body: Body2D, free: boolean) {
+/** Rotate the relaxed arm at the shoulder so that wide hips do not swallow the hands. Never move an activity target, or a hand that is
+ *  on something. */
+export function regularPose(joints: JointWorldMap, body: Body2D, free: boolean, hands?: { left?: unknown; right?: unknown }) {
   const out = reshapeJoints(joints, body);
   if (!free || out === joints) return out;
   for (const side of ['l', 'r'] as const) {
+    if (side === 'l' ? hands?.left : hands?.right) continue;
     const shoulder = out[`${side}Shoulder`];
     const elbow = out[`${side}Elbow`];
     const wrist = out[`${side}Wrist`];

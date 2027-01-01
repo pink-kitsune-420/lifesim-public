@@ -111,6 +111,7 @@
   import type { Rod } from '../lib/world/fight-shoot';
   import { Stains3D } from '../lib/world/stain-shapes';
   import { leanOf, type Lean } from '../lib/world/gait-body';
+  import { bentFor, reachingStill } from '../lib/world/hand-body';
   import { noLamps, standInLampLight } from '../lib/world/lamp-light';
   import { aimSun, colourSun, shadowDepth, sunlightAt, sunlightOver, type Sunlight } from '../lib/world/sunlight';
   import { roomLampOver, windowLightOver } from '../lib/world/window-light';
@@ -587,6 +588,8 @@
   let playerRig: Rig3DInstance | null = null;
   let playerBody: DistantFigure | null = null;
   let playerChibi = false;
+  /** Where a chibi's hands are, next to those of somebody of ordinary build. */
+  const CHIBI_HANDS = 0.66;
   let playerRigKey = '';
   let playerPalette = $state.raw<RigPalette | null>(null);
   let playerNameForPolish = $state('');
@@ -1152,6 +1155,23 @@
     }
     return body;
   }
+  /** Hands on a thing, on furniture or on a cart: the arms go there. */
+  function reachOut(rig: Rig3DInstance, who: WorldActorState) {
+    const at = who.hands!;
+    const size = playerChibi ? CHIBI_HANDS : (who.physicalHeightM ?? 1.7) / 1.7;
+    for (const [side, v] of [
+      ['left', leftHand],
+      ['right', rightHand],
+    ] as const) {
+      const p = at[side];
+      if (!p) {
+        rig.setHandIkTarget?.(side, null);
+        continue;
+      }
+      const w = outOf({ x: p.x * size, y: p.y * size, z: p.z * size }, who);
+      rig.setHandIkTarget?.(side, v.set(w.x, w.y, w.z));
+    }
+  }
   function letGo(rig: Rig3DInstance) {
     for (const side of ['left', 'right'] as const) rig.setHandIkTarget?.(side, null);
     rig.setAnimationState?.({ leftHandPose: 'relaxed', rightHandPose: 'relaxed' });
@@ -1236,6 +1256,10 @@
     playerNameForPolish = p.name;
     playerRig = buildFigure(pal);
     playerChibi = isChibi;
+    if (worldCtrl) {
+      worldCtrl.handSize = isChibi ? CHIBI_HANDS : null;
+      Object.assign(worldCtrl.getHands(), { shownUp: 0, shownIn: 1 });
+    }
     playerBody = isChibi ? null : new DistantFigure(playerRig.root);
     playerRig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
     dressForLight(playerRig, isChibi, actorArt3D(pal).art.render);
@@ -1913,7 +1937,7 @@
   function onKeyDown(e: KeyboardEvent) {
     if (e.key === 'Escape') {
       // What they hold is put down first.
-      if (ui.handsFull && !modalOpen && !e.defaultPrevented && !document.querySelector('dialog:modal') && street.press(e)) return;
+      if (ui.handKeys.includes('escape') && !modalOpen && !e.defaultPrevented && !document.querySelector('dialog:modal') && street.press(e)) return;
       if (hairStationModal) {
         e.preventDefault();
         hairStationModal = null;
@@ -2417,6 +2441,7 @@
         cameraMode,
         figure,
         session.version,
+        worldCtrl.handled,
       ].join('|');
 
       const shouldRender = styleDirty || resized || cadenceRes.advanced || stepRes.moved || dragging || renderSig !== lastRenderSig;
@@ -2450,6 +2475,8 @@
         const fighting = !act && !air && player.stance ? takeStance(playerRig, player) : null;
         const flat = !act && !air && !fighting && layDown(playerRig, player);
         const hands = act || air || fighting || !isHandling(player) ? null : actingOf(player, animElapsed);
+        const low = !act && !air && !fighting && !flat && !hands && player.hands && bentFor(player.hands) > 0.04 ? player.hands : null;
+        const bent = !!low && !!playerRig.applyJoints?.(reachingStill(low, animElapsed), { quick: true });
         const homeForRest = session.game ? homeLiveOf(session.game.world, session.game.player.id) : null;
         const isStallRest = Boolean(
           homeForRest?.domain === 'grooming' &&
@@ -2565,14 +2592,14 @@
         if (player.locomotion !== 'idle' && postureVariant !== null) postureVariant = null;
         if (act && !isLyingAct && !isRestLive) playerRig.applyPose(act.pose);
         else if (!isRestLive && (air?.pose ?? hands?.pose)) playerRig.applyPose((air?.pose ?? hands?.pose)!);
-        else if (wasActing && !fighting && !flat && !isRestLive)
+        else if (wasActing && !fighting && !flat && !bent && !isRestLive)
           playerRig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
-        wasActing = !!(act ?? air?.pose ?? hands?.pose ?? fighting) || flat;
+        wasActing = !!(act ?? air?.pose ?? hands?.pose ?? fighting) || flat || bent;
         const bodyLoop: BodyAnimationId = restLoop
           ? restLoop
           : isLyingAct
             ? 'sleeping'
-            : act || fighting || flat
+            : act || fighting || flat || bent
               ? 'pose-static'
               : directorBodyLoop !== 'auto'
                 ? (directorBodyLoop as BodyAnimationId)
@@ -2610,6 +2637,9 @@
           rightHand.set(player.x + sin * ahead - cos * side, py, player.z + cos * ahead + sin * side);
           playerRig.setHandIkTarget?.('left', leftHand);
           playerRig.setHandIkTarget?.('right', rightHand);
+          handled = true;
+        } else if (player.hands && !act && !air && !flat && !hands) {
+          reachOut(playerRig, player);
           handled = true;
         } else handsOn(playerRig, hands ? player : null, animElapsed);
         playerRig.update?.(animDt, animElapsed);
@@ -3340,6 +3370,14 @@
         onclick={handleCanvasClick}
         onpointerdown={(e) => {
           fingers.down(e);
+          if (!street.arrange.active && !street.build.active && e.button === 0 && !document.pointerLockElement) {
+            const ray = rayAt(e);
+            if (ray && (e.shiftKey ? street.hands.sweep(ray) : street.hands.down(ray, e.clientX, e.clientY, e.pointerType === 'touch'))) {
+              e.currentTarget.setPointerCapture?.(e.pointerId);
+              dragMoved = false;
+              return;
+            }
+          }
           if (street.arrange.active && e.button === 0) {
             const ray = rayAt(e);
             if (ray && street.arrange.down(ray)) {
@@ -3364,9 +3402,16 @@
             if (ray) street.arrange.move(ray);
             return;
           }
+          if (street.hands.active && !fingers.pinched) {
+            const ray = rayAt(e);
+            if (ray && street.hands.move(ray, e.clientX, e.clientY)) dragMoved = true;
+            hoveredTarget = null;
+            return;
+          }
           const pinch = fingers.move(e);
           if (pinch !== null) {
             street.arrange.drop();
+            street.hands.drop();
             dragMoved = true;
             zoomBy(1 / pinch);
             return;
@@ -3413,6 +3458,7 @@
         onpointerup={(e) => {
           fingers.up(e);
           street.arrange.drop();
+          street.hands.drop();
           dragging = false;
           if (e.currentTarget.hasPointerCapture?.(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
           snapIsoYaw();
@@ -3420,6 +3466,7 @@
         onpointercancel={(e) => {
           fingers.up(e);
           street.arrange.drop();
+          street.hands.drop();
           dragging = false;
           snapIsoYaw();
         }}
@@ -3429,6 +3476,7 @@
         }}
         onwheel={(e) => {
           e.preventDefault();
+          if (street.hands.moving) return e.shiftKey ? street.hands.nudge(e.deltaY < 0 ? 1 : -1) : street.hands.raise(e.deltaY < 0 ? 0.05 : -0.05);
           camCtrl.applyZoomDelta(Math.sign(e.deltaY));
           styleDirty = true;
         }}

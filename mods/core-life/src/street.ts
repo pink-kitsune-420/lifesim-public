@@ -10,6 +10,7 @@ import { joined } from './grounds';
 import { MONEY, pay } from './ledger';
 import { currentRoomOf, roomsOfPlace } from './rooms';
 import { sewersFull } from './taps';
+import { inHandOf, takeInHand } from './things';
 
 /** Movement since time, fares and tiredness were last settled, by travel mode. */
 export interface StreetLeg {
@@ -172,7 +173,7 @@ export const nextPileId = (game: Game) => String(1 + Math.max(0, ...Object.keys(
 const APART = 24;
 
 /** Where the player is standing, as far as things on the floor are concerned. */
-function footing(game: Game): Omit<GroundItem, 'id'> {
+export function footing(game: Game): Omit<GroundItem, 'id'> {
   const place = game.player.location;
   const pos = worldPositionOf(game.world);
   const room = currentRoomOf(game, place)?.id ?? null;
@@ -317,6 +318,8 @@ export function registerStreet(api: ModApi): void {
       const pos = worldPositionOf(g.world);
       const up = at.room === null && pos?.up && !pos.flying && !pos.loose && !pos.ride && !pos.tree ? pos.up : 0;
       if (!near) g.emit('world.ground.add', { id, ...at, ...(up > 0 ? { y: round2(up) } : {}) });
+      // The one they held, and not the next one out of the bag.
+      if (inHandOf(g, ctx.actor.id) === item) takeInHand(g, null, ctx.actor.id);
       transferStorageItem(g, ctx.actor.id, 'person', `ground:${id}`, item);
       g.narrate(`You put down the ${g.content.items.get(item)!.label.toLowerCase()}.`, 'info');
     },

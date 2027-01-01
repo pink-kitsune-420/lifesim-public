@@ -420,6 +420,9 @@ writes these for you: **Export… → LifeSim pack** gives a file you can share 
   (its `shape`), and weight from `weightKg`. Shapes: `bottle`, `tall-bottle`, `carton`, `jar`, `tin`, `pills`, `packet`, `sack`, `loaf`, `eggs`, `produce`,
   `fruit`, `ball`, `pearl`, `fish`, `rock`, `phone`, `laptop`, `gadget`, `umbrella`, `roller`, `kettlebell`, `toolbox`, `book`, `mug`, `plate`, `bag`,
   `plant`, `lamp`, `crate`, `box`.
+- **Things in hand**: `takeInHand(game, item | null)` and `inHandOf(game)` say what somebody holds, which stays in their inventory. `takeUp(game, pile)`
+  and `layDown(game, item, at)` go between the ground and the hands, and `throwSpeed(game, kg)` is how hard somebody can throw. The actions
+  `core-life.hold`, `core-life.stow` and `core-life.throw` do the same in words.
 - **Materials** change with the world for a design with `"matchWorld": true`: `worlds` says what each becomes, by world kit.
 - `furnitureStarters[]` adds starting points to the builder: `id`, `label`, `words` (what people might call it) and `design`.
 - A piece stands at its real size. Where there is no floor for it, the furnish screen says how much it needs.

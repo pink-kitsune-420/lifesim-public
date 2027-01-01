@@ -331,6 +331,15 @@ export class RoomPushing {
   letGo(): void {
     this.hold = null;
   }
+  /** Where their hands are on it: from the middle of the floor, and how high. */
+  gripNow(): { x: number; z: number; y: number } | null {
+    const p = this.hold && this.pieceNow(this.hold.key);
+    if (!p || !this.hold) return null;
+    const { x, z, lift } = this.hold;
+    const at = rotated(x, z, p.turn / DEG);
+    const low = (p.y ?? 0) + Math.min(p.h * 0.8, 0.95);
+    return { x: p.x + at.x, z: p.z + at.z, y: lift ? Math.max(0.55, Math.min(low, 0.8)) : Math.max(0.35, low) };
+  }
   /** Lift what they hold, all of it or one end, or put it down again. Returns why not. */
   lift(input: PushInput): string | null {
     const { hold } = this;

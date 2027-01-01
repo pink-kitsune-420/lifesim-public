@@ -1,3 +1,4 @@
+import type { HandsAt } from './hand-body';
 import * as THREE from 'three';
 import type { ArtStylePreset, RigPalette, SkeletonPose } from '@lifesim/bundled';
 import { fightGear2D, paintRods } from '../../components/world/paint-fight-2d';
@@ -122,6 +123,10 @@ export function drawingNow(id: string, elapsed: number, figureH: number): number
   return Math.floor(elapsed * drawnPerSecond(figureH) + (h % 97) / 97);
 }
 
+/** Somebody who stands still is seldom drawn anew, unless their hands are doing something. To two centimetres. */
+export const handsKey = (hands: HandsAt | undefined): string =>
+  hands ? [hands.left, hands.right].map((p) => (p ? `${Math.round(p.x * 50)},${Math.round(p.y * 50)},${Math.round(p.z * 50)}` : '')).join('/') : '';
+
 function buildCacheKey(e: ActorBillboardEntry, dpr: number): string {
   const pal: RigPalette = e.actor.palette;
   const pose: SkeletonPose = e.actor.pose;
@@ -155,6 +160,7 @@ function buildCacheKey(e: ActorBillboardEntry, dpr: number): string {
     e.projected ? Math.round(e.animElapsed * 30) : '',
     e.couchLying ? 'hl' : '',
     e.mosaic ? 'mz' : '',
+    handsKey(e.actor.hands),
     animKey,
   ].join('|');
 }

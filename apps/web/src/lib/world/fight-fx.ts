@@ -181,14 +181,16 @@ export class FightFx {
     this.list.push({ kind, from, to, tint, at: this.now, lasts: LASTS[kind], seed: ++this.n, k });
   }
 
+  /** Put there by whoever is aiming, for as long as they are. */
+  marks: Blob[] = [];
   /** Something to keep drawing for. */
   get busy(): boolean {
-    return this.list.length > 0 || this.flying.length > 0;
+    return this.marks.length > 0 || this.list.length > 0 || this.flying.length > 0;
   }
 
   /** Everything to show right now. Heights are above the ground under it. */
   blobs(): Blob[] {
-    return [...this.halos(), ...this.list.flatMap((f) => this.shapeOf(f))];
+    return [...this.marks, ...this.halos(), ...this.list.flatMap((f) => this.shapeOf(f))];
   }
 
   private shapeOf(f: Fx): Blob[] {

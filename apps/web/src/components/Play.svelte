@@ -1,4 +1,5 @@
 <script lang="ts">
+  import HandsHud from './world/HandsHud.svelte';
   import { worldTalk } from '../lib/world/world-talk';
   import { observer } from '../lib/observer.svelte';
   import { onMount } from 'svelte';
@@ -149,7 +150,7 @@
       !e.altKey &&
       (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE'].includes(e.code) ||
         (e.code === 'KeyF' && boutOf(session.game.world)) ||
-        (ui.handsFull && ['f', 'escape'].includes(e.key.toLowerCase())) ||
+        ui.handKeys.includes(e.key.toLowerCase()) ||
         // In a fight, or on the way to one, the numbers are spells and choices.
         (/^[1-9]$/.test(e.key) && (boutOf(session.game.world) || tenseHere(session.game))))
     ) {
@@ -321,6 +322,7 @@
     <Scene {view} activities={sceneActivities} {dockOptionKeys} {modalOpen} />
   </main>
   {#if ui.worldViewMode === 'text'}
+    <div class="in-hands" inert={modalOpen}><HandsHud /></div>
     <div class="chrome-wrap" inert={modalOpen} aria-hidden={modalOpen ? 'true' : undefined}>
       <Dock shortcuts={dock} {view} bind:visibleCount={visibleDockCount} />
     </div>
@@ -384,6 +386,13 @@
 </div>
 
 <style>
+  .in-hands {
+    display: flex;
+    justify-content: center;
+  }
+  .in-hands:not(:has(*)) {
+    display: none;
+  }
   .play {
     position: fixed;
     inset: 0;

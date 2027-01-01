@@ -5,6 +5,7 @@
   import FightHud from './FightHud.svelte';
   import DrawingHud from './DrawingHud.svelte';
   import FishingHud from './FishingHud.svelte';
+  import HandsHud from './HandsHud.svelte';
   import HoldHud from './HoldHud.svelte';
   import HoldButton from './HoldButton.svelte';
   import HeldPanel from './HeldPanel.svelte';
@@ -30,9 +31,16 @@
   );
   /** Taking hold of furniture has a key of its own, so it stays on offer as well. */
   const piece = $derived(uniqueReach.find((i) => i.id === 'shove:piece'));
-  const prompts = $derived(piece && !nearest.includes(piece) ? [...nearest.slice(0, 2), piece] : nearest);
+  const prompts = $derived.by(() => {
+    // With something in hand there is less to offer: setting it down is on the panel already, and furniture takes both hands.
+    const inHand = street.hands.now;
+    if (inHand) return inHand.aiming || inHand.phase !== 'carried' ? [] : uniqueReach.filter((i) => i !== piece && i.kind !== 'surface').slice(0, 2);
+    return piece && !nearest.includes(piece) ? [...nearest.slice(0, 2), piece] : nearest;
+  });
   /** The one X is for. */
   const holds = $derived(street.keyed('x') ? null : street.reach.find((i) => i.hold));
+  /** The one Z is for. */
+  const inHands = $derived(street.reach.find((i) => i.kind === 'item'));
   const going = $derived(street.busy || !!session.timedActivity);
   const hasLive = $derived(Boolean(session.version >= 0 && session.game && liveInteractionOf(session.game.world, session.game.player.id)));
   const keys = $derived(street.airKeys);
@@ -228,7 +236,12 @@
     />{:else if street.caring}<AnimalCare {street} />{:else if street.held}<HeldPanel {street} />{/if}
   <div class="prompts" class:wide={!!street.held} data-over-stage>
     {#if notice}<div class="notice" role="status">{notice}</div>{/if}
-    {#if street.holding && !street.tense && !street.fight.view}<HoldHud {street} held={street.holding} />{/if}
+    {#if street.holding && !street.tense && !street.fight.view}<HoldHud
+        {street}
+        held={street.holding}
+      />{:else if street.hands.now && !street.tense && !street.fight.view && !street.build.active && !street.arrange.active}<HandsHud
+        hands={street.hands}
+      />{/if}
     {#each street.holding || street.build.active || street.arrange.active || street.wall.at || street.putting || street.caring || street.magic || street.fight.view || street.tense || street.angling.view || hasLive ? [] : prompts as thing (thing.id)}
       <div class="prompt" data-testid={thing.kind === 'door' || thing.kind === 'station' ? `world-${thing.kind}-prompt` : 'world-prompt'}>
         <span>
@@ -243,6 +256,12 @@
         </button>
         {#if thing.hold && thing.target}
           <HoldButton {street} who={thing.target} label={thing.hold} name={thing.label} hint={thing === holds ? 'X' : null} />
+        {/if}
+        {#if thing.kind === 'item' && thing.target && !street.hands.now}
+          <button type="button" title="Take it in your hands" onclick={() => street.hands.take(thing.target!)}>
+            {#if thing === inHands}<span class="kbd" aria-hidden="true">[Z]</span>{/if} Hold
+          </button>
+          <button type="button" title="Push it away, or over (Shift + Z)" onclick={() => street.hands.push(thing.target!)}>Push</button>
         {/if}
         {#if thing.more}<button type="button" onclick={() => street.more(thing)}>{thing.more}</button>{/if}
       </div>

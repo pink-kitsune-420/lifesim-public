@@ -104,11 +104,12 @@
   import { lostLimbs2D } from './lost-limbs-2d';
   import type { Blob } from '../../lib/world/fight-fx';
   import { freshGait, gaitBody, stepGait, type Gait } from '../../lib/world/gait-body';
+  import { reaching, type HandsAt } from '../../lib/world/hand-body';
   import { NORMALS, paintStain } from '../../lib/world/stain-shapes';
   import { fightFx2D, fightGear2D, paintRods } from './paint-fight-2d';
   import { hasTool, toolRods } from '../../lib/world/hand-tools';
   import type { JointWorldMap } from '../../lib/rig3d/rig3d-types';
-  import { adriftBody } from '../../lib/world/fight-body';
+  import { adriftBody, type V3 } from '../../lib/world/fight-body';
   import { bathSoakJoints, bedLieJoints, couchLieJoints, fallenJoints, fallsForward, lyingYawDeg } from '../../lib/world/fallen-pose';
   import WorldStreetHud from './WorldStreetHud.svelte';
   import { paintAnimal } from './paint-animal-2d';
@@ -436,7 +437,37 @@
     // Shorter legs take more steps over the same ground, and the drawn stride is as much shorter.
     stepGait(g.gait, dt, (dx * sin + dz * cos) / legs, (dx * cos - dz * sin) / legs, Math.abs(turned) > 1.2 ? 0 : turned);
     Object.assign(g, { x: a.x, z: a.z, yaw: a.yawRad });
-    return gaitBody(g.gait);
+    const body = gaitBody(g.gait);
+    return actor.hands ? reaching(body, asDrawn(actor, actor.hands)) : body;
+  }
+  /** What lies before an upright figure is drawn lower down, so that is where its hands go for what the pointer has hold of. */
+  function asDrawn(actor: WorldStageActor, at: HandsAt): HandsAt {
+    if (!actor.isPlayer || !worldCtrl?.getHands().byHand) return at;
+    const ahead = Math.cos(actor.yawRad + (spinNow?.a ?? 0) + (turn * Math.PI) / 2) * (proj.kz / proj.ky);
+    const to = (p: V3 | undefined) => p && { ...p, y: Math.min(1.6, Math.max(Math.min(p.y, 0.72), p.y - p.z * ahead)) };
+    return { left: to(at.left), right: to(at.right) };
+  }
+  /** A big-headed figure's arms, against ordinary ones. */
+  const SHORT_ARMS = 0.52;
+  /** What they carry goes where their hands are drawn: figures stand upright in the picture, however steeply it is seen.
+   *  True while it is still on its way there. */
+  function intoHands(actor: WorldStageActor, joints: { lWrist?: { y: number }; rWrist?: { y: number } }, feet: number, ahead: number, arms: number) {
+    const hands = worldCtrl?.getHands();
+    if (!hands || !actor.isPlayer) return false;
+    const { left, right } = actor.hands ?? {};
+    const on = [left && joints.lWrist && [left.y, joints.lWrist.y], right && joints.rWrist && [right.y, joints.rWrist.y]].filter((p): p is number[] => !!p); // prettier-ignore
+    const tall = (actor.physicalHeightM ?? 1.7) / 1.7;
+    if (!on.length || !hands.busy || proj.ky < 0.15) {
+      Object.assign(hands, { shownUp: 0, shownIn: 1 });
+      return false;
+    }
+    const mean = (k: 0 | 1) => on.reduce((n, p) => n + p[k]!, 0) / on.length;
+    hands.shownIn = arms;
+    const far = (left?.z ?? right!.z) * arms * ahead * proj.s * proj.kz;
+    const up = (feet - mean(1) + far) / (proj.s * proj.ky) - mean(0) * tall;
+    const off = Math.max(-0.9, Math.min(1.2, up)) - hands.shownUp;
+    hands.shownUp += off * 0.5;
+    return Math.abs(off) > 0.01;
   }
   /** How far things in the way have made room, by id. */
   const cleared = new Map<string, number>();
@@ -611,6 +642,13 @@
       if (pinch(e)) return street.arrange.drop();
       const ray = rayAt(e);
       if (ray) street.arrange.move(ray);
+      dirty = true;
+      return;
+    }
+    if (street.hands.active) {
+      if (pinch(e)) return void street.hands.drop();
+      const ray = rayAt(e);
+      if (ray && street.hands.move(ray, e.clientX, e.clientY)) dragged = true;
       dirty = true;
       return;
     }
@@ -1347,6 +1385,7 @@
         nearestStation?.id ?? '',
         selectedNpcId ?? '',
         others.map((o) => `${o.id}${o.x.toFixed(2)}${o.z.toFixed(2)}${o.yawRad.toFixed(1)}`).join(),
+        worldCtrl.handled,
         session.version,
       ].join('|');
       // Standing still only needs a breath now and then; give slow computers a rest between those.
@@ -1905,7 +1944,11 @@
               ? ((yawDeg + 180 + 540) % 360) - 180
               : yawDeg;
           const shaped = (joints: JointWorldMap) =>
-            custom ? chibiPose(joints, custom, !!gait) : regular ? regularPose(joints, regular.body, !!gait) : reshapeJoints(joints, body2D);
+            custom
+              ? chibiPose(joints, custom, !!gait, actor.hands)
+              : regular
+                ? regularPose(joints, regular.body, !!gait, actor.hands)
+                : reshapeJoints(joints, body2D);
           const posed =
             actor.held && !isRestLive2dTop
               ? shaped(actor.fight?.body.joints ?? jointsFromPose(actor.pose))
@@ -1950,6 +1993,7 @@
           if (seated && lThigh && rThigh) standing = makeFig(feet + projY(proj, actor.y + HIP_HEIGHT, at.z) - (lThigh.start.y + rThigh.start.y) / 2);
           const targeted = projected ? applyProjectedHandTargetsToRig2DFrame(standing, projected) : standing;
           const frame = custom ? fitChibi(targeted, custom) : targeted;
+          if (intoHands(actor, frame.joints, feet, Math.cos((yawDeg * Math.PI) / 180), custom ? SHORT_ARMS : 1)) settling = true;
           if (regular && (!actor.palette.dressState || actor.palette.dressState === 'clothed')) frame.tailoredWaist = regular.body.waist;
           const wPos = unturnPoint(actor.x, actor.z, turn);
           const isMoving = !!gait && (gaits.get(actor.id)?.gait.move ?? 0) > 0.01;
@@ -2142,6 +2186,8 @@
             paintSnow(ctx, keepClear(snowAround(player, animElapsed, patch, most, skipW), wetAt, activeCutScreenBoxes), wetAt, s, lit);
             settling = true;
           }
+          const { marks } = worldCtrl.fx;
+          if (marks.length) fightFx2D(ctx, marks, wetAt, s, kz);
           const dark = !!seen.plan?.theme.dark;
           if (dark) {
             lamps.push({ x: projX(proj, me.x), y: projY(proj, me.y + 0.9, me.z), r: 4.4 * s });
@@ -3460,7 +3506,11 @@
             ? Math.min(28, Math.max(6, camPitchDegFallback * 0.45))
             : undefined;
         const shaped = (joints: JointWorldMap) =>
-          custom ? chibiPose(joints, custom, !!gait) : regular ? regularPose(joints, regular.body, !!gait) : reshapeJoints(joints, body2D);
+          custom
+            ? chibiPose(joints, custom, !!gait, actor.hands)
+            : regular
+              ? regularPose(joints, regular.body, !!gait, actor.hands)
+              : reshapeJoints(joints, body2D);
         const posed =
           under || loose
             ? swimBody(shaped(jointsFromPose(actor.pose)), actor, above2D)
@@ -3516,6 +3566,7 @@
         })();
         const targeted = projected ? applyProjectedHandTargetsToRig2DFrame(standing, projected) : standing;
         const frame = custom ? fitChibi(targeted, custom) : targeted;
+        if (intoHands(actor, frame.joints, feet, Math.cos((yawDeg * Math.PI) / 180), custom ? SHORT_ARMS : 1)) settling = true;
         if (regular && (!actor.palette.dressState || actor.palette.dressState === 'clothed')) frame.tailoredWaist = regular.body.waist;
         const actorCut =
           !away && cutawayEntries.length
@@ -4001,21 +4052,30 @@
         dirty = true;
         return;
       }
+      const reach = !street.arrange.active && !street.build.active && e.button === 0 ? rayAt(e) : null;
+      if (reach && (e.shiftKey ? street.hands.sweep(reach) : street.hands.down(reach, e.clientX, e.clientY, e.pointerType === 'touch'))) {
+        canvasEl?.setPointerCapture(e.pointerId);
+        dragged = false;
+        return;
+      }
       startDrag(e);
     }}
     onpointerup={(e) => {
       fingers.up(e);
       street.arrange.drop();
+      street.hands.drop();
       endDrag();
     }}
     onpointercancel={(e) => {
       fingers.up(e);
       street.arrange.drop();
+      street.hands.drop();
       endDrag();
     }}
     oncontextmenu={(e) => e.preventDefault()}
     onwheel={(e) => {
       e.preventDefault();
+      if (street.hands.moving) return e.shiftKey ? street.hands.nudge(e.deltaY < 0 ? 1 : -1) : street.hands.raise(e.deltaY < 0 ? 0.05 : -0.05);
       setZoom(zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
     }}
     onpointerleave={(e) => {
