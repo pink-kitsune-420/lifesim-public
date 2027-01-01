@@ -1865,7 +1865,7 @@
           );
           const isHorizRest2dTop = couchLie2dTop || bedLie2dTop || bathSoak2dTop;
           const bedSitEdge2dTop = Boolean(homeRest2dTop?.domain === 'bed' && bodyLoop === 'seated' && perch?.on);
-          const restFacing = perch?.on ? (perch.on.turns * Math.PI) / 2 : 0;
+          const restFacing = perch?.on ? perch.on.yaw : 0;
           const horizYawRad = couchLie2dTop
             ? actor.yawRad + (spin?.a ?? 0) + Math.PI / 2
             : bathSoak2dTop
@@ -3772,7 +3772,7 @@
             layers.push({
               ...solid(turnBox(perch.on.foot, turn), perch.on.surface, 0.3),
               z: worktop(perch.on.foot) + 0.002,
-              draw: () => paintPartsAt(ctx, props.worktop, at.x, 0, at.z, (perch.on!.turns + turn) * (Math.PI / 2) + off, proj, look),
+              draw: () => paintPartsAt(ctx, props.worktop, at.x, 0, at.z, perch.on!.yaw + turn * (Math.PI / 2) + off, proj, look),
             });
           else if (props.worktop.length)
             layers.push({

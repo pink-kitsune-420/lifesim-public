@@ -16,7 +16,7 @@ export class LooseThings3D {
     this.group.name = 'world_things';
   }
 
-  /** Returns whether anything was added or removed. */
+  /** Returns whether anything was added, moved or removed. */
   update(list: readonly LooseThing[], mats: WorldMaterials, hasLand: HasLand = () => true): boolean {
     const shown = this.standing(list, hasLand);
     if (shown === this.list && mats === this.mats) return false;
@@ -31,7 +31,16 @@ export class LooseThings3D {
       changed = true;
     }
     for (const t of shown) {
-      if (this.built.has(t.key)) continue;
+      const there = this.built.get(t.key);
+      if (there) {
+        // The same thing, somewhere else.
+        if (there.position.x !== t.x || there.position.y !== t.y || there.position.z !== t.z || there.rotation.y !== t.yawRad) {
+          there.position.set(t.x, t.y, t.z);
+          there.rotation.y = t.yawRad;
+          changed = true;
+        }
+        continue;
+      }
       const mesh = buildPartsMesh([{ parts: t.parts, x: 0, y: 0, z: 0 }], mats, {
         bevel: t.kind === 'bed' ? 0 : t.w < 0.5 ? 0.008 : 0.03,
         ink: t.w > 0.3 && t.kind !== 'bed',

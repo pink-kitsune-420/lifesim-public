@@ -16,6 +16,7 @@ import {
   type Turns,
   type WorldKitId,
 } from '@lifesim/bundled';
+import { offPiece, onPiece, rotated } from './facing';
 import { minigameForMechanic, type ActivityStation } from './activity-stations';
 import { DEFAULT_PROP_COLORS, buildProp, scalePropParts, shade, turnParts, type PropKind, type PropPart } from './prop-parts';
 import type { PlacedProp } from './scene-plan';
@@ -290,7 +291,8 @@ export function restHeightAt(p: PlacedProp, x: number, z: number): { y: number; 
   let best: { y: number; off: number } | null = null;
   for (const u of p.design?.uses ?? []) {
     if (u.kind !== 'sit' && u.kind !== 'lie') continue;
-    const off = Math.hypot(x - p.x - u.x, z - p.z - u.z);
+    const at = offPiece(p, x, z);
+    const off = Math.hypot(at.x - u.x, at.z - u.z);
     if (off <= Math.max(u.w, u.d) * 0.65 + 0.25 && (!best || off < best.off)) best = { y: u.y, off };
   }
   return best;
@@ -310,19 +312,18 @@ export function designStations(p: PlacedProp, roomId: string, prefix = '', floor
   const { design } = p;
   if (!design) return [];
   return design.uses.flatMap((u, i): ActivityStation[] => {
-    const yaw = ((u.turns ?? 0) * Math.PI) / 2;
+    const yaw = ((u.turns ?? 0) * Math.PI) / 2 + (p.spin ?? 0);
     const at = {
       id: `${prefix}${roomId}:${p.id}:${u.kind}:${i}`,
       roomId,
       label: design.name,
-      x: p.x + u.x,
-      z: p.z + u.z,
+      ...onPiece(p, u.x, u.z),
       ...(floorY !== undefined ? { y: floorY } : {}),
       ...(design.fits ? { fits: design.fits } : {}),
       seats: 1,
     };
     const hips = hipsOn(u);
-    const rest = { x: p.x + hips.x, z: p.z + hips.z, seatHeightM: u.y, yaw, seats: placesOn(u) };
+    const rest = { ...onPiece(p, hips.x, hips.z), seatHeightM: u.y, yaw, seats: placesOn(u) };
     if (u.kind === 'sit')
       return [{ ...at, ...rest, kind: 'couch', furnitureType: 'couch', posture: 'sit', radiusM: u.w > 1.1 || u.d > 1.1 ? 1.55 : 1.15 }];
     if (u.kind === 'lie') return [{ ...at, ...rest, kind: 'sleep', furnitureType: 'bed', posture: 'lie', radiusM: 2.15 }];
@@ -352,15 +353,17 @@ export function designSurfaces(p: PlacedProp, floorY = 0): Surface[] {
   const tops = all.filter((u) => u.kind === 'surface' || (u.kind === 'work' && !all.some((q) => q.kind === 'surface' && same(q, u))));
   return tops.map((u, i) => {
     const round = p.parts.some((q) => q.s === 'cyl' && Math.abs(q.y + q.h - u.y) < 0.02 && q.w > u.w * 0.9 && Math.abs(q.x - u.x) < 0.02);
-    const on = (q: PropPart) =>
-      q.y >= u.y - 0.012 && q.y < u.y + 0.4 && Math.abs(q.x - u.x) < (q.w + u.w) / 2 - 0.01 && Math.abs(q.z - u.z) < (q.d + u.d) / 2 - 0.01;
+    const on = (q: PropPart) => {
+      const at = rotated(q.x, q.z, -(p.spin ?? 0));
+      return q.y >= u.y - 0.012 && q.y < u.y + 0.4 && Math.abs(at.x - u.x) < (q.w + u.w) / 2 - 0.01 && Math.abs(at.z - u.z) < (q.d + u.d) / 2 - 0.01;
+    };
     return {
       id: i ? `${p.id}:${i}` : p.id,
       label: p.design!.name,
-      x: p.x + u.x,
-      z: p.z + u.z,
+      ...onPiece(p, u.x, u.z),
       w: u.w,
       d: u.d,
+      ...(p.spin ? { turn: (p.spin * 180) / Math.PI } : {}),
       y: floorY + u.y,
       fixed: p.parts.filter(on).map((q) => ({ x: p.x + q.x, z: p.z + q.z, w: q.w, d: q.d })),
       ...(round ? { round: true } : {}),

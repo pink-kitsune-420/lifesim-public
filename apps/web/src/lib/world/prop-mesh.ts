@@ -119,6 +119,21 @@ class PartWriter {
     }
   }
 
+  /** Turn what was written since then about (x, z). */
+  turn(pos: number, lines: number, x: number, z: number, a: number) {
+    const [cos, sin] = [Math.cos(a), Math.sin(a)];
+    const about = (list: number[], from: number, ox: number, oz: number) => {
+      for (let i = from; i < list.length; i += 3) {
+        const [dx, dz] = [list[i]! - ox, list[i + 2]! - oz];
+        list[i] = ox + dx * cos + dz * sin;
+        list[i + 2] = oz + dz * cos - dx * sin;
+      }
+    };
+    about(this.pos, pos, x, z);
+    about(this.nor, pos, 0, 0);
+    about(this.lines, lines, x, z);
+  }
+
   quad(a: V3, b: V3, c: V3, d: V3, inside: V3) {
     this.tri(a, b, c, inside);
     this.tri(a, c, d, inside);
@@ -696,6 +711,7 @@ export function buildPartsMesh(
       const x = item.x + p.x;
       const y = item.y + p.y;
       const z = item.z + p.z;
+      const from = p.yaw && p.s !== 'box' ? [out.pos.length, out.lines.length] : null;
       if (p.s === 'box') {
         const join = joins?.[i];
         const outline = p.flush ? [] : join?.outline;
@@ -720,6 +736,7 @@ export function buildPartsMesh(
       else if (p.s === 'gable') out.gable(x, y, z, p.w, p.h, p.d, lines, p.across);
       else if (p.s === 'rock') out.rock(p, x, y, z, lines, (hex) => out.color(mats.hue(hex), colors));
       else if (p.pts) out.patch(p.pts, x, y, z);
+      if (from) out.turn(from[0]!, from[1]!, x, z, p.yaw!);
     }
     const last = parts[parts.length - 1];
     if (spans && last) note(large ? { x: item.x + last.x, z: item.z + last.z } : item);

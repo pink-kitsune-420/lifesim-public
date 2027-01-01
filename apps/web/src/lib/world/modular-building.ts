@@ -16,11 +16,42 @@ import {
   type GroundLand,
   type BuildingVisualKit,
   type MassingVolume,
+  type RoomPiece,
   type Surface,
 } from '@lifesim/bundled';
 import type { PlacedProp } from './scene-plan';
 import type { ActivityStation } from './activity-stations';
-import { flat, lonely, RoomSetter, scaleWish, wishesFor, type FurnSpec, type PlacedSet, type Wish } from './room-sets';
+import {
+  asDrawn,
+  awayPieces,
+  collidersOf,
+  givesWay,
+  pairsOf,
+  piecesOf,
+  plainShape,
+  standArrangement,
+  standOwn,
+  standProp,
+  stationOfShape,
+  turnedTo,
+  WALL_SPOTS,
+  type Belongings,
+  type OwnThing,
+  type StandingPiece,
+} from './arranged-room';
+import { boundsOf, rotated, splitTurn } from './facing';
+import {
+  flat,
+  lonely,
+  RoomSetter,
+  scaleWish,
+  wishesFor,
+  type FurnShape,
+  type FurnSpec,
+  type FurnStation,
+  type PlacedSet,
+  type Wish,
+} from './room-sets';
 import { buildPrimitiveHut, primitiveHearthAccents, primitiveRidgePoles } from './era-buildings';
 import { buildFutureBuilding, FUTURE_PLACES, FUTURE_SHOP } from './future-buildings';
 import type { HouseRoomZone } from './house-furnish';
@@ -57,6 +88,7 @@ import {
   propHorizontalScale,
   propVerticalScale,
   ringWallParts,
+  rugParts,
   roofCapParts,
   scalePropParts,
   seededRandom,
@@ -112,6 +144,30 @@ export interface ModularInteriorResult {
   yard: (Box2D & { floorY: number }) | null;
   /** Pieces that belong in one of the rooms but find no room there. */
   unplaced: (Unplaced & { roomId: string })[];
+  /** What stands in each room, as an arrangement counts it. */
+  standing: (StandingPiece & { roomId: string })[];
+  /** What is being moved about right now: drawn by itself, in world metres. */
+  lifted: (PlacedProp & { roomId: string; floorY: number })[];
+}
+
+/** One thing to put down in a room, measured as the building is drawn: from its middle, with its front to the south. */
+interface SetDown {
+  sp: FurnSpec;
+  w: number;
+  d: number;
+  x: number;
+  z: number;
+  /** In degrees. */
+  turn: number;
+  y?: number;
+  /** Has chairs of its own. */
+  seated?: boolean;
+  /** How it is made, when that is known already. */
+  raw?: PropPart[];
+  /** As the arrangement of the room has it. */
+  piece?: RoomPiece;
+  /** One of somebody's own, by its id. */
+  own?: string;
 }
 
 interface Box2D {
@@ -2715,6 +2771,8 @@ const MODULAR_SURFACE_TOPS: Partial<Record<FurnSpec['shape'], [label: string, y:
   desk: ['Desk', 0.75],
   'standing-desk': ['Standing desk', 1.06],
   'writing-table': ['Desk', 0.77],
+  'side-table': ['Side table', 0.56],
+  island: ['Kitchen island', 0.92],
   nightstand: ['Bedside table', 0.5],
   'kitchen-unit': ['Worktop', 0.91],
   washer: ['Washing machine', 0.92],
@@ -2722,6 +2780,9 @@ const MODULAR_SURFACE_TOPS: Partial<Record<FurnSpec['shape'], [label: string, y:
   'shop-counter': ['Counter', 1.02],
   'bar-counter': ['Bar', 1.02],
 };
+
+/** What hangs on a wall. */
+const HANGS = new Set<string>(['clock', 'picture', 'mirror']);
 
 const MODULAR_WORK_KINDS = new Set<string>([
   'fridge',
@@ -2804,10 +2865,13 @@ export function buildModularInterior(
   worldX = 0,
   worldZ = 0,
   groundY = 0,
-  /** What whoever lives here designed themselves, by the room it is in. */
-  own: readonly { roomId: string; drawn: DrawnDesign }[] = [],
+  /** What whoever lives here has, and how they have arranged it. */
+  belongs?: Belongings,
 ): ModularInteriorResult {
   const noRoom: ModularInteriorResult['unplaced'] = [];
+  const standing: ModularInteriorResult['standing'] = [];
+  const held: ModularInteriorResult['lifted'] = [];
+  const labelOf = (id: string) => belongs?.thing(id)?.label;
   const parts: PropPart[] = [];
   const solids: WorldAABB[] = [];
   const stations: ActivityStation[] = [];
@@ -3066,50 +3130,90 @@ export function buildModularInterior(
     const layer: NonNullable<PropPart['houseLayer']> = { level: rm.storey, role: 'floor' };
 
     const rk = rm.kind.toLowerCase();
-    const spread = (x: number, z: number, w: number, d: number) => {
-      const rug = box(x, yOff + 0.006, z, w, 0.014, d, rugColorFor(bp.kit, rm.kind));
-      rug.houseLayer = { level: rm.storey, role: rm.storey === 0 ? 'base' : 'floor' };
-      rug.of = { name: 'rug', room: rm.id };
-      parts.push(rug);
+    const layout = belongs?.layout(rm.id) ?? null;
+    const mine = (belongs?.things ?? []).filter((t) => t.roomId === rm.id);
+    const sign = flip ? -1 : 1;
+    /** The room with everything in it, the way it stands in the world. */
+    const here: PlacedProp[] = [];
+    const mid = { x: wCx, z: wCz };
+    const note = (kind: string, at: SetDown, h: number, solid: boolean): PlacedProp => {
+      const { turns, spin } = splitTurn(at.turn + flip * 90);
+      const wall = HANGS.has(kind) ? (['back', 'left', 'front', 'right'] as const)[turns] : undefined;
+      const it: PlacedProp = {
+        id: `${rm.id}:${at.sp.id}`,
+        kind: kind as PropKind,
+        x: worldX + sign * at.x,
+        y: at.y ?? 0,
+        z: worldZ + sign * at.z,
+        w: turns % 2 ? at.d : at.w,
+        d: turns % 2 ? at.w : at.d,
+        h,
+        turns,
+        ...(spin ? { spin } : {}),
+        solid,
+        parts: [],
+        ...(wall ? { wall } : {}),
+        ...(at.own ? { own: at.own } : {}),
+        ...(at.piece ? { piece: at.piece } : {}),
+      };
+      here.push(it);
+      return it;
     };
+    const rugHex = rugColorFor(bp.kit, rm.kind);
+    const spread = (x: number, z: number, w: number, d: number, more: Partial<SetDown> = {}) => {
+      const at: SetDown = { sp: { id: 'rug', shape: 'rug', w, d }, x, z, w, d, turn: 0, ...more };
+      // One's own shows its border.
+      const made = at.own ? rugParts(w, d, rugHex) : [box(0, 0.006, 0, w, 0.014, d, rugHex)];
+      for (const q of turnedTo(made, at.turn))
+        parts.push({
+          ...q,
+          x: q.x + x,
+          y: q.y + yOff,
+          z: q.z + z,
+          houseLayer: { level: rm.storey, role: rm.storey === 0 ? 'base' : 'floor' },
+          of: { name: 'rug', room: rm.id },
+        });
+      note('rug', at, 0.02, false);
+    };
+    /** What a usual thing is made of here, its front to +z. Doors that open and cushions that move are drawn by themselves. */
+    const madeOf = (shape: FurnShape, w: number, d: number, whole = false): PropPart[] => {
+      const omit = whole
+        ? undefined
+        : swings(shape)
+          ? { omitDoor: true }
+          : shape === 'sofa' || shape === 'armchair'
+            ? { omitPillow: true }
+            : undefined;
+      return scalePropParts(buildCustomWorkProp(shape, w, d, bp, rm.kind, omit) ?? [], 1, arch ? propVerticalScale(shape, arch) : 1, 1);
+    };
+    const swings = (shape: string) => (shape === 'fridge' || shape === 'stove') && (bp.kit === 'modern' || bp.kit === 'solarpunk');
+    const tallOf = (made: readonly PropPart[]) => made.reduce((m, p) => Math.max(m, p.y + p.h), 0);
     /** Puts one thing down: what is drawn, what is walked into, what is put on it and what is done at it. */
-    const put = (
-      sp: FurnSpec,
-      sw: number,
-      sd: number,
-      slot: { x: number; z: number; yaw: number; aabb: RoomAABB2D },
-      /** Has chairs of its own. */
-      seated: boolean,
-    ) => {
-      const isWallMount = sp.shape === 'clock';
-      const mountY = isWallMount ? yOff + (arch ? 1.65 * (bp.storeyH / 2.8) : 1.65) : yOff;
-      if (!flat(sp.shape))
-        placedAABBs.push({ roomId: rm.id, id: sp.id, minX: slot.aabb.minX, maxX: slot.aabb.maxX, minZ: slot.aabb.minZ, maxZ: slot.aabb.maxZ });
-      const turns = (((Math.round(slot.yaw / (Math.PI / 2)) % 4) + 4) % 4) as 0 | 1 | 2 | 3;
+    const put = (at: SetDown) => {
+      const { sp, w: sw, d: sd, seated } = at;
+      const isWallMount = HANGS.has(sp.shape);
+      const up = at.y ?? (sp.shape === 'clock' ? (arch ? 1.65 * (bp.storeyH / 2.8) : 1.65) : 0);
+      const mountY = yOff + up;
+      const { turns, spin } = splitTurn(at.turn);
+      const yaw = (at.turn * Math.PI) / 180;
+      const aabb = boundsOf({ x: at.x, z: at.z, w: turns % 2 ? sd : sw, d: turns % 2 ? sw : sd, turns, spin });
+      const slot = { x: at.x, z: at.z, yaw, aabb };
+      if (!flat(sp.shape)) placedAABBs.push({ roomId: rm.id, id: sp.id, ...aabb });
       const vScale = arch ? propVerticalScale(sp.shape, arch) : 1;
-      const hollowAppliance = (sp.shape === 'fridge' || sp.shape === 'stove') && (bp.kit === 'modern' || bp.kit === 'solarpunk');
+      const hollowAppliance = swings(sp.shape);
       const hasThrowPillow = sp.shape === 'sofa' || sp.shape === 'armchair';
-      const raw = scalePropParts(
-        buildCustomWorkProp(sp.shape, sw, sd, bp, rm.kind, hollowAppliance ? { omitDoor: true } : hasThrowPillow ? { omitPillow: true } : undefined),
-        1,
-        vScale,
-        1,
-      );
-      const turned = turnParts(raw, turns);
-      const piece = { name: sp.shape, room: rm.id, turns: (turns + (flip ? 2 : 0)) % 4 };
-      let topH = 0;
-      for (const p of turned) {
-        topH = Math.max(topH, p.y + p.h);
-        const placed: PropPart = { ...p, of: piece, x: p.x + slot.x, y: p.y + mountY, z: p.z + slot.z, houseLayer: layer };
-        parts.push(placed);
-      }
+      const raw = at.raw ?? madeOf(sp.shape, sw, sd);
+      const piece = { name: sp.shape, room: rm.id, turns: (turns + flip) % 4, ...(spin ? { spin } : {}) };
+      const topH = tallOf(raw);
+      for (const p of turnedTo(raw, at.turn)) parts.push({ ...p, of: piece, x: p.x + slot.x, y: p.y + mountY, z: p.z + slot.z, houseLayer: layer });
+      const solid = !isWallMount && sp.shape !== 'chair' && sp.shape !== 'stool' && !flat(sp.shape);
+      const stands = note(sp.shape, { ...at, y: up }, topH, solid);
       if (hasThrowPillow) {
-        const spinT = (x: number, z: number, t: number): [number, number] => (t === 1 ? [z, -x] : t === 2 ? [-x, -z] : t === 3 ? [-z, x] : [x, z]);
         const inner = sw - 0.36;
         const lpx = sp.shape === 'sofa' ? -inner / 2 + 0.18 : -inner / 2 + 0.16;
         const lpz = sp.shape === 'sofa' ? -sd / 2 + 0.36 : -sd / 2 + 0.34;
         const totalTurns = ((turns + (flip ? 2 : 0)) % 4) as 0 | 1 | 2 | 3;
-        const [rx, rz] = spinT(lpx, lpz, turns);
+        const { x: rx, z: rz } = rotated(lpx, lpz, yaw);
         const rLocalX = slot.x + rx;
         const rLocalZ = slot.z + rz;
         throwPillows.push({
@@ -3124,6 +3228,7 @@ export function buildModularInterior(
           d: 0.12,
           color: propColorsFor(roomTemplateFor(rm.kind), bp.kit === 'modern' ? undefined : bp.kit).accent,
           turns: totalTurns,
+          ...(spin ? { spin } : {}),
           seatKind: sp.shape === 'sofa' ? 'sofa' : 'armchair',
           propW: sw,
           propD: sd,
@@ -3131,15 +3236,13 @@ export function buildModularInterior(
         });
       }
       if (hollowAppliance) {
-        const spinT = (x: number, z: number, t: number): [number, number] => (t === 1 ? [z, -x] : t === 2 ? [-x, -z] : t === 3 ? [-z, x] : [x, z]);
         const lhx = sp.shape === 'fridge' ? -sw / 2 + 0.015 : 0;
         const lhz = sd / 2 - 0.015;
         const lhy = sp.shape === 'fridge' ? 0.66 * vScale : 0.16 * vScale;
-        const totalTurns = ((turns + (flip ? 2 : 0)) % 4) as 0 | 1 | 2 | 3;
-        const [rx, rz] = spinT(lhx, lhz, turns);
+        const { x: rx, z: rz } = rotated(lhx, lhz, yaw);
         const hLocalX = slot.x + rx;
         const hLocalZ = slot.z + rz;
-        const closedYaw = (totalTurns * Math.PI) / 2;
+        const closedYaw = (((turns + flip) % 4) * Math.PI) / 2 + spin;
         applianceDoors.push({
           kind: sp.shape === 'fridge' ? 'fridge' : 'oven',
           propX: worldX + (flip ? -slot.x : slot.x),
@@ -3156,29 +3259,27 @@ export function buildModularInterior(
         });
       }
       if (!isWallMount) {
-        const seat = sp.shape === 'chair' || sp.shape === 'stool' || flat(sp.shape);
         const wMinX = worldX + (flip ? -slot.aabb.maxX : slot.aabb.minX);
         const wMaxX = worldX + (flip ? -slot.aabb.minX : slot.aabb.maxX);
         const wMinZ = worldZ + (flip ? -slot.aabb.maxZ : slot.aabb.minZ);
         const wMaxZ = worldZ + (flip ? -slot.aabb.minZ : slot.aabb.maxZ);
         // Chairs are pushed aside.
-        if (!seat) solids.push({ minX: wMinX, maxX: wMaxX, minZ: wMinZ, maxZ: wMaxZ, baseM: groundY + yOff, heightM: Math.max(0.4, topH) });
+        if (solid) solids.push(...collidersOf(stands).map((c) => ({ ...c, baseM: groundY + yOff, heightM: Math.max(0.4, topH) })));
         const wx = worldX + (flip ? -slot.x : slot.x);
         const wz = worldZ + (flip ? -slot.z : slot.z);
         const top = MODULAR_SURFACE_TOPS[sp.shape];
         if (top) {
           const isKitchenTable = (sp.shape === 'table' || sp.shape === 'long-table') && rk === 'kitchen';
-          const label = isKitchenTable ? 'Kitchen table' : top[0];
-          const surfW = wMaxX - wMinX;
-          const surfD = wMaxZ - wMinZ;
+          const label = (at.own && labelOf(at.own)) || (isKitchenTable ? 'Kitchen table' : top[0]);
           surfaces.push({
             id: `bldg:${bp.id}:${rm.id}:${sp.id}`,
             roomId: rm.id,
             label,
             x: wx,
             z: wz,
-            w: surfW,
-            d: surfD,
+            w: stands.w,
+            d: stands.d,
+            ...(spin ? { turn: (spin * 180) / Math.PI } : {}),
             y: groundY + yOff + top[1] * vScale,
             fixed: [],
             ...(top[2] && !isKitchenTable ? { round: true } : {}),
@@ -3193,11 +3294,12 @@ export function buildModularInterior(
             x: wx,
             y: 0,
             z: wz,
-            w: sw,
-            d: sd,
+            w: stands.w,
+            d: stands.d,
             h: Math.max(0.5, topH),
             turns: wt,
-            solid: !seat,
+            ...(spin ? { spin } : {}),
+            solid,
             parts: [],
           });
           if (sp.shape === 'table' && !seated) {
@@ -3349,10 +3451,53 @@ export function buildModularInterior(
     // Somewhere to stand in the middle of a home: it is where one comes in and where people meet.
     if (['home', 'infill'].includes(bp.category) && ['living', 'hall', 'cottage', 'parlour', 'common'].includes(rk) && rw * rd > 24 && rd > 5)
       occ.doorZones.push({ id: `${rm.id}:middle`, minX: rm.rect.x - 0.5, maxX: rm.rect.x + 0.5, minZ: rm.rect.z - 0.5, maxZ: rm.rect.z + 0.5 });
+    /** One of somebody's own designs, at its real size. */
+    const putOwn = (drawn: DrawnDesign, at: Omit<SetDown, 'sp' | 'w' | 'd'>) => {
+      const p: RoomPiece = at.piece ?? { key: drawn.id, of: drawn.id, own: true, x: 0, z: 0, turn: 0, w: drawn.w, d: drawn.d };
+      const local = standOwn(drawn, { ...p, turn: at.turn }, at);
+      placedAABBs.push({ id: local.id, ...boundsOf(local), roomId: rm.id });
+      const piece = { name: drawn.name, room: rm.id, turns: (local.turns + flip) % 4, ...(local.spin ? { spin: local.spin } : {}), design: drawn.id };
+      for (const q of local.parts) parts.push({ ...q, of: piece, x: q.x + at.x, y: q.y + yOff, z: q.z + at.z, houseLayer: layer });
+      const turned = standOwn(drawn, { ...p, turn: at.turn + flip * 90 }, { x: worldX + sign * at.x, z: worldZ + sign * at.z });
+      const it: PlacedProp = { ...turned, piece: at.piece, own: drawn.id };
+      const floorY = groundY + yOff;
+      if (it.solid) solids.push(...collidersOf(it).map((c) => ({ ...c, baseM: floorY, heightM: Math.max(0.4, it.h) })));
+      stations.push(...designStations(it, rm.id, `bldg:${bp.id}:`, floorY));
+      surfaces.push(...designSurfaces(it, floorY).map((t) => ({ ...t, id: `bldg:${bp.id}:${rm.id}:${t.id}`, roomId: rm.id })));
+      workProps.push({ ...it, parts: [], roomId: rm.id });
+      here.push(it);
+      return local;
+    };
+    const wished = (wishes ?? lonely(specsForBlueprintRoom(rm, bp))).map((w) => (arch ? scaleWish(w, furnHScale) : w));
+    /** What is done at a usual piece of this kind in this room. */
+    const stationFor = (shape: string): FurnStation | undefined => {
+      for (const wish of wished) for (const set of wish) for (const p of set.pieces) if (p.shape === shape && p.station) return p.station;
+      // Beds and seats say that for themselves.
+      const s = stationOfShape(shape, rk);
+      return s && s.kind !== 'couch' && s.kind !== 'sleep' ? s : undefined;
+    };
+    const specOf = (t: OwnThing, id: string): FurnSpec => {
+      const station = stationFor(t.shape);
+      return { id, shape: t.shape as FurnShape, w: t.w, d: t.d, ...(station ? { station } : {}) };
+    };
     const replaced = new Set<string>();
     const theirs: RoomAABB2D[] = [];
     const fronts: FloorBox[] = [];
-    for (const { drawn } of own.filter((o) => o.roomId === rm.id).sort((a, b) => b.drawn.w * b.drawn.d - a.drawn.w * a.drawn.d)) {
+    const ownHere: SetDown[] = [];
+    const posters: OwnThing[] = [];
+    let mat: OwnThing | undefined;
+    for (const t of layout ? [] : [...mine].sort((a, b) => b.w * b.d - a.w * a.d)) {
+      if (t.shape === 'picture') {
+        posters.push(t);
+        continue;
+      }
+      if (t.shape === 'rug') {
+        if (mat) noRoom.push({ id: t.id, name: t.label, w: t.w, d: t.d, roomId: rm.id });
+        else mat = t;
+        continue;
+      }
+      const raw = t.drawn ? undefined : madeOf(t.shape as FurnShape, t.w, t.d);
+      const drawn = asDrawn(t, raw ? tallOf(raw) : 0);
       const floor = {
         ...occ.bounds,
         free: (q: Box2D, h: number) =>
@@ -3362,33 +3507,19 @@ export function buildModularInterior(
       const at =
         standDesign({ ...floor, passable: waysThrough(occ, doorsHere) }, drawn, undefined, fronts) ?? standDesign(floor, drawn, undefined, fronts);
       if (!at) {
-        noRoom.push({ ...unplaced(drawn), roomId: rm.id });
+        noRoom.push({ id: t.id, name: t.label, w: t.w, d: t.d, roomId: rm.id });
         continue;
       }
-      const usual = standsInFor(drawn);
+      const usual = givesWay(t);
       if (usual) replaced.add(usual);
+      const turn = at.turns * 90;
       const p = placeDesign(drawn, at.x, at.z, at.turns);
+      if (t.drawn) putOwn(t.drawn, { x: at.x, z: at.z, turn });
+      else ownHere.push({ sp: specOf(t, `own:${t.id}`), w: t.w, d: t.d, x: at.x, z: at.z, turn, raw, own: t.id });
       fronts.push(...frontsOf(p));
-      const aabb = { id: p.id, minX: p.x - p.w / 2, maxX: p.x + p.w / 2, minZ: p.z - p.d / 2, maxZ: p.z + p.d / 2 };
+      const aabb = { id: p.id, ...boundsOf(p) };
       occ.obstacles.push(aabb);
       theirs.push(aabb);
-      placedAABBs.push({ ...aabb, roomId: rm.id });
-      const piece = { name: drawn.name, room: rm.id, turns: (at.turns + flip) % 4, design: drawn.id };
-      for (const q of p.parts) parts.push({ ...q, of: piece, x: q.x + p.x, y: q.y + yOff, z: q.z + p.z, houseLayer: layer });
-      const it = placeDesign(drawn, worldX + (flip ? -p.x : p.x), worldZ + (flip ? -p.z : p.z), at.turns + flip);
-      const floorY = groundY + yOff;
-      if (it.solid)
-        solids.push({
-          minX: it.x - it.w / 2,
-          maxX: it.x + it.w / 2,
-          minZ: it.z - it.d / 2,
-          maxZ: it.z + it.d / 2,
-          baseM: floorY,
-          heightM: Math.max(0.4, it.h),
-        });
-      stations.push(...designStations(it, rm.id, `bldg:${bp.id}:`, floorY));
-      surfaces.push(...designSurfaces(it, floorY).map((t) => ({ ...t, id: `bldg:${bp.id}:${rm.id}:${t.id}`, roomId: rm.id })));
-      workProps.push({ ...it, parts: [], roomId: rm.id });
     }
     fronts.forEach((f, i) => occ.doorZones.push({ ...f, id: `${rm.id}:front:${i}` }));
     const setter = new RoomSetter(
@@ -3406,15 +3537,105 @@ export function buildModularInterior(
           })
         : wish;
     const laid: PlacedSet[] = [];
-    for (const wish of wishes ?? lonely(specsForBlueprintRoom(rm, bp)))
-      laid.push(...setter.grant(without(arch ? scaleWish(wish, furnHScale) : wish)));
-    let bare = true;
-    for (const { rug } of laid) if (rug) (spread(rug.x, rug.z, rug.w, rug.d), (bare = false));
-    if (bare && rw >= 3.2 && rd >= 3 && ['bedroom', 'suite', 'study', 'library'].includes(rk))
-      spread(rm.rect.x, rm.rect.z, Math.min(rw * 0.54, 3.4), Math.min(rd * 0.5, 2.5));
-    for (const { pieces } of laid) {
+    for (const wish of wished) laid.push(...setter.grant(without(wish)));
+    const rugs = laid.flatMap(({ rug }) => (rug ? [rug] : []));
+    if (!rugs.length && rw >= 3.2 && rd >= 3 && ['bedroom', 'suite', 'study', 'library'].includes(rk))
+      rugs.push({ x: rm.rect.x, z: rm.rect.z, w: Math.min(rw * 0.54, 3.4), d: Math.min(rd * 0.5, 2.5) });
+    const sets: SetDown[] = laid.flatMap(({ pieces }) => {
       const seated = pieces.some((p) => p.shape === 'chair');
-      for (const p of pieces) put(p, p.w, p.d, { x: p.at.x, z: p.at.z, yaw: (p.quarter * Math.PI) / 2, aabb: p.box }, seated);
+      return pieces.map((p) => ({ sp: p, w: p.w, d: p.d, x: p.at.x, z: p.at.z, turn: p.quarter * 90, seated }));
+    });
+    if (!layout || !belongs) {
+      if (mat) {
+        const first = rugs.shift() ?? { ...rm.rect, w: rw * 0.6, d: rd * 0.5 };
+        rugs.unshift({ x: first.x, z: first.z, w: Math.min(mat.w, rw * 0.6), d: Math.min(mat.d, rd * 0.5) });
+      }
+      rugs.forEach((r, i) => spread(r.x, r.z, r.w, r.d, mat && !i ? { own: mat.id } : {}));
+      for (const at of [...ownHere, ...sets]) put(at);
+      for (const t of posters) {
+        const z = worldBack(0.06);
+        const f = WALL_SPOTS.find((k) => {
+          const q = { id: '', minX: rm.rect.x + k * rw - t.w / 2, maxX: rm.rect.x + k * rw + t.w / 2, minZ: z - 0.3, maxZ: z + 0.3 };
+          return (
+            ![...doorZones, ...windowZones, ...shopfrontZones, ...stairZones].some((o) => overlaps2D(q, o, 0)) &&
+            !here.some((p) => p.y + p.h > 1.5 && p.y < 2.1 && overlaps2D(q, { id: '', ...localBox(boundsOf(p)) }, 0))
+          );
+        });
+        if (f === undefined) noRoom.push({ id: t.id, name: t.label, w: t.w, d: t.d, roomId: rm.id });
+        else put({ sp: specOf(t, `own:${t.id}`), w: t.w, d: t.d, x: rm.rect.x + f * rw, z, turn: flip * 90, y: 1.55, own: t.id });
+      }
+    } else {
+      // As it has been arranged. What would stand here by itself is worked out first, and says what is done at each piece.
+      const raws = new Map<PlacedProp, SetDown>();
+      for (const r of rugs)
+        raws.set(note('rug', { sp: { id: 'rug', shape: 'rug', w: r.w, d: r.d }, ...r, turn: 0 }, 0.02, false), {
+          sp: { id: 'rug', shape: 'rug', w: r.w, d: r.d },
+          ...r,
+          turn: 0,
+        });
+      for (const at of sets) {
+        const raw = madeOf(at.sp.shape, at.w, at.d);
+        const y = at.sp.shape === 'clock' ? (arch ? 1.65 * (bp.storeyH / 2.8) : 1.65) : 0;
+        raws.set(note(at.sp.shape, { ...at, y }, tallOf(raw), true), { ...at, raw });
+      }
+      const usual = pairsOf(here, mid);
+      here.length = 0;
+      const made = standArrangement<PlacedProp>({
+        ...layout,
+        mid,
+        w: rw,
+        d: rd,
+        usual,
+        things: mine,
+        thing: (id) => belongs.thing(id),
+        tall: (t) => tallOf(madeOf(t.shape as FurnShape, t.w, t.d)),
+        floor: { minX: wCx - rw / 2 + 0.1, maxX: wCx + rw / 2 - 0.1, minZ: wCz - rd / 2 + 0.1, maxZ: wCz + rd / 2 - 0.1 },
+        open: (q, h) => {
+          const box = { id: '', ...localBox(q) };
+          return ![...doorZones, ...shopfrontZones, ...stairZones, ...(h > 1.1 ? windowZones : [])].some((o) => overlaps2D(box, o, 0.02));
+        },
+      });
+      noRoom.push(...made.noRoom.map((u) => ({ ...u, roomId: rm.id })));
+      const seated = made.stood.some((s) => s.piece.of === 'chair');
+      for (const { piece: p, thing, usual: was, like, lifted, h } of made.stood) {
+        const at = { x: rm.rect.x + sign * p.x, z: rm.rect.z + sign * p.z, turn: p.turn + flip * 90, piece: p };
+        const from = raws.get((was ?? like)!);
+        const shape = (thing?.shape ?? p.of) as FurnShape;
+        if (lifted) {
+          const world = { x: wCx + p.x, z: wCz + p.z };
+          const raw = shape === 'rug' ? rugParts(p.w, p.d, rugHex) : thing?.drawn ? [] : madeOf(shape, p.w, p.d, true);
+          const it = thing?.drawn ? standOwn(thing.drawn, p, world) : standProp(plainShape(shape), raw, p, world);
+          held.push({ ...it, h: it.h || h, roomId: rm.id, floorY: groundY + yOff });
+        } else if (thing?.drawn) putOwn(thing.drawn, at);
+        else if (shape === 'rug') spread(at.x, at.z, p.w, p.d, { ...at, ...(thing ? { own: thing.id } : {}) });
+        else {
+          const sp: FurnSpec = thing
+            ? specOf(thing, p.key)
+            : from
+              ? { ...from.sp, id: was ? from.sp.id : p.key }
+              : { id: p.key, shape, w: p.w, d: p.d };
+          if (!sp.station) {
+            const station = stationFor(shape);
+            if (station && !from) sp.station = station;
+          }
+          const raw = was && from?.raw && from.w === p.w && from.d === p.d ? from.raw : madeOf(shape, p.w, p.d);
+          if (raw.length)
+            put({ ...at, sp, w: p.w, d: p.d, raw, seated, ...(p.y !== undefined ? { y: p.y } : {}), ...(thing ? { own: thing.id } : {}) });
+        }
+      }
+      standing.push(...awayPieces(made.away, labelOf).map((p) => ({ ...p, roomId: rm.id })));
+    }
+    const up = held.filter((p) => p.roomId === rm.id);
+    standing.push(...piecesOf([...here, ...up], mid, labelOf).map((p) => ({ ...p, roomId: rm.id })));
+
+    /** Just off the wall that is at the back in the world. */
+    function worldBack(off: number) {
+      return flip ? maxZ - off : minZ + off;
+    }
+    /** From the world to how the building is drawn. */
+    function localBox(q: Box2D): Box2D {
+      const [x0, x1, z0, z1] = [sign * (q.minX - worldX), sign * (q.maxX - worldX), sign * (q.minZ - worldZ), sign * (q.maxZ - worldZ)];
+      return { minX: Math.min(x0, x1), maxX: Math.max(x0, x1), minZ: Math.min(z0, z1), maxZ: Math.max(z0, z1) };
     }
   }
 
@@ -3453,6 +3674,8 @@ export function buildModularInterior(
     visiting: bp.rooms.flatMap((rm) => thingsIn(rm.id, 'visiting-chair').map((b) => ({ ...b, roomId: rm.id }))),
     yard: yard ?? null,
     unplaced: noRoom,
+    standing,
+    lifted: held,
     cells: bp.rooms.flatMap((rm) => cellsAmong(thingsIn(rm.id, 'cell-')).map((c) => ({ ...c, roomId: rm.id }))),
     benches: bp.rooms.flatMap((rm) => {
       const it = benchAmong(thingsIn(rm.id, ''));

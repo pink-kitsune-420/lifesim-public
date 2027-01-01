@@ -23,6 +23,8 @@ export interface LayoutPiece {
   d: number;
   /** Quarter turns. */
   turns: number;
+  /** Further round than that, in degrees. Left out when it stands square. */
+  spin?: number;
   roomId?: string;
   /** 0 for the ground floor. */
   floor?: number;
@@ -52,8 +54,9 @@ export function layoutOfItem(item: PlacedParts, roomId?: string): LayoutPiece[] 
     const box = bounds(piece.parts);
     // In a building all is one, measured from its middle already. In a room each thing stands by itself.
     const [x, y, z] = inside ? [0, 0, 0] : [item.x, item.y, item.z];
-    const placed = item as { turns?: number; design?: { id?: string } };
+    const placed = item as { turns?: number; spin?: number; design?: { id?: string } };
     const turns = (first.of ? first.of.turns : placed.turns) ?? 0;
+    const spin = Math.round((((first.of ? first.of.spin : placed.spin) ?? 0) * 1800) / Math.PI) / 10;
     const room = first.of?.room ?? roomId;
     const design = first.of ? first.of.design : placed.design?.id;
     out.push({
@@ -66,6 +69,7 @@ export function layoutOfItem(item: PlacedParts, roomId?: string): LayoutPiece[] 
       h: round(box.max.y - box.min.y),
       d: round(box.max.z - box.min.z),
       turns: ((Math.round(turns) % 4) + 4) % 4,
+      ...(spin ? { spin } : {}),
       ...(room ? { roomId: room } : {}),
       ...(first.houseLayer ? { floor: first.houseLayer.level } : {}),
       ...(design ? { design } : {}),
@@ -106,6 +110,7 @@ export function readLayout(raw: unknown): LayoutPiece[] {
         kind: text('kind') || 'thing',
         x, y, z, w, h, d,
         turns: (((Math.round(n('turns', 1000) ?? 0) % 4) + 4) % 4),
+        ...(n('spin', 45) ? { spin: n('spin', 45)! } : {}),
         ...(text('roomId') ? { roomId: text('roomId') } : {}),
         ...(floor !== null ? { floor: Math.round(floor) } : {}),
         ...(text('design') ? { design: text('design') } : {}),

@@ -164,7 +164,7 @@ describe('comprehensive furniture animation & position audit', () => {
           z: 0,
           yaw: 0,
           posture: 'sit',
-          on: { kind: 'toilet', surface: 0.41, reach: { x: 0, z: 0 }, foot: { x: 0, z: 0, w: 0.45, d: 0.68 }, turns: 0 },
+          on: { kind: 'toilet', surface: 0.41, reach: { x: 0, z: 0 }, foot: { x: 0, z: 0, w: 0.45, d: 0.68 }, turns: 0, yaw: (0 * Math.PI) / 2 },
         },
       },
     );

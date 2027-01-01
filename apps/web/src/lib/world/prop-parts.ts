@@ -96,7 +96,7 @@ export interface PropPart {
   over?: boolean;
   /** Set into or laid on a roof: how far off the ridge is, as [x, up, z]. A flat drawing puts it on last, unless the ridge hides it. */
   laid?: [number, number, number];
-  /** Optional Y-axis rotation in radians around (x, z) for box parts (tangent ring walls, stadium wedges, spiral treads). */
+  /** Turned about its own middle, in radians: ring walls, stadium wedges, spiral treads, furniture that stands askew. */
   yaw?: number;
   /** What it is made of, where that shows. */
   finish?: WallFinish;
@@ -138,6 +138,8 @@ export interface PieceOf {
   readonly room?: string;
   /** Quarter turns. */
   readonly turns?: number;
+  /** Further round than that, in radians. */
+  readonly spin?: number;
   /** Somebody's own design, by its id. */
   readonly design?: string;
 }
@@ -188,6 +190,7 @@ export type PropKind =
   | 'weights'
   | 'treadmill'
   | 'mat'
+  | 'rug'
   | 'locker'
   | 'exam-bed'
   | 'cabinet'
@@ -392,6 +395,13 @@ function shelfRow(w: number, y: number, z: number, maxH: number, rnd: () => numb
 const OWNABLE = ['table', 'long-table', 'side-table', 'island', 'coffee-table', 'desk', 'cabinet', 'bookcase'] as const satisfies readonly PropKind[];
 export const isOwnableShape = (shape: string): shape is (typeof OWNABLE)[number] => (OWNABLE as readonly string[]).includes(shape);
 
+/** A rug with its border, lying on the floor. */
+export const rugParts = (w: number, d: number, color: string): PropPart[] => [
+  { s: 'box', x: 0, y: 0, z: 0, w, h: 0.014, d, c: shade(color, 0.45) },
+  { s: 'box', x: 0, y: 0.006, z: 0, w: Math.max(0.1, w - 0.16), h: 0.014, d: Math.max(0.1, d - 0.16), c: color },
+  { s: 'box', x: 0, y: 0.012, z: 0, w: Math.max(0.08, w - 0.5), h: 0.012, d: Math.max(0.08, d - 0.5), c: shade(color, 0.18) },
+];
+
 /** Build one prop to a footprint of `w` by `d` metres. */
 const SEAT_PROPS = new Set([
   'chair',
@@ -542,6 +552,8 @@ export interface ThrowPillowSpec {
   d: number;
   color: string;
   turns: number;
+  /** Further round than that, in radians. */
+  spin?: number;
   seatKind: 'sofa' | 'armchair';
   propW: number;
   propD: number;
@@ -553,7 +565,7 @@ export function computeThrowPillowPos(
   spec: ThrowPillowSpec,
   sitters: readonly { x: number; y: number; z: number }[],
 ): { x: number; y: number; z: number; yaw: number } {
-  const yaw = (spec.turns * Math.PI) / 2;
+  const yaw = (spec.turns * Math.PI) / 2 + (spec.spin ?? 0);
   const maxR = Math.max(spec.propW, spec.propD) * 0.62;
   const sitter = sitters.find((s) => Math.abs(s.y - spec.propY) < 1.5 && Math.hypot(s.x - spec.propX, s.z - spec.propZ) <= maxR);
   if (!sitter) return { x: spec.restX, y: spec.restY, z: spec.restZ, yaw };
@@ -1007,6 +1019,8 @@ export function buildProp(
         box(0, 1.12, -d / 2 + 0.16, w, 0.26, 0.08, DARK),
         box(0, 1.17, -d / 2 + 0.21, w * 0.6, 0.16, 0.01, '#6fd3b0', true),
       ];
+    case 'rug':
+      return rugParts(w, d, fabric);
     case 'mat':
       return [box(0, 0, 0, w, 0.03, d, accent), box(0, 0.03, 0, w - 0.14, 0.004, d - 0.14, shade(accent, 0.18))];
     case 'locker': {
@@ -1925,7 +1939,8 @@ export function turnParts(parts: readonly PropPart[], turns: number): PropPart[]
       ...(p.pts ? { pts: p.pts.map(([a, b]) => spin(a, b)) } : {}),
       ...(swap && p.s === 'gable' ? { across: !p.across } : {}),
       ...(nextLayer ? { houseLayer: nextLayer } : {}),
-      ...(p.lean ? { lean: spin(...p.lean) } : {}),
+      // One that has a direction of its own leans along with it.
+      ...(p.lean && !(p.yaw !== undefined && p.s === 'box') ? { lean: spin(...p.lean) } : {}),
       ...(p.top && swap && p.yaw === undefined ? { top: [p.top[1], p.top[0]] } : {}),
     };
   });

@@ -1,7 +1,11 @@
+import { belongingsOf, draftIn, layoutStamp, type Belongings, type StandingPiece } from './arranged-room';
+import { madeSize, spinParts } from './facing';
 import {
   designOf,
   designStamp,
   furnitureBookOf,
+  furnitureDefOf,
+  furnitureLabel,
   type FurnitureBook,
   applyCollisionWear,
   forceOf,
@@ -144,7 +148,8 @@ import { actPerch, SEAT_SURFACE, type ActPerchOptions, type Perch } from './perc
 import { roomForAct, type ActPlace } from './player-act';
 import { Residents } from './residents';
 import { resolveRoomTemplateKind, roomTheme } from './room-themes';
-import { BLOCKAGE, buildScenePlan, propColorsFor, type PlacedProp, type ScenePlan } from './scene-plan';
+import { turnParts } from './prop-parts';
+import { BLOCKAGE, buildScenePlan, propColorsFor, standingIn, type PlacedProp, type ScenePlan } from './scene-plan';
 import { surfacesOf, tableGames } from './surfaces';
 import {
   cargoRideSpec,
@@ -716,6 +721,21 @@ export const bannersIn = (game: Game, place: Place, room: RoomDef): { main: stri
     ? factionsOf(game).flatMap((f) => (f.seat === place.id && f.colors && !f.secret && f.kind !== 'crew' ? [f.colors] : []))
     : [];
 
+/** The room somebody is in, in whichever way it is furnished. Places in it are measured from its middle. */
+export interface RoomNow {
+  place: string;
+  room: string;
+  name: string;
+  kind: string;
+  mid: { x: number; y: number; z: number };
+  w: number;
+  d: number;
+  standing: readonly StandingPiece[];
+  unplaced: readonly Unplaced[];
+  lifted: readonly PlacedProp[];
+  doors: readonly { x: number; z: number }[];
+}
+
 /** Project a RoomDef + FloorplanRoom into a bounded walkable meter-space InteriorZone. */
 export function buildInteriorZone(
   place: Place,
@@ -734,6 +754,8 @@ export function buildInteriorZone(
   traditionFits?: { acceptedFits?: readonly FurnitureFitTag[]; inclusive?: boolean },
   /** What furniture people design themselves can be made of. */
   designBook?: FurnitureBook,
+  /** What the people here have, and how they have arranged it. */
+  belongs?: Belongings,
 ): InteriorZone {
   const spots = spotsOfRoom(room);
   const laid = spaceOf(room, fpRoom);
@@ -903,6 +925,9 @@ export function buildInteriorZone(
     stations,
     fixtures: space.furniture,
     owned,
+    layout: belongs?.layout(room.id) ?? null,
+    ...(belongs ? { thing: (id: string) => belongs.thing(id) } : {}),
+    spots: projectedSpots.map(({ spot, x, z }) => ({ id: spot.id, x, z })),
     ...(designBook ? { book: designBook } : {}),
     banners,
     stockRatio,
@@ -914,7 +939,15 @@ export function buildInteriorZone(
   colliders.splice(0, colliders.length, ...plan.colliders);
   // At what people designed themselves, by what its parts are for.
   const own = plan.props.flatMap((p) => designStations(p, room.id));
-  return { ...base, stations: own.length ? [...stations, ...own] : stations, plan };
+  const { moved } = plan;
+  if (!moved) return { ...base, stations: own.length ? [...stations, ...own] : stations, plan };
+  // Where things are done goes along with what they are done at.
+  const moveWith = <T extends object>(list: readonly T[], id: (it: T) => string): T[] =>
+    list.flatMap((it) => {
+      const at = moved.get(id(it));
+      return at === null ? [] : [at ? { ...it, ...at } : it];
+    });
+  return { ...base, spots: moveWith(projectedSpots, (s) => `spot:${s.spot.id}`), stations: [...moveWith(stations, (s) => s.id), ...own], plan };
 }
 
 /** The route planner has its rooms centred; stairs on one side put this one off centre. */
@@ -2045,6 +2078,10 @@ export class WorldController {
 
   /** Parked vehicles, dropped things, cut trees and so on around the player. */
   getLooseThings(): readonly LooseThing[] {
+    const lifted = this.liftedThings();
+    return lifted.length ? [...this.fallingAbout(), ...lifted] : this.fallingAbout();
+  }
+  private fallingAbout(): readonly LooseThing[] {
     const list = this.lyingAbout();
     if (!this.coming.size && !this.dropping.length) return list;
     const step = [...this.coming.values(), ...this.dropping.map((d) => d.t)].reduce((n, t) => n + Math.round(t * 30), 0);
@@ -4002,7 +4039,7 @@ export class WorldController {
     const trad = resolveBuildingTradition(this.game, place.id);
     const arch = isStandardTradition(trad) ? undefined : architectureForTradition(trad);
     const tradFits = isStandardTradition(trad) ? undefined : { acceptedFits: trad.acceptedFits, inclusive: trad.inclusive };
-    const key = `${place.id}:${room.id}:${room.kind}:${place.name}:${trad.id}:${owned.map((f) => stampOf(f)).join(',')}:${banners.map((b) => b.main).join(',')}`;
+    const key = `${place.id}:${room.id}:${room.kind}:${place.name}:${trad.id}:${owned.map((f) => stampOf(f)).join(',')}:${layoutStamp(this.game.world, place.id, room.id)}:${banners.map((b) => b.main).join(',')}`;
     if (key !== this.zoneKey) {
       this.zone = buildInteriorZone(
         place,
@@ -4015,6 +4052,7 @@ export class WorldController {
         arch,
         tradFits,
         furnitureBookOf(this.game.content),
+        belongingsOf(this.game, place.id, kitId),
       );
       this.zoneKey = key;
       this.bare = null;
@@ -4052,44 +4090,102 @@ export class WorldController {
     this.zone = games.length ? { ...zone, stations: [...zone.stations, ...games] } : zone;
   }
 
+  /** The room the player is in, with what stands in it. Null out of doors. */
+  getRoomNow(): RoomNow | null {
+    if (!this.outside.active) {
+      const { plan, room, portals } = this.zone;
+      if (!plan) return null;
+      const { x, z, w, d } = plan.floor;
+      return {
+        place: this.game.player.location,
+        room: room.id,
+        name: room.name,
+        kind: room.kind,
+        mid: { x, y: 0, z },
+        w,
+        d,
+        standing: standingIn(plan, (id) => this.labelOf(id)),
+        unplaced: plan.unplaced ?? [],
+        lifted: plan.lifted ?? [],
+        doors: portals.map((p) => ({ x: p.x - x, z: p.z - z })),
+      };
+    }
+    const { open } = this.outside;
+    const at = open.buildingAt(this.player.x, this.player.z, this.player.y);
+    const built = at?.obj?.lod?.interiorBuilder?.();
+    const has = built ?? at?.furnished;
+    const place = at?.room.placeId;
+    if (!at || !has || !place) return null;
+    const { room } = at;
+    const mid = { x: (room.minX + room.maxX) / 2, y: room.floorY, z: (room.minZ + room.maxZ) / 2 };
+    const here = <T extends { roomId: string }>(list: readonly T[] | undefined): T[] => (list ?? []).filter((p) => p.roomId === room.roomId);
+    const flip = at.obj?.blueprint?.front === 'north' ? -1 : 1;
+    const inside = (p: { x: number; z: number }) => Math.abs(p.x - mid.x) < (room.maxX - room.minX) / 2 + 0.4 && Math.abs(p.z - mid.z) < (room.maxZ - room.minZ) / 2 + 0.4; // prettier-ignore
+    const doors = built
+      ? (built.doorsByRoom.get(room.roomId) ?? []).map((p) => ({ x: at.obj!.x + flip * p.x, z: at.obj!.z + flip * p.z }))
+      : open.near(mid.x, mid.z, 20).flatMap((c) => c.houseDoors ?? []);
+    return {
+      place,
+      room: room.roomId,
+      name: room.roomName,
+      kind: room.kind,
+      mid,
+      w: room.maxX - room.minX,
+      d: room.maxZ - room.minZ,
+      standing: here(has.standing),
+      unplaced: here(has.unplaced),
+      lifted: here(has.lifted),
+      doors: doors.filter(inside).map((p) => ({ x: p.x - mid.x, z: p.z - mid.z })),
+    };
+  }
+  private labelOf(id: string): string | undefined {
+    const def = furnitureDefOf<{ id: string; slot: string; name: string }>(this.game, id);
+    return def && furnitureLabel(this.game, id, def.name);
+  }
   /** Pieces that belong in the room the player is in but find no room there. */
   getUnplaced(): readonly Unplaced[] {
-    if (!this.outside.active) return this.zone.plan?.unplaced ?? [];
-    const at = this.outside.open.buildingAt(this.player.x, this.player.z, this.player.y);
-    return at?.obj?.lod?.interiorBuilder?.().unplaced.filter((u) => u.roomId === at.room.roomId) ?? [];
+    return this.getRoomNow()?.unplaced ?? [];
   }
+  private inHand: { from: readonly PlacedProp[]; made: Map<string, LooseThing> } = { from: [], made: new Map() };
+  /** Furniture that is being moved about at this moment, where it is. */
+  private liftedThings(): LooseThing[] {
+    const draft = draftIn(this.game.world);
+    if (!draft?.lifted.size) return [];
+    const now = this.getRoomNow();
+    if (!now || now.place !== draft.place || now.room !== draft.room) return [];
+    const { mid } = now;
+    return now.lifted.flatMap((p): LooseThing[] => {
+      const key = p.piece!.key;
+      const pose = draft.lifted.get(key);
+      if (!pose) return [];
+      const at = { x: mid.x + pose.x, y: mid.y + p.y, z: mid.z + pose.z, yawRad: (pose.turn * Math.PI) / 180 };
+      const known = this.inHand.made.get(key);
+      const same = known && this.inHand.from.includes(p);
+      if (!same && this.inHand.from !== now.lifted) this.inHand = { from: now.lifted, made: new Map() };
+      // The same object as long as it stays where it is, so that nothing is drawn again for it.
+      if (same && known.x === at.x && known.z === at.z && known.yawRad === at.yawRad) return [known];
+      const size = madeSize(p);
+      const parts = same ? known.parts : turnParts(spinParts(p.parts, -(p.spin ?? 0)), -p.turns);
+      const thing: LooseThing = {
+        key: same ? known.key : `piece:${key}:${++this.pieces}`,
+        kind: 'piece',
+        id: key,
+        label: '',
+        ...at,
+        ...size,
+        h: p.h,
+        parts,
+      };
+      this.inHand.made.set(key, thing);
+      return [thing];
+    });
+  }
+  private pieces = 0;
 
   private modularSurfacesForRoom(room: HouseRoomZone): Surface[] {
     const bAt = this.outside.open.buildingAt((room.minX + room.maxX) / 2, (room.minZ + room.maxZ) / 2, room.floorY);
     const built = bAt?.obj?.lod?.interiorBuilder?.().surfaces.filter((s) => s.roomId === room.roomId) ?? [];
-    const placeId = room.placeId ?? this.game.player.location;
-    const bought: Surface[] = [];
-    const boughtSpecs: Record<string, { label: string; w: number; d: number; y: number; round?: boolean }> = {
-      'side-table': { label: 'Side table', w: 0.65, d: 0.65, y: 0.56 },
-      'dining-table': { label: 'Dining table', w: 1.5, d: 0.9, y: 0.75 },
-      'kitchen-island': { label: 'Kitchen island', w: 1.4, d: 0.75, y: 0.92 },
-    };
-    const placed = roomFurniture(this.game, placeId).filter((f) => f.roomId === room.roomId);
-    for (let i = 0; i < placed.length; i++) {
-      const f = placed[i]!;
-      const spec = boughtSpecs[f.id];
-      if (!spec) continue;
-      if (built.some((s) => s.label === spec.label)) continue;
-      const fx = clamp(room.minX + 0.9 + (i % 3) * 1.1, room.minX + spec.w / 2 + 0.15, room.maxX - spec.w / 2 - 0.15);
-      const fz = clamp(room.maxZ - 0.9, room.minZ + spec.d / 2 + 0.15, room.maxZ - spec.d / 2 - 0.15);
-      bought.push({
-        id: `bought:${placeId}:${room.roomId}:${f.id}`,
-        label: spec.label,
-        x: fx,
-        z: fz,
-        w: spec.w,
-        d: spec.d,
-        y: spec.y,
-        fixed: [],
-        ...(spec.round ? { round: true } : {}),
-      });
-    }
-    return [...built, ...bought];
+    return built;
   }
 
   /** The tables, counters and other tops in this room. */
@@ -4993,7 +5089,7 @@ export class WorldController {
     if (this.outside.active || !this.zone.flights.length) return [];
     const place = this.game.world.places[this.game.player.location];
     const furniture = place ? roomFurniture(this.game, place.id) : [];
-    const key = `${this.zoneKey}|${furniture.map((f) => `${stampOf(f)}${f.roomId}`).join()}`;
+    const key = `${this.zoneKey}|${furniture.map((f) => `${stampOf(f)}${f.roomId}`).join()}|${place ? layoutStamp(this.game.world, place.id) : ''}`;
     if (key !== this.others.key) {
       const fp = floorplanOfPlace(place);
       const list = this.zone.flights.flatMap((flight) => {
@@ -5014,6 +5110,7 @@ export class WorldController {
           arch,
           tradFits,
           furnitureBookOf(this.game.content),
+          belongingsOf(this.game, place.id, roomKitOf(this.game.world, place)?.id),
         );
         const back = zone.flights.find((f) => f.to === this.zone.room.id);
         return back ? [{ zone, flight, back, at: shiftBetween(flight, back) }] : [];

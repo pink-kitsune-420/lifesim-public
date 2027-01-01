@@ -1580,7 +1580,7 @@
       const near = cameraMode === 'isometric-25d' ? 0.68 : cameraMode === 'third-person' ? 0.9 : 0.72;
       want = { ...viewBefore, distanceM: viewBefore.distanceM * near };
       // From the open side of whatever they're at; the fixed views keep their own angle.
-      const into = perch.on ? (perch.on.turns * Math.PI) / 2 : null;
+      const into = perch.on ? perch.on.yaw : null;
       if (cameraMode === 'third-person')
         want = { ...want, pitchRad: 0.3, yawRad: into === null ? 0.35 : into + Math.PI - 0.45 * Math.sign(perch.on!.reach.x || 1) };
       else if (cameraMode === 'first-person' && into !== null) want = { ...want, pitchRad: -0.55, yawRad: into + Math.PI };
@@ -2483,7 +2483,7 @@
         );
         const couchKneel = Boolean(homeForRest?.domain === 'couch' && (restLoop === 'kneeling' || restLoop === 'kneel-back') && perch?.on);
         if (couchLieAcross && perch?.on) {
-          const facing = (perch.on.turns * Math.PI) / 2;
+          const facing = perch.on.yaw;
           const nudgeX = homeForRest?.nudgeX ?? 0;
           const nudgeZ = homeForRest?.nudgeZ ?? 0;
           const nwx = Math.cos(facing) * nudgeX + Math.sin(facing) * nudgeZ;
@@ -2496,7 +2496,7 @@
           );
           playerRig.root.rotation.set(0, facing + Math.PI / 2 + ((homeForRest?.yawOffsetDeg ?? 0) * Math.PI) / 180, 0, 'YXZ');
         } else if (bedLieNow && perch?.on) {
-          const facing = (perch.on.turns * Math.PI) / 2;
+          const facing = perch.on.yaw;
           const nudgeX = homeForRest?.nudgeX ?? 0;
           const nudgeZ = homeForRest?.nudgeZ ?? 0;
           const nwx = Math.cos(facing) * nudgeX + Math.sin(facing) * nudgeZ;
@@ -2508,7 +2508,7 @@
           );
           playerRig.root.rotation.set(0, facing + ((homeForRest?.yawOffsetDeg ?? 0) * Math.PI) / 180, 0, 'YXZ');
         } else if (bedSitEdgeNow && perch?.on) {
-          const facing = (perch.on.turns * Math.PI) / 2;
+          const facing = perch.on.yaw;
           const bedDepth = perch.on.turns % 2 ? perch.on.foot.w : perch.on.foot.d;
           const edgeDist = Math.max(0.35, bedDepth / 2 - 0.14);
           const nudgeX = homeForRest?.nudgeX ?? 0;
@@ -2522,7 +2522,7 @@
           );
           playerRig.root.rotation.set(0, facing + ((homeForRest?.yawOffsetDeg ?? 0) * Math.PI) / 180, 0, 'YXZ');
         } else if (bathSoakNow && perch?.on) {
-          const facing = (perch.on.turns * Math.PI) / 2;
+          const facing = perch.on.yaw;
           const nudgeX = homeForRest?.nudgeX ?? 0;
           const nudgeZ = homeForRest?.nudgeZ ?? 0;
           const nwx = Math.cos(facing) * nudgeX + Math.sin(facing) * nudgeZ;
@@ -2531,7 +2531,7 @@
           playerRig.root.position.set(perch.on.foot.x + nwx, player.y + (player.ducking ? -0.18 : 0), perch.on.foot.z + nwz);
           playerRig.root.rotation.set(0, facing - Math.PI / 2 + ((homeForRest?.yawOffsetDeg ?? 0) * Math.PI) / 180, 0, 'YXZ');
         } else if (couchKneel && perch?.on) {
-          const facing = (perch.on.turns * Math.PI) / 2;
+          const facing = perch.on.yaw;
           const nudgeX = homeForRest?.nudgeX ?? 0;
           const nudgeZ = homeForRest?.nudgeZ ?? 0;
           const nwx = Math.cos(facing) * nudgeX + Math.sin(facing) * nudgeZ;

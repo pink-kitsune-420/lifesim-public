@@ -22,6 +22,7 @@ import type { PropPart } from '../src/lib/world/prop-parts';
 import { glowOf } from '../src/lib/world/scene-plan';
 import { surfacesOf } from '../src/lib/world/surfaces';
 import { turnPlan } from '../src/lib/world/view-turn';
+import { belongings } from '../src/lib/world/arranged-room';
 import { WorldController, buildInteriorZone, type InteriorZone } from '../src/lib/world/world-controller';
 
 const starter = (id: string, as = `design.${id}`): FurnitureDesign => ({
@@ -192,7 +193,9 @@ describe('a design in a house somebody built', () => {
       const world = structuredClone(g.world);
       world.flags.furniture = { 'built.test': [bench.id] };
       world.flags.furnitureRooms = { 'built.test': { [bench.id]: room.roomId } };
-      const made = furnishHouse(world, house, look, 0, () => ({ id: bench.id, slot: 'decor', name: bench.name, design: bench }) as never);
+      const def = { id: bench.id, slot: 'decor', name: bench.name, design: bench };
+      const row = { id: bench.id, label: bench.name, roomId: room.roomId, def };
+      const made = furnishHouse(world, house, look, 0, belongings(world, 'built.test', [row], () => undefined));
       expect(made.unplaced ?? []).toEqual([]);
       const seats = made.stations.filter((s) => s.label === 'Bench');
       expect(seats.length).toBeGreaterThan(0);

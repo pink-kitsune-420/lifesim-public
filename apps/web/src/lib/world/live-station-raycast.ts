@@ -260,11 +260,13 @@ export class LiveStation3DProps {
     if (perchOn) {
       const dx = worldPos.x - perchOn.foot.x;
       const dz = worldPos.z - perchOn.foot.z;
-      snappedTurns = Math.hypot(dx, dz) >= 0.12 ? ((Math.round(Math.atan2(dx, dz) / (Math.PI / 2)) % 4) + 4) % 4 : ((perchOn.turns % 4) + 4) % 4;
+      const askew = perchOn.yaw - (perchOn.turns * Math.PI) / 2;
+      snappedTurns =
+        Math.hypot(dx, dz) >= 0.12 ? ((Math.round((Math.atan2(dx, dz) - askew) / (Math.PI / 2)) % 4) + 4) % 4 : ((perchOn.turns % 4) + 4) % 4;
       frontW = snappedTurns % 2 ? perchOn.foot.d : perchOn.foot.w;
       frontHalfD = (snappedTurns % 2 ? perchOn.foot.w : perchOn.foot.d) / 2;
       this.group.position.set(perchOn.foot.x, worldPos.y, perchOn.foot.z);
-      this.group.rotation.y = (snappedTurns * Math.PI) / 2;
+      this.group.rotation.y = (snappedTurns * Math.PI) / 2 + askew;
     } else {
       const fx = Math.sin(worldPos.yawRad) * 0.88;
       const fz = Math.cos(worldPos.yawRad) * 0.88;

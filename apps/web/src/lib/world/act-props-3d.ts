@@ -43,7 +43,7 @@ export class ActProps3D {
     const { held, worktop } = actProps(act, { l: local(joints.lWrist), r: local(joints.rWrist) }, perch, seconds);
     this.fill(0, held, mats);
     this.fill(1, opts?.skipWorktop ? [] : worktop, mats);
-    for (const [i, yaw] of [body.yawRad, ((perch.on?.turns ?? 0) * Math.PI) / 2].entries()) {
+    for (const [i, yaw] of [body.yawRad, perch.on?.yaw ?? 0].entries()) {
       this.slots[i]!.position.set(body.x, 0, body.z);
       this.slots[i]!.rotation.y = yaw;
     }

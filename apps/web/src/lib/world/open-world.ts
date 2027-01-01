@@ -1,3 +1,4 @@
+import { allLayoutsStamp, type Belongings } from './arranged-room';
 import { justFell } from './tipping';
 import { SpatialGrid } from './spatial-grid';
 import { buildingHazardOverlays, brigadeRigParts } from './hazard-props';
@@ -13,7 +14,7 @@ import { buildingClimateParts } from './climate-props';
 import { buildingDrainageParts, isWaterProp, WATER_SIZES } from './water-props';
 import { getInteriorDetail, type InteriorDetail } from '../display';
 import type { ActivityStation } from './activity-stations';
-import type { HouseRoomZone } from './house-furnish';
+import type { HouseFurnished, HouseRoomZone } from './house-furnish';
 import { drawDesign, type DrawnDesign } from './furniture-parts';
 import { houseLook, usualBook, withHouses, type Book } from './house-scene';
 import type { LadderSpec } from './house-climb';
@@ -234,7 +235,7 @@ export interface OutdoorObject {
     far: PropPart[];
     mid: PropPart[];
     nearBuilder?: () => PropPart[];
-    interiorBuilder?: (own?: readonly { roomId: string; drawn: DrawnDesign }[]) => ModularInteriorResult;
+    interiorBuilder?: (own?: Belongings) => ModularInteriorResult;
   };
   /** Shown on the sign of a venue. */
   label?: string;
@@ -336,6 +337,8 @@ export interface OutdoorChunk {
   houseStations?: ActivityStation[];
   /** Closed rooms inside walked-in modular houses for live room detection. */
   houseRooms?: HouseRoomZone[];
+  /** What stands in them, by house. */
+  houseFurnished?: ReadonlyMap<string, HouseFurnished>;
   /** Chimney pot world positions for gentle rising smoke puffs. */
   chimneys?: { x: number; y: number; z: number; placeId?: string }[];
   /** Climbable street utility & telegraph poles. */
@@ -3148,6 +3151,14 @@ interface ChunkSpatialIndex {
 }
 
 /** Keeps the chunks near the player built, and answers what is solid there. */
+/** The room somebody is in, and the building it belongs to: one in town, or a house that was built. */
+export interface BuildingHere {
+  obj?: OutdoorObject;
+  furnished?: HouseFurnished;
+  room: HouseRoomZone;
+  rooms: readonly HouseRoomZone[];
+}
+
 export class OpenWorld implements ChunkStreamer {
   readonly chunkSizeM = CHUNK_METRES;
   private readonly chunks = new Map<string, OutdoorChunk>();
@@ -3371,7 +3382,7 @@ export class OpenWorld implements ChunkStreamer {
     const designs = Object.values(ownedDesigns(this.world)).map((o) => designStamp(o.design)).join(); // prettier-ignore
     const mission = this.world.flags.spaceMission;
     const mode = this.getInteriorMode();
-    const keyNow = `${homes}|${mode}|${Object.keys(now).length ? `${JSON.stringify(furn ?? {})}|${JSON.stringify(furnRoom ?? {})}|${designs}` : ''}|${mission ? JSON.stringify(mission) : ''}`;
+    const keyNow = `${homes}|${mode}|${Object.keys(now).length ? `${JSON.stringify(furn ?? {})}|${JSON.stringify(furnRoom ?? {})}|${designs}|${allLayoutsStamp(this.world)}` : ''}|${mission ? JSON.stringify(mission) : ''}`;
     if (now === this.houses && keyNow === this.homes && mission === this.missionRef) return;
     const missionChanged = mission !== this.missionRef;
     [this.houses, this.homes, this.missionRef] = [now, keyNow, mission];
@@ -3490,13 +3501,13 @@ export class OpenWorld implements ChunkStreamer {
     });
   }
 
-  buildingAt(x: number, z: number, y: number): { obj?: OutdoorObject; room: HouseRoomZone; rooms: readonly HouseRoomZone[] } | null {
-    let found: { obj?: OutdoorObject; room: HouseRoomZone; rooms: readonly HouseRoomZone[] } | null = null;
+  buildingAt(x: number, z: number, y: number): BuildingHere | null {
+    let found: BuildingHere | null = null;
     this.forEachChunkNear(x, z, 24, (c) => {
       const hRooms = c.houseRooms ?? [];
       for (const r of hRooms) {
         if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ && Math.abs(y - r.floorY) < 1.8) {
-          found = { room: r, rooms: hRooms.filter((hr) => hr.houseId === r.houseId) };
+          found = { room: r, rooms: hRooms.filter((hr) => hr.houseId === r.houseId), furnished: c.houseFurnished?.get(r.houseId) };
           return true;
         }
       }
@@ -4954,7 +4965,7 @@ export class OpenWorld implements ChunkStreamer {
     return added ? { ...c, objects, solids } : c;
   }
   /**
-   * A building with what its people designed themselves standing in it. Looked up when somebody looks inside, so that a
+   * A building with what its people have standing in it, the way they have arranged it. Looked up when somebody looks inside, so that a
    * piece that is moved, changed or packed up shows at once; until then it is the same interior, and stays drawn.
    */
   private readonly ownBuilt = new Map<string, { key: string; plain: unknown; made: ModularInteriorResult }>();
@@ -4962,16 +4973,14 @@ export class OpenWorld implements ChunkStreamer {
   private lived(o: OutdoorObject): OutdoorObject {
     const known = this.livedIn.get(o);
     if (known) return known;
-    const [plain, place, { designsAt, designs }] = [o.lod?.interiorBuilder, o.placeId, this.houseBook];
-    if (!plain || !place || !designsAt) return o;
+    const [plain, place, { stampAt, belongings }] = [o.lod?.interiorBuilder, o.placeId, this.houseBook];
+    if (!plain || !place || !stampAt || !belongings) return o;
     const interiorBuilder = (): ModularInteriorResult => {
-      const here = designsAt(place);
-      if (!here.length) return plain();
-      const key = here.map((f) => `${f.roomId}:${designStamp(f.design)}`).join();
+      const key = stampAt(place);
+      if (!key) return plain();
       const known = this.ownBuilt.get(o.id);
       if (known?.key === key && known.plain === plain) return known.made;
-      const kit = o.blueprint?.kit === 'modern' ? null : o.blueprint?.kit;
-      const made = plain(here.map((f) => ({ roomId: f.roomId, drawn: drawDesign(f.design, designs, kit) })));
+      const made = plain(belongings(place, o.blueprint?.kit === 'modern' ? null : o.blueprint?.kit));
       this.ownBuilt.set(o.id, { key, plain, made });
       return made;
     };

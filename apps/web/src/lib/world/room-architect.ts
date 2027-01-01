@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { facingOf, madeSize, rotated, spinParts } from './facing';
 import { dress } from './world-style';
 import type { Game, Place } from '@lifesim/engine';
 import type { InteriorZone } from './world-controller';
@@ -17,6 +18,7 @@ import {
   turnParts,
   type PropPart,
   type ThrowPillowSpec,
+  rugParts,
 } from './prop-parts';
 import { flagstones, floorKind, isPanelled, resolveRoomTemplateKind, roomTheme, wallMarks, type RoomThemePalette } from './room-themes';
 import { paintWindowSky, type HeavenlySky } from './heavens';
@@ -510,9 +512,9 @@ export function buildArchitecturalRoom(opts: {
       const slot = new THREE.Group();
       slot.name = `custom_prop_${p.kind}`;
       slot.position.set(p.x, p.y, p.z);
-      slot.rotation.y = (p.turns * Math.PI) / 2;
+      slot.rotation.y = facingOf(p);
       group.add(slot);
-      void validateAndNormalizeGlb(overrideBuf, { filename: `${p.kind}.glb`, targetDims: { w: p.w, d: p.d } }).then((res) => {
+      void validateAndNormalizeGlb(overrideBuf, { filename: `${p.kind}.glb`, targetDims: madeSize(p) }).then((res) => {
         if (roomDisposed) {
           if (res.ok) disposeImportedGroup(res.group);
           return;
@@ -529,12 +531,13 @@ export function buildArchitecturalRoom(opts: {
     }
     if (p.kind === 'sofa' || p.kind === 'armchair') {
       const colors = propColorsFor(templateKind, kit);
-      const baseParts = turnParts(buildProp(p.kind, p.w, p.d, colors, 1, { omitPillow: true }), p.turns);
-      const inner = p.w - 0.36;
+      const made = madeSize(p);
+      const baseParts = spinParts(turnParts(buildProp(p.kind, made.w, made.d, colors, 1, { omitPillow: true }), p.turns), p.spin ?? 0);
+      const inner = made.w - 0.36;
       const lpx = p.kind === 'sofa' ? -inner / 2 + 0.18 : -inner / 2 + 0.16;
-      const lpz = p.kind === 'sofa' ? -p.d / 2 + 0.36 : -p.d / 2 + 0.34;
+      const lpz = p.kind === 'sofa' ? -made.d / 2 + 0.36 : -made.d / 2 + 0.34;
       const t = ((p.turns % 4) + 4) % 4;
-      const [rx, rz] = t === 1 ? [lpz, -lpx] : t === 2 ? [-lpx, -lpz] : t === 3 ? [-lpz, lpx] : [lpx, lpz];
+      const { x: rx, z: rz } = rotated(lpx, lpz, facingOf(p));
       const spec: ThrowPillowSpec = {
         propX: p.x,
         propY: p.y,
@@ -547,14 +550,15 @@ export function buildArchitecturalRoom(opts: {
         d: 0.12,
         color: colors.accent,
         turns: t,
+        ...(p.spin ? { spin: p.spin } : {}),
         seatKind: p.kind,
-        propW: p.w,
-        propD: p.d,
+        propW: made.w,
+        propD: made.d,
       };
       const root = new THREE.Group();
       root.name = `throw-pillow:${p.kind}`;
       root.position.set(spec.restX, spec.restY, spec.restZ);
-      root.rotation.y = (t * Math.PI) / 2;
+      root.rotation.y = facingOf(p);
       const pParts: PropPart[] = [{ s: 'box', x: 0, y: 0, z: 0, w: spec.w, h: spec.h, d: spec.d, c: spec.color }];
       root.add(buildPartsMesh([{ kind: 'cushion', x: 0, y: 0, z: 0, parts: pParts }], mats, { shadows: false }));
       group.add(root);
@@ -567,18 +571,23 @@ export function buildArchitecturalRoom(opts: {
       continue;
     }
     const appKind: 'fridge' | 'oven' = p.kind === 'fridge' ? 'fridge' : 'oven';
-    const baseParts = turnParts(buildProp(p.kind, p.w, p.d, propColorsFor(templateKind, kit), 1, { omitDoor: true }), p.turns);
-    const lhx = appKind === 'fridge' ? -p.w / 2 + 0.015 : 0;
-    const lhz = p.d / 2 - 0.015;
-    const t = ((p.turns % 4) + 4) % 4;
-    const [rx, rz] = t === 1 ? [lhz, -lhx] : t === 2 ? [-lhx, -lhz] : t === 3 ? [-lhz, lhx] : [lhx, lhz];
-    const closedYaw = (t * Math.PI) / 2;
+    const made = madeSize(p);
+    const baseParts = spinParts(
+      turnParts(buildProp(p.kind, made.w, made.d, propColorsFor(templateKind, kit), 1, { omitDoor: true }), p.turns),
+      p.spin ?? 0,
+    );
+    const lhx = appKind === 'fridge' ? -made.w / 2 + 0.015 : 0;
+    const lhz = made.d / 2 - 0.015;
+    const closedYaw = facingOf(p);
+    const { x: rx, z: rz } = rotated(lhx, lhz, closedYaw);
     const root = new THREE.Group();
     root.position.set(p.x + rx, p.y + (appKind === 'fridge' ? 0.66 : 0.16), p.z + rz);
     root.rotation.y = closedYaw;
     const pivot = new THREE.Group();
     pivot.add(
-      buildPartsMesh([{ kind: `${appKind}-door`, x: 0, y: 0, z: 0, parts: buildApplianceDoorParts(appKind, p.w, p.d) }], mats, { shadows: false }),
+      buildPartsMesh([{ kind: `${appKind}-door`, x: 0, y: 0, z: 0, parts: buildApplianceDoorParts(appKind, made.w, made.d) }], mats, {
+        shadows: false,
+      }),
     );
     root.add(pivot);
     group.add(root);
@@ -602,11 +611,7 @@ export function buildArchitecturalRoom(opts: {
       x: rug.x,
       y: 0,
       z: rug.z,
-      parts: [
-        { s: 'box', x: 0, y: 0, z: 0, w: rug.w, h: 0.014, d: rug.d, c: shade(rug.color, 0.45) },
-        { s: 'box', x: 0, y: 0.006, z: 0, w: rug.w - 0.16, h: 0.014, d: rug.d - 0.16, c: rug.color },
-        { s: 'box', x: 0, y: 0.012, z: 0, w: rug.w - 0.5, h: 0.012, d: rug.d - 0.5, c: shade(rug.color, 0.18) },
-      ],
+      parts: rugParts(rug.w, rug.d, rug.color),
     });
   // A soft mat of light marks each way out
   for (const p of zone.portals.filter((q) => q.kind !== 'stairs'))
@@ -700,8 +705,8 @@ export function buildArchitecturalRoom(opts: {
   const allowScreens = zone.plan?.kit !== 'primitive';
   if (allowScreens) {
     for (const p of tvProps) {
-      const sw = Math.max(0.55, Math.min(p.w * 0.86, 1.15) - 0.06);
-      mountScreenUnit(p.x, p.y + 0.83, p.z, (p.turns ?? 0) * (Math.PI / 2), sw, 0.56);
+      const sw = Math.max(0.55, Math.min(madeSize(p).w * 0.86, 1.15) - 0.06);
+      mountScreenUnit(p.x, p.y + 0.83, p.z, facingOf(p), sw, 0.56);
     }
     // Where people sit down of an evening, in worlds that have such a thing. Not in a great hall, or before a judge.
     if (

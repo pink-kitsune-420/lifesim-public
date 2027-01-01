@@ -1059,7 +1059,7 @@ export class StreetScene {
           const root = new THREE.Group();
           root.name = `throw-pillow:${spec.seatKind}`;
           root.position.set(spec.restX, spec.restY, spec.restZ);
-          root.rotation.y = (spec.turns * Math.PI) / 2;
+          root.rotation.y = (spec.turns * Math.PI) / 2 + (spec.spin ?? 0);
           const pParts: PropPart[] = [{ s: 'box', x: 0, y: 0, z: 0, w: spec.w, h: spec.h, d: spec.d, c: spec.color }];
           root.add(buildPartsMesh([{ kind: 'cushion', x: 0, y: 0, z: 0, parts: pParts }], this.mats, { detail: this.meshDetail, shadows: false }));
           root.visible = false;

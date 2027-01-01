@@ -1,5 +1,6 @@
-import { gameOfItem, type GroundPile, type Surface } from '@lifesim/bundled';
+import { gameOfItem, onTop, type GroundPile, type Surface } from '@lifesim/bundled';
 import type { ActivityStation } from './activity-stations';
+import { rotated } from './facing';
 import { designSurfaces, servesAs } from './furniture-parts';
 import type { PropKind } from './prop-parts';
 import type { PlacedProp, ScenePlan } from './scene-plan';
@@ -38,7 +39,20 @@ export function surfacesOf(plan: ScenePlan | null): Surface[] {
       const label = p.kind === 'desk' && plan.props.some((q) => q.kind === 'stove') ? 'Kitchen table' : top[0];
       const y = top[1];
       const fixed = p.parts.filter((q) => q.y >= y - 0.012).map((q) => ({ x: p.x + q.x, z: p.z + q.z, w: q.w, d: q.d }));
-      return [{ id: p.id, label, x: p.x, z: p.z, w: p.w, d: p.d, y, fixed, ...(p.kind === 'table' ? { round: true } : {}) }];
+      return [
+        {
+          id: p.id,
+          label,
+          x: p.x,
+          z: p.z,
+          w: p.w,
+          d: p.d,
+          ...(p.spin ? { turn: (p.spin * 180) / Math.PI } : {}),
+          y,
+          fixed,
+          ...(p.kind === 'table' ? { round: true } : {}),
+        },
+      ];
     });
     known.set(plan, list);
   }
@@ -46,15 +60,16 @@ export function surfacesOf(plan: ScenePlan | null): Surface[] {
 }
 
 /** The top under a point within an arbitrary list of surfaces. */
-export const surfaceAtList = (surfaces: readonly Surface[], x: number, z: number): Surface | null =>
-  surfaces.find((s) => Math.abs(x - s.x) <= s.w / 2 + 0.01 && Math.abs(z - s.z) <= s.d / 2 + 0.01) ?? null;
+export const surfaceAtList = (surfaces: readonly Surface[], x: number, z: number): Surface | null => surfaces.find((s) => onTop(s, x, z)) ?? null;
 
 /** The top under a point, if there is (still) furniture there. */
 export const surfaceAt = (plan: ScenePlan | null, x: number, z: number): Surface | null => surfaceAtList(surfacesOf(plan), x, z);
 
 /** How far someone at (x, z) is from the edge of it. */
-export const reachTo = (s: { x: number; z: number; w: number; d: number }, x: number, z: number) =>
-  Math.hypot(Math.max(0, Math.abs(x - s.x) - s.w / 2), Math.max(0, Math.abs(z - s.z) - s.d / 2));
+export const reachTo = (s: { x: number; z: number; w: number; d: number; turn?: number }, x: number, z: number) => {
+  const at = rotated(x - s.x, z - s.z, (-(s.turn ?? 0) * Math.PI) / 180);
+  return Math.hypot(Math.max(0, Math.abs(at.x) - s.w / 2), Math.max(0, Math.abs(at.z) - s.d / 2));
+};
 
 const SEATS: readonly PropKind[] = ['chair', 'stool', 'armchair', 'sofa'];
 

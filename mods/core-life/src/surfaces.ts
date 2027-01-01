@@ -3,6 +3,7 @@
 
 import type { Game, Id, ItemDef, ItemSize } from '@lifesim/engine';
 import { itemPhysical, transferStorageItem } from './carry';
+import { fromPiece, toPiece } from './room-arrangement';
 import { currentRoomOf } from './rooms';
 import { droppable, groundPiles, nextPileId, type GroundPile } from './street';
 
@@ -23,17 +24,23 @@ export interface Surface extends TopRect {
   /** Height of the top. */
   y: number;
   round?: boolean;
+  /** Turned this far, in degrees, from lying square in the room; `w` and `d` are its own sides. */
+  turn?: number;
   /** Parts of it that are always in use: a coffee machine, a sink. */
   fixed: TopRect[];
 }
 
 export const footprintOf = (item: ItemDef | undefined): number => (item ? FOOTPRINT_M[itemPhysical(item).size] : FOOTPRINT_M.small);
 
-const inside = (s: TopRect, x: number, z: number) => Math.abs(x - s.x) <= s.w / 2 + 0.01 && Math.abs(z - s.z) <= s.d / 2 + 0.01;
+/** Whether a point is on a top, whichever way it is turned. */
+export const onTop = (s: TopRect & { turn?: number }, x: number, z: number): boolean => {
+  const at = s.turn ? toPiece({ x: s.x, z: s.z, turn: s.turn }, x, z) : { x: x - s.x, z: z - s.z };
+  return Math.abs(at.x) <= s.w / 2 + 0.01 && Math.abs(at.z) <= s.d / 2 + 0.01;
+};
 
 /** Things standing on this top. */
 export function pilesOn(game: Game, room: string, s: Surface): GroundPile[] {
-  return groundPiles(game).filter((p) => p.up && p.place === game.player.location && p.room === room && inside(s, p.x ?? 1e9, p.z ?? 1e9));
+  return groundPiles(game).filter((p) => p.up && p.place === game.player.location && p.room === room && onTop(s, p.x ?? 1e9, p.z ?? 1e9));
 }
 
 /**
@@ -41,6 +48,16 @@ export function pilesOn(game: Game, room: string, s: Surface): GroundPile[] {
  * several small things share a top that one big thing fills.
  */
 export function freeSpot(s: Surface, size: number, taken: readonly TopRect[], near: { x: number; z: number }): { x: number; z: number } | null {
+  if (s.turn) {
+    // As if it lay square, and then back.
+    const at = { x: s.x, z: s.z, turn: s.turn };
+    const square = <T extends { x: number; z: number }>(p: T): T => {
+      const q = toPiece(at, p.x, p.z);
+      return { ...p, x: s.x + q.x, z: s.z + q.z };
+    };
+    const spot = freeSpot({ ...s, turn: undefined, fixed: s.fixed.map(square) }, size, taken.map(square), square(near));
+    return spot && fromPiece(at, spot.x - s.x, spot.z - s.z);
+  }
   const step = 0.04;
   const [rx, rz] = [(s.w - size) / 2, (s.d - size) / 2];
   if (rx < -0.001 || rz < -0.001) return null;

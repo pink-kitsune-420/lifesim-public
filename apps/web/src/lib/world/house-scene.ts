@@ -1,3 +1,4 @@
+import { belongingsOf, belongingsStamp, layoutStamp, type Belongings } from './arranged-room';
 import {
   CHUNK_METRES,
   crewMachineKindsForWorld,
@@ -6,9 +7,6 @@ import {
   districtKitOf,
   exteriorDoor,
   frameBounds,
-  furnitureBookOf,
-  furnitureDefOf,
-  roomFurniture,
   homely,
   HOUSE_PARTS,
   HOUSE_UNIT,
@@ -28,18 +26,17 @@ import {
   type BrigadeStyle,
   type BuildingPart,
   type ExtraSlot,
-  type FurnitureBook,
-  type FurnitureDesign,
   type Fitting,
   type GroundLand,
   type House,
   type HouseDraft,
+  type WorldKitId,
 } from '@lifesim/bundled';
 import type { Game, World } from '@lifesim/engine';
 import type { InteriorDetail } from '../display';
 import type { ActivityStation } from './activity-stations';
 import type { LadderSpec } from './house-climb';
-import { furnishHouse, type FurnitureDefLite, type HouseRoomZone } from './house-furnish';
+import { furnishHouse, type HouseFurnished, type HouseRoomZone } from './house-furnish';
 import {
   frameParts,
   heapsOf,
@@ -95,6 +92,7 @@ export const houseLook = (world: World, cx: number, cy: number, interiorMode: In
         JSON.stringify(furn ?? []),
         JSON.stringify(furnRoom ?? {}),
         designsIn(world, furn),
+        h.place ? layoutStamp(world, h.place) : '',
         JSON.stringify(h.machines ?? []),
         h.deliveredAt ?? 0,
         JSON.stringify(h.stock),
@@ -126,23 +124,18 @@ const lived = (world: World, h: House): boolean => !!h.place && Object.values(wo
 export interface Book {
   part(id: string | undefined): BuildingPart | undefined;
   tags(item: string): readonly string[];
-  furniture?(id: string): FurnitureDefLite | undefined;
-  /** What designs can be made of. */
-  designs?: FurnitureBook;
-  /** Designs set up in a place, and the room each is in. */
-  designsAt?(place: string): readonly { roomId: string; design: FurnitureDesign }[];
+  /** What the people in a place have there, and how they have arranged it. */
+  belongings?(place: string, kit?: WorldKitId | null): Belongings;
+  /** Changes when that does. Empty when there is nothing of theirs. */
+  stampAt?(place: string): string;
 }
 const usual = new Map(HOUSE_PARTS.map((p) => [p.id, p]));
 export const usualBook: Book = { part: (id) => usual.get(id ?? ''), tags: () => [] };
 export const bookOf = (game: Game): Book => ({
   part: (id) => game.content.customRegistry<BuildingPart>('building-parts')?.get(id ?? ''),
   tags: (item) => game.content.items.get(item)?.tags ?? [],
-  furniture: (id) => furnitureDefOf<FurnitureDefLite>(game, id),
-  designs: furnitureBookOf(game.content),
-  designsAt: (place) =>
-    (game.world.flags.furniture as Record<string, string[]> | undefined)?.[place]?.length
-      ? roomFurniture<FurnitureDefLite>(game, place).flatMap((f) => (f.def.design ? [{ roomId: f.roomId, design: f.def.design }] : []))
-      : [],
+  belongings: (place, kit) => belongingsOf(game, place, kit),
+  stampAt: (place) => belongingsStamp(game, place),
 });
 
 const windowsIn = (world: World, district?: string): HouseLook['windows'] => {
@@ -194,6 +187,7 @@ export function drawnHouse(game: Game, draft: HouseDraft, seed: number): Outdoor
   const [w, d] = [(b.x1 - b.x0) * HOUSE_UNIT, (b.z1 - b.z0) * HOUSE_UNIT];
   return { id: 'drawn', kind: 'building', x: 0, y: 0, z: 0, w, d, h: tall(parts), parts, solid: true };
 }
+const NOTHING_IN: HouseFurnished = { parts: [], solids: [], stations: [], rooms: [], hydroSpots: [] };
 /** A house and what stands about it, as individual solid pieces, climbable ladders, furniture, stations, and props in the world. */
 export function houseObjects(
   world: World,
@@ -210,6 +204,7 @@ export function houseObjects(
   houseDoors: { key: string; x: number; z: number }[];
   houseStations: ActivityStation[];
   houseRooms: HouseRoomZone[];
+  houseFurnished: HouseFurnished;
   chimneys: { x: number; y: number; z: number; placeId?: string }[];
   hydroBays: { id: string; label: string; arcane: boolean; x: number; z: number }[];
   launchPads: { id: string; x: number; y: number; z: number; spec: RocketPadSpec }[];
@@ -223,8 +218,8 @@ export function houseObjects(
   const y = lieOfHouse(world, h).low;
   const rawParts = frameParts(h.frame, h.draft, look);
   const furnished = showInterior
-    ? furnishHouse(world, h, look, y, book.furniture, book.designs)
-    : { parts: [], solids: [], stations: [], rooms: [], hydroSpots: [] };
+    ? furnishHouse(world, h, look, y, h.place ? book.belongings?.(h.place, (districtKitOf(world, h.district) ?? worldKitOf(world))?.id) : undefined)
+    : NOTHING_IN;
   const plinth = plinthOf(look.fall);
   const storeyH = houseStorey(look);
   const roofTop = tall(rawParts);
@@ -287,7 +282,7 @@ export function houseObjects(
   const padSpec = h.buildingClass === 'launch-pad' && left === 0 ? padRocketSpecFor(world, h.district, h.place, true) : null;
   const padAnim = padSpec ? launchAnim.isAnimatingVehicle(padSpec.vehicleId) : false;
   const padStamp = padSpec ? `${padSpec.vehicleId}:${padSpec.phase}:${padSpec.role}:${padAnim ? 'a' : 's'}` : '';
-  const stamp = `${Object.keys(h.frame).length}.${left}.${look.light ?? ''}.${openStamp}.${paintHash ? houseSeed(paintHash) % 997 : 0}.${machineStamp}.${delivering ? 1 : 0}.${showInterior ? `i${furnCount}` : 'x'}.${interiorMode}.${hazardStamp}.${padStamp}.${h.scaleTradition ?? ''}`;
+  const stamp = `${Object.keys(h.frame).length}.${left}.${look.light ?? ''}.${openStamp}.${paintHash ? houseSeed(paintHash) % 997 : 0}.${machineStamp}.${delivering ? 1 : 0}.${showInterior ? `i${furnCount}:${h.place ? houseSeed(book.stampAt?.(h.place) ?? '') : ''}` : 'x'}.${interiorMode}.${hazardStamp}.${padStamp}.${h.scaleTradition ?? ''}`;
   const things: OutdoorObject[] = [
     {
       id: `${key}!${stamp}`,
@@ -414,6 +409,7 @@ export function houseObjects(
     houseDoors: geom.houseDoors,
     houseStations: furnished.stations,
     houseRooms: furnished.rooms,
+    houseFurnished: furnished,
     chimneys,
     hydroBays: furnished.hydroSpots,
     launchPads,
@@ -440,6 +436,7 @@ export function withHouses(
   const houseDoors: { key: string; x: number; z: number }[] = [];
   const houseStations: ActivityStation[] = [];
   const houseRooms: HouseRoomZone[] = [];
+  const houseFurnished = new Map<string, HouseFurnished>();
   const chimneys = [...(c.chimneys ?? [])];
   const hydroBays = [...(c.hydroBays ?? [])];
   const launchPads = [...(c.launchPads ?? [])];
@@ -473,6 +470,7 @@ export function withHouses(
     houseDoors.push(...made.houseDoors);
     houseStations.push(...made.houseStations);
     houseRooms.push(...made.houseRooms);
+    houseFurnished.set(h.id, made.houseFurnished);
     chimneys.push(...made.chimneys);
     hydroBays.push(...made.hydroBays);
     launchPads.push(...made.launchPads);
@@ -499,6 +497,7 @@ export function withHouses(
     houseDoors,
     houseStations,
     houseRooms,
+    houseFurnished,
     ...(chimneys.length ? { chimneys } : {}),
     ...(hydroBays.length ? { hydroBays } : {}),
     ...(launchPads.length ? { launchPads } : {}),

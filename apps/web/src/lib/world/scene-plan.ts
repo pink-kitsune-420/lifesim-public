@@ -5,8 +5,11 @@ import {
   type FurnitureBook,
   type FurnitureDesign,
   type FurnitureFitTag,
+  type RoomArrangement,
+  type RoomPiece,
   type WorldKitId,
 } from '@lifesim/bundled';
+import { freeKey, fromPiece, toPiece } from '@lifesim/bundled';
 import type { Place, RoomDef } from '@lifesim/engine';
 import type { ActivityStation } from './activity-stations';
 import {
@@ -16,6 +19,7 @@ import {
   frontsOf,
   standDesign,
   standsInFor,
+  servesAs,
   unplaced,
   type FloorBox,
   type PlacedDesign,
@@ -28,6 +32,7 @@ import {
   hashText,
   propHorizontalScale,
   propVerticalScale,
+  rugParts,
   scalePropParts,
   seededRandom,
   turnParts,
@@ -37,6 +42,29 @@ import {
   isOwnableShape,
 } from './prop-parts';
 import { derelictTheme, roomTheme, resolveRoomTemplateKind, type RoomTemplateKind, type RoomThemePalette } from './room-themes';
+import {
+  awayPieces,
+  collidersOf,
+  familyOf,
+  givesWay,
+  inTheWay,
+  lookOf,
+  looseOf,
+  mobility,
+  piecesOf,
+  plainShape,
+  shapeLabel,
+  shapeOfThing,
+  standOwn,
+  standProp,
+  turnedTo,
+  pairsOf,
+  standArrangement,
+  type OwnThing,
+  type RoomLayoutNow,
+  type StandingPiece,
+} from './arranged-room';
+import { boundsOf, onPiece, splitTurn } from './facing';
 import { approachOf, guardsOf, openingOf, stairPieces, type Flight } from './stairs';
 import type { WorldAABB, WorldPortal } from './world-interfaces';
 
@@ -56,6 +84,8 @@ export interface PlacedProp {
   d: number;
   h: number;
   turns: number;
+  /** Further round than the quarter turns, in radians. Its parts are turned already; `w` and `d` aren't. See `facing.ts`. */
+  spin?: number;
   parts: PropPart[];
   /** Blocks walking. */
   solid: boolean;
@@ -65,6 +95,12 @@ export interface PlacedProp {
   portalId?: string;
   /** Somebody's own design: what it is and what its parts are for. */
   design?: PlacedDesign;
+  /** Put here by hand: as the arrangement of the room has it. */
+  piece?: RoomPiece;
+  /** One of somebody's own things, by its id, where nobody has arranged the room. */
+  own?: string;
+  /** Which of its variations it is. */
+  look?: number;
 }
 
 /** A step or a railing. `tread`: how high whoever stands on it is. `sunk`: below the floor, so only seen through the opening. */
@@ -78,12 +114,21 @@ export interface ScenePlan {
   props: PlacedProp[];
   /** Flights of stairs along the sides, and for those going down, the opening in the floor they are seen through. */
   stairs: { pieces: StairProp[]; hole: { x: number; z: number; w: number; d: number } | null }[];
-  rug: { x: number; z: number; w: number; d: number; color: string } | null;
+  rug: { x: number; z: number; w: number; d: number; color: string; own?: string; piece?: RoomPiece } | null;
   /** Where somebody can be locked up in here. */
   cells?: Cell[];
   /** Pieces that belong in here but find no room. */
   unplaced?: Unplaced[];
   colliders: WorldAABB[];
+  /** The middle of the floor, and its size. */
+  floor: { x: number; z: number; w: number; d: number };
+  /** Where things are done, and spots people go to, when what they belong to has been moved. `null`: it is gone. */
+  moved?: ReadonlyMap<string, { x: number; z: number; yaw?: number } | null>;
+  /** What was put away in here, or finds no room: it can be put back. */
+  away?: RoomPiece[];
+  /** What is being moved about right now: drawn by itself. */
+  lifted?: PlacedProp[];
+  colors: PropColors;
   /** Quarter turns it is seen at, when it isn't seen from the front. */
   turned?: 0 | 1 | 2 | 3;
   /** Optional room wall height for non-standard scaled buildings (defaults to `WALL_HEIGHT`). */
@@ -141,7 +186,20 @@ export interface ScenePlanInput {
   /** Furniture the room layout already reserves floor for. */
   fixtures: readonly { type: string; x: number; z: number; w: number; d: number }[];
   /** Furniture the player owns and placed in this room. */
-  owned?: readonly { id: string; slot: string; name: string; def?: { look?: { shape: string; w: number; d: number }; design?: FurnitureDesign } }[];
+  owned?: readonly {
+    id: string;
+    slot: string;
+    name: string;
+    key?: string;
+    label?: string;
+    def?: { look?: { shape: string; w: number; d: number }; design?: FurnitureDesign };
+  }[];
+  /** How somebody has arranged the room, if anybody has, and what of it is being moved right now. */
+  layout?: RoomLayoutNow | null;
+  /** What one of the player's own things is, by its id, for an arrangement. */
+  thing?: (id: string) => OwnThing | undefined;
+  /** The spots of the room, which go along with the furniture they belong to. */
+  spots?: readonly { id: string; x: number; z: number }[];
   /** What designs can be made of here; left out: what comes with the game. */
   book?: FurnitureBook;
   /** The colours of the groups who meet here. */
@@ -221,6 +279,7 @@ const partsHeight = (parts: readonly PropPart[]) => parts.reduce((m, p) => Math.
 /** What stands in the way of the water in a sewer, among what a room holds. */
 export const BLOCKAGE = 'sewer-blockage';
 export function buildScenePlan(input: ScenePlanInput): ScenePlan {
+  if (input.layout) return arrangedPlan(input, input.layout);
   const { kit, place, room, bounds, flights = [], stations, fixtures, owned = [], banners = [], stockRatio } = input;
   const portals = [
     ...input.portals.filter((p) => p.kind !== 'stairs'),
@@ -282,6 +341,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
       h: partsHeight(parts),
       turns,
       parts,
+      look: props.length % 1000,
       solid: o.solid ?? true,
       ...(o.wall ? { wall: o.wall } : {}),
       ...(o.stationId ? { stationId: o.stationId } : {}),
@@ -1018,8 +1078,15 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     return best;
   };
   // The biggest first, while there is most room.
-  const looks = owned.flatMap(({ def }) => (def?.look && !def.design ? [def.look] : [])).sort((a, b) => b.w * b.d - a.w * a.d);
-  for (const { shape, w, d } of looks) if (isOwnableShape(shape)) stand(shape, w, d);
+  const looks = owned
+    .flatMap(({ id, name, label, def }) => (def?.look && !def.design ? [{ ...def.look, id, name: label ?? name }] : []))
+    .sort((a, b) => b.w * b.d - a.w * a.d);
+  for (const { id, name, shape, w, d } of looks)
+    if (isOwnableShape(shape)) {
+      const p = stand(shape, w, d);
+      if (p) p.own = id;
+      else noRoom.push({ id, name, w, d });
+    }
   // A second small table, until there is a proper one.
   if (homely && !props.some((p) => p.kind === 'long-table')) starterTable();
 
@@ -1040,37 +1107,32 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
   }
 
   // Other things the player bought: always shown, in the first free stretch of wall.
+  const posters: string[] = [];
+  let rugOwn: string | undefined;
   for (const item of owned) {
     if (item.def?.design || (item.def?.look && isOwnableShape(item.def.look.shape)) || item.slot === BLOCKAGE || STATE.test(item.slot)) continue;
-    const t = `${item.slot} ${item.name}`.toLowerCase();
-    const kind: PropKind = /bed|mattress/.test(t)
-      ? 'bed'
-      : /sofa|couch/.test(t)
-        ? 'sofa'
-        : /chair/.test(t)
-          ? 'armchair'
-          : /plant/.test(t)
-            ? 'plant'
-            : /desk/.test(t)
-              ? 'desk'
-              : /tv|screen/.test(t)
-                ? 'tv'
-                : /shelf|book/.test(t)
-                  ? 'bookcase'
-                  : /lamp|light/.test(t)
-                    ? 'floor-lamp'
-                    : /rug|mat\b/.test(t)
-                      ? 'mat'
-                      : /fridge/.test(t)
-                        ? 'fridge'
-                        : /table/.test(t)
-                          ? 'coffee-table'
-                          : 'cabinet';
+    const as = shapeOfThing(item);
+    if (!as) continue;
+    const { shape: kind, w, d } = as;
+    if (kind === 'picture') {
+      posters.push(item.id);
+      continue;
+    }
+    if (kind === 'rug') {
+      if (theme.rugHex && !theme.isOutdoor) rugOwn ??= item.id;
+      else if (!props.some((p) => p.kind === 'rug'))
+        add('rug', (minX + maxX) / 2, minZ + D * 0.55, Math.min(w, W * 0.5), Math.min(d, D * 0.4), { solid: false }).own = item.id;
+      continue;
+    }
     const existing = props.find((p) => p.kind === kind && !p.wall);
-    if (existing) continue; // the room already shows one
-    const size: [number, number] =
-      kind === 'bed' ? [1.5, 2] : kind === 'sofa' ? [1.9, 0.9] : kind === 'plant' || kind === 'floor-lamp' ? [0.5, 0.5] : [1, 0.5];
-    for (const f of [0.5, 0.3, 0.7, 0.16, 0.84]) if (back(kind, f, size[0], size[1])) break;
+    // The room already shows one: that is the one.
+    if (existing) {
+      if (!existing.design) existing.own ??= item.id;
+      continue;
+    }
+    const found = [0.5, 0.3, 0.7, 0.16, 0.84].reduce<PlacedProp | null>((p, f) => p ?? back(kind, f, w, d), null);
+    if (found) found.own = item.id;
+    else noRoom.push({ id: item.id, name: item.label ?? item.name, w, d });
   }
 
   // On the walls: windows and pictures go where nothing tall stands in front.
@@ -1103,6 +1165,12 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     else if (templateKind === 'gym' || templateKind === 'clinic' || templateKind === 'office' || templateKind === 'store')
       hang('clock', 0.34, 2.1, 0.34, [0.5, 0.42, 0.6]);
     else if (templateKind !== 'bathroom') hang('picture', 0.72, 1.55, 0.52, [0.5, 0.45, 0.58, 0.14]);
+    for (const id of posters) {
+      const bare = props.find((p) => p.kind === 'picture' && !p.own);
+      const f = bare ? 0 : [0.3, 0.7, 0.2, 0.8, 0.4, 0.6, 0.1, 0.9].find((x) => wallFree(minX + W * x, 0.6, 1.55, 0.52));
+      if (bare) bare.own = id;
+      else if (f !== undefined) add('picture', minX + W * f, minZ, 0.6, 0.05, { y: 1.55, solid: false, wall: 'back' }).own = id;
+    }
     if (['cafe', 'bar', 'kitchen', 'store', 'library', 'hall', 'smithy'].includes(templateKind))
       for (const f of [0.28, 0.72]) add('pendant', minX + W * f, minZ + D * 0.45, 0.36, 0.36, { y: wallH - 0.86, solid: false });
     // Whoever meets here has hung something up. A hall has banners already: theirs go in place of those.
@@ -1146,7 +1214,14 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
 
   const rug =
     theme.rugHex && !theme.isOutdoor
-      ? { x: 0, z: minZ + D * (0.55 + rnd() * 0.02), w: Math.min(2.8, W * 0.52), d: Math.min(1.9, D * 0.42), color: theme.rugHex }
+      ? {
+          x: 0,
+          z: minZ + D * (0.55 + rnd() * 0.02),
+          w: Math.min(2.8, W * 0.52),
+          d: Math.min(1.9, D * 0.42),
+          color: theme.rugHex,
+          ...(rugOwn ? { own: rugOwn } : {}),
+        }
       : null;
 
   return {
@@ -1165,11 +1240,167 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     ...(arch ? { wallHeight: wallH, architecture: arch } : {}),
     ...(cells ? { cells } : {}),
     ...(noRoom.length ? { unplaced: noRoom } : {}),
-    colliders: [
-      ...props
-        .filter((p) => p.solid)
-        .map((p) => ({ minX: p.x - p.w / 2, maxX: p.x + p.w / 2, minZ: p.z - p.d / 2, maxZ: p.z + p.d / 2, heightM: p.h })),
-      ...flights.flatMap((f) => guardsOf(f, bounds)),
-    ],
+    floor: { x: (minX + maxX) / 2, z: (minZ + maxZ) / 2, w: W, d: D },
+    colors,
+    colliders: [...props.filter((p) => p.solid).flatMap(collidersOf), ...flights.flatMap((f) => guardsOf(f, bounds))],
   };
+}
+
+// ------------------------------------------------------------------------------------------------ as somebody arranged it
+
+/** What stands in a room, as an arrangement counts it: what anybody who arranges it starts from. */
+export function standingIn(plan: ScenePlan, labelOf?: (own: string) => string | undefined): StandingPiece[] {
+  const { floor, rug } = plan;
+  const list = piecesOf([...plan.props, ...(plan.lifted ?? [])], floor, labelOf);
+  if (rug) {
+    const own = rug.piece?.own ? rug.piece.of : rug.own;
+    const piece = rug.piece ?? {
+      key: freeKey(own ?? 'rug', new Set(list.map((p) => p.key))),
+      of: own ?? 'rug',
+      ...(own ? { own: true as const } : {}),
+      x: rug.x - floor.x,
+      z: rug.z - floor.z,
+      turn: 0,
+      w: rug.w,
+      d: rug.d,
+    };
+    list.push({ ...piece, h: 0.02, label: (own && labelOf?.(own)) || 'Rug' });
+  }
+  return [...list, ...awayPieces(plan.away ?? [], labelOf)];
+}
+
+const clampTo = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+const stays = (p: PlacedProp): boolean => mobility(p) === 'fixed' || mobility(p) === 'passing';
+const isState = (o: { slot: string }) => o.slot === BLOCKAGE || STATE.test(o.slot);
+
+/** The room as it has been arranged. */
+function arrangedPlan(input: ScenePlanInput, layout: RoomLayoutNow): ScenePlan {
+  const { owned = [], bounds, place, room } = input;
+  const base = buildScenePlan({ ...input, layout: null, owned: owned.filter(isState) });
+  const { floor: mid, colors } = base;
+  const seed = hashText(`${place.id}:${room.id}`);
+  const arch = input.architecture;
+  const made = (kind: PropKind, w: number, d: number, look: number): PropPart[] =>
+    kind === 'rug'
+      ? rugParts(w, d, base.rug?.color ?? colors.fabric)
+      : scalePropParts(buildProp(kind, w, d, colors, seed + look * 131) ?? [], 1, arch ? propVerticalScale(kind, arch) : 1, 1);
+
+  const usual = pairsOf(base.props, mid);
+  const ways = [...input.portals, ...(input.flights ?? []).map(approachOf)];
+  const { stood, away, noRoom } = standArrangement<PlacedProp>({
+    ...layout,
+    mid,
+    w: mid.w,
+    d: mid.d,
+    usual,
+    things: owned.flatMap((o) => (isState(o) ? [] : [input.thing?.(o.id)].flatMap((t) => t ?? []))),
+    thing: (id) => input.thing?.(id),
+    tall: (t) => made(t.shape, t.w, t.d, 0).reduce((m, q) => Math.max(m, q.y + q.h), 0),
+    floor: bounds,
+    open: (b) => !ways.some((w) => b.minX < w.x + 0.55 && b.maxX > w.x - 0.55 && b.minZ < w.z + 0.55 && b.maxZ > w.z - 0.55),
+  });
+
+  const props = base.props.filter((p) => mobility(p) === 'passing');
+  const lifted: PlacedProp[] = [];
+  let rug: ScenePlan['rug'] = null;
+  for (const { piece: p, thing, usual: was, like, lifted: held } of stood) {
+    const at = { x: mid.x + p.x, z: mid.z + p.z };
+    const from = was ?? like;
+    if (p.fixed && from) {
+      const size = from.turns % 2 ? { w: from.d, d: from.w } : { w: from.w, d: from.d };
+      const { turns, spin } = splitTurn(p.turn);
+      const as = { ...from, ...at, ...(p.wall ? { wall: p.wall } : {}), ...(like ? { id: `${from.id}:${p.key}`, stationId: undefined } : {}) };
+      if (turns === from.turns && !spin) props.push(as);
+      else
+        props.push({
+          ...as,
+          turns,
+          parts: turnedTo(turnParts(from.parts, -from.turns), p.turn),
+          w: turns % 2 ? size.d : size.w,
+          d: turns % 2 ? size.w : size.d,
+        });
+      continue;
+    }
+    const kind = thing?.shape ?? plainShape(p.of);
+    if (!held && kind === 'rug' && p.turn % 90 === 0 && !rug && base.rug) {
+      const swap = p.turn % 180 !== 0;
+      rug = { ...at, w: swap ? p.d : p.w, d: swap ? p.w : p.d, color: base.rug.color, piece: p };
+      continue;
+    }
+    const parts = thing?.drawn ? [] : made(kind, p.w, p.d, lookOf(p));
+    if (!thing?.drawn && !parts.length) continue;
+    const it = thing?.drawn ? standOwn(thing.drawn, p, at) : standProp(kind, parts, p, at);
+    // What one could walk through before, one still can.
+    (held ? lifted : props).push(from && !from.solid && !thing ? { ...it, solid: false } : it);
+  }
+
+  // A drain backs up where the sink is now.
+  const wet = props.find((p) => p.kind === 'sink' || p.kind === 'vanity' || p.kind === 'shower');
+  const puddle = props.findIndex((p) => p.kind === 'drain-backup');
+  if (wet?.piece && puddle >= 0) {
+    const out = fromPiece({ x: wet.x, z: wet.z, turn: wet.piece.turn }, 0, wet.piece.d / 2 + 0.45);
+    const keep = (v: number, lo: number, hi: number) => clampTo(v, lo + 0.6, hi - 0.6);
+    props[puddle] = { ...props[puddle]!, x: keep(out.x, bounds.minX, bounds.maxX), z: keep(out.z, bounds.minZ, bounds.maxZ) };
+  }
+
+  const moved = followed(input, base, [...props, ...lifted]);
+  return {
+    ...base,
+    props,
+    rug,
+    moved,
+    away,
+    ...(lifted.length ? { lifted } : {}),
+    unplaced: noRoom.length ? noRoom : undefined,
+    colliders: [...props.filter((p) => p.solid).flatMap(collidersOf), ...(input.flights ?? []).flatMap((f) => guardsOf(f, bounds))],
+  };
+}
+
+/** What was done at a piece is done where it stands now, from the same side of it. */
+function followed(input: ScenePlanInput, base: ScenePlan, props: PlacedProp[]): NonNullable<ScenePlan['moved']> {
+  const out = new Map<string, { x: number; z: number; yaw?: number } | null>();
+  const pairs = pairsOf(base.props, base.floor).filter(({ it }) => !stays(it));
+  const was = pairs.map(({ it }) => it);
+  const taken = new Set<PlacedProp>();
+  const now = new Map<PlacedProp, PlacedProp | null>();
+  const successor = (p: PlacedProp): PlacedProp | null => {
+    if (now.has(p)) return now.get(p)!;
+    const key = pairs[was.indexOf(p)]?.piece.key;
+    const free = props.filter((q) => q.piece && !taken.has(q));
+    const it =
+      free.find((q) => q.piece!.key === key && servesAs(q, [p.kind])) ??
+      free.find((q) => q.kind === p.kind) ??
+      free.find((q) => servesAs(q, [p.kind])) ??
+      null;
+    if (it) taken.add(it);
+    now.set(p, it);
+    return it;
+  };
+  const apart = (p: PlacedProp, s: { x: number; z: number }) =>
+    Math.hypot(Math.max(0, Math.abs(s.x - p.x) - p.w / 2), Math.max(0, Math.abs(s.z - p.z) - p.d / 2));
+  const keep = (v: number, lo: number, hi: number) => clampTo(v, lo + 0.25, hi - 0.25);
+  const follow = (id: string, s: { x: number; z: number; yaw?: number }, host: PlacedProp | undefined, needed: boolean) => {
+    if (!host) return;
+    const to = successor(host);
+    if (!to) {
+      if (needed) out.set(id, null);
+      return;
+    }
+    const turnWas = host.turns * 90;
+    const turnNow = to.piece!.turn;
+    const off = toPiece({ x: host.x, z: host.z, turn: turnWas }, s.x, s.z);
+    const spot = fromPiece({ x: to.x, z: to.z, turn: turnNow }, off.x, off.z);
+    const b = input.bounds;
+    out.set(id, {
+      x: keep(spot.x, b.minX, b.maxX),
+      z: keep(spot.z, b.minZ, b.maxZ),
+      ...(s.yaw !== undefined ? { yaw: s.yaw + ((turnNow - turnWas) * Math.PI) / 180 } : {}),
+    });
+    if (needed && !to.stationId) to.stationId = id;
+  };
+  const nearest = (s: { x: number; z: number }, within: number) =>
+    was.filter((p) => !p.wall && p.y < 0.1 && apart(p, s) < within).sort((a, b) => apart(a, s) - apart(b, s))[0];
+  for (const s of input.stations) follow(s.id, s, was.find((p) => p.stationId === s.id) ?? nearest(s, 0.7), true);
+  for (const s of input.spots ?? []) follow(`spot:${s.id}`, s, nearest(s, 0.5), false);
+  return out;
 }

@@ -395,6 +395,7 @@ export function paintPart(
     const [dx, dz] = p.lean ?? [0, 0];
     return paintLimb(ctx, [px(proj, x), py(proj, base, z)], [px(proj, x + dx), py(proj, base + p.h, z + dz)], p, s, look);
   }
+  if (p.yaw && (p.s === 'ball' || p.s === 'cyl')) return paintPartsAt(ctx, [{ ...p, x: 0, y: 0, z: 0 }], x, base, z, 0, proj, look);
   {
     const cx = px(proj, x);
     const zf = z + p.d / 2;

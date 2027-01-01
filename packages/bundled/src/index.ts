@@ -1783,6 +1783,7 @@ export {
   freeSpot,
   footprintOf,
   pilesOn,
+  onTop,
   putOnSurface,
   thingsToPutOn,
   type PutChoice,

@@ -26,6 +26,8 @@ export interface RoomPiece {
   d: number;
   /** How far off the floor. */
   y?: number;
+  /** Which of its variations it is: the books on the shelf, the leaves of the plant. */
+  look?: number;
   /** Hangs on this wall. */
   wall?: RoomWall;
   /** A fireplace, a radiator: it can't be moved, only its place is kept. */
@@ -203,6 +205,7 @@ export function readArrangement(raw: unknown): { arrangement: RoomArrangement | 
       w: pw,
       d: pd,
       ...(y ? { y } : {}),
+      ...(typeof q.look === 'number' && Number.isInteger(q.look) && q.look >= 0 && q.look < 1000 ? { look: q.look } : {}),
       ...(WALLS.includes(q.wall as RoomWall) ? { wall: q.wall as RoomWall } : {}),
       ...(q.fixed === true ? { fixed: true as const } : {}),
       ...(q.hidden === true ? { hidden: true as const } : {}),

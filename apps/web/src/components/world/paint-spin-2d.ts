@@ -511,7 +511,9 @@ export function paintPartsAt(
     }
     if (p.s === 'cyl' || p.s === 'ball' || isSoft(p)) {
       // A wheel is a wide circle from its side and a sliver from the front.
-      const round = p.s === 'ball' && p.w !== p.d ? { ...p, w: Math.hypot(p.w * cos, p.d * sin), d: Math.hypot(p.d * cos, p.w * sin) } : p;
+      const [c, n] = p.yaw ? [Math.cos(yaw + p.yaw), Math.sin(yaw + p.yaw)] : [cos, sin];
+      const round =
+        (p.s === 'ball' || p.yaw) && p.w !== p.d ? { ...p, yaw: undefined, w: Math.hypot(p.w * c, p.d * n), d: Math.hypot(p.d * c, p.w * n) } : p;
       paintPart(ctx, round, x + p.x * cos + p.z * sin, y + p.y, z + p.z * cos - p.x * sin, proj, look);
       continue;
     }

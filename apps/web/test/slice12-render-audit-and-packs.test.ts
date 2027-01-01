@@ -151,7 +151,7 @@ describe('Slice 12 — render audit fixes, 13-pack live sweep & MP parity', () =
       z: 1.2,
       yaw: Math.PI,
       posture: 'stand',
-      on: { surface: 0.91, reach: { x: 0, z: 0 }, foot: { x: 1.0, z: 0.2, w: 0.78, d: 0.68 }, turns: 2 },
+      on: { surface: 0.91, reach: { x: 0, z: 0 }, foot: { x: 1.0, z: 0.2, w: 0.78, d: 0.68 }, turns: 2, yaw: (2 * Math.PI) / 2 },
     };
     liveProps.sync(scene, game, live, { x: 1.0, y: 0, z: 2.2, yawRad: Math.PI }, { perch: null, approaching: true });
     expect(liveProps.active).toBe(false);
@@ -226,7 +226,7 @@ describe('Slice 12 — render audit fixes, 13-pack live sweep & MP parity', () =
       z: 1.2,
       yaw: Math.PI,
       posture: 'stand',
-      on: { surface: 0.91, reach: { x: 0, z: 0 }, foot: { x: 1.0, z: 0.2, w: 0.76, d: 0.7 }, turns: 2 },
+      on: { surface: 0.91, reach: { x: 0, z: 0 }, foot: { x: 1.0, z: 0.2, w: 0.76, d: 0.7 }, turns: 2, yaw: (2 * Math.PI) / 2 },
     };
     // Player is at +Z relative to fridge -> local +Z MUST face player (rotation.y === 0)
     liveProps.sync(scene, game, live, { x: 1.0, y: 0, z: 1.2, yawRad: Math.PI }, { perch: fridgePerch });
@@ -308,7 +308,7 @@ describe('Slice 12 — render audit fixes, 13-pack live sweep & MP parity', () =
       z: -1.4,
       yaw: 0,
       posture: 'stand',
-      on: { surface: 0.94, reach: { x: 0.2, z: 0.25 }, foot: { x: 2.4, z: -1.9, w: 0.8, d: 0.6 }, turns: 2 },
+      on: { surface: 0.94, reach: { x: 0.2, z: 0.25 }, foot: { x: 2.4, z: -1.9, w: 0.8, d: 0.6 }, turns: 2, yaw: (2 * Math.PI) / 2 },
     };
     liveProps.sync(scene, game, live, { x: 2.4, y: 0, z: -2.9, yawRad: 0 }, { perch });
     expect(liveProps.group.position.x).toBeCloseTo(2.4, 2);
@@ -441,7 +441,7 @@ describe('Slice 12 — render audit fixes, 13-pack live sweep & MP parity', () =
       z: 1.2,
       yaw: Math.PI,
       posture: 'stand',
-      on: { surface: 0.91, reach: { x: 0, z: 0 }, foot: { x: 1.0, z: 0.2, w: 0.66, d: 0.64 }, turns: 2 },
+      on: { surface: 0.91, reach: { x: 0, z: 0 }, foot: { x: 1.0, z: 0.2, w: 0.66, d: 0.64 }, turns: 2, yaw: (2 * Math.PI) / 2 },
     };
 
     openFridgeLive(game, pid);
@@ -567,7 +567,7 @@ describe('Slice 12 — render audit fixes, 13-pack live sweep & MP parity', () =
       z: 1.0,
       yaw: 0,
       posture: 'stand',
-      on: { surface: 0.91, reach: { x: 0, z: 0.35 }, foot: { x: 1.0, z: 0.5, w: 0.8, d: 0.6 }, turns: 0 },
+      on: { surface: 0.91, reach: { x: 0, z: 0.35 }, foot: { x: 1.0, z: 0.5, w: 0.8, d: 0.6 }, turns: 0, yaw: (0 * Math.PI) / 2 },
     };
     liveProps.sync(scene, game, liveSink, { x: 1.0, y: 0, z: 1.0, yawRad: 0 }, { perch });
     expect(liveProps.group.parent).toBe(scene);

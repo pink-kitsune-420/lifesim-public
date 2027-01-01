@@ -12,16 +12,14 @@ import {
   STOREY,
   underFlight,
   worldKitOf,
-  type FurnitureBook,
-  type FurnitureDesign,
   type FurnitureFitTag,
   type House,
+  type RoomPiece,
 } from '@lifesim/bundled';
 import type { World } from '@lifesim/engine';
 import type { ActivityStation } from './activity-stations';
 import {
   designStations,
-  drawDesign,
   placeDesign,
   frontsOf,
   standDesign,
@@ -32,6 +30,22 @@ import {
   type DrawnDesign,
   type Unplaced,
 } from './furniture-parts';
+import {
+  awayPieces,
+  collidersOf,
+  pairsOf,
+  piecesOf,
+  plainShape,
+  standArrangement,
+  standOwn,
+  standProp,
+  stationOfShape,
+  WALL_SPOTS,
+  type Belongings,
+  type OwnThing,
+  type StandingPiece,
+} from './arranged-room';
+import { facingOf, madeSize } from './facing';
 import { plinthOf, houseStorey, type HouseLook } from './house-parts';
 import {
   box,
@@ -41,6 +55,7 @@ import {
   propEraForKit,
   propHorizontalScale,
   propVerticalScale,
+  rugParts,
   scalePropParts,
   turnParts,
   type PropKind,
@@ -48,19 +63,11 @@ import {
 } from './prop-parts';
 import { createRoomOccupancy, findWallSlot, overlaps2D, type RoomAABB2D } from './room-slot-solver';
 import { roomTheme, type RoomTemplateKind } from './room-themes';
-import { propColorsFor } from './scene-plan';
+import { propColorsFor, type PlacedProp } from './scene-plan';
 import type { WorldAABB } from './world-interfaces';
 
 // Deterministically furnishes closed, covered rooms of a modular house directly in the open world so players can see furniture
 // through clear windows and walk straight inside to live without loading a separate indoor room scene.
-
-export interface FurnitureDefLite {
-  id: string;
-  slot: string;
-  name: string;
-  look?: { shape: string; w: number; d: number };
-  design?: FurnitureDesign;
-}
 
 export interface HouseRoomZone {
   houseId: string;
@@ -84,6 +91,10 @@ export interface HouseFurnished {
   hydroSpots: { id: string; label: string; arcane: boolean; x: number; z: number }[];
   /** Pieces that belong in one of the rooms but find no room there. */
   unplaced?: (Unplaced & { roomId: string })[];
+  /** What stands in each room, as an arrangement counts it. */
+  standing?: (StandingPiece & { roomId: string })[];
+  /** What is being moved about right now: drawn by itself, in world metres. */
+  lifted?: (PlacedProp & { roomId: string; floorY: number })[];
 }
 
 const USE_LABEL: Record<string, string> = {
@@ -200,32 +211,22 @@ function clearancesOf(h: House): ClearBox[] {
   return out;
 }
 
-const DEFAULT_SHAPES: Record<string, { shape: PropKind; w: number; d: number }> = {
-  bed: { shape: 'bed', w: 1.5, d: 1.95 },
-  seat: { shape: 'sofa', w: 1.85, d: 0.84 },
-  seating: { shape: 'sofa', w: 1.85, d: 0.84 },
-  desk: { shape: 'desk', w: 1.2, d: 0.66 },
-  kitchen: { shape: 'kitchen-unit', w: 1.0, d: 0.62 },
-  storage: { shape: 'bookcase', w: 1.05, d: 0.42 },
-  lighting: { shape: 'floor-lamp', w: 0.45, d: 0.45 },
-  decor: { shape: 'plant', w: 0.45, d: 0.45 },
-};
-
-const guessShape = (def: FurnitureDefLite): { shape: PropKind; w: number; d: number } => {
-  if (def.look) return { shape: def.look.shape as PropKind, w: def.look.w, d: def.look.d };
-  const n = def.name.toLowerCase();
-  if (/wardrobe|closet|dresser/.test(n)) return { shape: 'wardrobe', w: 1.1, d: 0.58 };
-  if (/fridge/.test(n)) return { shape: 'fridge', w: 0.72, d: 0.7 };
-  if (/stove|oven|cooker/.test(n)) return { shape: 'stove', w: 0.82, d: 0.68 };
-  if (/chair/.test(n)) return { shape: 'armchair', w: 0.8, d: 0.8 };
-  if (/lamp|light/.test(n)) return { shape: 'floor-lamp', w: 0.45, d: 0.45 };
-  if (/table/.test(n)) return { shape: 'table', w: 1.2, d: 0.75 };
-  if (/tv|screen/.test(n)) return { shape: 'tv', w: 1.1, d: 0.4 };
-  return DEFAULT_SHAPES[def.slot] ?? { shape: 'side-table', w: 0.75, d: 0.45 };
+/** Which of the usual things one's own does the work of. */
+const COVERS: Partial<Record<PropKind, string>> = {
+  bed: 'bed',
+  sofa: 'seating',
+  armchair: 'seating',
+  desk: 'desk',
+  'standing-desk': 'desk',
+  wardrobe: 'storage',
+  tv: 'tv',
+  'floor-lamp': 'lighting',
 };
 
 interface Spec {
   id: string;
+  /** One of somebody's own. */
+  own?: OwnThing;
   shape: PropKind;
   w: number;
   d: number;
@@ -238,6 +239,14 @@ interface Spec {
     furnitureType: ActivityStation['furnitureType'];
     posture: ActivityStation['posture'];
   };
+}
+
+/** One thing in a room of a house: where it stands in the world, and what is done there. */
+interface HousePiece extends PlacedProp {
+  name: string;
+  /** What it is called among the usual furniture of the room. */
+  spec?: string;
+  station?: Spec['station'];
 }
 
 const roomKindToTemplate = (k: string): RoomTemplateKind => {
@@ -271,8 +280,8 @@ export function furnishHouse(
   h: House,
   look: HouseLook,
   groundLowY: number,
-  lookupFurniture?: (id: string) => FurnitureDefLite | undefined,
-  designBook?: FurnitureBook,
+  /** What the people who live here have, and how they have arranged it. */
+  belongs?: Belongings,
 ): HouseFurnished {
   const b = frameBounds(h.frame);
   if (!Number.isFinite(b.x0)) return { parts: [], solids: [], stations: [], rooms: [], hydroSpots: [] };
@@ -284,14 +293,14 @@ export function furnishHouse(
   const kit = districtKitOf(world, h.district)?.id ?? worldKitOf(world)?.id;
   const wired = kit !== 'medieval' && !!h.fittings?.wiring?.done;
   const clears = clearancesOf(h);
-  const placedIds = h.place ? (((world.flags.furniture as Record<string, string[]> | undefined) ?? {})[h.place] ?? []) : [];
-  const roomMap = h.place ? (((world.flags.furnitureRooms as Record<string, Record<string, string>> | undefined) ?? {})[h.place] ?? {}) : {};
-
   const parts: PropPart[] = [];
   const solids: WorldAABB[] = [];
   const stations: ActivityStation[] = [];
   const hydroSpots: HouseFurnished['hydroSpots'] = [];
   const noRoom: NonNullable<HouseFurnished['unplaced']> = [];
+  const standing: NonNullable<HouseFurnished['standing']> = [];
+  const held: NonNullable<HouseFurnished['lifted']> = [];
+  const labelOf = (id: string) => belongs?.thing(id)?.label;
   let hydroPlaced = false;
   const distGround = world.districts[h.district]?.ground;
   const domeGround = distGround
@@ -307,43 +316,83 @@ export function furnishHouse(
     const colors = propColorsFor(tmpl, kit);
     const theme = roomTheme(tmpl, kit);
     const rClears = clears.filter((c) => c.level === r.level);
-    const taken: { minX: number; maxX: number; minZ: number; maxZ: number }[] = [];
     const pad = 0.24;
     const yOff = r.floorY - groundLowY;
     const layer = { level: r.level, role: 'floor' as const };
+    const mid = { x: (r.minX + r.maxX) / 2, z: (r.minZ + r.maxZ) / 2 };
+    const layout = belongs?.layout(r.roomId) ?? null;
+    const mine = (belongs?.things ?? []).filter((t) => t.roomId === r.roomId);
+    let placed: HousePiece[] = [];
+    const lay = (
+      name: string,
+      made: readonly PropPart[],
+      at: { x: number; z: number; y?: number },
+      w: number,
+      d: number,
+      turns = 0,
+      more: Partial<HousePiece> = {},
+    ) =>
+      placed.push({
+        id: `${r.roomId}:${name}`,
+        name,
+        kind: name as PropKind,
+        y: 0,
+        ...at,
+        w: turns % 2 ? d : w,
+        d: turns % 2 ? w : d,
+        h: made.reduce((m, p) => Math.max(m, p.y + p.h), 0),
+        turns,
+        solid: false,
+        parts: turnParts(made, turns),
+        ...more,
+      });
+    const hScale = look.architecture ? propHorizontalScale(look.architecture) : 1;
+    /** A usual piece as it is made here. `spec` decides which of its looks it has. */
+    const madeOf = (kind: PropKind, w: number, d: number, spec: string): PropPart[] =>
+      kind === 'rug'
+        ? rugParts(w, d, theme.trimHex)
+        : scalePropParts(
+            buildProp(kind, w * hScale, d * hScale, colors, hashText(`${h.id}:${r.roomId}:${spec}`)) ?? [],
+            1,
+            look.architecture ? propVerticalScale(kind, look.architecture) : 1,
+            1,
+          );
+    const tallOf = (t: OwnThing) => madeOf(t.shape, t.w, t.d, t.id).reduce((m, p) => Math.max(m, p.y + p.h), 0);
 
     // Soft area rug in living rooms & bedrooms (non-solid, sits just above the floor slab).
     if ((r.kind === 'living' || r.kind === 'bedroom') && rw >= 2.6 && rd >= 2.6) {
       const rugW = Math.min(2.6, rw - 1.1);
       const rugD = Math.min(1.8, rd - 1.1);
-      const rug = box((r.minX + r.maxX) / 2 - hcx, yOff + 0.008, (r.minZ + r.maxZ) / 2 - hcz, rugW, 0.014, rugD, theme.trimHex);
-      rug.houseLayer = layer;
-      rug.of = { name: 'rug', room: r.roomId };
-      parts.push(rug);
+      const mat = layout ? undefined : mine.find((t) => t.shape === 'rug');
+      if (mat)
+        lay('rug', madeOf('rug', Math.min(mat.w, rugW), Math.min(mat.d, rugD), mat.id), mid, Math.min(mat.w, rugW), Math.min(mat.d, rugD), 0, {
+          own: mat.id,
+        });
+      else lay('rug', [box(0, 0.008, 0, rugW, 0.014, rugD, theme.trimHex)], mid, rugW, rugD);
     }
 
     const ownedHere: Spec[] = [];
     const designed: DrawnDesign[] = [];
     const coveredSlots = new Set<string>();
-    for (const fid of placedIds) {
-      const assigned = roomMap[fid];
-      if (assigned && assigned !== r.roomId) continue;
-      if (!assigned && rooms[0] !== r) continue;
-      const def = lookupFurniture?.(fid);
-      if (!def) continue;
-      if (def.design) {
-        designed.push(drawDesign(def.design, designBook, kit));
-        continue;
+    const posters: OwnThing[] = [];
+    for (const t of layout ? [] : mine) {
+      if (t.drawn) designed.push(t.drawn);
+      else if (t.shape === 'picture') posters.push(t);
+      else if (t.shape !== 'rug' || !placed.length) {
+        const covers = COVERS[t.shape];
+        if (covers) coveredSlots.add(covers);
+        const station = stationOfShape(t.shape, r.kind);
+        ownedHere.push({
+          id: `own:${t.id}`,
+          own: t,
+          shape: t.shape,
+          w: Math.min(t.w, rw - 0.6),
+          d: Math.min(t.d, rd - 0.6),
+          slot: t.shape,
+          ...(t.shape === 'rug' ? { wall: 'center' as const, solid: false } : {}),
+          ...(station ? { station } : {}),
+        });
       }
-      const shape = guessShape(def);
-      coveredSlots.add(def.slot === 'seat' ? 'seating' : def.slot);
-      ownedHere.push({
-        id: `own:${fid}`,
-        shape: shape.shape,
-        w: Math.min(shape.w, rw - 0.6),
-        d: Math.min(shape.d, rd - 0.6),
-        slot: def.slot,
-      });
     }
 
     const defaults: Spec[] = [];
@@ -526,17 +575,11 @@ export function furnishHouse(
     if (h.fittings?.plumbing?.done && kit !== 'medieval' && (r.kind === 'kitchen' || r.kind === 'bathroom')) {
       const pipeW = Math.min(2.2, Math.max(1.2, rw - 1.0));
       const pipeParts = buildProp('pipe-run', pipeW, 0.14, colors, hashText(`${h.id}:${r.roomId}:pipes`));
-      const pipes = { name: 'pipe-run', room: r.roomId };
-      for (const p of pipeParts) {
-        parts.push({ ...p, of: pipes, x: p.x + (r.minX + r.maxX) / 2 - hcx, y: p.y + yOff + 0.96, z: p.z + r.minZ + 0.12 - hcz, houseLayer: layer });
-      }
+      lay('pipe-run', pipeParts, { x: mid.x, y: 0.96, z: r.minZ + 0.12 }, pipeW, 0.14, 0, { wall: 'back' });
       if (r.kind === 'kitchen' || !rooms.some((o) => o.kind === 'kitchen')) {
         const boilerParts = buildProp('water-boiler', 0.54, 0.34, colors, hashText(`${h.id}:${r.roomId}:boiler`));
         const bx = r.minX + Math.min(rw * 0.25, 0.9);
-        const boiler = { name: 'water-boiler', room: r.roomId };
-        for (const p of boilerParts) {
-          parts.push({ ...p, of: boiler, x: p.x + bx - hcx, y: p.y + yOff + 1.26, z: p.z + r.minZ + 0.2 - hcz, houseLayer: layer });
-        }
+        lay('water-boiler', boilerParts, { x: bx, y: 1.26, z: r.minZ + 0.2 }, 0.54, 0.34, 0, { wall: 'back' });
       }
     }
     const occBounds = { minX: r.minX + 0.12, maxX: r.maxX - 0.12, minZ: r.minZ + 0.12, maxZ: r.maxZ - 0.12 };
@@ -552,13 +595,9 @@ export function furnishHouse(
       const hw = useStove ? 0.68 : Math.min(1.35, rd - 0.8);
       const hd = useStove ? 0.62 : 0.52;
       const raw = buildProp(hearthKind, hw, hd, colors, hashText(`${h.id}:${r.roomId}:hearth`));
-      const turned = turnParts(raw, 1);
       const hz = (r.minZ + r.maxZ) / 2;
       const hx = r.minX + hd / 2 + 0.04;
-      const hearth = { name: useStove ? 'woodstove' : 'fireplace', room: r.roomId, turns: 1 };
-      for (const p of turned) {
-        parts.push({ ...p, of: hearth, x: p.x + hx - hcx, y: p.y + yOff, z: p.z + hz - hcz, houseLayer: layer });
-      }
+      lay(useStove ? 'woodstove' : 'fireplace', raw, { x: hx, z: hz }, hw, hd, 1);
       // Register fireplace footprint into RoomSlotSolver so furniture never clips the hearth.
       occ.obstacles.push({
         id: `hearth:${r.roomId}`,
@@ -572,22 +611,13 @@ export function furnishHouse(
       const propEra = propEraForKit(kit);
       if (propEra === 'scifi') {
         const panel = buildProp('env-climate', 0.46, 0.1, colors, hashText(`${h.id}:${r.roomId}:env`));
-        const climate = { name: 'env-climate', room: r.roomId };
-        for (const p of panel) {
-          parts.push({ ...p, of: climate, x: p.x + r.maxX - 0.65 - hcx, y: p.y + yOff + 1.15, z: p.z + r.minZ + 0.1 - hcz, houseLayer: layer });
-        }
+        lay('env-climate', panel, { x: r.maxX - 0.65, y: 1.15, z: r.minZ + 0.1 }, 0.46, 0.1, 0, { wall: 'back' });
       } else if (propEra === 'industrial' || propEra === 'modern') {
         const rad = buildProp('radiator', Math.min(1.1, rw - 1.2), 0.16, colors, hashText(`${h.id}:${r.roomId}:rad`));
-        const radiator = { name: 'radiator', room: r.roomId };
-        for (const p of rad) {
-          parts.push({ ...p, of: radiator, x: p.x + r.maxX - 0.9 - hcx, y: p.y + yOff + 0.14, z: p.z + r.minZ + 0.12 - hcz, houseLayer: layer });
-        }
+        lay('radiator', rad, { x: r.maxX - 0.9, y: 0.14, z: r.minZ + 0.12 }, Math.min(1.1, rw - 1.2), 0.16, 0, { wall: 'back' });
         if (propEra === 'modern' && r.kind === 'living') {
           const tstat = buildProp('thermostat', 0.18, 0.06, colors, hashText(`${h.id}:${r.roomId}:tstat`));
-          const dial = { name: 'thermostat', room: r.roomId };
-          for (const p of tstat) {
-            parts.push({ ...p, of: dial, x: p.x + r.maxX - 0.4 - hcx, y: p.y + yOff + 1.38, z: p.z + r.minZ + 0.08 - hcz, houseLayer: layer });
-          }
+          lay('thermostat', tstat, { x: r.maxX - 0.4, y: 1.38, z: r.minZ + 0.08 }, 0.18, 0.06, 0, { wall: 'back' });
         }
       }
     }
@@ -611,11 +641,7 @@ export function furnishHouse(
       fronts.push(...frontsOf(p));
       const aabb = { minX: p.x - p.w / 2, maxX: p.x + p.w / 2, minZ: p.z - p.d / 2, maxZ: p.z + p.d / 2 };
       occ.obstacles.push({ id: p.id, ...aabb });
-      taken.push(aabb);
-      const piece = { name: drawn.name, room: r.roomId, turns: p.turns, design: drawn.id };
-      for (const q of p.parts) parts.push({ ...q, of: piece, x: q.x + p.x - hcx, y: q.y + yOff, z: q.z + p.z - hcz, houseLayer: layer });
-      if (p.solid) solids.push({ ...aabb, baseM: r.floorY, heightM: Math.max(0.4, p.h) });
-      stations.push(...designStations(p, r.roomId, `house:${h.id}:`, r.floorY));
+      placed.push({ ...p, name: drawn.name, own: drawn.id });
     }
     fronts.forEach((f, i) => occ.doorZones.push({ ...f, id: `${r.roomId}:front:${i}` }));
     const specs = [...ownedHere, ...defaults.filter((s) => !replaced.has(s.shape))];
@@ -648,69 +674,134 @@ export function furnishHouse(
 
     for (const spec of specs) {
       const slot = tryPlace(spec);
-      if (!slot) continue;
-      if (spec.shape === 'hydro-bay' || spec.shape === 'ley-garden') {
-        const arcane = spec.shape === 'ley-garden';
-        hydroSpots.push({
-          id: `${h.id}:${r.roomId}:${spec.id}`,
-          label: arcane ? 'Moonlit Ley-Terrarium' : 'Hydroponic Grow Bay',
-          arcane,
-          x: slot.x,
-          z: slot.z,
-        });
+      if (!slot) {
+        if (spec.own) noRoom.push({ id: spec.own.id, name: spec.own.label, w: spec.own.w, d: spec.own.d, roomId: r.roomId });
+        continue;
       }
-      taken.push({ minX: slot.x - slot.fw / 2, maxX: slot.x + slot.fw / 2, minZ: slot.z - slot.fd / 2, maxZ: slot.z + slot.fd / 2 });
-      const hScale = look.architecture ? propHorizontalScale(look.architecture) : 1;
-      const vScale = look.architecture ? propVerticalScale(spec.shape, look.architecture) : 1;
-      const raw = scalePropParts(
-        buildProp(spec.shape, spec.w * hScale, spec.d * hScale, colors, hashText(`${h.id}:${r.roomId}:${spec.id}`)),
-        1,
-        vScale,
-        1,
-      );
-      const turned = turnParts(raw, slot.turns);
-      let topH = 0;
-      const piece = { name: spec.shape, room: r.roomId, turns: slot.turns };
-      for (const p of turned) {
-        topH = Math.max(topH, p.y + p.h);
-        parts.push({ ...p, of: piece, x: p.x + slot.x - hcx, y: p.y + yOff, z: p.z + slot.z - hcz, houseLayer: layer });
-      }
-      if (spec.solid !== false) {
-        solids.push({
-          minX: slot.x - slot.fw / 2,
-          maxX: slot.x + slot.fw / 2,
-          minZ: slot.z - slot.fd / 2,
-          maxZ: slot.z + slot.fd / 2,
-          baseM: r.floorY,
-          heightM: Math.max(0.4, topH),
-        });
-      }
-      if (spec.station) {
-        const fx = slot.turns === 1 ? 1 : slot.turns === 3 ? -1 : 0;
-        const fz = slot.turns === 0 ? 1 : slot.turns === 2 ? -1 : 0;
-        const sx = slot.x + fx * (slot.fw / 2 + 0.55);
-        const sz = slot.z + fz * (slot.fd / 2 + 0.55);
-        stations.push({
-          id: `house:${h.id}:${r.roomId}:${spec.id}`,
-          roomId: r.roomId,
-          label: spec.station.label,
-          kind: spec.station.kind,
-          furnitureType: spec.station.furnitureType,
-          x: sx,
-          y: r.floorY,
-          z: sz,
-          radiusM: 1.4,
-          posture: spec.station.posture,
-          ...(look.architecture && (spec.station.posture === 'sit' || spec.station.posture === 'lie')
-            ? { seatHeightM: look.architecture.seatHeightM }
-            : {}),
-          fits: furnitureFitsOf(spec.shape),
-          seats: 1,
-          yaw: Math.atan2(-fx, -fz),
-        });
-      }
+      lay(spec.shape, madeOf(spec.shape, spec.w, spec.d, spec.id), slot, spec.w, spec.d, slot.turns, {
+        spec: spec.id,
+        solid: spec.solid !== false,
+        ...(spec.own ? { own: spec.own.id } : {}),
+        ...(spec.station ? { station: spec.station } : {}),
+      });
     }
+    // Nothing that hangs there covers a window.
+    const panes = Object.values(h.frame).flatMap((p) => {
+      if (p.kind !== 'wall' || p.level !== r.level || !p.opening || p.opening === 'door' || (p.axis ?? 'x') !== 'x') return [];
+      const [x, z] = [h.at.x + p.x * UNIT, h.at.z + p.z * UNIT];
+      return Math.abs(z - r.minZ) < 0.3 ? [{ minX: x, maxX: x + UNIT, minZ: z, maxZ: z + 0.5 }] : [];
+    });
+    for (const t of posters) {
+      const f = WALL_SPOTS.find((at) => {
+        const q = { minX: mid.x + at * rw - t.w / 2, maxX: mid.x + at * rw + t.w / 2, minZ: r.minZ, maxZ: r.minZ + 0.4 };
+        return (
+          ![...rClears, ...panes].some((c) => overlaps(q, c)) &&
+          !placed.some(
+            (p) =>
+              p.y + p.h > 1.5 && p.y < 2.1 && overlaps(q, { minX: p.x - p.w / 2, maxX: p.x + p.w / 2, minZ: p.z - p.d / 2, maxZ: p.z + p.d / 2 }),
+          )
+        );
+      });
+      if (f === undefined) noRoom.push({ id: t.id, name: t.label, w: t.w, d: t.d, roomId: r.roomId });
+      else
+        lay('picture', madeOf('picture', t.w, t.d, t.id), { x: mid.x + f * rw, y: 1.55, z: r.minZ + 0.12 }, t.w, t.d, 0, { wall: 'back', own: t.id });
+    }
+
+    // As it has been arranged: everything that isn't the building's own stands where the arrangement says.
+    let away: RoomPiece[] = [];
+    if (layout && belongs) {
+      const made = standArrangement<HousePiece>({
+        ...layout,
+        mid,
+        w: rw,
+        d: rd,
+        usual: pairsOf(placed, mid),
+        things: mine,
+        thing: (id) => belongs.thing(id),
+        tall: tallOf,
+        floor: occBounds,
+        open: (q, high) => ![...rClears, ...(high > 1.1 ? panes : [])].some((c) => overlaps(q, c)),
+      });
+      ({ away } = made);
+      noRoom.push(...made.noRoom.map((u) => ({ ...u, roomId: r.roomId })));
+      placed = made.stood.flatMap(({ piece: p, thing, usual, like, lifted, h: tall }): HousePiece[] => {
+        const at = { x: mid.x + p.x, z: mid.z + p.z + (p.wall === 'back' && !p.fixed ? 0.12 : 0) };
+        const from = usual ?? like;
+        const kind = thing?.shape ?? (from && !p.own ? from.kind : plainShape(p.of));
+        // What is the building's own is already as it is made here, only perhaps somewhere else.
+        const own = from && !p.own;
+        const raw = thing?.drawn
+          ? []
+          : own && (p.fixed || kind === 'rug')
+            ? turnParts(from.parts, -from.turns)
+            : madeOf(kind, p.w, p.d, (usual && !p.own && from?.spec) || p.key);
+        if (!thing?.drawn && !raw.length) return [];
+        const it = thing?.drawn ? standOwn(thing.drawn, p, at) : standProp(kind, raw, p, at);
+        const station = own ? from.station : thing?.drawn ? undefined : stationOfShape(kind, r.kind);
+        const piece: HousePiece = {
+          ...it,
+          h: thing?.drawn || !own ? it.h : Math.max(it.h, tall),
+          name: thing?.drawn?.name ?? (own ? from.name : kind),
+          solid: own ? from.solid : it.solid,
+          spec: (own && usual && from.spec) || p.key,
+          ...(station ? { station } : {}),
+        };
+        if (!lifted) return [piece];
+        held.push({ ...piece, roomId: r.roomId, floorY: r.floorY });
+        return [];
+      });
+    }
+
+    for (const p of placed) {
+      const of = {
+        name: p.name,
+        room: r.roomId,
+        turns: p.turns,
+        ...(p.spin ? { spin: p.spin } : {}),
+        ...(p.design ? { design: p.design.id } : {}),
+      };
+      for (const q of p.parts) parts.push({ ...q, of, x: q.x + p.x - hcx, y: q.y + p.y + yOff, z: q.z + p.z - hcz, houseLayer: layer });
+      if (p.solid) solids.push(...collidersOf(p).map((c) => ({ ...c, baseM: r.floorY, heightM: Math.max(0.4, p.h) })));
+      if (p.design) stations.push(...designStations(p, r.roomId, `house:${h.id}:`, r.floorY));
+      if (p.kind === 'hydro-bay' || p.kind === 'ley-garden') {
+        const arcane = p.kind === 'ley-garden';
+        const label = arcane ? 'Moonlit Ley-Terrarium' : 'Hydroponic Grow Bay';
+        hydroSpots.push({ id: `${h.id}:${r.roomId}:${p.kind}`, label, arcane, x: p.x, z: p.z });
+      }
+      if (!p.station) continue;
+      const yaw = facingOf(p);
+      const [fx, fz] = [Math.sin(yaw), Math.cos(yaw)];
+      const out = madeSize(p).d / 2 + 0.55;
+      const { posture } = p.station;
+      stations.push({
+        id: `house:${h.id}:${r.roomId}:${p.spec}`,
+        roomId: r.roomId,
+        label: p.station.label,
+        kind: p.station.kind,
+        furnitureType: p.station.furnitureType,
+        x: p.x + fx * out,
+        y: r.floorY,
+        z: p.z + fz * out,
+        radiusM: 1.4,
+        posture,
+        ...(look.architecture && (posture === 'sit' || posture === 'lie') ? { seatHeightM: look.architecture.seatHeightM } : {}),
+        fits: furnitureFitsOf(p.kind),
+        seats: 1,
+        yaw: Math.atan2(-fx, -fz),
+      });
+    }
+    const list = piecesOf([...placed, ...held.filter((p) => p.roomId === r.roomId)], mid, labelOf);
+    standing.push(...[...list, ...awayPieces(away, labelOf)].map((p) => ({ ...p, roomId: r.roomId })));
   }
 
-  return { parts, solids, stations, rooms, hydroSpots, ...(noRoom.length ? { unplaced: noRoom } : {}) };
+  return {
+    parts,
+    solids,
+    stations,
+    rooms,
+    hydroSpots,
+    standing,
+    ...(noRoom.length ? { unplaced: noRoom } : {}),
+    ...(held.length ? { lifted: held } : {}),
+  };
 }

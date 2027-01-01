@@ -161,7 +161,7 @@ describe('putting things on tables', () => {
     const home = g.player.location;
     expect(placeFurnitureInRoom(g, g.player.id, home, 'side-table').ok).toBe(true);
     const ctrl = new WorldController(g);
-    const s = ctrl.getSurfaces().find((t) => t.label === 'Side table')!;
+    const s = ctrl.getSurfaces().find((t) => t.label === 'Small side table')!;
     expect(put(g, ctrl, s, boardItem)).toBeNull();
     g.emit('home.unfurnish', { place: home, item: 'side-table' });
     ctrl.syncFromGame(false);
@@ -179,7 +179,7 @@ describe('putting things on tables', () => {
       expect(placeFurnitureInRoom(g, g.player.id, home, id).ok).toBe(true);
     }
     const labels = () => new WorldController(g).getSurfaces().map((s) => s.label);
-    expect(labels()).toEqual(expect.arrayContaining(['Side table', 'Dining table']));
+    expect(labels()).toEqual(expect.arrayContaining(['Small side table', 'Oak dining table']));
     enterRoom(g, home, 'kitchen');
     expect(labels()).toEqual(expect.arrayContaining(['Kitchen table', 'Kitchen island']));
   });
