@@ -86,7 +86,7 @@
     <input class="sas-search" type="search" placeholder="Search library…" bind:value={query} />
 
     <div class="sas-kinds" role="tablist" aria-label="Filter library by type">
-      {#each [['all', 'All'], ['character', 'Chars'], ['animation', 'Anims'], ['prop', 'Props'], ['building', 'Builds'], ['world', 'Worlds']] as [k, label]}
+      {#each [['all', 'All'], ['character', 'Chars'], ['animation', 'Anims'], ['prop', 'Props'], ['room', 'Rooms'], ['building', 'Builds'], ['world', 'Worlds']] as [k, label]}
         <button
           type="button"
           role="tab"

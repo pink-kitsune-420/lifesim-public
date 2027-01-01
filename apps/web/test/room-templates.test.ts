@@ -1,0 +1,220 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+vi.hoisted(() => {
+  const plain = Object.assign((v?: unknown) => v, { raw: (v?: unknown) => v, snapshot: (v?: unknown) => v });
+  const effect = Object.assign(() => {}, { root: () => () => {}, pre: () => {} });
+  Object.assign(globalThis, { $state: plain, $derived: Object.assign((v?: unknown) => v, { by: (f: () => unknown) => f() }), $effect: effect });
+});
+
+import {
+  BUNDLED_MODS,
+  DEFAULT_MODS,
+  BUILTIN_FURNITURE,
+  modsForSetting,
+  readRoomTemplate,
+  ROOM_STARTERS,
+  roomFurniture,
+  roomLayout,
+  roomStartersOf,
+  roomTemplate,
+  type RoomTemplate,
+} from '@lifesim/bundled';
+import { Game, loadMods } from '@lifesim/engine';
+import { importCreatorFile } from '../src/lib/creator/creator-bundle';
+import { creatorLibrary } from '../src/lib/creator/creator-library';
+import { keepRoom, roomFile, roomOfRecord } from '../src/lib/creator/room-files';
+import { session } from '../src/lib/session.svelte';
+import type { StandingPiece } from '../src/lib/world/arranged-room';
+import { supplyFor } from '../src/lib/world/room-addables';
+import { keepInside, warningsOf, type ArrangeSpace } from '../src/lib/world/room-arrange';
+import { RoomArrangeState } from '../src/lib/world/room-arrange.svelte';
+import { useRoomTemplate, type RoomSupply } from '../src/lib/world/room-template-use';
+import { WorldController } from '../src/lib/world/world-controller';
+
+const spaceOf = (t: RoomTemplate): ArrangeSpace => ({ w: t.layout.w, d: t.layout.d, inset: 0, doors: [{ x: 0, z: t.layout.d / 2 }] });
+const free: RoomSupply = { thing: () => undefined, like: () => [], tall: () => 1, free: true };
+const shop: RoomSupply = { ...free, free: false, like: (s) => (s === 'rug' ? [] : [{ id: `shop-${s}`, label: s, w: 1, d: 0.5, h: 1, hand: 0 }]) };
+const standing = (key: string, of: string, more: Partial<StandingPiece> = {}): StandingPiece => ({
+  key,
+  of,
+  x: 0,
+  z: 0,
+  w: 1,
+  d: 0.5,
+  turn: 0,
+  h: 1,
+  label: of,
+  ...more,
+});
+
+describe('the rooms to start from', () => {
+  it.each(ROOM_STARTERS.map((t) => [t.id, t] as const))('%s is a sound room', (_id, t) => {
+    expect(readRoomTemplate(JSON.parse(JSON.stringify(t)))).toEqual({ template: t, notes: [] });
+    for (const p of t.layout.pieces) expect(keepInside(p, spaceOf(t)), p.key).toEqual({ x: p.x, z: p.z });
+    const used = useRoomTemplate(t, [], spaceOf(t), free);
+    expect(used.left).toEqual([]);
+    expect(used.pieces).toHaveLength(t.layout.pieces.length);
+    expect(warningsOf(used.pieces, spaceOf(t))).toEqual([]);
+  });
+});
+
+describe('a room from a file', () => {
+  it('keeps nothing of the building and nothing that was put away', () => {
+    const t = roomTemplate('a', 'A', {
+      w: 4,
+      d: 4,
+      pieces: [standing('f', 'fireplace', { fixed: true }), standing('s', 'sofa', { hidden: true }), standing('b', 'bed')],
+    });
+    expect(t.layout.pieces.map((p) => p.key)).toEqual(['b']);
+  });
+  it('survives rubbish, and says what it is', () => {
+    for (const raw of [
+      null,
+      3,
+      'x',
+      [],
+      {},
+      { format: 'lifesim-room' },
+      { format: 'other', layout: { w: 4, d: 4, pieces: [] } },
+      { version: 9, layout: {} },
+    ])
+      expect(readRoomTemplate(raw).template).toBeNull();
+    const { template, notes } = readRoomTemplate({
+      format: 'lifesim-room',
+      id: '../x',
+      name: '  \u0000Den ',
+      layout: {
+        w: 1e9,
+        d: 4,
+        pieces: [
+          { of: 'sofa', x: 0, z: 0, w: 2, d: 1, fixed: true },
+          { of: '__proto__' },
+          { of: 'bed', x: 'a' },
+          { of: 'desk', x: 1, z: 1, w: 1, d: 1 },
+        ],
+      },
+      shapes: { __proto__: 'x', a: 3 },
+      designs: [{ nonsense: true }],
+    });
+    expect(template).toMatchObject({ id: 'room', name: 'Den' });
+    expect(template!.layout.pieces.map((p) => p.of)).toEqual(['desk']);
+    expect(notes.length).toBeGreaterThan(0);
+  });
+  it('comes back from a file with its designs, and into the library', async () => {
+    const design = structuredClone(BUILTIN_FURNITURE.starters()[0]!.design);
+    const t = roomTemplate('den', 'Den', { w: 4, d: 4, pieces: [{ ...standing('mine', design.id, { own: true }) }] }, { designs: [design] });
+    const { blob, filename } = roomFile(t);
+    expect(filename).toBe('den.lifesim-room.json');
+    const res = await importCreatorFile(filename, await blob.arrayBuffer());
+    expect(res.errors).toEqual([]);
+    expect(roomOfRecord(res.imported[0]!)?.designs?.[0]?.id).toBe(design.id);
+    // Another one that happens to go by the same id doesn't take its place.
+    const other = keepRoom({ ...t, name: 'Another den' });
+    expect(other.id).not.toBe(res.imported[0]!.id);
+    for (const r of creatorLibrary.byKind('room')) creatorLibrary.remove(r.id);
+  });
+});
+
+describe('a saved room in another one', () => {
+  const t = roomTemplate('t', 'T', {
+    w: 4,
+    d: 4,
+    pieces: [standing('s', 'sofa', { z: 1.5, turn: 180 }), standing('b', 'bookcase', { x: -1.4, z: -1.7 }), standing('r', 'rug')],
+  });
+  const space = spaceOf(t);
+  it('uses what is there first, buys the rest, and puts away what it has no place for', () => {
+    const now = [
+      standing('old-sofa', 'sofa', { x: 1 }),
+      standing('tv', 'tv', { x: -1 }),
+      standing('stove', 'fireplace', { fixed: true, x: 1.9, z: -1.9, w: 0.2, d: 0.2 }),
+    ];
+    const { pieces, left } = useRoomTemplate(t, now, space, shop);
+    expect(left).toEqual([]);
+    expect(pieces.find((p) => p.key === 'old-sofa')).toMatchObject({ z: 1.5, turn: 180 });
+    expect(pieces.find((p) => p.key === 'old-sofa')!.own).toBeUndefined();
+    expect(pieces.find((p) => p.of === 'shop-bookcase')).toMatchObject({ own: true, x: -1.4 });
+    // Nobody sells those here, so it is simply there.
+    expect(pieces.find((p) => p.of === 'rug')!.own).toBeUndefined();
+    expect(pieces.find((p) => p.key === 'tv')).toMatchObject({ hidden: true });
+    expect(pieces.find((p) => p.key === 'stove')).toMatchObject({ x: 1.9, fixed: true });
+  });
+  it('says what finds no room and what nobody knows here', () => {
+    const big = roomTemplate('b', 'B', {
+      w: 6,
+      d: 6,
+      pieces: [standing('bed', 'bed', { w: 2, d: 2 }), standing('x', 'mystery-thing', { own: true, x: 2 })],
+    });
+    const { left } = useRoomTemplate(big, [], { ...space, w: 1.5, d: 1.5 }, free);
+    expect(left.map((l) => l.why).sort()).toEqual(expect.arrayContaining(['room']));
+    expect(useRoomTemplate(big, [], { ...space, w: 6, d: 6 }, free).left).toEqual([{ name: expect.any(String), why: 'world' }]);
+  });
+  it('leaves out what would stand in the chimney', () => {
+    const now = [standing('chimney', 'fireplace', { fixed: true, x: -1.4, z: -1.7 })];
+    expect(useRoomTemplate(t, now, space, free).left).toEqual([{ name: 'Bookcase', why: 'room' }]);
+  });
+});
+
+describe('in the life itself', () => {
+  const begin = (setting: string, options: Record<string, unknown> = {}) => {
+    const { content } = loadMods(BUNDLED_MODS, setting === 'city' ? DEFAULT_MODS : modsForSetting(BUNDLED_MODS, setting, DEFAULT_MODS, DEFAULT_MODS));
+    const sc = content.scenarios.all().find((s) => content.scenarios.ownerOf(s.id) === setting)!;
+    const game = Game.create(content, setting === 'city' ? 'city.new-in-town' : sc.id, {
+      seed: 7,
+      player: { name: 'Alex', pronouns: 'they', age: 25 },
+      options: { 'home.arrange-where': 'anywhere', ...options } as never,
+    });
+    session.game = game;
+    const ctrl = new WorldController(game);
+    const state = new RoomArrangeState();
+    state.update(ctrl);
+    return { game, ctrl, state };
+  };
+  afterEach(() => void (session.game = null));
+
+  it('shows one total, can leave gaps, and is saved as it is shown', () => {
+    const { game, ctrl, state } = begin('city');
+    game.setStats(game.player.id, { money: 9000 });
+    expect(state.start()).toBeNull();
+    const before = state.pieces.length;
+    state.use(roomStartersOf(game.content).find((t) => t.id === 'quiet-bedroom')!);
+    const { total } = state.bill!;
+    expect(total).toBeGreaterThan(0);
+    const whole = state.pieces.filter((p) => !p.hidden).length;
+    state.leaveGaps();
+    expect(state.bill!.total).toBe(0);
+    expect(state.pieces.filter((p) => !p.hidden).length).toBeLessThan(whole);
+    state.undo();
+    expect(state.bill!.total).toBe(total);
+    const { place, room } = state;
+    expect(state.done()).toBe(true);
+    expect(game.stat(game.player.id, 'money')).toBe(9000 - total);
+    expect(roomLayout(game.world, place, room)!.pieces.some((p) => p.of === 'bed' || p.own)).toBe(true);
+    expect(Game.replay(game.content, game.log).world.flags.roomLayouts).toEqual(game.world.flags.roomLayouts);
+    ctrl.syncFromGame(false);
+    state.update(ctrl);
+    state.start();
+    // And kept from there, it is the same room again, for nothing.
+    const kept = state.template('again', 'Again')!;
+    state.use(kept);
+    expect(state.bill!.total).toBe(0);
+    expect(before).toBeGreaterThan(0);
+    state.cancel();
+  });
+
+  it.each(['aldermere', 'city'])('every starter room can be used in %s', (setting) => {
+    const { game, state } = begin(setting);
+    expect(state.start()).toBeNull();
+    for (const t of ROOM_STARTERS) {
+      state.use(t);
+      expect(state.bill!.unknown, t.id).toEqual([]);
+      expect(
+        state.pieces.every((p) => (Number.isFinite(p.h) && p.h > 0) || p.hidden),
+        t.id,
+      ).toBe(true);
+      state.undo();
+    }
+    expect(supplyFor(game, state.place).tall('bed', 1.5, 2)).toBeGreaterThan(0.2);
+    state.cancel();
+    expect(roomFurniture(game, state.place).filter((f) => f.key)).toEqual([]);
+  });
+});

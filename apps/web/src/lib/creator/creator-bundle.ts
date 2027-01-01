@@ -1,13 +1,14 @@
 // Unified `.lifesim-bundle.zip` & single-asset `.json` export/import pipeline.
 // Auto-detects LifeSim Creator Bundles, single Creator Assets, OC Passports, Building Blueprints,
 // World Packs, standalone ActivityGraphs, and `.glb`/`.vrm` meshes.
-import { BUILTIN_FURNITURE, FURNITURE_FORMAT, readFurnitureDesign, zipEntries } from '@lifesim/bundled';
+import { BUILTIN_FURNITURE, FURNITURE_FORMAT, readFurnitureDesign, readRoomTemplate, ROOM_FORMAT, zipEntries } from '@lifesim/bundled';
 import { parseCharacterCard, type CharacterCard } from '@lifesim/engine';
 import { customAssetOverrides, makeOverrideSlotKey, validateAndNormalizeGlb } from '../export/asset-importer';
 import { BUILDING_BLUEPRINT_FORMAT } from '../export/asset-catalog-exporter';
 import { validateActivityGraph, type ActivityGraph } from '../rig3d/choreography';
 import { createZipBlob, type ZipInputFile } from '../rig3d/zip-store';
 import { copyOf, libraryDraft } from './furniture-edit';
+import { keepRoom } from './room-files';
 import { creatorLibrary, type CreatorAssetKind, type CreatorAssetRecord } from './creator-library';
 
 export const CREATOR_BUNDLE_FORMAT = 'lifesim-creator-bundle' as const;
@@ -108,6 +109,12 @@ function importParsedJsonObject(filename: string, obj: Record<string, unknown>, 
       out.errors.push(`${filename}: invalid creator asset record.`);
       return;
     }
+    // What is in a room is checked, whichever way it comes in.
+    const room = rec.kind === 'room' ? readRoomTemplate(rec.payload).template : null;
+    if (rec.kind === 'room' && !room) {
+      out.errors.push(`${filename}: this is not a room.`);
+      return;
+    }
     const saved = creatorLibrary.save({
       id: rec.id,
       kind: rec.kind,
@@ -118,7 +125,7 @@ function importParsedJsonObject(filename: string, obj: Record<string, unknown>, 
       author: rec.author,
       enabled: rec.enabled !== false,
       adultOnly: rec.adultOnly === true,
-      payload: rec.payload,
+      payload: room ? (room as unknown as Record<string, unknown>) : rec.payload,
       customSlotKey: rec.customSlotKey,
       thumbnailDataUrl: rec.thumbnailDataUrl,
     });
@@ -166,6 +173,18 @@ function importParsedJsonObject(filename: string, obj: Record<string, unknown>, 
     const saved = creatorLibrary.save(libraryDraft(own && !same ? copyOf(design) : design, BUILTIN_FURNITURE));
     out.imported.push(saved);
     out.notes.push([`Imported furniture: ${saved.name}`, ...notes].join('. '));
+    return;
+  }
+
+  if (obj.format === ROOM_FORMAT) {
+    const { template, notes } = readRoomTemplate(obj);
+    if (!template) {
+      out.errors.push(`${filename}: ${notes.join(' ')}`);
+      return;
+    }
+    const saved = keepRoom(template);
+    out.imported.push(saved);
+    out.notes.push([`Imported room: ${saved.name}`, ...notes].join('. '));
     return;
   }
 

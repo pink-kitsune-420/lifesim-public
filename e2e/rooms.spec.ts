@@ -104,3 +104,53 @@ test('a room is arranged on the plan and in the world, and stays that way', asyn
   expect(await where()).toEqual(before);
   expect(errors).toEqual([]);
 });
+
+// A whole room at once: one's own kept in My Library, a ready one put in its place, and one from a file.
+test('a room is kept, and another one set up in its place', async ({ page }) => {
+  test.slow();
+  const errors = watchErrors(page);
+  const shot = (name: string) => page.screenshot({ path: `test-results/screens/rooms-${name}-${test.info().project.name}.png` });
+  await page.addInitScript(() => localStorage.setItem('lifesim.worldViewMode.v1', 'top-down'));
+  await page.goto('/');
+  await startLife(page);
+  await expect(page.getByRole('button', { name: 'Your flat' }).first()).toBeVisible({ timeout: 30_000 });
+  await page.getByRole('button', { name: 'Your flat' }).first().click();
+  await page.getByTestId('place-arrange').click();
+  const hud = page.getByTestId('arrange-hud');
+  const rooms = page.getByTestId('arrange-rooms');
+  await hud.getByRole('button', { name: 'Rooms', exact: true }).click();
+  await rooms.getByLabel('Name for this room').fill('My first flat');
+  await rooms.getByRole('button', { name: 'Save this room' }).click();
+  await expect(rooms.getByRole('status')).toHaveText('My first flat is in My Library.');
+  await expect(rooms.getByRole('button', { name: /^My first flat/ })).toBeVisible();
+  await shot('choose');
+
+  const down = page.waitForEvent('download');
+  await rooms.getByRole('button', { name: 'Download My first flat' }).click();
+  const file = await down;
+  expect(file.suggestedFilename()).toBe('my-first-flat.lifesim-room.json');
+  const path = await file.path();
+
+  await rooms.getByRole('button', { name: /^Quiet bedroom/ }).click();
+  await expect(hud).toContainText('Quiet bedroom is set up.');
+  const bill = page.getByTestId('arrange-bill');
+  await expect(bill).toContainText('Together');
+  await shot('template');
+  await bill.getByRole('button', { name: 'Leave these out' }).click();
+  await expect(bill).toHaveCount(0);
+
+  // The file brings the first room back, for nothing.
+  await rooms.getByRole('button', { name: 'Remove My first flat from My Library' }).click();
+  await expect(rooms.getByRole('button', { name: /^My first flat/ })).toHaveCount(0);
+  await page.getByTestId('room-file').setInputFiles({
+    name: 'my-first-flat.lifesim-room.json',
+    mimeType: 'application/json',
+    buffer: (await import('node:fs')).readFileSync(path),
+  });
+  await expect(rooms.getByRole('status')).toContainText('Imported room: My first flat');
+  await rooms.getByRole('button', { name: /^My first flat/ }).click();
+  await expect(bill).toHaveCount(0);
+  await hud.getByRole('button', { name: /^Done/ }).click();
+  await expect(hud).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

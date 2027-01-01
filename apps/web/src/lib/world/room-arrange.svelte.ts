@@ -4,7 +4,14 @@ import {
   cleanTurn,
   currentRoomOf,
   freeKey,
+  furnitureDefOf,
   groundPiles,
+  keepable,
+  ownedDesigns,
+  roomTemplate,
+  worldKitOf,
+  type FurnitureDef,
+  type RoomTemplate,
   ROOM_LIMITS,
   roomLayout,
   toPiece,
@@ -21,7 +28,6 @@ import { session } from '../session.svelte';
 import { plainPiece, setDraft, type PileOn, type Pose, type RoomDraft, type StandingPiece } from './arranged-room';
 import {
   atHeight,
-  copyOf,
   freeFor,
   keepInside,
   movedWith,
@@ -32,6 +38,8 @@ import {
   type ArrangeWarning,
   type Ray,
 } from './room-arrange';
+import { supplyFor } from './room-addables';
+import { anotherOne, useRoomTemplate } from './room-template-use';
 import { computeWalkMoveVector } from './walk-input';
 import type { WorldController } from './world-controller';
 
@@ -66,6 +74,7 @@ export class RoomArrangeState {
   snap = $state(true);
   plan = $state(false);
   adding = $state(false);
+  choosing = $state(false);
   notice = $state<string | null>(null);
   warnings = $state.raw<readonly ArrangeWarning[]>([]);
   bill = $state.raw<ArrangeBill | null>(null);
@@ -80,6 +89,8 @@ export class RoomArrangeState {
   /** There is a room here to arrange, and a view that can show it. */
   ready = $state(false);
 
+  /** What kind of room it is. */
+  kind = '';
   place = '';
   room = '';
   private world: World | null = null;
@@ -148,6 +159,7 @@ export class RoomArrangeState {
     if (no || !game || !now) return (this.notice = no);
     this.world = game.world;
     [this.place, this.room, this.name] = [now.place, now.room, now.name];
+    this.kind = now.kind;
     this.mid = now.mid;
     this.here = true;
     this.space = { w: now.w, d: now.d, inset: now.inset, doors: now.doors };
@@ -175,7 +187,7 @@ export class RoomArrangeState {
       this.piles.set(pile.id, { piece: under.key, ...toPiece(under, x, z), turn: (thing.yawRad * 180) / Math.PI - under.turn, y: thing.y });
     }
     this.active = true;
-    this.adding = this.plan = false;
+    this.adding = this.choosing = this.plan = false;
     this.selected = null;
     this.pose = null;
     this.notice = null;
@@ -327,7 +339,7 @@ export class RoomArrangeState {
     const it = this.chosen;
     if (!it || it.hidden) return;
     if (this.pieces.length >= ROOM_LIMITS.pieces) return void (this.notice = 'This room is full.');
-    const one = copyOf(it, this.pieces, this.space);
+    const one = anotherOne(it, this.pieces, this.space, supplyFor(session.game!, this.place));
     this.change([...this.pieces, one], one.key);
   }
   /** Out of the room. What is the room's own can be put back; one's own goes back into storage. */
@@ -348,6 +360,60 @@ export class RoomArrangeState {
     const at = it.wall ? keepInside(up, this.space) : freeFor({ w: it.w, d: it.d }, others, this.space, it);
     this.change([...others, { ...up, ...at, h: size }], key);
   }
+  // ---------------------------------------------------------------------------------------------- whole rooms
+
+  /** This room as it stands now, to keep. Null when there is nothing in it. */
+  template(id: string, name: string): RoomTemplate | null {
+    const { game } = session;
+    if (!game || !keepable(this.pieces).length) return null;
+    const supply = supplyFor(game, this.place);
+    const own = this.pieces.filter((p) => p.own && !p.hidden);
+    return roomTemplate(id, name, this.layout(), {
+      ...(this.kind ? { use: this.kind } : {}),
+      kits: [worldKitOf(game.world)?.id ?? 'modern'],
+      shapes: Object.fromEntries(
+        own.flatMap((p) => (supply.thing(p.of) ? [[p.of, supply.thing(p.of)!.shape]] : [])).filter(([, s]) => s !== 'design'),
+      ),
+      designs: own.flatMap(
+        (p) => this.extra.get(p.of) ?? ownedDesigns(game.world)[p.of]?.design ?? furnitureDefOf<FurnitureDef>(game, p.of)?.design ?? [],
+      ),
+    });
+  }
+  /** Put a saved room in this one. Nothing is bought until they are done. */
+  use(t: RoomTemplate): void {
+    const { game } = session;
+    if (!game) return;
+    const used = useRoomTemplate(t, this.pieces, this.space, supplyFor(game, this.place));
+    for (const d of used.designs) if (!furnitureDefOf(game, d.id)) this.extra.set(d.id, d);
+    this.change(used.pieces, null);
+    const say = (why: 'room' | 'world') => {
+      const names = [...new Set(used.left.filter((l) => l.why === why).map((l) => l.name))];
+      return names.length > 5 ? `${names.slice(0, 5).join(', ')} and ${names.length - 5} more` : names.join(', ');
+    };
+    const [tight, strange] = [say('room'), say('world')];
+    this.notice = [`${t.name} is set up.`, tight && `No room for: ${tight}.`, strange && `Not known in this world: ${strange}.`]
+      .filter(Boolean)
+      .join(' ');
+  }
+  /** Leave a gap wherever something would have to be paid for. */
+  leaveGaps(): void {
+    const over = new Map((this.bill?.lines ?? []).filter((l) => l.each > 0 && l.more > l.fetched).map((l) => [l.id, l.more - l.fetched]));
+    if (!over.size) return;
+    const was = new Set(this.first.map((p) => p.key));
+    const gone = new Set<string>();
+    // What has just come in first, and the last of it.
+    for (const p of [...this.pieces].reverse().sort((a, b) => Number(was.has(a.key)) - Number(was.has(b.key)))) {
+      const n = over.get(p.of) ?? 0;
+      if (!p.own || p.hidden || n <= 0) continue;
+      over.set(p.of, n - 1);
+      gone.add(p.key);
+    }
+    this.change(
+      this.pieces.filter((p) => !gone.has(p.key)),
+      null,
+    );
+  }
+
   add(a: Addable): void {
     if (this.pieces.length >= ROOM_LIMITS.pieces) return void (this.notice = 'This room is full.');
     if (a.design) this.extra.set(a.id, a.design);

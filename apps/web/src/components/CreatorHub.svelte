@@ -653,7 +653,7 @@
           <div class="hub-lib-bar">
             <input type="search" placeholder="Search My Library…" bind:value={libQuery} />
             <div class="hub-pills">
-              {#each [['all', 'All'], ['character', 'Characters'], ['animation', 'Animations'], ['prop', 'Props'], ['building', 'Buildings'], ['world', 'Worlds']] as [k, label]}
+              {#each [['all', 'All'], ['character', 'Characters'], ['animation', 'Animations'], ['prop', 'Props'], ['room', 'Rooms'], ['building', 'Buildings'], ['world', 'Worlds']] as [k, label]}
                 <button type="button" class:active={libFilter === k} onclick={() => (libFilter = k as CreatorAssetKind | 'all')}>
                   {label}
                 </button>

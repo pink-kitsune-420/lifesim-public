@@ -1,7 +1,10 @@
 <script lang="ts">
-  import { furnitureBookOf } from '@lifesim/bundled';
+  import { furnitureBookOf, roomStartersOf, worldKitOf, type RoomTemplate } from '@lifesim/bundled';
   import { money } from '@lifesim/engine';
   import { onDestroy } from 'svelte';
+  import { importCreatorFile } from '../../lib/creator/creator-bundle';
+  import { keepRoom, newRoomId, roomFile, roomOfRecord } from '../../lib/creator/room-files';
+  import { triggerBlobDownload } from '../../lib/export/scene-exporter';
   import { creatorLibrary } from '../../lib/creator/creator-library';
   import { designOfRecord } from '../../lib/creator/furniture-edit';
   import { session } from '../../lib/session.svelte';
@@ -12,11 +15,58 @@
   // Arranging the room you are in: drag things about in the world or on the floor plan, and save it all at once.
   const it = $derived(arranger.chosen);
   const total = $derived(arranger.bill?.total ?? 0);
+  const toBuy = $derived(
+    (arranger.bill?.lines ?? [])
+      .filter((l) => l.each && l.more > l.fetched)
+      .map((l) => (l.more - l.fetched > 1 ? `${l.more - l.fetched} × ${l.label}` : l.label))
+      .join(', '),
+  );
+  const saveFile = (t: RoomTemplate) => {
+    const { blob, filename } = roomFile(t);
+    triggerBlobDownload(blob, filename);
+  };
   let sure = $state(false);
   let find = $state('');
   let libTick = $state(0);
   void creatorLibrary.hydrate().then(() => libTick++);
   onDestroy(creatorLibrary.subscribe(() => libTick++));
+  const rooms = $derived.by(() => {
+    libTick;
+    const { game } = session;
+    if (!arranger.choosing || !game) return [];
+    const book = furnitureBookOf(game.content);
+    const kit = worldKitOf(game.world)?.id ?? 'modern';
+    const mine = creatorLibrary.byKind('room').flatMap((r) => {
+      const t = roomOfRecord(r, book);
+      return t ? [{ t, rec: r.id }] : [];
+    });
+    const fits = (t: RoomTemplate) => Number(!t.kits?.length || t.kits.includes(kit)) + Number(t.use === arranger.kind);
+    const ready = roomStartersOf(game.content)
+      .filter((t) => !t.kits?.length || t.kits.includes(kit))
+      .map((t) => ({ t, rec: '' }));
+    return [
+      { id: 'mine', title: 'My rooms', items: mine },
+      { id: 'ready', title: 'Rooms to start from', items: ready.sort((a, b) => fits(b.t) - fits(a.t)) },
+    ].filter((g) => g.items.length);
+  });
+  let keepAs = $state('');
+  let kept = $state('');
+  let fileInput = $state<HTMLInputElement>();
+  function keep() {
+    const name = keepAs.trim() || arranger.name;
+    const t = arranger.template(newRoomId(name), name);
+    if (!t) return void (kept = 'There is nothing in this room to keep.');
+    keepRoom(t);
+    kept = `${t.name} is in My Library.`;
+    keepAs = '';
+  }
+  async function open(files: FileList | null | undefined) {
+    const file = files?.[0];
+    if (!file) return;
+    const res = await importCreatorFile(file.name, await file.arrayBuffer());
+    kept = res.notes[0] ?? res.errors[0] ?? '';
+    if (fileInput) fileInput.value = '';
+  }
   const groups = $derived.by(() => {
     libTick;
     session.version;
@@ -46,8 +96,21 @@
   <div class="row head">
     <strong class="title">Arrange {arranger.name}</strong>
     <div class="tools edit">
-      <button type="button" aria-pressed={arranger.adding} class:active={arranger.adding} onclick={() => (arranger.adding = !arranger.adding)}>
+      <button
+        type="button"
+        aria-pressed={arranger.adding}
+        class:active={arranger.adding}
+        onclick={() => ((arranger.adding = !arranger.adding), (arranger.choosing = false))}
+      >
         Add
+      </button>
+      <button
+        type="button"
+        aria-pressed={arranger.choosing}
+        class:active={arranger.choosing}
+        onclick={() => ((arranger.choosing = !arranger.choosing), (arranger.adding = false), (kept = ''))}
+      >
+        Rooms
       </button>
       <button type="button" aria-pressed={arranger.plan} class:active={arranger.plan} onclick={() => (arranger.plan = !arranger.plan)}>
         Floor plan
@@ -90,6 +153,51 @@
     </div>
   {/if}
 
+  {#if arranger.choosing}
+    <div class="add" data-testid="arrange-rooms">
+      <div class="row">
+        <input class="keep" type="text" maxlength="80" placeholder={arranger.name} aria-label="Name for this room" bind:value={keepAs} />
+        <button type="button" onclick={keep}>Save this room</button>
+        <button type="button" onclick={() => fileInput?.click()}>Open a file</button>
+        <input hidden type="file" accept=".json,.zip" bind:this={fileInput} data-testid="room-file" onchange={() => void open(fileInput?.files)} />
+      </div>
+      {#if kept}<p class="muted" role="status">{kept}</p>{/if}
+      {#each rooms as g (g.id)}
+        <h4>{g.title}</h4>
+        <div class="items">
+          {#each g.items as { t, rec } (rec || t.id)}
+            <div class="room">
+              <button type="button" class="item" title={t.description} onclick={() => arranger.use(t)}>
+                <svg viewBox="{-t.layout.w / 2 - 0.1} {-t.layout.d / 2 - 0.1} {t.layout.w + 0.2} {t.layout.d + 0.2}" aria-hidden="true">
+                  <rect class="floor" x={-t.layout.w / 2} y={-t.layout.d / 2} width={t.layout.w} height={t.layout.d} />
+                  {#each t.layout.pieces as p (p.key)}
+                    <rect
+                      class:flat={p.of === 'rug'}
+                      x={-p.w / 2}
+                      y={-Math.max(0.08, p.d) / 2}
+                      width={p.w}
+                      height={Math.max(0.08, p.d)}
+                      rx="0.06"
+                      transform="translate({p.x} {p.z}) rotate({-p.turn})"
+                    />
+                  {/each}
+                </svg>
+                <span>{t.name}</span>
+                <small>{t.layout.w.toFixed(1)} × {t.layout.d.toFixed(1)} m</small>
+              </button>
+              {#if rec}
+                <div class="row">
+                  <button type="button" aria-label="Download {t.name}" onclick={() => saveFile(t)}>File</button>
+                  <button type="button" aria-label="Remove {t.name} from My Library" onclick={() => creatorLibrary.remove(rec)}>Remove</button>
+                </div>
+              {/if}
+            </div>
+          {/each}
+        </div>
+      {/each}
+    </div>
+  {/if}
+
   {#if arranger.plan}<RoomPlan />{/if}
 
   {#if it}
@@ -111,6 +219,13 @@
       {#each arranger.away as p (p.key)}<button type="button" class="chip" title="Put it back" onclick={() => arranger.putBack(p.key)}>
           {p.label} ↩
         </button>{/each}
+    </div>
+  {/if}
+
+  {#if total}
+    <div class="row" data-testid="arrange-bill">
+      <span>To buy: {toBuy}. Together {money(total)}.</span>
+      <button type="button" onclick={() => arranger.leaveGaps()}>Leave these out</button>
     </div>
   {/if}
 
@@ -171,8 +286,10 @@
     max-height: 32vh;
     overflow: auto;
   }
-  .add input {
+  .add input[type='search'] {
     width: 100%;
+  }
+  .add input {
     padding: 0.3rem 0.5rem;
     border: 1px solid var(--line);
     border-radius: 7px;
@@ -183,6 +300,30 @@
     margin: 0.5rem 0 0.25rem;
     font-size: 0.78rem;
     color: var(--muted);
+  }
+  .keep {
+    flex: 1;
+    min-width: 8rem;
+  }
+  .room {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+  .item svg {
+    width: 100%;
+    height: 4.6rem;
+  }
+  .item rect {
+    fill: #94a3b8;
+  }
+  .item rect.floor {
+    fill: var(--sunken);
+    stroke: var(--line);
+    stroke-width: 0.05;
+  }
+  .item rect.flat {
+    fill: #475569;
   }
   .items {
     display: grid;

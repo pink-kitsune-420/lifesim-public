@@ -34,6 +34,8 @@ import { registerScaleTraditions, setCharacterStature } from './occupant-scale';
 export * from './occupant-scale';
 export * from './furniture-design';
 export * from './room-arrangement';
+import { ROOM_STARTERS, type RoomTemplate } from './room-template';
+export * from './room-template';
 import { readCharacterStyle, registerCastStyles, setCharacterStyle } from './cast-style';
 export * from './cast-style';
 import { registerSandboxRules, sandboxRulesOf } from './sandbox-rules';
@@ -899,6 +901,8 @@ export const coreLife: ModDefinition = {
     for (const def of FURNITURE_PARTS) furnitureParts.add(def);
     const furnitureMaterials = api.defineRegistry<FurnitureMaterialDef>('furniture-materials');
     for (const def of FURNITURE_MATERIALS) furnitureMaterials.add(def);
+    const roomTemplates = api.defineRegistry<RoomTemplate>('room-templates');
+    for (const t of ROOM_STARTERS) roomTemplates.add(t);
     const furnitureStarters = api.defineRegistry<FurnitureStarterDef>('furniture-starters');
     for (const def of FURNITURE_STARTERS) furnitureStarters.add(def);
     api.defineRegistry<EquipmentDef>('equipment');

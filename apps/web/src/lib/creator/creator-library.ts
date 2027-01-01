@@ -8,7 +8,7 @@ import { registerActivityGraph, unregisterActivityGraphsByOwner, validateActivit
 import { registerRig3DAnimationHook, unregisterRig3DAnimationHook } from '../rig3d/mod-hooks';
 import type { BodyAnimationId } from '../rig3d/rig3d-types';
 
-export type CreatorAssetKind = 'character' | 'animation' | 'prop' | 'building' | 'world';
+export type CreatorAssetKind = 'character' | 'animation' | 'prop' | 'room' | 'building' | 'world';
 
 export interface CreatorPropPayload {
   baseCatalogId?: string;
@@ -142,7 +142,7 @@ function sanitizeRecord(raw: unknown): CreatorAssetRecord | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const o = raw as Record<string, unknown>;
   const kind = o.kind;
-  if (kind !== 'character' && kind !== 'animation' && kind !== 'prop' && kind !== 'building' && kind !== 'world') return null;
+  if (kind !== 'character' && kind !== 'animation' && kind !== 'prop' && kind !== 'room' && kind !== 'building' && kind !== 'world') return null;
   const id = typeof o.id === 'string' && o.id.trim() ? o.id.trim().slice(0, 96) : '';
   const name = typeof o.name === 'string' && o.name.trim() ? o.name.trim().slice(0, 80) : '';
   if (!id || !name) return null;

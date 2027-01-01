@@ -41,6 +41,8 @@ import {
   type FurnitureMaterialDef,
   type FurniturePartDef,
   type FurnitureStarterDef,
+  type RoomTemplate,
+  readRoomTemplate,
 } from '@lifesim/mod-core-life';
 import { registerFurniture, type FurnitureDef } from '@lifesim/mod-home';
 import { registerGarment, type OutfitDef } from '@lifesim/mod-style';
@@ -62,6 +64,7 @@ export interface PackCatalog {
   furnitureParts: FurniturePartDef[];
   furnitureMaterials: FurnitureMaterialDef[];
   furnitureStarters: FurnitureStarterDef[];
+  roomTemplates: RoomTemplate[];
   vehicles: VehicleDef[];
   attributes: StatDef[];
   conditions: ConditionDef[];
@@ -368,7 +371,15 @@ export function readPackCatalog(json: Raw, ownId: OwnIdFn, unique: UniqueFn, err
     for (const what of notes) err(`${where}.design`, what);
     return design ? [{ id, label, words: strings(raw.words, `${where}.words`, err), design: { ...design, id, name: label || design.name } }] : [];
   });
-  if (furnitureParts.length || furnitureMaterials.length || furnitureStarters.length) requires['core-life'] ??= '^0.3.0';
+  const roomTemplates = list(json.roomTemplates, 'roomTemplates', err).flatMap((raw, i) => {
+    const where = `roomTemplates[${i}]`;
+    const id = ownId(where, raw.id);
+    unique(where, id);
+    const { template, notes } = readRoomTemplate({ ...raw, id }, book);
+    for (const what of notes) err(where, what);
+    return template ? [template] : [];
+  });
+  if (furnitureParts.length || furnitureMaterials.length || furnitureStarters.length || roomTemplates.length) requires['core-life'] ??= '^0.3.0';
 
   const furniture = list(json.furniture, 'furniture', err).map((raw, i) => {
     const where = `furniture[${i}]`;
@@ -801,6 +812,7 @@ export function readPackCatalog(json: Raw, ownId: OwnIdFn, unique: UniqueFn, err
     furnitureParts,
     furnitureMaterials,
     furnitureStarters,
+    roomTemplates,
     vehicles,
     attributes,
     conditions,
@@ -830,6 +842,7 @@ export function registerPackCatalog(api: ModApi, catalog: PackCatalog): void {
   for (const def of catalog.furnitureParts ?? []) api.registry<FurniturePartDef>('furniture-parts').add(def);
   for (const def of catalog.furnitureMaterials ?? []) api.registry<FurnitureMaterialDef>('furniture-materials').add(def);
   for (const def of catalog.furnitureStarters ?? []) api.registry<FurnitureStarterDef>('furniture-starters').add(def);
+  for (const def of catalog.roomTemplates ?? []) api.registry<RoomTemplate>('room-templates').add(def);
   for (const f of catalog.furniture) {
     const { label, price, description, ...def } = f;
     registerFurniture(api, def, label, price, description);
