@@ -140,6 +140,54 @@ function layered(parts: readonly PropPart[]): PropPart[] {
   });
 }
 
+const AXES = ['x', 'y', 'z'] as const;
+/**
+ * Boxes in one thing often share a side: the foot of a sofa and its arm, a frame and its wall. The game draws whichever came
+ * first; elsewhere the two fight and show up black. So the later one is half a millimetre further in.
+ */
+function apart(parts: readonly PropPart[]): readonly PropPart[] {
+  type Box = Record<(typeof AXES)[number], [number, number]>;
+  const STEP = 0.0005;
+  // By where a side lies: which way it faces, and how far along, in steps.
+  const sides = new Map<string, Box[]>();
+  return parts.map((p) => {
+    if (p.s !== 'box' || p.yaw || p.lean || p.top || p.smoke) return p;
+    const box: Box = { x: [p.x - p.w / 2, p.x + p.w / 2], y: [p.y, p.y + p.h], z: [p.z - p.d / 2, p.z + p.d / 2] };
+    let moved = false;
+    AXES.forEach((axis, i) => {
+      const [u, v] = [AXES[(i + 1) % 3]!, AXES[(i + 2) % 3]!];
+      for (const end of [0, 1] as const) {
+        const at = (cell: number) => sides.get(`${axis}${end}${cell}`) ?? [];
+        const taken = () => {
+          const cell = Math.round(box[axis][end] / STEP);
+          return [cell - 1, cell, cell + 1].some((c) =>
+            at(c).some(
+              (o) =>
+                Math.abs(o[axis][end] - box[axis][end]) < STEP * 0.6 &&
+                [u, v].every((k) => Math.min(o[k][1], box[k][1]) - Math.max(o[k][0], box[k][0]) > 0.001),
+            ),
+          );
+        };
+        // Thin things stay as thick as they are.
+        for (let n = 0; n < 8 && box[axis][1] - box[axis][0] > 0.004 && taken(); n++) {
+          box[axis][end] += end ? -STEP : STEP;
+          moved = true;
+        }
+      }
+    });
+    for (const axis of AXES)
+      for (const end of [0, 1] as const) {
+        const key = `${axis}${end}${Math.round(box[axis][end] / STEP)}`;
+        const there = sides.get(key);
+        if (there) there.push(box);
+        else sides.set(key, [box]);
+      }
+    if (!moved) return p;
+    const [w, h, d] = AXES.map((k) => box[k][1] - box[k][0]) as [number, number, number];
+    return { ...p, x: box.x[0] + w / 2, y: box.y[0], z: box.z[0] + d / 2, w, h, d };
+  });
+}
+
 /** Which pieces one placed thing is made of, and what they are called. */
 export function piecesOf(item: PlacedParts, sort?: PieceSort): Plan[] {
   const kind = item.kind ?? '';
@@ -160,7 +208,7 @@ export function piecesOf(item: PlacedParts, sort?: PieceSort): Plan[] {
       half.x = Math.max(half.x, Math.abs(p.x));
       half.z = Math.max(half.z, Math.abs(p.z));
     }
-  for (const p of ground ? layered(item.parts) : item.parts) {
+  for (const p of ground ? layered(item.parts) : apart(item.parts)) {
     if (p.smoke) continue;
     const called = p.of
       ? plainName(p.of.name)

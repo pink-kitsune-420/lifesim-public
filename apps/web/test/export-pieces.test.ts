@@ -17,7 +17,7 @@ import { BUILDING_BLUEPRINT_FORMAT } from '../src/lib/export/asset-catalog-expor
 import { parseCreatorImportFile } from '../src/lib/export/asset-importer';
 import { ExportMaterials, laySurface } from '../src/lib/export/export-materials';
 import { buildExportSceneRoot, exportSceneToStl } from '../src/lib/export/scene-exporter';
-import { splitParts } from '../src/lib/export/split-parts';
+import { piecesOf, splitParts } from '../src/lib/export/split-parts';
 import { bakeTile, tileSize } from '../src/lib/export/surface-tiles';
 import { bookOf, houseObjects } from '../src/lib/world/house-scene';
 import { buildPartsMesh, createWorldMaterials, standInFor, type PlacedParts } from '../src/lib/world/prop-mesh';
@@ -108,6 +108,16 @@ describe('taking a mesh apart', () => {
     expect(box.min.y).toBeCloseTo(0, 2);
     expect(box.max.x - box.min.x).toBeGreaterThan(1.3);
     expect(box.max.x - box.min.x).toBeLessThan(1.6);
+  });
+
+  it('lets no two boxes fight over the same side, and keeps the thing its size', () => {
+    const box = (x: number, w: number, c: string) => ({ s: 'box' as const, x, y: 0, z: 0, w, h: 0.5, d: 0.8, c });
+    const [piece] = piecesOf({ kind: 'sofa', x: 0, y: 0, z: 0, parts: [box(0, 2, '#446688'), box(0.9, 0.2, '#224466'), box(0.9, 0.2, '#001122')] });
+    const fronts = piece!.parts.map((p) => p.z + p.d / 2);
+    expect(fronts[0]).toBeCloseTo(0.4, 6);
+    expect(fronts[0]! - fronts[1]!).toBeCloseTo(0.0005, 6);
+    expect(fronts[1]! - fronts[2]!).toBeCloseTo(0.0005, 6);
+    expect(Math.max(...piece!.parts.map((p) => p.x + p.w / 2))).toBeCloseTo(1, 6);
   });
 
   it('takes along all of it, however little of it is being drawn', () => {
