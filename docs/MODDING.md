@@ -414,6 +414,46 @@ writes these for you: **Export… → LifeSim pack** gives a file you can share 
 - A piece stands at its real size. Where there is no floor for it, the furnish screen says how much it needs.
 - A piece somebody puts in their home is copied into that life's save, so it stays when the pack or library entry is gone.
 
+### Room templates
+
+`roomTemplates[]` adds ready rooms to **Arrange this room → Rooms**. A room somebody kept in the game is the same format, so the quickest way to make one is to
+arrange it, keep it and export it.
+
+```json
+{
+  "format": "lifesim-pack",
+  "id": "crystal-rooms",
+  "name": "Crystal rooms",
+  "version": "0.1.0",
+  "roomTemplates": [
+    {
+      "format": "lifesim-room",
+      "version": 1,
+      "id": "crystal-rooms.study",
+      "name": "Crystal study",
+      "description": "A desk by the wall and a chair to think in.",
+      "use": "living",
+      "kits": ["medieval"],
+      "layout": {
+        "w": 5,
+        "d": 4,
+        "pieces": [
+          { "key": "desk", "of": "desk", "x": 0, "z": -1.6, "turn": 0, "w": 1.3, "d": 0.62 },
+          { "key": "chair", "of": "chair", "x": 0, "z": -0.95, "turn": 180, "w": 0.46, "d": 0.46 }
+        ]
+      }
+    }
+  ]
+}
+```
+
+- `layout.w` and `layout.d` are the size of the room in metres. `x` and `z` count from its middle, and `turn` is in degrees: 0 faces +z, 90 faces +x.
+- `of` is a shape the game draws (`sofa`, `bed`, `table`). With `"own": true` it is an item or design by id, which people have to own, buy or make.
+  Put designs in `designs[]`, and say in `shapes` what a bought item is (`{ "my-pack.throne": "armchair" }`), so that worlds without it offer
+  something like it.
+- `y` is how far something is off the floor, and `wall` (`back`, `front`, `left` or `right`) what it hangs on.
+- `kits` only says which worlds it is shown in first. In a room of another size it is fitted, and what doesn't fit is named.
+
 ### The walkable world
 
 Every view draws one world that the engine keeps. A mod changes it through events and actions, never through a view.

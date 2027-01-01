@@ -294,6 +294,39 @@ With a closed, roofed room and a door, you can **move in**, and rent is a thing 
 plumbing has its water carried in. Rooms are found directly from the walls you built. You can change the drawing later and build on; existing unchanged
 pieces stay standing. **Settings → World** has **How long building takes** and **What building costs**.
 
+## Your rooms and furniture
+
+### Arranging a room
+
+Press the name of the place at the top of the picture and choose **Arrange this room**, or go there from the furnish screen. It works in every view and
+on a phone.
+
+- **Move** things by dragging them in the picture or on the **Floor plan**, where you can also type centimetres. The arrow keys move what you chose by 10 cm, or by 1 cm with Shift. Things
+  snap to walls and to each other; switch **Snap** off to put them anywhere.
+- **Turn** them by quarters (`R`) or by 15 degrees (`Shift+R`). **Copy** one, or **Put away** what you don't want to see. **Undo** and **Redo** go back and forth.
+- **Add** lists what you own, your own designs and what is in My Library.
+- It tells you when a door is blocked, when nobody can get to the bed or when two things stand in each other. You may leave it like that.
+- **Done** saves the room, **Cancel** changes nothing, and **Start over** lets the room arrange itself again. Rooms you never arrange look as they always did.
+
+What lies on a table goes along with it, and sitting, sleeping and cooking happen where the furniture stands now. Doors, stairs, pipes, radiators and
+fireplaces stay where they are.
+
+**Rooms** keeps the room you are in under a name, or sets up another: one of the ready ones, one of yours, or a `.lifesim-room.json` file. Where the room
+has another size, things keep their distance to the nearest wall, and whatever has no space is named. If furniture costs money in your world you see
+one total first, and can buy all of it or leave gaps.
+
+### Pushing and pulling
+
+Walk into furniture and keep going: it slides, if you are strong enough. A chair goes easily, a sofa creeps, and a full bookcase stays where it is and
+says what it weighs. Push near one end and it turns. Whatever is in the way gets shoved along, until a wall stops it. After leaning on something you can
+**Take hold** of it, and then pull it or steer it. **Let go** when it stands right.
+
+- Your strength counts, and how tired you are. So does what is stored inside. A friend who stands by it with nothing to do helps.
+- On a wet or icy floor things slide more easily, but so do your feet.
+- Nothing is pushed while somebody sits or lies on it, and nobody is pushed over.
+
+**Settings → World** has **Arrange rooms** (in your own places, or anywhere) and **Pushing furniture** (like real life, easy, or off).
+
 ## Things to do outdoors
 
 - **Farm.** Dig, sow, water, weed and harvest. Rain helps and neglect shows. *How fast things grow* runs from a week or two to as long as it really takes.

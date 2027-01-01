@@ -25,7 +25,18 @@ One unit is one metre. Furniture, walls, floors, roofs, doors and wheels are sep
 
 ### Building files
 
-**Building → LifeSim building** saves a `.lifesim-building.json`. Its `layout` lists what stands in the building: `name`, `kind`, `x`, `y`, `z` (the middle of its foot), `w`, `h`, `d`, `turns` (quarter turns), `roomId`, `floor` (0 is the ground floor) and `design`. In a house, positions are measured in metres from its middle, with `z` towards the south. `designs` holds the furniture among them that somebody made. Files without these two fields still open. LifeSim reads the layout but doesn't put the furniture back yet.
+**Building → LifeSim building** saves a `.lifesim-building.json`. Its `layout` lists what stands in the building: `name`, `kind`, `x`, `y`, `z` (the middle of its foot), `w`, `h`, `d`, `turns` (quarter turns), `roomId`, `floor` (0 is the ground floor) and `design`. In a house, positions are measured in metres from its middle, with `z` towards the south. `designs` holds the furniture among them that somebody made. Files without these two fields still open. `foot` says exactly where a piece stands on the floor (`x`, `z`, `w`, `d`, with `y` and `wall` for what hangs), also when it is turned by an odd angle.
+
+Open one with **Creator Hub → Import** or on the drawing board with **Open a building file**. House plans in a file are checked first. Then choose:
+
+- **Build it** makes it your drawing. You build it as usual, and its furniture waits until the house is finished.
+- **Ready now** puts it up at once, furnished. This is there when building costs nothing in that world.
+
+### Rooms
+
+A room you arranged can be kept: **Arrange this room → Rooms → Save this room**. It goes to **My Library**, and from there to a `.lifesim-room.json` with
+the designs in it. Import the file in the Creator Hub or in the same panel. In Scene Studio, **Props → Furnish the room as** uses a kept room as the set of a 3D scene.
+[Room templates](MODDING.md#room-templates) describes the format.
 
 ## Shared actions across body plans
 

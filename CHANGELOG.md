@@ -6,6 +6,15 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+- **Arrange your rooms.** Move, turn, copy and put away furniture in the world itself or on a floor plan, to the centimetre, with undo, in every view and on a phone. Press the name of the place to start. Rooms you don't touch stay as they were.
+- **Push and pull furniture.** Walk into it and keep going, or take hold of it. Weight, strength, what is stored inside and a wet floor all count, and things shove each other along. Runs on a small physics engine of our own that costs nothing while everything stands still.
+- **Keep a room and use it again**, in another home, another life or as a file to share. Comes with ready rooms for modern, medieval and space worlds; packs can add more. You see what is missing and what it costs before anything is bought.
+- **Building files can be built.** Open one and build it as usual, or have it stand there at once, furnished, where building is free.
+- Use a kept room as the set of a 3D scene in Scene Studio.
+- Furniture bought in a shop now also shows in the town homes you walk into, and you can own more than one of a kind.
+- Two new world settings: **Arrange rooms** (your own places, or anywhere) and **Pushing furniture** (like real life, easy, or off).
+- Fixed the whole life being saved at every step inside a walk-in home. Being at home now takes far less of your computer.
+- Fixed blocked drains that could only be cleared from the first room of a sewer.
 - Added the **LifeSim Wiki**: every world, place, job, item and recipe on searchable pages beside the game, linked to each other and made from the game's own data at every build. Pick a world to see only what is there. Spoilers stay covered until you ask. Open it from the title screen.
 - Exports now look like the game. Brick, stone, roof tiles and paving, and the wood, cloth and leather of furniture you built, leave as real textures, measured in metres, where there used to be flat colours.
 - Rooms, streets, buildings and vehicles now export as separate, named pieces in folders ("Sofa", "Ground floor - north wall", "Wheel front left"), each standing at its own foot, where a whole room used to be one mesh.
