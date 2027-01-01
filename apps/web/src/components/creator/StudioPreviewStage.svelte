@@ -1,17 +1,27 @@
 <script lang="ts">
   import * as THREE from 'three';
   import { onDestroy, onMount } from 'svelte';
-  import { BUILTIN_POSES, type RigPalette } from '@lifesim/bundled';
-  import { currentArtStyle } from '../../lib/art-style.svelte';
+  import { BUILTIN_POSES, artStylePresets, resolveArtStyle, type RigPalette } from '@lifesim/bundled';
+  import { customAssetOverrides } from '../../lib/export/asset-importer';
+  import {
+    PROPORTION_PRESETS,
+    applyProportionToPalette,
+    defaultProportionConfig,
+    isChibiProportion,
+    presetDefaults,
+    type ProportionConfig,
+    type ProportionPresetId,
+  } from '../../lib/creator/proportion-presets';
   import { evaluateRig2DFrame } from '../../lib/rig2d/rig2d-skeleton';
   import { paintRigActor } from '../../lib/rig2d/rig2d-puppet';
   import { illustrationForFlatStyle } from '../../lib/rig2d/illustration';
   import { getActiveAnatomyDetail } from '../../lib/rig3d/anatomy-detail';
   import { buildProceduralAnimeRig } from '../../lib/rig3d/procedural-anime-rig';
+  import { loadVrmOrGlbFromBuffer } from '../../lib/rig3d/vrm-loader';
   import type { BodyAnimationId, Rig3DInstance } from '../../lib/rig3d/rig3d-types';
   import { canUseWearMode } from '../../lib/scene3d/scene3d-bridge';
 
-  export type PreviewMode = '3d' | '2d' | 'chibi' | 'split';
+  export type PreviewMode = 'split' | '3d' | '2d';
   export type PreviewTimePreset = 'dawn' | 'noon' | 'golden' | 'night';
 
   let {
@@ -23,6 +33,9 @@
     mode = $bindable<PreviewMode>('split'),
     timePreset = $bindable<PreviewTimePreset>('golden'),
     wear = $bindable<'clothed' | 'basewear' | 'uncensored'>('clothed'),
+    proportion = $bindable<ProportionConfig>(defaultProportionConfig()),
+    artStyleId = $bindable<string>('semi-realistic-anime'),
+    customRigSlotKey = null,
     label = '',
   }: {
     palette: RigPalette;
@@ -33,6 +46,9 @@
     mode?: PreviewMode;
     timePreset?: PreviewTimePreset;
     wear?: 'clothed' | 'basewear' | 'uncensored';
+    proportion?: ProportionConfig;
+    artStyleId?: string;
+    customRigSlotKey?: string | null;
     label?: string;
   } = $props();
 
@@ -43,6 +59,8 @@
     night: { bg: '#111624', key: 0.95, keyHex: 0x8fb4ff, hemi: 0.45, rim: 1.35, label: 'Night' },
   };
 
+  const styles = artStylePresets();
+
   let canvas3D = $state<HTMLCanvasElement | undefined>();
   let canvas2D = $state<HTMLCanvasElement | undefined>();
   let renderer: THREE.WebGLRenderer | null = null;
@@ -52,20 +70,36 @@
   let hemiLight: THREE.HemisphereLight | null = null;
   let rimLight: THREE.DirectionalLight | null = null;
   let rig: Rig3DInstance | null = null;
+  let customRig: Rig3DInstance | null = null;
+  let hasCustomRig = $state(false);
   let lastRigSig = '';
+  let lastCustomSlot = '';
   let orbitYaw = $state(0.32);
   let orbiting = false;
   let lastPtrX = 0;
   let webglError = $state('');
 
   const show3D = $derived(mode === '3d' || mode === 'split');
-  const show2D = $derived(mode === '2d' || mode === 'chibi' || mode === 'split');
+  const show2D = $derived(mode === '2d' || mode === 'split');
   const adultWearAllowed = $derived(canUseWearMode(palette, 'uncensored'));
+  const scaledPalette = $derived(applyProportionToPalette(palette, proportion));
+  const chibiActive = $derived(isChibiProportion(proportion));
+  const activeArt = $derived(resolveArtStyle(artStyleId));
 
   function dispose3D() {
-    rig?.dispose();
-    rig = null;
+    if (rig) {
+      scene?.remove(rig.root);
+      rig.dispose();
+      rig = null;
+    }
+    if (customRig) {
+      scene?.remove(customRig.root);
+      customRig.dispose();
+      customRig = null;
+    }
+    hasCustomRig = false;
     lastRigSig = '';
+    lastCustomSlot = '';
     renderer?.dispose();
     renderer = null;
     scene = null;
@@ -114,14 +148,50 @@
     }
 
     const safeWear = canUseWearMode(palette, wear) ? wear : 'clothed';
-    const art = currentArtStyle();
-    const sig = `${palette.speciesModel ?? 'human'}|${palette.hair}|${palette.top}|${palette.bottom}|${palette.skin}|${safeWear}|${art.id}`;
+    const propKey = `${proportion.preset}:${proportion.headScale.toFixed(2)}:${proportion.heightScale.toFixed(2)}:${proportion.limbRatio.toFixed(2)}`;
+    const slotKey = customRigSlotKey ?? '';
+
+    if (slotKey !== lastCustomSlot) {
+      if (customRig) {
+        scene.remove(customRig.root);
+        customRig.dispose();
+        customRig = null;
+      }
+      hasCustomRig = false;
+      lastCustomSlot = slotKey;
+      if (slotKey) {
+        const buf = customAssetOverrides.getBuffer(slotKey);
+        if (buf) {
+          void loadVrmOrGlbFromBuffer(buf)
+            .then((loaded) => {
+              if (lastCustomSlot !== slotKey || !scene) {
+                loaded.dispose();
+                return;
+              }
+              customRig = loaded;
+              hasCustomRig = true;
+              if (rig) rig.root.visible = false;
+              scene.add(loaded.root);
+              render3D();
+            })
+            .catch(() => {});
+        }
+      } else if (rig) {
+        rig.root.visible = true;
+      }
+    }
+
+    const sig = `${scaledPalette.speciesModel ?? 'human'}|${scaledPalette.hair}|${scaledPalette.top}|${scaledPalette.bottom}|${scaledPalette.skin}|${safeWear}|${activeArt.id}|${propKey}`;
     if (!rig || lastRigSig !== sig) {
-      rig?.dispose();
-      rig = buildProceduralAnimeRig({ ...palette, dressState: safeWear }, art.render, {
+      if (rig) {
+        scene.remove(rig.root);
+        rig.dispose();
+      }
+      rig = buildProceduralAnimeRig({ ...scaledPalette, dressState: safeWear }, activeArt.render, {
         detailPreset: { ...getActiveAnatomyDetail(), regionSubdivision: 0, adaptiveNearCamera: false },
       });
       rig.setDetailViewDistance?.(2.0);
+      rig.root.visible = !customRig;
       scene.add(rig.root);
       lastRigSig = sig;
     }
@@ -134,10 +204,11 @@
     rimLight.intensity = lp.rim;
 
     const secs = frame / Math.max(1, fps);
-    rig.setAnimationState?.({ bodyLoop: clip as BodyAnimationId });
-    rig.setExpression?.(expression);
-    rig.update(0.016, secs, undefined, false);
-    rig.root.rotation.y = orbitYaw;
+    const activeRig = customRig ?? rig;
+    activeRig.setAnimationState?.({ bodyLoop: clip as BodyAnimationId });
+    activeRig.setExpression?.(expression);
+    activeRig.update(0.016, secs, undefined, false);
+    activeRig.root.rotation.y = orbitYaw;
     renderer.render(scene, camera);
   }
 
@@ -158,26 +229,24 @@
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle studio floor ellipse
     ctx.fillStyle = 'rgba(255,255,255,0.06)';
     ctx.beginPath();
     ctx.ellipse(w * 0.5, h * 0.88, Math.min(w * 0.34, 150), 16, 0, 0, Math.PI * 2);
     ctx.fill();
 
     const safeWear = canUseWearMode(palette, wear) ? wear : 'clothed';
-    const art = currentArtStyle();
-    const isChibi = mode === 'chibi';
-    const figH = Math.min(h * (isChibi ? 0.66 : 0.78), 380);
+    // Let evaluateRig2DFrame apply palette.heightScale & chibi proportions once (avoid double-shrinking).
+    const figH = Math.min(h * 0.78, 390);
     const rigFrame = evaluateRig2DFrame({
       actorId: 'creator-preview',
       pose: BUILTIN_POSES['studio-stand']!,
-      palette: { ...palette, dressState: safeWear },
+      palette: { ...scaledPalette, dressState: safeWear },
       stageWidth: w,
       stageHeight: h,
       centerX: w * 0.5,
       groundY: h * 0.88,
       figureHeightPx: figH,
-      representationMode: isChibi ? 'chibi' : 'anime',
+      representationMode: chibiActive ? 'chibi' : 'anime',
       yawDeg: Math.round((orbitYaw * 180) / Math.PI),
       elapsedSeconds: frame / Math.max(1, fps),
       animationState: { bodyLoop: clip as BodyAnimationId },
@@ -187,12 +256,12 @@
       ctx,
       rigFrame,
       {
-        palette: { ...palette, dressState: safeWear },
-        illustration: illustrationForFlatStyle('auto', art.render),
+        palette: { ...scaledPalette, dressState: safeWear },
+        illustration: illustrationForFlatStyle('auto', activeArt.render),
         pose: BUILTIN_POSES['studio-stand']!,
         actorAge: palette.age ?? 24,
       },
-      art,
+      activeArt,
     );
   }
 
@@ -218,13 +287,19 @@
     void timePreset;
     void wear;
     void palette;
+    void proportion.preset;
+    void proportion.headScale;
+    void proportion.heightScale;
+    void proportion.limbRatio;
+    void artStyleId;
+    void customRigSlotKey;
     void clip;
     void expression;
     void frame;
     void orbitYaw;
     void canvas3D;
     void canvas2D;
-    if (mode === '2d' || mode === 'chibi') dispose3D();
+    if (mode === '2d') dispose3D();
     render3D();
     render2D();
   });
@@ -232,13 +307,37 @@
 
 <div class="sps" data-testid="studio-preview-stage">
   <div class="sps-bar">
-    <div class="sps-pills" role="group" aria-label="Preview render mode">
-      {#each [['split', 'Split 3D | 2D'], ['3d', '3D'], ['2d', '2D'], ['chibi', 'Chibi']] as [id, text]}
+    <div class="sps-pills" role="group" aria-label="Preview render dimension">
+      {#each [['split', 'Split 3D | 2D'], ['3d', '3D'], ['2d', '2D']] as [id, text]}
         <button type="button" data-testid={`preview-mode-${id}`} class:active={mode === id} onclick={() => (mode = id as PreviewMode)}>
           {text}
         </button>
       {/each}
     </div>
+
+    <div class="sps-selects">
+      <select
+        aria-label="Body proportions"
+        data-testid="preview-proportion-select"
+        value={proportion.preset}
+        onchange={(e) => (proportion = presetDefaults(e.currentTarget.value as ProportionPresetId))}
+      >
+        {#each PROPORTION_PRESETS as pr (pr.id)}
+          <option value={pr.id}>{pr.label}</option>
+        {/each}
+      </select>
+      <select aria-label="Art style" data-testid="preview-artstyle-select" bind:value={artStyleId}>
+        {#each styles as st (st.id)}
+          <option value={st.id}>{st.label}</option>
+        {/each}
+      </select>
+      <select aria-label="Preview wear mode" bind:value={wear}>
+        <option value="clothed">Outfit</option>
+        <option value="basewear">Basewear</option>
+        {#if adultWearAllowed}<option value="uncensored">Figure (18+)</option>{/if}
+      </select>
+    </div>
+
     <div class="sps-pills" role="group" aria-label="Preview lighting">
       {#each Object.entries(LIGHT_PRESETS) as [id, info]}
         <button type="button" class:active={timePreset === id} onclick={() => (timePreset = id as PreviewTimePreset)}>
@@ -246,11 +345,6 @@
         </button>
       {/each}
     </div>
-    <select aria-label="Preview wear mode" bind:value={wear}>
-      <option value="clothed">Outfit</option>
-      <option value="basewear">Basewear</option>
-      {#if adultWearAllowed}<option value="uncensored">Figure (18+)</option>{/if}
-    </select>
   </div>
 
   <div class="sps-panes" class:split={mode === 'split'}>
@@ -271,7 +365,7 @@
         onpointerup={() => (orbiting = false)}
         onpointercancel={() => (orbiting = false)}
       >
-        <span class="sps-tag">3D{label ? ` · ${label}` : ''}</span>
+        <span class="sps-tag">3D{label ? ` · ${label}` : ''}{hasCustomRig ? ' · Custom Rig' : ''}</span>
         {#if webglError}
           <div class="sps-fallback">{webglError}</div>
         {:else}
@@ -296,7 +390,7 @@
         onpointerup={() => (orbiting = false)}
         onpointercancel={() => (orbiting = false)}
       >
-        <span class="sps-tag">{mode === 'chibi' ? 'Chibi 2D' : 'Illustrated 2D'}</span>
+        <span class="sps-tag">2D · {activeArt.label}</span>
         <canvas bind:this={canvas2D} data-testid="preview-canvas-2d" aria-label="2D character preview"></canvas>
       </div>
     {/if}
@@ -340,7 +434,12 @@
     background: #ffb64d;
     color: #221704;
   }
-  .sps-bar select {
+  .sps-selects {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .sps-selects select {
     background: #1d2330;
     color: #f4f1ea;
     border: 1px solid #334057;

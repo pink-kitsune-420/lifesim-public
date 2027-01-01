@@ -13,6 +13,7 @@
   } from '../lib/scene3d/scene3d-bridge';
   import { SCENE3D_TIME_PRESETS, SCENE3D_WEATHER_OPTIONS, createDefaultScene3DProject, type Scene3DProject } from '../lib/scene3d/scene3d-types';
   import { listWorld2DHotspots, renderWorld2DPlateDataUrl } from '../lib/scene2d/world-stage-2d';
+  import { exportScene2DBlenderZip, exportScene2DPsd, exportScene2DRigBundleZip, exportScene2DWebm } from '../lib/export/scene2d-exporter';
   import { session } from '../lib/session.svelte';
   import PuppetAnimator from './PuppetAnimator.svelte';
   import { defaultPuppetKeys, newKey, expressions, type PuppetKey } from '../lib/scene2d/puppet-timeline';
@@ -557,6 +558,39 @@
       notice(e);
     }
   }
+  async function outputExternal2D(kind: 'webm' | 'psd' | 'rigzip' | 'blender') {
+    menu.open = false;
+    play = false;
+    status = '';
+    const active = (job = new AbortController());
+    progress = 0;
+    try {
+      if (kind === 'webm') {
+        if (!stage) return;
+        const res = await exportScene2DWebm(stage, $state.snapshot(p), renderer, active.signal, (n) => (progress = n), session.game);
+        if (!active.signal.aborted) {
+          download(res.blob, res.filename);
+          status = `Saved ${res.filename}`;
+        }
+      } else if (kind === 'psd') {
+        const res = await exportScene2DPsd($state.snapshot(p), frame, session.game);
+        download(res.blob, res.filename);
+        status = `Saved ${res.filename}`;
+      } else if (kind === 'rigzip') {
+        const res = await exportScene2DRigBundleZip($state.snapshot(p), frame, session.game);
+        download(res.blob, res.filename);
+        status = `Saved ${res.filename}`;
+      } else {
+        const res = await exportScene2DBlenderZip($state.snapshot(p), frame, session.game);
+        download(res.blob, res.filename);
+        status = `Saved ${res.filename}`;
+      }
+    } catch (e) {
+      notice(e);
+    } finally {
+      job = null;
+    }
+  }
   async function output(scope: 'still' | 'layer' | 'all') {
     menu.open = false;
     play = false;
@@ -823,7 +857,11 @@
           <button onclick={() => output('still')}>Current frame · PNG</button>
           <button onclick={() => output('all')}>Scene sheets · ZIP</button>
           <button disabled={!current || current.hidden} onclick={() => output('layer')}>Layer sheets · ZIP</button>
-          <small>480 × 270 cells with JSON timing. Layer export includes pinned art.</small>
+          <button data-testid="scene2d-export-webm" onclick={() => void outputExternal2D('webm')}>WebM Video (.webm)</button>
+          <button data-testid="scene2d-export-psd" onclick={() => void outputExternal2D('psd')}>Layered PSD (.psd)</button>
+          <button data-testid="scene2d-export-rigzip" onclick={() => void outputExternal2D('rigzip')}>2D Cutout Rig Bundle (.zip)</button>
+          <button data-testid="scene2d-export-blender" onclick={() => void outputExternal2D('blender')}>Blender 2D Scene Bundle (.zip)</button>
+          <small>Open formats compatible with Blender, Godot, Krita, Live2D, Clip Studio, Spine/DragonBones JSON &amp; Photoshop.</small>
         </div>
       </details>
     </div>

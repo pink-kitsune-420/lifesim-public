@@ -905,6 +905,28 @@ export class Scene3DEngine {
         animationClips: ['idle', 'walk'],
         useToonShading: project.atmosphere.shader !== 'standard',
         placeName: project.location.label,
+        sceneTimeline: {
+          fps: project.fps,
+          frames: project.frames,
+          cameraKeys: project.cameraKeys.map((k) => ({
+            frame: k.frame,
+            pos: [...k.pos] as [number, number, number],
+            target: [...k.target] as [number, number, number],
+            fov: k.fov,
+            transition: k.transition,
+          })),
+          actorTracks: project.actors.map((a) => ({
+            name: `actor_${a.id}`,
+            keys: a.keys.map((k) => ({
+              frame: k.frame,
+              x: k.x,
+              y: k.y,
+              z: k.z,
+              yawDeg: k.yawDeg,
+              easing: k.easing,
+            })),
+          })),
+        },
       },
     );
   }

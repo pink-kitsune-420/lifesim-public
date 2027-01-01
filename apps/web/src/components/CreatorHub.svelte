@@ -1,10 +1,23 @@
 <script lang="ts">
   import { onDestroy, onMount, type Component } from 'svelte';
-  import { rigPaletteFromVisualSpec, type SpeciesModelId } from '@lifesim/bundled';
+  import { BUILTIN_POSES, chibiLook, resolveArtStyle, rigPaletteFromVisualSpec, type SpeciesModelId } from '@lifesim/bundled';
   import { exportCharacterCard } from '@lifesim/engine';
-  import { CREATOR_ASSET_CATALOG } from '../lib/export/asset-catalog-exporter';
+  import { CREATOR_ASSET_CATALOG, buildCatalogAssetMesh } from '../lib/export/asset-catalog-exporter';
   import { customAssetOverrides, makeOverrideSlotKey, validateAndNormalizeGlb } from '../lib/export/asset-importer';
-  import { triggerBlobDownload } from '../lib/export/scene-exporter';
+  import { exportScene, triggerBlobDownload } from '../lib/export/scene-exporter';
+  import { puppetCutout, puppetPsd } from '../lib/export/puppet-2d-exporter';
+  import { chibiRig } from '../lib/rig2d/chibi-rig';
+  import { illustrationForFlatStyle } from '../lib/rig2d/illustration';
+  import { buildProceduralAnimeRig } from '../lib/rig3d/procedural-anime-rig';
+  import { getActiveAnatomyDetail } from '../lib/rig3d/anatomy-detail';
+  import { createWorldMaterials } from '../lib/world/prop-mesh';
+  import {
+    applyProportionToPalette,
+    defaultProportionConfig,
+    isChibiProportion,
+    normalizeProportionConfig,
+    type ProportionConfig,
+  } from '../lib/creator/proportion-presets';
   import { BODY_ANIMATION_CATALOG } from '../lib/rig3d/animation-catalog';
   import { creatorLibrary, type CreatorAssetKind, type CreatorAssetRecord, type CreatorPropPayload } from '../lib/creator/creator-library';
   import { exportCreatorBundleZip, exportSingleAssetJson, importCreatorFile } from '../lib/creator/creator-bundle';
@@ -37,6 +50,9 @@
   let previewMode = $state<PreviewMode>('split');
   let timePreset = $state<PreviewTimePreset>('golden');
   let wearMode = $state<'clothed' | 'basewear' | 'uncensored'>('clothed');
+  let charProportion = $state<ProportionConfig>(defaultProportionConfig());
+  let charArtStyleId = $state('semi-realistic-anime');
+  let charCustomRigSlot = $state<string | null>(null);
   let playing = $state(false);
   let loop = $state(true);
   let frame = $state(0);
@@ -189,8 +205,122 @@
       } as Parameters<typeof exportCharacterCard>[0],
       { setting: 'city' },
     );
-    creatorLibrary.savePassport(card);
-    status = `Saved character "${cleanName}" to My Library (Solo-active).`;
+    creatorLibrary.save({
+      id: `char-${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'traveler'}`,
+      kind: 'character',
+      name: cleanName,
+      description: `${charSpecies} · ${charProportion.preset} · ${charArtStyleId}`,
+      tags: ['passport', charSpecies, charProportion.preset],
+      customSlotKey: charCustomRigSlot ?? undefined,
+      payload: {
+        ...card,
+        creatorMeta: {
+          proportion: $state.snapshot(charProportion),
+          artStyleId: charArtStyleId,
+          customRigSlotKey: charCustomRigSlot,
+          hair: charHair,
+          top: charTop,
+          bottom: charBottom,
+          skin: charSkin,
+          species: charSpecies,
+        },
+      } as unknown as Record<string, unknown>,
+    });
+    status = `Saved character "${cleanName}" (${charProportion.preset}) to My Library.`;
+  }
+
+  async function attachCharacterCustomRig(file: File | undefined) {
+    if (!file) return;
+    const buf = await file.arrayBuffer();
+    const res = await validateAndNormalizeGlb(buf, { filename: file.name });
+    if (!res.ok) {
+      status = res.error;
+      return;
+    }
+    const slug = (charName.trim() || 'character')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .slice(0, 24);
+    const slotKey = makeOverrideSlotKey('character', slug);
+    await customAssetOverrides.setOverride({ ...res.meta, slotKey, category: 'character', targetId: slug, label: charName.trim() || file.name }, buf);
+    charCustomRigSlot = slotKey;
+    status = `Attached custom rig "${file.name}" to ${charName}.`;
+  }
+
+  async function exportCharacterExternal(kind: 'blender' | 'glb' | 'psd' | 'rigzip') {
+    const cleanName = charName.trim() || 'Character';
+    const art = resolveArtStyle(charArtStyleId);
+    const pal = applyProportionToPalette({ ...charPalette, dressState: wearMode }, charProportion);
+    try {
+      if (kind === 'psd' || kind === 'rigzip') {
+        const actorInput = {
+          palette: pal,
+          illustration: illustrationForFlatStyle('auto', art.render),
+          ...(isChibiProportion(charProportion)
+            ? { chibiRig: chibiRig(chibiLook(cleanName, { compact: charProportion.preset === 'chibi-compact' ? 100 : 35 })) }
+            : {}),
+          pose: BUILTIN_POSES['studio-stand']!,
+          actorAge: 25,
+          expressionOverride: charExpr,
+        };
+        if (kind === 'psd') {
+          const blob = puppetPsd(actorInput, art, frame / Math.max(1, fps), { scale: 1 });
+          triggerBlobDownload(blob, `${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.psd`);
+          status = `Exported ${cleanName} Layered PSD (.psd)`;
+        } else {
+          const blob = await puppetCutout(actorInput, art, frame / Math.max(1, fps), { scale: 1 });
+          triggerBlobDownload(blob, `${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-2d-rig.zip`);
+          status = `Exported ${cleanName} 2D Cutout Rig Bundle (.zip)`;
+        }
+        return;
+      }
+      const rig = buildProceduralAnimeRig(pal, art.render, {
+        detailPreset: { ...getActiveAnatomyDetail(), regionSubdivision: 0, adaptiveNearCamera: false },
+      });
+      try {
+        const res = await exportScene(
+          { characters: [{ name: cleanName, root: rig.root, isPlayer: true }] },
+          {
+            name: cleanName,
+            format: kind === 'blender' ? 'blender-zip' : 'glb',
+            rigMode: 'rigged',
+            poseMode: 'current-pose',
+            animationClips: ['idle', 'walk'],
+            useToonShading: true,
+          },
+        );
+        triggerBlobDownload(res.blob, res.filename);
+        status = `Exported ${res.filename} (${(res.byteLength / 1048576).toFixed(2)} MB)`;
+      } finally {
+        rig.dispose();
+      }
+    } catch (e) {
+      status = String(e);
+    }
+  }
+
+  async function exportPropExternal(kind: 'blender' | 'glb' | 'stl') {
+    const entry = CREATOR_ASSET_CATALOG.find((e) => e.id === propBaseId);
+    if (!entry) {
+      status = 'Choose a base prop first.';
+      return;
+    }
+    const mats = createWorldMaterials({ cel: false, ink: null });
+    const built = buildCatalogAssetMesh(entry, { era: propEra as 'modern' | 'medieval' | 'scifi', mats });
+    try {
+      built.group.scale.setScalar(propScale);
+      const res = await exportScene(
+        { furnitureAndProps: [built.group] },
+        { name: propName.trim() || entry.label, format: kind === 'blender' ? 'blender-zip' : kind },
+      );
+      triggerBlobDownload(res.blob, res.filename);
+      status = `Exported ${res.filename} (${(res.byteLength / 1024).toFixed(1)} KB)`;
+    } catch (e) {
+      status = String(e);
+    } finally {
+      built.dispose();
+      mats.dispose();
+    }
   }
 
   function exportCharacterJson() {
@@ -291,6 +421,19 @@
   function useAssetFromShelf(rec: CreatorAssetRecord) {
     if (rec.kind === 'character') {
       charName = rec.name;
+      const meta = (rec.payload as { creatorMeta?: Record<string, unknown> }).creatorMeta;
+      if (meta) {
+        if (meta.proportion) charProportion = normalizeProportionConfig(meta.proportion);
+        if (typeof meta.artStyleId === 'string') charArtStyleId = meta.artStyleId;
+        if (typeof meta.customRigSlotKey === 'string' || meta.customRigSlotKey === null) {
+          charCustomRigSlot = (meta.customRigSlotKey as string | null) ?? null;
+        }
+        if (typeof meta.hair === 'string') charHair = meta.hair;
+        if (typeof meta.top === 'string') charTop = meta.top;
+        if (typeof meta.bottom === 'string') charBottom = meta.bottom;
+        if (typeof meta.skin === 'string') charSkin = meta.skin;
+        if (typeof meta.species === 'string') charSpecies = meta.species as SpeciesModelId;
+      }
       setTab('characters');
       status = `Loaded character "${rec.name}".`;
     } else if (rec.kind === 'prop') {
@@ -354,6 +497,9 @@
                 bind:mode={previewMode}
                 bind:timePreset
                 bind:wear={wearMode}
+                bind:proportion={charProportion}
+                bind:artStyleId={charArtStyleId}
+                customRigSlotKey={charCustomRigSlot}
                 label={charName}
               />
               <StudioTransportBar bind:playing bind:loop bind:frame frames={totalFrames} bind:fps bind:cadence bind:easing />
@@ -396,11 +542,53 @@
                   </select>
                 </label>
               </div>
+              <div class="hub-grid2">
+                <label>
+                  Head · {charProportion.headScale.toFixed(2)}×
+                  <input
+                    type="range"
+                    min="0.8"
+                    max="1.65"
+                    step="0.02"
+                    value={charProportion.headScale}
+                    oninput={(e) => (charProportion = { ...charProportion, preset: 'custom', headScale: e.currentTarget.valueAsNumber })}
+                  />
+                </label>
+                <label>
+                  Height · {charProportion.heightScale.toFixed(2)}×
+                  <input
+                    type="range"
+                    min="0.58"
+                    max="1.28"
+                    step="0.02"
+                    value={charProportion.heightScale}
+                    oninput={(e) => (charProportion = { ...charProportion, preset: 'custom', heightScale: e.currentTarget.valueAsNumber })}
+                  />
+                </label>
+              </div>
+              <label>
+                Optional Custom Rig (.vrm / .glb)
+                <input type="file" accept=".vrm,.glb" onchange={(e) => void attachCharacterCustomRig(e.currentTarget.files?.[0])} />
+              </label>
               <div class="hub-btn-col">
                 <button type="button" class="hub-btn amber" data-testid="hub-save-character" onclick={saveCharacterToLibrary}>
                   Save to My Library
                 </button>
                 <button type="button" class="hub-btn" onclick={exportCharacterJson}>Download OC Passport (.json)</button>
+                <div class="hub-grid2">
+                  <button type="button" class="hub-btn" data-testid="hub-char-export-blender" onclick={() => void exportCharacterExternal('blender')}>
+                    Blender (.zip)
+                  </button>
+                  <button type="button" class="hub-btn" data-testid="hub-char-export-glb" onclick={() => void exportCharacterExternal('glb')}>
+                    3D (.glb)
+                  </button>
+                  <button type="button" class="hub-btn" data-testid="hub-char-export-psd" onclick={() => void exportCharacterExternal('psd')}>
+                    Layered (.psd)
+                  </button>
+                  <button type="button" class="hub-btn" data-testid="hub-char-export-rigzip" onclick={() => void exportCharacterExternal('rigzip')}>
+                    2D Rig (.zip)
+                  </button>
+                </div>
                 <button type="button" class="hub-btn" onclick={() => setTab('scenes')}>Stage in Scene Studio →</button>
               </div>
             </aside>
@@ -476,6 +664,17 @@
               <button type="button" class="hub-btn amber" data-testid="hub-save-prop" onclick={() => void savePropToLibrary()}>
                 Save Prop to My Library
               </button>
+              <div class="hub-grid3">
+                <button type="button" class="hub-btn" data-testid="hub-prop-export-blender" onclick={() => void exportPropExternal('blender')}>
+                  Blender (.zip)
+                </button>
+                <button type="button" class="hub-btn" data-testid="hub-prop-export-glb" onclick={() => void exportPropExternal('glb')}>
+                  3D (.glb)
+                </button>
+                <button type="button" class="hub-btn" data-testid="hub-prop-export-stl" onclick={() => void exportPropExternal('stl')}>
+                  Print (.stl)
+                </button>
+              </div>
             </section>
 
             <section class="hub-card">
@@ -791,6 +990,11 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
+  }
+  .hub-grid3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
   }
   .hub-btn-col {
     display: flex;
