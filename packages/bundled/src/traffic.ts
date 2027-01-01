@@ -4,8 +4,8 @@
 
 import { isStaff } from '@lifesim/mod-jail';
 import { drawingNow } from '@lifesim/mod-drawing';
-import { roadPace, stayingPut } from '@lifesim/mod-core-life';
-import type { World } from '@lifesim/engine';
+import { roadPace, stayingPut, STREET } from '@lifesim/mod-core-life';
+import type { Character, World } from '@lifesim/engine';
 import { cartLength, roadCartOf, cartPace } from './carts';
 import { CHUNK_METRES } from './land';
 import { carriageWidth, lanesOf as stripsWith, laneYaw, onRoad, roadsOf, type Junction, type RoadKind, type RoadRun } from './roads';
@@ -521,6 +521,12 @@ export class Traffic {
     }
   }
 
+  /** Kept somewhere, or in company: whoever is at the player's place can't be at a wheel as well. */
+  private elsewhere(c: Character): boolean {
+    const here = this.world.characters[this.world.playerId]?.location;
+    return !!stayingPut(c, this.world.time) || (c.location === here && here !== STREET);
+  }
+
   /** Somebody of age who isn't in another car, at work on a wall, or kept somewhere. */
   private freeDriver(): string | undefined {
     const taken = this.activeDriverIds();
@@ -529,7 +535,7 @@ export class Traffic {
         (c) =>
           !c.isPlayer &&
           !isStaff(c.id) &&
-          !stayingPut(c, this.world.time) &&
+          !this.elsewhere(c) &&
           !taken.has(c.id) &&
           !drawingNow(this.world, c.id) &&
           (typeof c.age !== 'number' || c.age >= 18),
@@ -603,7 +609,7 @@ export class Traffic {
     // Whoever has to be somewhere else is not at the wheel as well.
     for (const c of this.list) {
       const who = c.driverId ? this.world.characters[c.driverId] : undefined;
-      if (!who || !stayingPut(who, this.world.time)) continue;
+      if (!who || !this.elsewhere(who)) continue;
       const other = this.freeDriver();
       if (other) c.driverId = other;
       else delete c.driverId;

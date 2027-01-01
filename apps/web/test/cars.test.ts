@@ -243,5 +243,12 @@ describe('sitting in a car', () => {
       expect(seat.x).toBeGreaterThan(0.2);
       expect(movers.get(`car:${c.id}`)!.model).toMatch(/^driven:/);
     }
+    // Whoever is with the player is there, and not in a car going by.
+    const mine = cars[0]!.driverId!;
+    const here = game.player.location;
+    game.emit('move', { who: mine, to: here === 'street' ? 'riverside.flat' : here });
+    if (here === 'street') game.emit('move', { who: game.player.id, to: 'riverside.flat' });
+    trafficOf(game.world).step(0.1, me, [], 12);
+    expect(trafficOf(game.world).cars.some((c) => c.driverId === mine)).toBe(false);
   });
 });
