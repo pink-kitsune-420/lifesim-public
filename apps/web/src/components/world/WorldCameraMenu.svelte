@@ -253,6 +253,17 @@
                 Stage Here (3D Studio)
               </button>
             {/if}
+            <button
+              type="button"
+              class="wcm-chip"
+              data-testid="world-creator-hub-btn"
+              onclick={() => {
+                close();
+                window.location.hash = '#creator-studio';
+              }}
+            >
+              Creator Hub
+            </button>
             {#if mpAllowed}
               <button
                 type="button"

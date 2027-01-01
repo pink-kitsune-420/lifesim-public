@@ -541,6 +541,9 @@
       <summary>Creator Tools</summary>
       <div class="creator-tools-body">
         <div class="creator-tools-links" role="group" aria-label="Creator tools">
+          <button type="button" class="secondary" data-testid="title-creator-hub" onclick={() => (window.location.hash = 'creator-studio')}>
+            Creator Hub
+          </button>
           <button type="button" class="secondary" onclick={() => (window.location.hash = 'animation-lab')}>Animation Lab</button>
           <button type="button" class="secondary" onclick={() => (window.location.hash = 'scene-studio')}>Scene Studio</button>
           <button type="button" class="secondary" data-testid="title-world-studio" onclick={() => (showWorldStudio = true)}>

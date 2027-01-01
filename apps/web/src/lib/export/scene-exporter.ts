@@ -8,7 +8,7 @@ import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js';
 
 import { createZipBlob } from '../rig3d/zip-store';
-import { buildExportLicenseNotice, generateBlenderSetupScript } from './blender-script';
+import { buildExportLicenseNotice, generateBlenderSetupScript, type BlenderSceneTimeline } from './blender-script';
 
 export type SceneExportLayer = 'characters' | 'furniture' | 'architecture' | 'vehicles' | 'cameraAndLights';
 export type SceneExportFormat = 'glb' | 'blender-zip' | 'stl';
@@ -65,6 +65,7 @@ export interface SceneExportOptions {
   sunDirection?: readonly [number, number, number];
   sunIntensity?: number;
   appVersion?: string;
+  sceneTimeline?: BlenderSceneTimeline;
 }
 
 export interface SceneExportStats {
@@ -663,6 +664,7 @@ export async function exportSceneToBlenderZip(inputs: SceneExportInputs, opts: S
     sunDirection: opts.sunDirection,
     sunIntensity: opts.sunIntensity,
     artStyleId: opts.artStyleId,
+    sceneTimeline: opts.sceneTimeline,
   });
 
   const passportEntries: Array<{ name: string; data: string }> = [];

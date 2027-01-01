@@ -6,6 +6,13 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+## [0.12.9-alpha] - 2026-12-31
+
+- Added the unified **Creator Hub** (`#creator-studio`) bringing together **Characters**, **Scenes (2D/3D)**, **Animations**, **Props & Builds**, **Worlds & Packs**, and **My Library**, powered by shared `StudioPreviewStage` (`Split 3D | 2D` · `3D` · `2D`), `StudioTransportBar`, and collapsible `StudioAssetShelf` widgets.
+- Added the offline IndexedDB **Modular Library** (`creatorLibrary`) with Solo auto-registration, strict 18+ age gating, OC Passport bridge, and `.lifesim-bundle.zip` export plus auto-detect drag-and-drop import.
+- Added unified **Proportions / Rig** (`Standard Anime`, `Realistic / Editorial`, `Chibi · Rounded`, `Chibi · Compact`, `Stylized / Tall`, `Custom Sliders`, optional custom `.vrm`/`.glb` rig slot) and **Art Style** controls driving both 3D and 2D together—removing the standalone `Chibi` viewport dimension button and wiring LifeSim's real sculpted 3D (`buildChibiRig`) and illustrated 2D (`chibiRig` + `fitChibi` + `chibiIllustrator`) chibi rigs across previews and exports.
+- Added clean-room **2D Scene Exporters** in Scene Studio (`WebM Video (.webm)`, `Layered PSD (.psd)`, `2D Cutout Rig Bundle (.zip)` in open Godot/DragonBones/Spine JSON, and `Blender 2D Scene Bundle (.zip)` with `setup_scene_2d_in_blender.py`), baked animated 3D camera/actor tracks in `setup_in_blender.py` with Blender 5.0+ `use_nodes` guards (zero warnings/errors in Blender 5.2.5 LTS), and direct Creator Hub character/prop external exports (`Blender`, `.glb`, `.psd`, `2D Rig`, `.stl`).
+
 ## [0.12.8-alpha] - 2026-12-31
 
 - Added a unified **`2D Stage | 3D Stage`** toggle inside Scene Studio (`#scene-studio`) with shared cast sync, bidirectional World/Location/Time/Weather sync, and one-click **`Snap → 2D Backdrop`** capturing clean actor-hidden 3D plates.

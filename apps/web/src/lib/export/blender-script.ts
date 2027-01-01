@@ -1,6 +1,29 @@
 // Generates a portable, zero-dependency Blender 3.6+ / 4.0+ setup script (`setup_in_blender.py`)
 // and license notice (`LICENSE-EXPORT.txt`) bundled alongside exported LifeSim `.glb` scenes.
 
+export interface BlenderSceneTimeline {
+  fps: number;
+  frames: number;
+  cameraKeys: readonly {
+    frame: number;
+    pos: readonly [number, number, number];
+    target: readonly [number, number, number];
+    fov: number;
+    transition: string;
+  }[];
+  actorTracks: readonly {
+    name: string;
+    keys: readonly {
+      frame: number;
+      x: number;
+      y: number;
+      z: number;
+      yawDeg: number;
+      easing?: string;
+    }[];
+  }[];
+}
+
 export interface BlenderScriptOptions {
   glbFilename: string;
   sceneTitle: string;
@@ -14,6 +37,7 @@ export interface BlenderScriptOptions {
   sunDirection?: readonly [number, number, number];
   sunIntensity?: number;
   artStyleId?: string;
+  sceneTimeline?: BlenderSceneTimeline;
 }
 
 function pyStr(value: string): string {
@@ -73,6 +97,7 @@ CLEAR_DEFAULT_CUBE = True
 SKY_COLOR_LINEAR = (${sky[0]}, ${sky[1]}, ${sky[2]}, 1.0)
 SUN_COLOR_LINEAR = (${sun[0]}, ${sun[1]}, ${sun[2]})
 SUN_DIRECTION = (${Number(sunDir[0].toFixed(4))}, ${Number(sunDir[1].toFixed(4))}, ${Number(sunDir[2].toFixed(4))})
+SCENE_TIMELINE_JSON = ${pyStr(opts.sceneTimeline ? JSON.stringify(opts.sceneTimeline) : '')}
 SUN_ENERGY = ${Number(sunEnergy.toFixed(2))}
 
 COLLECTION_NAMES = [
@@ -147,7 +172,8 @@ def setup_world_and_lighting(imported_objs):
     if SETUP_WORLD_SKY:
         if scene.world is None:
             scene.world = bpy.data.worlds.new("LifeSim_World")
-        scene.world.use_nodes = True
+        if bpy.app.version < (5, 0, 0):
+            scene.world.use_nodes = True
         nt = scene.world.node_tree
         bg = next((n for n in nt.nodes if n.type == "BACKGROUND"), None)
         if bg is None:
@@ -186,7 +212,7 @@ def configure_render_engine():
 
 
 def apply_toon_shader(mat):
-    if not mat.use_nodes or not mat.node_tree:
+    if (bpy.app.version < (5, 0, 0) and not mat.use_nodes) or not mat.node_tree:
         return
     nt = mat.node_tree
     bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
@@ -327,6 +353,69 @@ def configure_rigs(objects, folder):
             col.hide_viewport = True
 
 
+def apply_scene_timeline(imported_objs):
+    if not SCENE_TIMELINE_JSON:
+        return
+    tl = json.loads(SCENE_TIMELINE_JSON)
+    scene = bpy.context.scene
+    fps = int(max(1, min(120, tl.get("fps", 30))))
+    frames = int(max(2, tl.get("frames", 120)))
+    scene.render.fps = fps
+    scene.frame_start = 1
+    scene.frame_end = frames
+
+    cam_keys = tl.get("cameraKeys") or []
+    if cam_keys:
+        cam_obj = scene.camera
+        if cam_obj is None:
+            cam_data = bpy.data.cameras.new(name="LifeSim_DirectorCam")
+            cam_obj = bpy.data.objects.new(name="LifeSim_DirectorCam", object_data=cam_data)
+            get_or_create_collection("05_Cameras_Lights", scene.collection).objects.link(cam_obj)
+            scene.camera = cam_obj
+        cam_obj.data.sensor_fit = "VERTICAL"
+        cam_obj.data.sensor_height = 24.0
+        for ck in cam_keys:
+            f = int(ck.get("frame", 0)) + 1
+            px, py, pz = ck.get("pos", [0.0, 1.5, 4.0])
+            tx, ty, tz = ck.get("target", [0.0, 1.0, 0.0])
+            loc = Vector((px, -pz, py))
+            tgt = Vector((tx, -tz, ty))
+            cam_obj.location = loc
+            direction = tgt - loc
+            if direction.length > 0.001:
+                cam_obj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+            fov_deg = max(15.0, min(95.0, float(ck.get("fov", 42.0))))
+            cam_obj.data.lens = 12.0 / math.tan(math.radians(fov_deg) / 2.0)
+            cam_obj.keyframe_insert(data_path="location", frame=f)
+            cam_obj.keyframe_insert(data_path="rotation_euler", frame=f)
+            cam_obj.data.keyframe_insert(data_path="lens", frame=f)
+        if cam_obj.animation_data and cam_obj.animation_data.action and hasattr(cam_obj.animation_data.action, "fcurves"):
+            interp_map = {"cut": "CONSTANT", "linear": "LINEAR", "smooth": "BEZIER"}
+            for fc in cam_obj.animation_data.action.fcurves:
+                for kp in fc.keyframe_points:
+                    frame_idx = int(round(kp.co.x)) - 1
+                    match = next((ck for ck in cam_keys if int(ck.get("frame", 0)) == frame_idx), None)
+                    if match:
+                        kp.interpolation = interp_map.get(match.get("transition", "smooth"), "BEZIER")
+
+    for track in tl.get("actorTracks") or []:
+        tname = str(track.get("name", ""))
+        keys = track.get("keys") or []
+        if not tname or not keys:
+            continue
+        target_obj = next((o for o in imported_objs if o.name == tname or o.name.startswith(tname + ".")), None)
+        if target_obj is None:
+            continue
+        for k in keys:
+            f = int(k.get("frame", 0)) + 1
+            x, y, z = float(k.get("x", 0.0)), float(k.get("y", 0.0)), float(k.get("z", 0.0))
+            yaw_deg = float(k.get("yawDeg", 0.0))
+            target_obj.location = (x, -z, y)
+            target_obj.rotation_euler = (0.0, 0.0, math.radians(yaw_deg))
+            target_obj.keyframe_insert(data_path="location", frame=f)
+            target_obj.keyframe_insert(data_path="rotation_euler", frame=f)
+
+
 def main():
     glb_path = resolve_glb_path()
     if not os.path.exists(glb_path):
@@ -342,6 +431,7 @@ def main():
     organize_collections(imported)
     configure_rigs(imported, os.path.dirname(glb_path))
     setup_world_and_lighting(imported)
+    apply_scene_timeline(imported)
     configure_render_engine()
 
     if USE_TOON_SHADING:
