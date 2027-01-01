@@ -124,6 +124,7 @@ When you want dynamic dialogue, live neighborhood websites, AI character draftin
 
 | Guide | What it covers |
 | :--- | :--- |
+| **[LifeSim Wiki](https://pink-kitsune-420.github.io/lifesim-public/wiki/)** | Every world, place, job, item and recipe, made from the game itself |
 | **[docs/ALPHA.md](docs/ALPHA.md)** | Getting started, cafés, card & board games, saves, and feedback |
 | **[docs/WORLD.md](docs/WORLD.md)** | The open world: views, controls, things to do, and settings for fights and magic |
 | **[docs/HOSTING.md](docs/HOSTING.md)** | Running one world for you and your friends |

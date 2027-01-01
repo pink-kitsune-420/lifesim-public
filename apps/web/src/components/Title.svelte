@@ -24,6 +24,7 @@
   import ModList from './ModList.svelte';
   import MultiplayerModal from './MultiplayerModal.svelte';
   import { hostedHere } from '../lib/world/multiplayer-client';
+  import { hasWiki } from '../lib/wiki';
   const hosted = hostedHere();
   import PhoneAccess from './PhoneAccess.svelte';
   import ModelSetupWizard from './ModelSetupWizard.svelte';
@@ -578,6 +579,7 @@
   </div>
   <footer class="content-notice" aria-label="Content notice">
     All characters in LifeSim are fictional adults aged 18 or older, in every edition. None are based on real people; any resemblance is coincidental.
+    {#if hasWiki}<a href="./wiki/index.html">Read the wiki</a>{/if}
   </footer>
   {#if showWizard && scenarios.length}
     {#if CharacterWizardComp}
@@ -792,6 +794,14 @@
     text-align: center;
     font-size: var(--t-xs);
     color: var(--muted);
+  }
+  .content-notice a {
+    display: block;
+    width: fit-content;
+    margin: 0.6rem auto 0;
+    padding: 0.4rem 0.6rem;
+    color: var(--accent);
+    font-size: var(--t-sm);
   }
   .quick-note {
     margin: 0.55rem 0 0;

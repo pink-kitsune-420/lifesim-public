@@ -10,7 +10,11 @@ const gallery = publicDir ? publicDir + '/world-art/manifest.json' : new URL('./
 export default defineConfig({
   base: './',
   publicDir,
-  define: { __HOSTED_ART__: existsSync(gallery) ? JSON.stringify(JSON.parse(readFileSync(gallery, 'utf8'))) : 'null' },
+  define: {
+    // `npm run build` sets it, and writes the wiki afterwards.
+    __WIKI__: JSON.stringify(process.env.LIFESIM_WIKI === '1' && !singleFile),
+    __HOSTED_ART__: existsSync(gallery) ? JSON.stringify(JSON.parse(readFileSync(gallery, 'utf8'))) : 'null',
+  },
   plugins: [
     svelte(),
     {

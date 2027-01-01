@@ -6,6 +6,7 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+- Added the **LifeSim Wiki**: every world, place, job, item and recipe on searchable pages beside the game, linked to each other and made from the game's own data at every build. Pick a world to see only what is there. Spoilers stay covered until you ask. Open it from the title screen.
 - Added a **Furniture builder** to the Creator Hub (Props & Builds). Build a piece from parts such as legs, tops, seats, drawers and lamps, or start from a ready-made or built-in one. It shows the piece live in 3D and 2D beside a person of any body type, takes exact sizes and materials, has undo, and checks whether the piece stands, can be sat on and fits through the door.
 - Describe a piece in words ("low oak bench, 140 cm") to get a draft. This works offline; asking an AI model of your own is optional, and nothing changes until you accept the draft.
 - Put your own furniture in your home from the builder or the furnish screen. It stands at its real size in every view, can be sat on, lain on, worked at or stored in, and is kept in the save. A piece that has no room says how much floor it needs.
