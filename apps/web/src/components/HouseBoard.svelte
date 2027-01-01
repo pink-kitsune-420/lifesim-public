@@ -51,7 +51,8 @@
   import { resolveRenderStyleFromRender } from '../lib/rig3d/render-styles';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
-  import { drawnHouse } from '../lib/world/house-scene';
+  import { bookOf, drawnHouse, houseObjects } from '../lib/world/house-scene';
+  import { layoutOfItem } from '../lib/export/building-layout';
   import { buildPlaceBlueprint, exportBuildingBlueprintJson } from '../lib/export/asset-catalog-exporter';
   import { triggerBlobDownload } from '../lib/export/scene-exporter';
   import { hashText } from '../lib/world/prop-parts';
@@ -72,6 +73,12 @@
   const scaleList = scaleTraditionsOf(game.content);
   const blueprints = readyBlueprints(game);
   const here = housesHere(game, who)[0];
+  /** Where everything stands in the house here, as long as the drawing still is that house. */
+  function layoutHere(drawing: HouseDraft) {
+    if (!here || JSON.stringify(drawing.frame) !== JSON.stringify(draftOfHouse(here).frame)) return [];
+    const house = houseObjects(game.world, here, bookOf(game), () => 0).things[0];
+    return house ? layoutOfItem(house) : [];
+  }
   const districtTrad = resolveDistrictTradition(game, game.world.places[game.player.location]?.district ?? '');
   const explicitScale = (id: string): string | undefined => (id === 'standard' && districtTrad.id === 'standard' ? undefined : id);
   const copy = (d: HouseDraft): HouseDraft => structuredClone($state.snapshot(d) as HouseDraft);
@@ -663,6 +670,7 @@
             const bp = buildPlaceBlueprint(game, game.player.location, {
               houseId: here?.id,
               houseDraft: snapDraft as unknown as Record<string, unknown>,
+              ...(here ? { layout: layoutHere(snapDraft) } : {}),
             });
             const res = exportBuildingBlueprintJson(bp);
             triggerBlobDownload(res.blob, res.filename);

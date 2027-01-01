@@ -63,7 +63,8 @@
   import { draftFromWords, draftWithModel, type FurnitureDraft } from '../../lib/creator/furniture-draft';
   import { exportFurniture, furnitureFile, furniturePackFile } from '../../lib/creator/furniture-files';
   import { CREATOR_PROP_CATALOG } from '../../lib/export/asset-catalog-exporter';
-  import { triggerBlobDownload } from '../../lib/export/scene-exporter';
+  import type { ExportRequest } from '../../lib/export/export-choices.svelte';
+  import ExportPanel from '../export/ExportPanel.svelte';
   import { currentArtStyle } from '../../lib/art-style.svelte';
   import { endpointURL } from '../../lib/scene2d/art';
   import { session } from '../../lib/session.svelte';
@@ -313,26 +314,8 @@
   }
 
   // ---- files
-  let busy = $state(false);
-  async function exportAs(kind: string) {
-    if (!kind || busy) return;
-    busy = true;
-    try {
-      const kit = design.matchWorld && world ? world : null;
-      const out =
-        kind === 'design'
-          ? furnitureFile(design)
-          : kind === 'pack'
-            ? furniturePackFile([design], design.name, book)
-            : await exportFurniture(design, kind as 'glb' | 'blender-zip' | 'stl', book, kit);
-      triggerBlobDownload(out.blob, out.filename);
-      note = `Exported ${out.filename}.`;
-    } catch (e) {
-      note = `The export failed: ${(e as Error).message}`;
-    } finally {
-      busy = false;
-    }
-  }
+  let exportOpen = $state(false);
+  const modelFile = ({ format, options }: ExportRequest) => exportFurniture(design, format, book, design.matchWorld && world ? world : null, options);
 </script>
 
 {#snippet length(label: string, value: number, put: (m: number) => void, min: number = FURNITURE_LIMITS.minM, max: number = FURNITURE_LIMITS.maxM)}
@@ -370,20 +353,32 @@
     <button type="button" class="main" data-testid="furniture-save" disabled={!!offer} onclick={save}>
       {unsaved ? 'Save to My Library' : 'Saved'}
     </button>
-    <select
-      aria-label="Export"
-      disabled={busy || !!offer}
-      value=""
-      onchange={(e) => (void exportAs(e.currentTarget.value), (e.currentTarget.value = ''))}
-    >
-      <option value="">{busy ? 'Exporting…' : 'Export…'}</option>
-      <option value="design">LifeSim furniture (.json)</option>
-      <option value="pack">LifeSim pack (.json)</option>
-      <option value="glb">3D model (.glb)</option>
-      <option value="blender-zip">Blender (.zip)</option>
-      <option value="stl">3D print (.stl)</option>
-    </select>
+    <button type="button" aria-expanded={exportOpen} disabled={!!offer} data-testid="furniture-export" onclick={() => (exportOpen = !exportOpen)}>
+      Export
+    </button>
   </div>
+  {#if exportOpen && !offer}
+    <section class="out" aria-label="Export">
+      <ExportPanel
+        make={modelFile}
+        testids={{ 'blender-zip': 'furniture-export-blender', glb: 'furniture-export-glb', stl: 'furniture-export-stl' }}
+        extras={[
+          {
+            label: 'LifeSim furniture',
+            hint: 'A .json for somebody else’s library',
+            testid: 'furniture-export-design',
+            make: () => furnitureFile(design),
+          },
+          {
+            label: 'LifeSim pack',
+            hint: 'A .json that puts it in the shops of a world',
+            testid: 'furniture-export-pack',
+            make: () => furniturePackFile([design], design.name, book),
+          },
+        ]}
+      />
+    </section>
+  {/if}
   {#if note}<p class="note" role="status" data-testid="furniture-note">{note}</p>{/if}
 
   <div class="cols">
@@ -860,6 +855,7 @@
     max-width: 170px;
   }
   .note,
+  .out,
   .offer,
   .check-list p {
     background: #1d2433;

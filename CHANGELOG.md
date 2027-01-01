@@ -7,6 +7,12 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 ## [Unreleased]
 
 - Added the **LifeSim Wiki**: every world, place, job, item and recipe on searchable pages beside the game, linked to each other and made from the game's own data at every build. Pick a world to see only what is there. Spoilers stay covered until you ask. Open it from the title screen.
+- Exports now look like the game. Brick, stone, roof tiles and paving, and the wood, cloth and leather of furniture you built, leave as real textures, measured in metres, where there used to be flat colours.
+- Rooms, streets, buildings and vehicles now export as separate, named pieces in folders ("Sofa", "Ground floor - north wall", "Wheel front left"), each standing at its own foot, where a whole room used to be one mesh.
+- Added one **export panel**, the same in the game, the Creator Hub, Scene Studio, the character studio and the furniture builder. Pick a program (Blender, Godot, Unity and others, or 3D printing) and options such as plain colours or the walls the camera hides. Your options are remembered.
+- Building files now say where every piece of furniture stands, its size, direction, room and floor, and bring your own designs along. Older files still open.
+- Fixed files for 3D printing lying on their back and a thousand times too small.
+- Changed the drawn shading in Blender to a choice that starts switched off. It no longer turns glass solid, leaves into squares or lamps dark.
 - Added a **Furniture builder** to the Creator Hub (Props & Builds). Build a piece from parts such as legs, tops, seats, drawers and lamps, or start from a ready-made or built-in one. It shows the piece live in 3D and 2D beside a person of any body type, takes exact sizes and materials, has undo, and checks whether the piece stands, can be sat on and fits through the door.
 - Describe a piece in words ("low oak bench, 140 cm") to get a draft. This works offline; asking an AI model of your own is optional, and nothing changes until you accept the draft.
 - Put your own furniture in your home from the builder or the furnish screen. It stands at its real size in every view, can be sat on, lain on, worked at or stored in, and is kept in the save. A piece that has no room says how much floor it needs.

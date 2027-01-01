@@ -10,6 +10,8 @@
   import { creatorLibrary, type CreatorAssetRecord, type CreatorPropPayload } from '../lib/creator/creator-library';
   import { designOfRecord } from '../lib/creator/furniture-edit';
   import { triggerBlobDownload, slugifyExportName } from '../lib/export/scene-exporter';
+  import type { ExportRequest } from '../lib/export/export-choices.svelte';
+  import ExportPanel, { type ExportedFile } from './export/ExportPanel.svelte';
   import { Scene3DEngine } from '../lib/scene3d/scene3d-engine';
   import {
     canUseWearMode,
@@ -345,7 +347,7 @@
     }
   }
 
-  async function runExport(kind: 'png' | 'frames' | 'webm' | 'blender' | 'glb') {
+  async function runExport(kind: 'png' | 'frames' | 'webm') {
     if (!engine) return;
     playing = false;
     busy = true;
@@ -365,7 +367,7 @@
         );
         triggerBlobDownload(blob, `${slug}-frames.zip`);
         status = `Saved ${slug}-frames.zip`;
-      } else if (kind === 'webm') {
+      } else {
         status = 'Recording WebM video…';
         const blob = await engine.recordWebm(
           $state.snapshot(project),
@@ -374,11 +376,6 @@
         );
         triggerBlobDownload(blob, `${slug}.webm`);
         status = `Saved ${slug}.webm`;
-      } else {
-        status = kind === 'blender' ? 'Building Blender bundle…' : 'Exporting .glb…';
-        const res = await engine.export3DBundle($state.snapshot(project), kind === 'blender' ? 'blender-zip' : 'glb');
-        triggerBlobDownload(res.blob, res.filename);
-        status = `Saved ${res.filename} (${(res.byteLength / 1048576).toFixed(2)} MB)`;
       }
     } catch (e) {
       status = abortCtrl?.signal.aborted ? 'Export canceled.' : String(e);
@@ -386,6 +383,12 @@
       busy = false;
       abortCtrl = null;
     }
+  }
+
+  async function sceneFile({ format, options }: ExportRequest): Promise<ExportedFile> {
+    if (!engine) throw new Error('The stage is still opening.');
+    playing = false;
+    return engine.export3DBundle($state.snapshot(project), format, options);
   }
 
   function resizeViewport() {
@@ -862,21 +865,22 @@
             <button type="button" class="s3d-btn" onclick={() => importFileEl?.click()}>Open JSON</button>
             <input hidden type="file" accept=".json" bind:this={importFileEl} onchange={() => void loadProjectJson(importFileEl?.files?.[0])} />
           </div>
-          <span class="s3d-label">Render &amp; 3D Exports</span>
+          <span class="s3d-label">Pictures and video</span>
           <div class="s3d-col-btns">
             <button type="button" class="s3d-btn" disabled={busy} data-testid="scene3d-png" onclick={() => void runExport('png')}>PNG Still</button>
             <button type="button" class="s3d-btn" disabled={busy} onclick={() => void runExport('frames')}>PNG Sequence (.zip)</button>
             <button type="button" class="s3d-btn" disabled={busy} data-testid="scene3d-webm" onclick={() => void runExport('webm')}>
               WebM Video
             </button>
-            <button type="button" class="s3d-btn amber" disabled={busy} data-testid="scene3d-blender" onclick={() => void runExport('blender')}>
-              Blender Bundle (.zip)
-            </button>
-            <button type="button" class="s3d-btn" disabled={busy} data-testid="scene3d-glb" onclick={() => void runExport('glb')}>
-              Universal 3D (.glb)
-            </button>
           </div>
           {#if busy}<button type="button" class="s3d-btn" onclick={() => abortCtrl?.abort()}>Cancel</button>{/if}
+          <span class="s3d-label">3D scene</span>
+          <ExportPanel
+            make={sceneFile}
+            options={['textures', 'whole', 'toon', 'middle']}
+            disabled={busy}
+            testids={{ 'blender-zip': 'scene3d-blender', glb: 'scene3d-glb', stl: 'scene3d-stl' }}
+          />
         {/if}
       </div>
 

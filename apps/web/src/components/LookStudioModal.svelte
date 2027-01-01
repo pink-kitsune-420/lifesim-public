@@ -59,13 +59,15 @@
   let marking = $state(false);
   import StudioStage3D from './StudioStage3D.svelte';
   import { EDITOR_FRAMINGS } from '../lib/studio/framing';
-  import { exportSceneToBlenderZip, exportSceneToGlb, triggerBlobDownload } from '../lib/export/scene-exporter';
+  import type { ExportRequest } from '../lib/export/export-choices.svelte';
+  import ExportPanel, { type ExportedFile } from './export/ExportPanel.svelte';
+  import { exportScene } from '../lib/export/scene-exporter';
 
   let { onClose, who = undefined }: { onClose: () => void; who?: string } = $props();
 
   let stageExpanded = $state(false);
   let studioStageRef = $state<{ getExportRoot: () => import('three').Object3D | null } | null>(null);
-  let exportBusy = $state(false);
+  let exportOpen = $state(false);
 
   const snapshot = untrack(() => {
     const g = session.game!;
@@ -140,39 +142,24 @@
     const card = snapshotCharacterCard(g, snapshot.targetId, { includeWriting: true, includePortrait: true });
     downloadJson(`${snapshot.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'character'}-passport.json`, JSON.stringify(card, null, 2));
   }
-  async function exportStudioCharacter(format: 'glb' | 'blender-zip') {
-    if (exportBusy) return;
+  async function characterFile({ format, options }: ExportRequest): Promise<ExportedFile> {
     const g = session.game;
     const root = studioStageRef?.getExportRoot() ?? null;
-    if (!g || !root) {
-      passportNotice = '3D preview is not ready yet — wait a moment and try again.';
-      return;
-    }
-    exportBusy = true;
-    try {
-      const card = snapshotCharacterCard(g, snapshot.targetId, { includeWriting: true, includePortrait: false }) as unknown as Record<
-        string,
-        unknown
-      >;
-      const opts = {
-        name: snapshot.name || 'character',
-        rigMode: 'rigged' as const,
-        poseMode: 'current-pose' as const,
+    if (!g || !root) throw new Error('The 3D preview is still opening. Try again in a moment.');
+    const name = snapshot.name || 'character';
+    const card = snapshotCharacterCard(g, snapshot.targetId, { includeWriting: true, includePortrait: false }) as unknown as Record<string, unknown>;
+    return exportScene(
+      { characters: [{ id: snapshot.targetId, name, root, isPlayer: snapshot.isPlayer, passport: card }] },
+      {
+        ...options,
+        name,
+        format,
+        rigMode: 'rigged',
+        poseMode: 'current-pose',
         includePassports: true,
-        useToonShading: true,
         worldName: g.world.scenario ?? 'LifeSim World',
-      };
-      const inputs = {
-        characters: [{ id: snapshot.targetId, name: snapshot.name || 'character', root, isPlayer: snapshot.isPlayer, passport: card }],
-      };
-      const res = format === 'blender-zip' ? await exportSceneToBlenderZip(inputs, opts) : await exportSceneToGlb(inputs, opts);
-      triggerBlobDownload(res.blob, res.filename);
-      passportNotice = `Exported ${res.filename} (${res.manifest.stats.triangleCount.toLocaleString()} tris · ${res.manifest.stats.boneCount} bones).`;
-    } catch (err) {
-      passportNotice = `Export failed: ${(err as Error).message || String(err)}`;
-    } finally {
-      exportBusy = false;
-    }
+      },
+    );
   }
 
   let visualLook = $state<CharacterVisualSpec>({ ...snapshot.spec });
@@ -407,23 +394,8 @@
       <div class="head-btns">
         <button type="button" class="seg-btn" onclick={saveStudioPassport}>Save Passport</button>
         <button type="button" class="seg-btn" onclick={downloadStudioPassport}>Download JSON</button>
-        <button
-          type="button"
-          class="seg-btn"
-          disabled={exportBusy}
-          data-testid="look-export-glb-btn"
-          onclick={() => void exportStudioCharacter('glb')}
-        >
-          Export 3D (.glb)
-        </button>
-        <button
-          type="button"
-          class="seg-btn"
-          disabled={exportBusy}
-          data-testid="look-export-blender-btn"
-          onclick={() => void exportStudioCharacter('blender-zip')}
-        >
-          Blender Bundle (.zip)
+        <button type="button" class="seg-btn" aria-expanded={exportOpen} data-testid="look-export-toggle" onclick={() => (exportOpen = !exportOpen)}>
+          Export 3D
         </button>
         {#if passports.entries.length}
           <select
@@ -445,6 +417,15 @@
         <button type="button" class="close-btn" onclick={requestClose}>Close</button>
       </div>
     </header>
+    {#if exportOpen}
+      <section class="look-export" aria-label="Export 3D">
+        <ExportPanel
+          make={characterFile}
+          options={['toon']}
+          testids={{ 'blender-zip': 'look-export-blender-btn', glb: 'look-export-glb-btn', stl: 'look-export-stl-btn' }}
+        />
+      </section>
+    {/if}
     {#if passportNotice}<p class="passport-note" role="status">{passportNotice}</p>{/if}
 
     <StudioWorkspace page="look" editing openEditor={() => {}}>
@@ -635,6 +616,10 @@
     flex-wrap: wrap;
     gap: 0.4rem;
     align-items: center;
+  }
+  .look-export {
+    padding: 0.7rem 0;
+    border-bottom: 1px solid var(--glass-border);
   }
   .passport-select {
     font-size: var(--t-xs);

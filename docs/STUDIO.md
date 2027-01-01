@@ -6,6 +6,27 @@ The two chibi designs use original paths drawn in code in `apps/web/src/lib/rig2
 
 Regular per-character 2D designs reuse the existing procedural 2D rig through `apps/web/src/lib/rig2d/regular-figure.ts` and tailored shirt/waist hem fitting in `apps/web/src/lib/rig2d/illustration.ts`. Relaxed arms rotate clear of wider hips without altering activity targets, trouser bridges are omitted in profile overlap, and no external art or weights are used.
 
+## Take things to other programs
+
+The same export panel is in the game (**3D World → view controls → studio tools → export**), the Creator Hub, Scene Studio, the character studio and the furniture builder.
+
+| Button | File | For |
+| --- | --- | --- |
+| **Blender** | `.zip` with a `.glb`, a setup script and notes | Unzip it, open `setup_in_blender.py` in the Scripting workspace and run it |
+| **Godot, Unity and others** | `.glb` | Any program that opens glTF 2.0 |
+| **3D printing** | `.stl` | The shape only, upright and in real size (millimetres). Scale it down in the print program |
+
+- **Surface pictures** puts brick, stone, roof tiles, paving, wood and cloth on the materials as textures, with relief. Without it everything has its plain colour and the file is smaller.
+- **Whole room** also takes the wall and ceiling the camera hides. It gets dark inside without lamps of your own.
+- **Drawn look in Blender** gives everything flat, two-step shading when the setup script runs.
+- **Move to the middle** places everything around 0, 0, 0.
+
+One unit is one metre. Furniture, walls, floors, roofs, doors and wheels are separate objects with plain names. Each stands at its own foot, a wheel turns about its middle and a door about its hinge.
+
+### Building files
+
+**Building → LifeSim building** saves a `.lifesim-building.json`. Its `layout` lists what stands in the building: `name`, `kind`, `x`, `y`, `z` (the middle of its foot), `w`, `h`, `d`, `turns` (quarter turns), `roomId`, `floor` (0 is the ground floor) and `design`. In a house, positions are measured in metres from its middle, with `z` towards the south. `designs` holds the furniture among them that somebody made. Files without these two fields still open. LifeSim reads the layout but doesn't put the furniture back yet.
+
 ## Shared actions across body plans
 
 Request `seated`, `walk`, `jog` or `run` through `setAnimationState({ bodyLoop })`. The [movement profiles](../apps/web/src/lib/rig3d/body-motion.ts) use the fitted lower body, including character overrides. A custom quadruped uses the same support rules as a centaur. Direct requests for a specific gait keep that cycle. The three travel speeds vary the tempo of the native cycle.

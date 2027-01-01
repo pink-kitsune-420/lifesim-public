@@ -32,7 +32,8 @@ test('a bench somebody made goes home, seats them, survives a reload, goes on st
 
   // Shared as a file, taken away, and back again.
   const download = page.waitForEvent('download');
-  await builder.getByLabel('Export').selectOption('design');
+  await builder.getByTestId('furniture-export').click();
+  await builder.getByTestId('furniture-export-design').click();
   const path = await (await download).path();
   expect(await readFile(path, 'utf8')).toContain('Low oak bench');
   await page.getByRole('button', { name: 'Remove Low oak bench from My Library' }).click();

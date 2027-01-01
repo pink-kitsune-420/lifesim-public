@@ -36,7 +36,7 @@ import { skyAt } from '../sky';
 import { aimSun, colourSun, sunlightAt } from '../world/sunlight';
 import { CREATOR_ASSET_CATALOG, buildCatalogAssetMesh } from '../export/asset-catalog-exporter';
 import { canRenderCustomMeshOverrides, customAssetOverrides, disposeImportedGroup, validateAndNormalizeGlb } from '../export/asset-importer';
-import { exportScene, type SceneExportResult } from '../export/scene-exporter';
+import { exportScene, type SceneExportFormat, type SceneExportOptions, type SceneExportResult } from '../export/scene-exporter';
 import { canUseWearMode } from './scene3d-bridge';
 import {
   sampleActorTrack,
@@ -919,7 +919,7 @@ export class Scene3DEngine {
     }
   }
 
-  async export3DBundle(project: Scene3DProject, format: 'blender-zip' | 'glb'): Promise<SceneExportResult> {
+  async export3DBundle(project: Scene3DProject, format: SceneExportFormat, opts: Partial<SceneExportOptions> = {}): Promise<SceneExportResult> {
     const characters = [...this.mountedActors.values()].map((m) => ({
       id: m.id,
       name: m.name,
@@ -945,6 +945,7 @@ export class Scene3DEngine {
         poseMode: 'current-pose',
         animationClips: ['idle', 'walk'],
         useToonShading: project.atmosphere.shader !== 'standard',
+        ...opts,
         placeName: project.location.label,
         sceneTimeline: {
           fps: project.fps,

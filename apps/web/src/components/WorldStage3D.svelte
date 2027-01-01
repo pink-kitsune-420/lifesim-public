@@ -3,6 +3,7 @@
   import { talkPartnerOf } from '../lib/world/world-talk';
   import WorldCameraMenu from './world/WorldCameraMenu.svelte';
   import CreatorExportModal, { type CollectedExportScene } from './world/CreatorExportModal.svelte';
+  import { layoutOf } from '../lib/export/building-layout';
   import { buildDistrictWorldPack, buildPlaceBlueprint, type BuildingBlueprintV1 } from '../lib/export/asset-catalog-exporter';
   import { loadVrmOrGlbFromBuffer } from '../lib/rig3d/vrm-loader';
   import { canRenderCustomMeshOverrides, customAssetOverrides, makeOverrideSlotKey } from '../lib/export/asset-importer';
@@ -349,7 +350,6 @@
     const curDistrictId = curPlace?.district ?? '';
     const curDistrict = curDistrictId && g ? g.world.districts[curDistrictId] : undefined;
     const curEra = propEraForKit(g ? resolveWorldProfile(g, curDistrictId || undefined).eraFamily : undefined);
-    const placeFurnitureCount = curPlaceId && g ? furnitureInPlace(g, curPlaceId).length : 0;
     const districtPlaces = curDistrictId && g ? Object.values(g.world.places).filter((p) => p.district === curDistrictId) : [];
     const districtPlaceIds = new Set(districtPlaces.map((p) => p.id));
     const districtResidentCount = g
@@ -388,7 +388,6 @@
         placeId: curPlaceId,
         placeName: curPlace?.name || placeName,
         roomCount: curPlace ? roomsOfPlace(curPlace).length : 0,
-        furnitureCount: placeFurnitureCount,
         era: curEra,
       },
       worldInfo: {
@@ -397,7 +396,11 @@
         placeCount: districtPlaces.length,
         residentCount: districtResidentCount,
       },
-      buildBlueprint: g && curPlaceId ? () => buildPlaceBlueprint(g, curPlaceId, { era: curEra }) : undefined,
+      buildBlueprint:
+        g && curPlaceId
+          ? () =>
+              buildPlaceBlueprint(g, curPlaceId, { era: curEra, ...(isOutdoors ? {} : { layout: layoutOf(architecture, curRoomId || undefined) }) })
+          : undefined,
       buildWorldPack: g && curDistrictId ? () => buildDistrictWorldPack(g, { districtId: curDistrictId }) : undefined,
     };
   }

@@ -2,9 +2,11 @@
   import { onDestroy, onMount, type Component } from 'svelte';
   import { BUILTIN_POSES, CHIBI_PRESETS, chibiLook, resolveArtStyle, rigPaletteFromVisualSpec, type SpeciesModelId } from '@lifesim/bundled';
   import { exportCharacterCard } from '@lifesim/engine';
-  import { CREATOR_ASSET_CATALOG, buildCatalogAssetMesh } from '../lib/export/asset-catalog-exporter';
+  import { CREATOR_ASSET_CATALOG, exportCatalogAsset } from '../lib/export/asset-catalog-exporter';
   import { customAssetOverrides, makeOverrideSlotKey, validateAndNormalizeGlb } from '../lib/export/asset-importer';
   import { exportScene, triggerBlobDownload } from '../lib/export/scene-exporter';
+  import type { ExportRequest } from '../lib/export/export-choices.svelte';
+  import ExportPanel, { type ExportedFile } from './export/ExportPanel.svelte';
   import { puppetCutout, puppetPsd } from '../lib/export/puppet-2d-exporter';
   import { chibiRig, supportsChibi } from '../lib/rig2d/chibi-rig';
   import { illustrationForFlatStyle } from '../lib/rig2d/illustration';
@@ -254,7 +256,12 @@
     status = `Attached custom rig "${file.name}" to ${charName}.`;
   }
 
-  async function exportCharacterExternal(kind: 'blender' | 'glb' | 'psd' | 'rigzip') {
+  const fileName = (name: string) =>
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'character';
+  function characterSetup() {
     const cleanName = charName.trim() || 'Character';
     const art = resolveArtStyle(charArtStyleId);
     const chibiPresetId = chibiPresetIdForProportion(charProportion);
@@ -262,83 +269,57 @@
     const pal = useRealChibi
       ? { ...charPalette, dressState: wearMode }
       : applyProportionToPalette({ ...charPalette, dressState: wearMode }, charProportion);
-    try {
-      if (kind === 'psd' || kind === 'rigzip') {
-        const useRealChibi2D = useRealChibi && (!wearMode || wearMode === 'clothed');
-        const chibiPreset = useRealChibi2D ? (CHIBI_PRESETS.find((p) => p.id === chibiPresetId) ?? CHIBI_PRESETS[0]!) : null;
-        const actorInput = {
-          palette: pal,
-          illustration: illustrationForFlatStyle('auto', art.render),
-          ...(chibiPreset ? { chibiRig: chibiRig(chibiLook(chibiPreset.label, chibiPreset.shape)) } : {}),
-          pose: BUILTIN_POSES['studio-stand']!,
-          actorAge: 25,
-          expressionOverride: charExpr,
-        };
-        if (kind === 'psd') {
-          const blob = puppetPsd(actorInput, art, frame / Math.max(1, fps), { scale: 1 });
-          triggerBlobDownload(blob, `${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.psd`);
-          status = `Exported ${cleanName} Layered PSD (.psd)`;
-        } else {
-          const blob = await puppetCutout(actorInput, art, frame / Math.max(1, fps), { scale: 1 });
-          triggerBlobDownload(blob, `${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-2d-rig.zip`);
-          status = `Exported ${cleanName} 2D Cutout Rig Bundle (.zip)`;
-        }
-        return;
-      }
-      const rs = resolveRenderStyleFromRender(art.render);
-      const rig = useRealChibi
-        ? buildChibiRig({ ...pal, expression: charExpr }, art.render, {
-            cel: rs.shading.toneBands > 0,
-            ink: rs.lineArt.lineArtAmount > 0.1 ? rs.lineArt.inkColor : '#2a1622',
-            lift: (m) => m,
-          })
-        : buildProceduralAnimeRig(pal, art.render, {
-            detailPreset: { ...getActiveAnatomyDetail(), regionSubdivision: 0, adaptiveNearCamera: false },
-          });
-      if (useRealChibi) rig.root.scale.setScalar(chibiPresetId === 'compact' ? CHIBI_SCALE * 0.92 : CHIBI_SCALE);
-      try {
-        const res = await exportScene(
-          { characters: [{ name: cleanName, root: rig.root, isPlayer: true }] },
-          {
-            name: cleanName,
-            format: kind === 'blender' ? 'blender-zip' : 'glb',
-            rigMode: 'rigged',
-            poseMode: 'current-pose',
-            animationClips: ['idle', 'walk'],
-            useToonShading: true,
-          },
-        );
-        triggerBlobDownload(res.blob, res.filename);
-        status = `Exported ${res.filename} (${(res.byteLength / 1048576).toFixed(2)} MB)`;
-      } finally {
-        rig.dispose();
-      }
-    } catch (e) {
-      status = String(e);
-    }
+    return { cleanName, art, chibiPresetId, useRealChibi, pal };
   }
 
-  async function exportPropExternal(kind: 'blender' | 'glb' | 'stl') {
-    const entry = CREATOR_ASSET_CATALOG.find((e) => e.id === propBaseId);
-    if (!entry) {
-      status = 'Choose a base prop first.';
-      return;
-    }
-    const mats = createWorldMaterials({ cel: false, ink: null });
-    const built = buildCatalogAssetMesh(entry, { era: propEra as 'modern' | 'medieval' | 'scifi', mats });
+  async function character2D(kind: 'psd' | 'rigzip'): Promise<ExportedFile> {
+    const { cleanName, art, chibiPresetId, useRealChibi, pal } = characterSetup();
+    const useRealChibi2D = useRealChibi && (!wearMode || wearMode === 'clothed');
+    const chibiPreset = useRealChibi2D ? (CHIBI_PRESETS.find((p) => p.id === chibiPresetId) ?? CHIBI_PRESETS[0]!) : null;
+    const actorInput = {
+      palette: pal,
+      illustration: illustrationForFlatStyle('auto', art.render),
+      ...(chibiPreset ? { chibiRig: chibiRig(chibiLook(chibiPreset.label, chibiPreset.shape)) } : {}),
+      pose: BUILTIN_POSES['studio-stand']!,
+      actorAge: 25,
+      expressionOverride: charExpr,
+    };
+    const at = frame / Math.max(1, fps);
+    return kind === 'psd'
+      ? { blob: puppetPsd(actorInput, art, at, { scale: 1 }), filename: `${fileName(cleanName)}.psd` }
+      : { blob: await puppetCutout(actorInput, art, at, { scale: 1 }), filename: `${fileName(cleanName)}-2d-rig.zip` };
+  }
+
+  async function character3D({ format, options }: ExportRequest): Promise<ExportedFile> {
+    const { cleanName, art, chibiPresetId, useRealChibi, pal } = characterSetup();
+    const rs = resolveRenderStyleFromRender(art.render);
+    const rig = useRealChibi
+      ? buildChibiRig({ ...pal, expression: charExpr }, art.render, {
+          cel: rs.shading.toneBands > 0,
+          ink: rs.lineArt.lineArtAmount > 0.1 ? rs.lineArt.inkColor : '#2a1622',
+          lift: (m) => m,
+        })
+      : buildProceduralAnimeRig(pal, art.render, {
+          detailPreset: { ...getActiveAnatomyDetail(), regionSubdivision: 0, adaptiveNearCamera: false },
+        });
+    if (useRealChibi) rig.root.scale.setScalar(chibiPresetId === 'compact' ? CHIBI_SCALE * 0.92 : CHIBI_SCALE);
     try {
-      const res = await exportScene({ furnitureAndProps: [built.group] }, { name: entry.label, format: kind === 'blender' ? 'blender-zip' : kind });
-      triggerBlobDownload(res.blob, res.filename);
-      status = `Exported ${res.filename} (${(res.byteLength / 1024).toFixed(1)} KB)`;
-    } catch (e) {
-      status = String(e);
+      return await exportScene(
+        { characters: [{ name: cleanName, root: rig.root, isPlayer: true }] },
+        { ...options, name: cleanName, format, rigMode: 'rigged', poseMode: 'current-pose', animationClips: ['idle', 'walk'] },
+      );
     } finally {
-      built.dispose();
-      mats.dispose();
+      rig.dispose();
     }
   }
 
-  function exportCharacterJson() {
+  async function catalogProp({ format, options }: ExportRequest): Promise<ExportedFile> {
+    const entry = CREATOR_ASSET_CATALOG.find((e) => e.id === propBaseId);
+    if (!entry) throw new Error('Choose something from the list first.');
+    return exportCatalogAsset(entry, { ...options, format, era: propEra as 'modern' | 'medieval' | 'scifi' });
+  }
+
+  function characterPassport(): ExportedFile {
     const cleanName = charName.trim() || 'Traveler';
     const card = exportCharacterCard(
       {
@@ -350,9 +331,10 @@
       } as Parameters<typeof exportCharacterCard>[0],
       { setting: 'city' },
     );
-    const blob = new Blob([JSON.stringify(card, null, 2)], { type: 'application/json' });
-    triggerBlobDownload(blob, `${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'character'}.lifesim-character.json`);
-    status = `Exported ${cleanName} OC Passport JSON.`;
+    return {
+      blob: new Blob([JSON.stringify(card, null, 2)], { type: 'application/json' }),
+      filename: `${fileName(cleanName)}.lifesim-character.json`,
+    };
   }
 
   function saveQuickClip() {
@@ -553,23 +535,34 @@
                 <button type="button" class="hub-btn amber" data-testid="hub-save-character" onclick={saveCharacterToLibrary}>
                   Save to My Library
                 </button>
-                <button type="button" class="hub-btn" onclick={exportCharacterJson}>Download OC Passport (.json)</button>
-                <div class="hub-grid2">
-                  <button type="button" class="hub-btn" data-testid="hub-char-export-blender" onclick={() => void exportCharacterExternal('blender')}>
-                    Blender (.zip)
-                  </button>
-                  <button type="button" class="hub-btn" data-testid="hub-char-export-glb" onclick={() => void exportCharacterExternal('glb')}>
-                    3D (.glb)
-                  </button>
-                  <button type="button" class="hub-btn" data-testid="hub-char-export-psd" onclick={() => void exportCharacterExternal('psd')}>
-                    Layered (.psd)
-                  </button>
-                  <button type="button" class="hub-btn" data-testid="hub-char-export-rigzip" onclick={() => void exportCharacterExternal('rigzip')}>
-                    2D Rig (.zip)
-                  </button>
-                </div>
                 <button type="button" class="hub-btn" onclick={() => setTab('scenes')}>Stage in Scene Studio →</button>
               </div>
+              <h3>Export</h3>
+              <ExportPanel
+                make={character3D}
+                options={['toon']}
+                testids={{ 'blender-zip': 'hub-char-export-blender', glb: 'hub-char-export-glb', stl: 'hub-char-export-stl' }}
+                extras={[
+                  {
+                    label: 'Layered picture',
+                    hint: 'A .psd for Krita, Photoshop and others',
+                    testid: 'hub-char-export-psd',
+                    make: () => character2D('psd'),
+                  },
+                  {
+                    label: '2D puppet',
+                    hint: 'A .zip with the cut-out parts and their joints',
+                    testid: 'hub-char-export-rigzip',
+                    make: () => character2D('rigzip'),
+                  },
+                  {
+                    label: 'LifeSim passport',
+                    hint: 'A .json to use the character in a game',
+                    testid: 'hub-char-export-passport',
+                    make: characterPassport,
+                  },
+                ]}
+              />
             </aside>
           </div>
         </div>
@@ -630,17 +623,10 @@
                 </button>
               {/each}
             </div>
-            <div class="hub-grid3">
-              <button type="button" class="hub-btn" data-testid="hub-prop-export-blender" onclick={() => void exportPropExternal('blender')}>
-                Blender (.zip)
-              </button>
-              <button type="button" class="hub-btn" data-testid="hub-prop-export-glb" onclick={() => void exportPropExternal('glb')}>
-                3D (.glb)
-              </button>
-              <button type="button" class="hub-btn" data-testid="hub-prop-export-stl" onclick={() => void exportPropExternal('stl')}>
-                Print (.stl)
-              </button>
-            </div>
+            <ExportPanel
+              make={catalogProp}
+              testids={{ 'blender-zip': 'hub-prop-export-blender', glb: 'hub-prop-export-glb', stl: 'hub-prop-export-stl' }}
+            />
           </section>
         </details>
       {:else if activeTab === 'worlds'}
@@ -911,11 +897,6 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
-  }
-  .hub-grid3 {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 6px;
   }
   .hub-btn-col {
     display: flex;
