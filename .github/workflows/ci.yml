@@ -7,7 +7,10 @@ permissions:
   contents: read
 jobs:
   checks:
+    # Only where GitHub runs this for free: a private copy would use up paid minutes for the same result.
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -27,7 +30,9 @@ jobs:
       - run: npm run sim -- 7 1 --quiet
 
   unit:
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -38,6 +43,7 @@ jobs:
       - run: npm test
 
   e2e:
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
