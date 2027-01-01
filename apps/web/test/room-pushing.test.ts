@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BUNDLED_MODS, DEFAULT_MODS, gripOn, groundPiles, putOnSurface, roomLayout, toPiece } from '@lifesim/bundled';
+import { BUNDLED_MODS, DEFAULT_MODS, gripOn, groundPiles, lendsAHand, putOnSurface, residentDoing, roomLayout, toPiece } from '@lifesim/bundled';
 import { Game, loadMods } from '@lifesim/engine';
 import { draftIn, type StandingPiece } from '../src/lib/world/arranged-room';
 import { heftOf } from '../src/lib/world/piece-weight';
@@ -34,13 +34,25 @@ function behind(l: Life, p: StandingPiece, way?: { x: number; z: number }): { x:
   const ahead = (g: { x: number; z: number }) => (g.x ? w / 2 - g.x * p.x - hx : d / 2 - g.z * p.z - hz);
   const go = way ?? fits.sort((a, b) => ahead(b) - ahead(a))[0]!;
   expect(go, `no side of ${p.key} is free`).toBeDefined();
-  Object.assign((l.ctrl as unknown as { player: WorldActorState }).player, { ...spot(go), vx: 0, vz: 0, posture: 'stand' });
+  Object.assign((l.ctrl as unknown as { player: WorldActorState }).player, {
+    ...spot(go),
+    vx: 0,
+    vz: 0,
+    posture: 'stand',
+    yawRad: Math.atan2(go.x, go.z),
+  });
   return go;
 }
 const walk = (l: Life, go: { x: number; z: number } | null, seconds: number) => {
   for (let i = 0; i < seconds * 60; i++) l.ctrl.step(1 / 60, go ? { moveX: go.x, moveZ: go.z } : {});
 };
+/** Take hold of what they stand at, and walk. */
+const shove = (l: Life, go: { x: number; z: number } | null, seconds: number) => {
+  if (!l.ctrl.getPushing().hold) expect(l.ctrl.grabPiece()).toBe(true);
+  walk(l, go, seconds);
+};
 const rest = (l: Life) => {
+  l.ctrl.getPushing().letGo();
   walk(l, null, 1.5);
   const p = l.ctrl.getPushing();
   if (p.ripe) p.settle();
@@ -94,9 +106,7 @@ describe('pushing furniture about', () => {
     const p = light(l);
     const go = behind(l, p);
     const events = l.game.log.length;
-    walk(l, go, 0.15);
-    expect(l.ctrl.getPushing().active).toBe(false);
-    walk(l, go, 1.2);
+    shove(l, go, 1.2);
     expect(far(at(l, p.key), p), p.key).toBeGreaterThan(0.1);
     expect(l.game.log.length).toBe(events);
     rest(l);
@@ -109,23 +119,43 @@ describe('pushing furniture about', () => {
     expect(l.room().standing.length).toBe(roomLayout(l.game.world, l.room().place, l.room().room)!.pieces.filter((q) => !q.hidden).length);
     expect(Game.replay(content, l.game.log).world).toEqual(l.game.world);
   });
-  it('takes a bump for a bump: a heavy thing only moves when somebody keeps at it', () => {
+  it('only stands in the way of somebody who walks into it', () => {
     const l = life();
-    const sofa = l.room().standing.find((p) => p.of === 'sofa')!;
-    const go = behind(l, sofa);
-    const events = l.game.log.length;
-    walk(l, go, 0.5);
-    rest(l);
-    expect(standing(l, 'sofa')).toMatchObject({ x: sofa.x, z: sofa.z, turn: sofa.turn });
-    expect(l.game.log.slice(events).filter((e) => e.type.startsWith('home.'))).toEqual([]);
-    walk(l, go, 1.6);
-    expect(far(at(l, 'sofa'), sofa)).toBeGreaterThan(0.1);
+    for (const p of [light(l), l.room().standing.find((q) => q.of === 'sofa')!]) {
+      const go = behind(l, p);
+      const events = l.game.log.length;
+      walk(l, go, 2);
+      expect(at(l, p.key)).toMatchObject({ x: p.x, z: p.z, turn: p.turn });
+      expect(l.ctrl.getPushing().active).toBe(false);
+      const me = l.ctrl.getPlayer();
+      const on = toPiece(p, me.x - l.room().mid.x, me.z - l.room().mid.z);
+      expect(Math.abs(on.x) < p.w / 2 && Math.abs(on.z) < p.d / 2).toBe(false);
+      expect(l.game.log.slice(events).filter((e) => e.type.startsWith('home.'))).toEqual([]);
+    }
+  });
+  it('is knocked aside by somebody who runs into it, the lighter the further', () => {
+    const after = (key: string, way: { x: number; z: number }) => {
+      const l = life();
+      const p = standing(l, key);
+      const go = behind(l, p, way);
+      const { player } = l.ctrl as unknown as { player: WorldActorState };
+      Object.assign(player, { x: player.x - go.x * 0.02, z: player.z - go.z * 0.02, vx: go.x * 3.2, vz: go.z * 3.2 });
+      for (let i = 0; i < 90; i++) l.ctrl.step(1 / 60, { moveX: go.x, moveZ: go.z, sprint: true });
+      rest(l);
+      return far(standing(l, p.key), p);
+    };
+    const chair = after('chair', { x: 1, z: 0 });
+    const sofa = after('sofa', { x: -1, z: 0 });
+    expect(chair).toBeGreaterThan(0.1);
+    expect(chair).toBeLessThan(1);
+    expect(sofa).toBeGreaterThan(0.02);
+    expect(sofa).toBeLessThan(chair);
   });
   it('stops when they stop, instead of gliding on', () => {
     const l = life();
     const p = light(l);
     const go = behind(l, p);
-    for (let i = 0; i < 180 && far(at(l, p.key), p) < 0.3; i++) walk(l, go, 1 / 60);
+    for (let i = 0; i < 180 && far(at(l, p.key), p) < 0.3; i++) shove(l, go, 1 / 60);
     const there = { ...at(l, p.key) };
     expect(far(there, p)).toBeGreaterThan(0.25);
     rest(l);
@@ -135,7 +165,8 @@ describe('pushing furniture about', () => {
     const run = () => {
       const l = life();
       const p = light(l);
-      walk(l, behind(l, p), 1.5);
+      const go = behind(l, p);
+      shove(l, go, 1.5);
       rest(l);
       return l.room().standing.map(({ key, x, z, turn }) => ({ key, x, z, turn }));
     };
@@ -150,7 +181,7 @@ describe('pushing furniture about', () => {
       .slice(0, 5)) {
       const now = standing(l, p.key);
       const go = behind(l, now);
-      walk(l, go, 2.5);
+      shove(l, go, 2.5);
       const it = at(l, p.key);
       const me = l.ctrl.getPlayer();
       const on = toPiece({ ...now, ...it }, me.x - l.room().mid.x, me.z - l.room().mid.z);
@@ -174,7 +205,7 @@ describe('pushing furniture about', () => {
     l.game.emit('home.arrange', { place: now.place, room: now.room, layout: { w: now.w, d: now.d, pieces: [chair] } });
     l.ctrl.syncFromGame(false);
     const go = behind(l, standing(l, 'seat'), { x: -1, z: 0 });
-    walk(l, go, 4);
+    shove(l, go, 4);
     const it = at(l, 'seat');
     expect(it.x).toBeLessThan(chair.x - 0.2);
     expect(it.x - 0.4).toBeGreaterThan(edge - 0.03);
@@ -202,43 +233,109 @@ describe('pushing furniture about', () => {
       name: 'X',
     };
     (l.ctrl as unknown as { residents: { list: () => unknown[] } }).residents.list = () => [who];
-    walk(l, go, 1.5);
+    shove(l, go, 1.5);
     expect(l.ctrl.takeNotice()).toBe('Somebody is on it.');
     expect(far(at(l, p.key), p)).toBe(0);
   });
-  it('can be taken hold of and pulled back', () => {
+  it('is taken hold of where there is room for two hands, pulled back and turned', () => {
     const l = life();
     const p = light(l);
     const go = behind(l, p);
-    const me = () => l.ctrl.getPlayer();
-    expect(l.ctrl.getPushing().inReach(me())).toBeNull();
-    walk(l, go, 1);
+    expect(l.ctrl.pieceInReach()).toMatchObject({ key: p.key });
+    shove(l, go, 1);
     const pushed = { ...at(l, p.key) };
-    expect(l.ctrl.getPushing().inReach(me())).toMatchObject({ key: p.key });
-    expect(l.ctrl.getPushing().grab(me(), l.room())).toBe(true);
     walk(l, { x: -go.x, z: -go.z }, 0.8);
-    expect(far(at(l, p.key), pushed)).toBeGreaterThan(0.1);
     const back = { x: at(l, p.key).x - pushed.x, z: at(l, p.key).z - pushed.z };
     expect(back.x * go.x + back.z * go.z).toBeLessThan(-0.1);
-    l.ctrl.getPushing().letGo();
+    const { hold } = l.ctrl.getPushing();
+    expect(Math.max(Math.abs(hold!.x) / (p.w / 2), Math.abs(hold!.z) / (p.d / 2))).toBeCloseTo(1, 2);
+    const turn = at(l, p.key).turn;
+    l.ctrl.getPushing().turning = 1;
+    walk(l, null, 0.5);
+    l.ctrl.getPushing().turning = 0;
+    const round = ((at(l, p.key).turn - turn + 540) % 360) - 180;
+    expect(round).toBeGreaterThan(15);
+    // They went round with it: it is still in their hands.
+    expect(l.ctrl.getPushing().hold).not.toBeNull();
     rest(l);
     expect(l.ctrl.getPushing().active).toBe(false);
-    // And again, now that it stands somewhere else: their hands are on it, not where it was.
+  });
+  it('is carried when it is light and short enough, and comes down where they put it', () => {
+    const l = life();
+    const p = light(l);
+    const go = behind(l, p);
+    expect(l.ctrl.grabPiece()).toBe(true);
+    expect(l.ctrl.getHolding()).toMatchObject({ can: 'all', lift: null });
+    expect(l.ctrl.liftPiece()).toBeNull();
     walk(l, go, 0.8);
+    expect(draftIn(l.game.world)!.lifted.get(p.key)!.up).toBeGreaterThan(0.1);
+    expect(far(at(l, p.key), p)).toBeGreaterThan(0.2);
+    expect(l.ctrl.liftPiece()).toBeNull();
+    walk(l, null, 0.5);
+    expect(draftIn(l.game.world)!.lifted.get(p.key)!.up).toBe(0);
     rest(l);
-    expect(l.ctrl.getPushing().grab(me(), l.room())).toBe(true);
-    const { hold } = l.ctrl.getPushing();
-    const it = standing(l, p.key);
-    expect(Math.abs(hold!.x)).toBeLessThanOrEqual(it.w / 2 + 0.01);
-    const to = { x: me().x - l.room().mid.x - it.x, z: me().z - l.room().mid.z - it.z };
-    const a = (it.turn * Math.PI) / 180;
-    const hand = { x: hold!.x * Math.cos(a) + hold!.z * Math.sin(a), z: hold!.z * Math.cos(a) - hold!.x * Math.sin(a) };
-    expect(far(hand, to)).toBeLessThan(0.7);
+    expect(far(standing(l, p.key), p)).toBeGreaterThan(0.2);
+    expect(Game.replay(content, l.game.log).world).toEqual(l.game.world);
+  });
+  it('is carried by two when it is too much for one', () => {
+    const l = life();
+    const me = l.game.player.id;
+    const friends = Object.keys(l.game.world.characters).filter((id) => id !== me);
+    for (const who of friends.slice(0, 5)) {
+      l.game.emit('move', { who, to: l.game.player.location });
+      l.game.emit('relation.add', { from: who, to: me, deltas: { affection: 60 } });
+    }
+    l.ctrl.syncFromGame(false);
+    const sofa = l.room().standing.find((q) => q.of === 'sofa')!;
+    const go = behind(l, sofa, { x: -1, z: 0 });
+    expect(l.ctrl.grabPiece()).toBe(true);
+    const alone = l.ctrl.getHolding()!;
+    expect(alone.can).not.toBe('all');
+    expect(alone.why).toMatch(/Too (long|heavy)/);
+    expect(alone.ask.length).toBeGreaterThan(0);
+    const { id } = alone.ask[0]!;
+    expect(l.ctrl.askToHelp(id)).toBe(true);
+    expect(l.ctrl.askToHelp(id)).toBe(false);
+    // They count once they have got there, and not before. They walk round it, not through it.
+    expect(l.ctrl.getHolding()).toMatchObject({ helpers: 0, coming: 1, ask: [] });
+    const { residents } = l.ctrl as unknown as { residents: { list: () => WorldActorState[] } };
+    const friend = () => residents.list().find((a) => a.id === id)!;
+    const { mid } = l.room();
+    for (let i = 0; i < 900 && !l.ctrl.getHolding()!.helpers; i++) {
+      l.ctrl.step(1 / 60, {});
+      const f = toPiece(sofa, friend().x - mid.x, friend().z - mid.z);
+      expect(Math.abs(f.x) < sofa.w / 2 && Math.abs(f.z) < sofa.d / 2).toBe(false);
+    }
+    expect(l.ctrl.getHolding()).toMatchObject({ can: 'all', helpers: 1, coming: 0 });
+    expect(far(friend(), l.ctrl.getPlayer())).toBeGreaterThan(0.8);
+    expect(l.ctrl.liftPiece()).toBeNull();
+    const there = { ...friend() };
+    walk(l, go, 0.8);
+    const gone = far(at(l, 'sofa'), sofa);
+    expect(gone).toBeGreaterThan(0.1);
+    expect(far(friend(), there)).toBeGreaterThan(gone * 0.5);
+    // Called away, and it comes down.
+    l.game.emit('move', { who: id, to: 'street' });
+    (l.ctrl as unknown as { residents: { people: Map<string, unknown> } }).residents.people.delete(id);
+    walk(l, null, 0.1);
+    expect(l.ctrl.getPushing().hold!.with).toEqual([]);
+    expect(l.ctrl.getPushing().hold!.lift).not.toBe('all');
+  });
+  it('gets help from friends only, and not from someone asleep or at work', () => {
+    const l = life();
+    const me = l.game.player.id;
+    const who = Object.keys(l.game.world.characters).find((id) => id !== me)!;
+    l.game.emit('move', { who, to: l.game.player.location });
+    expect(lendsAHand(l.game, who)).toBe(false);
+    l.game.emit('relation.add', { from: who, to: me, deltas: { affection: 60 } });
+    const doing = residentDoing(l.game, who)!;
+    expect(lendsAHand(l.game, who)).toBe(!doing.busy && !['work', 'sleep', 'shower', 'groom'].includes(doing.act));
   });
   it('isn’t written down at every save in between, only when they stop or do something else', () => {
     const l = life();
     const p = light(l);
-    walk(l, behind(l, p), 1.2);
+    const go = behind(l, p);
+    shove(l, go, 1.2);
     const events = l.game.log.length;
     recordWorldPosition(l.game);
     expect(l.game.log.slice(events).filter((e) => e.type.startsWith('home.'))).toEqual([]);

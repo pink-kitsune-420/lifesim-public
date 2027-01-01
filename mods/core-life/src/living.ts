@@ -192,6 +192,8 @@ export interface LivingActDef {
   motion: string;
   /** How likely, against the others that fit; 0 = not now. */
   weight(ctx: LivingActCtx): number;
+  /** Nobody gets up from this to lend a hand. */
+  absorbed?: boolean;
 }
 
 export interface ResidentDoing {
@@ -215,7 +217,14 @@ const ACTS: LivingActDef[] = [
     weight: (c) => (near(c.minute, 8, 13, 19) ? 3 : c.home ? 0.5 : 1),
   },
   { id: 'dishes', label: 'doing the dishes', tags: ['dishes'], motion: 'cooking', weight: (c) => (c.home && near(c.minute, 9, 14, 20.5) ? 2 : 0) },
-  { id: 'groom', label: 'freshening up', tags: ['groom'], motion: 'reaching', weight: (c) => (c.home && near(c.minute, 7, 22) ? 2 : 0) },
+  {
+    id: 'groom',
+    label: 'freshening up',
+    tags: ['groom'],
+    motion: 'reaching',
+    absorbed: true,
+    weight: (c) => (c.home && near(c.minute, 7, 22) ? 2 : 0),
+  },
   { id: 'drink', label: 'having a drink', tags: ['order'], motion: 'eating-drinking', weight: () => 3 },
   { id: 'read', label: 'reading', tags: ['books', 'study'], motion: 'reading', weight: (c) => (c.place.tags.includes('library') ? 5 : 1) },
   { id: 'exercise', label: 'working out', tags: ['workout'], motion: 'exercise', weight: () => 5 },
@@ -230,7 +239,14 @@ const ACTS: LivingActDef[] = [
     motion: 'folding',
     weight: (c) => (c.home && near(c.minute, 10, 17) ? 1.5 : 0),
   },
-  { id: 'shower', label: 'taking a shower', tags: ['shower'], motion: 'reaching', weight: (c) => (c.home && near(c.minute, 7, 21.5) ? 2 : 0) },
+  {
+    id: 'shower',
+    label: 'taking a shower',
+    tags: ['shower'],
+    motion: 'reaching',
+    absorbed: true,
+    weight: (c) => (c.home && near(c.minute, 7, 21.5) ? 2 : 0),
+  },
   { id: 'relax', label: 'taking it easy', tags: ['relax', 'tv'], motion: 'lounging', weight: () => 2 },
   { id: 'hang-out', label: 'hanging out', tags: ['social', 'games'], motion: 'talking', weight: (c) => (c.home ? 0.5 : 2) },
 ];
@@ -244,6 +260,8 @@ const IDLE: Omit<LivingActDef, 'weight'> = { id: 'idle', label: 'about', tags: [
 
 /** Rooms a guest has no business in. */
 const PRIVATE_ROOMS = new Set(['bathroom', 'bedroom', 'locker']);
+/** Liking the player this much, they help. */
+const HELPS_FROM = 30;
 /** How long someone sticks with one thing. */
 const SPELL = 45;
 
@@ -343,6 +361,16 @@ function planPlace(game: Game, place: Place): Map<Id, ResidentDoing> {
 const plans = new WeakMap<World, { key: string; byPlace: Map<Id, Map<Id, ResidentDoing>> }>();
 
 /** What a resident is doing at the place they're at, or null when they're not in any room of it. */
+/** Would they drop what they are at to lend the player a hand? Friends do, unless they work, sleep or are in the shower. */
+export function lendsAHand(game: Game, who: Id): boolean {
+  if (game.axis(who, game.player.id, 'affection') < HELPS_FROM) return false;
+  const doing = residentDoing(game, who);
+  if (!doing) return true;
+  if (doing.busy || [WORK.id, SLEEP.id, KEPT.id, ADRIFT.id].includes(doing.act)) return false;
+  const acts = [...ACTS, ...(game.content.customRegistry<LivingActDef>('living-acts')?.all() ?? [])];
+  return !acts.find((a) => a.id === doing.act)?.absorbed;
+}
+
 export function residentDoing(game: Game, who: Id): ResidentDoing | null {
   const { world } = game;
   const place = world.places[world.characters[who]?.location ?? ''];

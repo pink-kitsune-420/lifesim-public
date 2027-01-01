@@ -149,6 +149,7 @@
       !e.altKey &&
       (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE'].includes(e.code) ||
         (e.code === 'KeyF' && boutOf(session.game.world)) ||
+        (ui.handsFull && ['f', 'escape'].includes(e.key.toLowerCase())) ||
         // In a fight, or on the way to one, the numbers are spells and choices.
         (/^[1-9]$/.test(e.key) && (boutOf(session.game.world) || tenseHere(session.game))))
     ) {

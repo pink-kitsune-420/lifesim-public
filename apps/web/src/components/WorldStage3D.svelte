@@ -1912,6 +1912,8 @@
 
   function onKeyDown(e: KeyboardEvent) {
     if (e.key === 'Escape') {
+      // What they hold is put down first.
+      if (ui.handsFull && !modalOpen && !e.defaultPrevented && !document.querySelector('dialog:modal') && street.press(e)) return;
       if (hairStationModal) {
         e.preventDefault();
         hairStationModal = null;

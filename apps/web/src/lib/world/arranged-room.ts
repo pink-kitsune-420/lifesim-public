@@ -631,6 +631,8 @@ export interface Pose {
   x: number;
   z: number;
   turn: number;
+  /** Carried, this far off the floor. */
+  up?: number;
 }
 export type RoomLayoutNow = Pick<RoomDraft, 'arrangement' | 'lifted'>;
 const drafts = new WeakMap<World, RoomDraft>();

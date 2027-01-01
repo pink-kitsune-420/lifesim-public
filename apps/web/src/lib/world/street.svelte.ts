@@ -99,6 +99,7 @@ import { AirKeys } from './air-keys';
 import { pilotOf } from './company';
 import type { FxKind } from './fight-fx';
 import { FightState } from './fight.svelte';
+import type { HoldNow } from './room-pushing';
 import { reachTo } from './surfaces';
 import { availableRides, tripOptions, type RideSpec, type TripOption } from './vehicles';
 import { gameMinutesPerRealSecond } from './world-clock';
@@ -549,6 +550,7 @@ export class StreetState {
     if (said) this.notice = said;
     const pushing = ctrl.getPushing();
     if (pushing.ripe) session.mutate(() => pushing.settle());
+    this.lookAtHold(ctrl);
     const me = ctrl.getPlayer();
     const high = ctrl.flying ? Math.max(0, Math.round(me.y - ctrl.groundAt(me.x, me.z))) : 0;
     if (this.heightM !== high) this.heightM = high;
@@ -1489,6 +1491,7 @@ export class StreetState {
     if (this.arrange.press(e)) return true;
     if (this.build.press(e, this.ctrl ?? undefined)) return true;
     const k = e.key.toLowerCase();
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && this.pressHold(e, k)) return true;
     if (k === 'h' && !e.repeat && this.ctrl?.isOutside) {
       const h = this.reach.find((i) => i.kind === 'house');
       if (h) {
@@ -1513,10 +1516,13 @@ export class StreetState {
     return true;
   }
   release(e: KeyboardEvent): void {
-    if (e.key.toLowerCase() === 'x') this.square(null);
+    const k = e.key.toLowerCase();
+    if (k === 'x') this.square(null);
+    if (k === 'q' || k === 'r') this.turnPiece(0);
   }
   /** The window has lost the keyboard: nothing is held any more. */
   letGo(): void {
+    this.turnPiece(0);
     this.square(null);
     this.fight.letGo();
   }
@@ -2062,16 +2068,76 @@ export class StreetState {
     this.ctrl?.setCruise(on);
   }
 
+  /** The furniture they have hold of, and what can be done with it. */
+  holding = $state.raw<HoldNow | null>(null);
+  private heldAt = 0;
+  private lookAtHold(ctrl: WorldController): void {
+    const full = !!ctrl.getPushing().hold;
+    if (ui.handsFull !== full) ui.handsFull = full;
+    if (!ctrl.getPushing().hold) {
+      if (this.holding) this.holding = null;
+      return;
+    }
+    // Who stands by, and how strong they are together, changes slowly.
+    const now = performance.now();
+    if (this.holding && now - this.heldAt < 200) return;
+    this.heldAt = now;
+    const { game } = session;
+    const held = ctrl.getHolding();
+    const known = (id: string) => !!game?.rel(game.player.id, id).flags.knowsName;
+    const next = held && { ...held, ask: held.ask.map((a) => ({ ...a, tag: shortActorLabel(a.name, known(a.id)) })) };
+    if (JSON.stringify(next) !== JSON.stringify(this.holding)) this.holding = next;
+  }
+  private grabPiece(): void {
+    const { ctrl } = this;
+    if (!ctrl) return;
+    this.notice = ctrl.grabPiece() ? null : 'It’s out of reach.';
+    this.heldAt = 0;
+    this.lookAtHold(ctrl);
+  }
+  letGoPiece(): void {
+    const pushing = this.ctrl?.getPushing();
+    if (!pushing) return;
+    pushing.turning = 0;
+    pushing.letGo();
+    this.holding = null;
+    ui.handsFull = false;
+  }
+  liftPiece(): void {
+    if (!this.ctrl) return;
+    this.notice = this.ctrl.liftPiece();
+    this.heldAt = 0;
+  }
+  turnPiece(way: -1 | 0 | 1): void {
+    const pushing = this.ctrl?.getPushing();
+    if (pushing) pushing.turning = way;
+  }
+  askToHelp(id: string): void {
+    this.notice = this.ctrl?.askToHelp(id) ? null : 'There is no room for them to take hold of it.';
+    this.heldAt = 0;
+  }
+  /** G takes hold and lets go. While they hold something: F lifts it, Q and R turn it. */
+  private pressHold(e: KeyboardEvent, k: string): boolean {
+    if (!this.ctrl || this.tense) return false;
+    const held = !!this.ctrl.getPushing().hold;
+    if (!held && (k !== 'g' || !this.reach.some((i) => i.id === 'shove:piece'))) return false;
+    if (!['g', 'e', 'f', 'q', 'r', 'escape'].includes(k)) return false;
+    e.preventDefault();
+    if (k === 'q' || k === 'r') this.turnPiece(k === 'q' ? 1 : -1);
+    else if (e.repeat) return true;
+    else if (k === 'f') this.liftPiece();
+    else if (held) this.letGoPiece();
+    else this.grabPiece();
+    return true;
+  }
+
   /** Hands on a cart or a car, or something hitched up behind one's own. */
   private atWheels(i: Interactable): void {
     const ctrl = this.ctrl;
     const shoving = ctrl?.getShoving();
     if (!ctrl || !shoving) return;
-    if (i.target === 'piece')
-      this.notice = ctrl.getPushing().grab(ctrl.getPlayer(), ctrl.getRoomNow()) ? `You take hold. Walk to push or pull.` : 'It’s out of reach.';
-    else if (i.target === 'piece-off') {
-      ctrl.getPushing().letGo();
-      this.notice = null;
+    if (i.target === 'piece') {
+      this.grabPiece();
     } else if (i.target === 'on')
       this.notice = ctrl.takeHold() ? 'You lean into it. Walk to push or pull, and steer it as you go.' : 'It won’t budge for you.';
     else if (i.target === 'hitch')

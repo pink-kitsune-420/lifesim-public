@@ -190,9 +190,10 @@ export function strengthOf(game: Game, who: Id, heft: Heft = 'push'): Strength {
   };
 }
 
-/** What they can push or pull with, in newtons. */
-export const forceOf = (game: Game, who: Id, heft: 'push' | 'pull' = 'push'): number =>
-  strengthOf(game, who, heft).times * HUMAN_PUSH_N * (heft === 'pull' ? 0.9 : 1);
+/** Pulling is a little harder than pushing, and what one carries has to be held up all the time. */
+const SHARE: Record<Heft, number> = { push: 1, pull: 0.9, lift: 0.85 };
+/** What they can push, pull or carry with, in newtons. */
+export const forceOf = (game: Game, who: Id, heft: Heft = 'push'): number => strengthOf(game, who, heft).times * HUMAN_PUSH_N * SHARE[heft];
 
 /** Pushing and pulling heavy things about by hand: easily, and with all they have. */
 const labour = (id: string, label: string, energy: number, fitness: number): TravelMode => ({

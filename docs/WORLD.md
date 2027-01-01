@@ -315,20 +315,32 @@ fireplaces stay where they are.
 has another size, things keep their distance to the nearest wall, and whatever has no space is named. If furniture costs money in your world you see
 one total first, and can buy all of it or leave gaps.
 
-### Pushing and pulling
+### Moving furniture by hand
 
-Walk into furniture and keep going: it slides, if you are strong enough. A chair goes easily, a sofa creeps, and a full bookcase stays where it is and
-says what it weighs. Push near one end and it turns. Whatever is in the way gets shoved along, until a wall stops it. After leaning on something you can
-**Take hold** of it, and then pull it or steer it. **Let go** when it stands right.
+Walking into furniture only stops you. To move a piece, stand at it, look at it and **Take hold** (**G**). Then walk, and it comes along. The panel says
+what it weighs and what you can do with it:
 
-- Your strength counts, and how tired you are. So does what is stored inside. A friend who stands by it with nothing to do helps.
+| | Key | |
+| --- | --- | --- |
+| **Drag** | walk | Push it, pull it or steer it. Nudge it against a wall and it stops there. |
+| **Turn** | **Q** and **R**, or hold ↺ and ↻ | You go round with it. |
+| **Lift** | **F** | Off the floor, with everything on it. Rugs and rough floors no longer hold it back. |
+| **Lift one end** | **F** | When it is too heavy or too long for you alone. The other end drags, at half the effort. |
+| **Ask somebody to help** | the button with their name | They walk over and take the far end. They count once they have hold of it. |
+| **Let go** | **G**, **E** or **Esc** | It is put down and stays there. |
+
+- You take hold at the nearest edge, where there is room for both hands. That works for any piece, also for those you designed yourself.
+- An ordinary person carries about 35 kg alone, and nothing longer than about 1.35 m. Your strength counts, and how tired you are. So does what is stored
+  inside. The heavier it is, the slower you go.
+- Friends help unless they are at work, asleep or in the shower. Those who already stand beside it lend a shoulder by themselves.
+- **Run** into something and you knock it aside, once: a chair by a hand's length or two, a wardrobe hardly at all.
 - It matters what a piece stands on, and on what. Rubber feet hold better than felt pads, castors roll, and a rug holds more than bare boards.
   Getting something going takes more than keeping it going.
 - When you stop, your hands stop it too. It doesn't glide on.
 - On a wet or icy floor things slide more easily, but so do your feet.
-- Nothing is pushed while somebody sits or lies on it, and nobody is pushed over.
+- Nothing is moved while somebody sits or lies on it, and nobody is pushed over.
 
-**Settings → World** has **Arrange rooms** (in your own places, or anywhere) and **Pushing furniture** (like real life, easy, or off).
+**Settings → World** has **Arrange rooms** (in your own places, or anywhere) and **Moving furniture by hand** (like real life, easy, or off).
 
 ## Things to do outdoors
 

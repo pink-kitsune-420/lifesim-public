@@ -181,6 +181,11 @@ export class Residents {
         if (!r) this.settle(made);
         continue;
       }
+      // Whoever lends a hand does that first, whatever else they had in mind by now.
+      if (this.people.has(c.id) && this.led.some((h) => h.id === c.id)) {
+        here.add(c.id);
+        continue;
+      }
       const doing = isKeeper(c.id) && offDuty(this.game, c.id) ? null : residentDoing(this.game, c.id);
       const was = this.rooms.get(c.id);
       if (doing) this.rooms.set(c.id, doing.room.id);
@@ -274,7 +279,7 @@ export class Residents {
     for (const c of this.others()) {
       const drawing = hasFire || stormy ? null : (walls?.drawer(open, c.id) ?? null);
       const post = posts.get(c.location)?.get(c.id);
-      if (post === NOWHERE || (drivingIds?.has(c.id) && !drawing && !post)) continue;
+      if (post === NOWHERE || (drivingIds?.has(c.id) && !drawing && !post && (c.location !== placeId || placeId === STREET))) continue;
       const paused = pausedTripOf(c, world.time)?.paused;
       const walking = c.location === STREET ? residentOnStreet(world, c.id, this.now) : null;
       const staffMeta = c.flags.businessStaff as
@@ -521,12 +526,63 @@ export class Residents {
     if (r) Object.assign(r.actor, { x: at.x, z: at.z, yawRad: at.yawRad });
   }
 
+  private led: readonly (Point & { id: string; yawRad: number })[] = [];
+  /** On their way back to what they were doing. */
+  private readonly back = new Set<string>();
+  /** These lend a hand, and go where that is needed. Left out again, they walk back to what they were doing. */
+  lead(to: readonly (Point & { id: string; yawRad: number })[], path: (from: Point, to: Point) => Point[]): void {
+    if (!to.length && !this.led.length) return;
+    const go = (id: string, end: Point) => {
+      const r = this.people.get(id);
+      if (r) r.way = path(r.actor, end);
+    };
+    for (const { id } of this.led)
+      if (!to.some((h) => h.id === id) && this.people.has(id)) {
+        this.back.add(id);
+        // Their own plans may be different ones by now.
+        this.checked = '';
+        go(id, this.people.get(id)!.goal);
+      }
+    for (const h of to) if (!this.led.some((l) => l.id === h.id)) go(h.id, h);
+    this.led = to;
+  }
+  /** Along their way, and then to where they are needed. Returns how far that still is. */
+  private follow(r: Resident, to: Point & { yawRad: number }, pace: number, dt: number): number {
+    while (r.way.length && Math.hypot(r.way[0]!.x - r.actor.x, r.way[0]!.z - r.actor.z) < 0.06) r.way.shift();
+    const next = r.way.length > 1 ? r.way[0] : undefined;
+    if (!next) r.way = [];
+    return this.towards(r.actor, next ? { ...next, yawRad: r.actor.yawRad } : to, pace, dt) + (next ? 1 : 0);
+  }
+  private towards(actor: WorldActorState, to: Point & { yawRad: number }, pace: number, dt: number): number {
+    const gap = Math.hypot(to.x - actor.x, to.z - actor.z);
+    const move = Math.min(gap, pace * dt);
+    if (gap > 1e-4) {
+      actor.x += ((to.x - actor.x) / gap) * move;
+      actor.z += ((to.z - actor.z) / gap) * move;
+    }
+    // On the way there they look where they go.
+    actor.yawRad = turnTo(actor.yawRad, gap > 0.3 ? Math.atan2(to.x - actor.x, to.z - actor.z) : to.yawRad, dt * 8);
+    actor.posture = 'stand';
+    this.moving(actor, move > 1e-4 ? move : 0, dt > 0 ? move / dt : 0);
+    return gap - move;
+  }
   /** Move everyone a little closer to where the game says they are. */
   step(dt: number, outdoors: boolean, focus?: { x: number; z: number }): void {
     this.stepTick++;
     for (const [id, r] of this.people) {
       const { actor, goal } = r;
       const from = { x: actor.x, z: actor.z };
+      const led = this.led.length ? this.led.find((h) => h.id === id) : undefined;
+      if (led) {
+        this.back.delete(id);
+        // Quick enough to keep up with what they carry.
+        this.follow(r, led, STROLL * 1.6, dt);
+        continue;
+      }
+      if (this.back.has(id)) {
+        if (this.follow(r, { x: goal.x, z: goal.z, yawRad: goal.yaw }, STROLL, dt) < 0.02) this.back.delete(id);
+        continue;
+      }
       if (outdoors) {
         let useDt = dt;
         if (focus) {

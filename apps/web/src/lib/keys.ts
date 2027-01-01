@@ -69,6 +69,7 @@ export function keysForMode(walkable: boolean): [string, string][] {
     ['WASD / Arrows', 'Move around the room'],
     ['Shift', 'Sprint while moving'],
     ['E', 'Use the nearest station'],
+    ['G', 'Take hold of furniture, or let go. While you hold it: F lifts it, Q and R turn it'],
     ['T', 'Talk: chat with people here'],
     ['Q and R', 'Turn the view (2D)'],
     ['Page Up / Page Down', 'Tilt the view (2D)'],

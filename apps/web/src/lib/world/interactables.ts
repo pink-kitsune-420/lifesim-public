@@ -1964,20 +1964,19 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
       target: 'on',
     });
   }
-  // Furniture they have just leant on: hands on it, to pull it back out.
-  const pushing = ctrl.getPushing();
-  const piece = !everything && me.posture === 'stand' ? (pushing.hold ?? pushing.inReach(me)) : null;
+  // Furniture they stand at and look at: hands on it, to move it.
+  const piece = !everything && !ctrl.getPushing().hold ? ctrl.pieceInReach() : null;
   if (piece)
     out.push({
-      id: pushing.hold ? 'shove:piece-off' : 'shove:piece',
+      id: 'shove:piece',
       kind: 'shove',
       label: piece.label,
-      detail: pushing.hold ? 'Walk to push or pull' : undefined,
-      verb: pushing.hold ? 'Let go' : 'Take hold',
-      x: me.x,
-      z: me.z,
+      detail: 'To drag, lift or turn it',
+      verb: 'Take hold',
+      x: piece.x,
+      z: piece.z,
       blocked: null,
-      target: pushing.hold ? 'piece-off' : 'piece',
+      target: 'piece',
     });
   for (const a of ctrl.getHerd()) {
     // Beside it counts, all along its length.

@@ -24,6 +24,7 @@ import {
   sewerStreetOf,
   shopFullnessOf,
   animalsOf,
+  lendsAHand,
 } from '@lifesim/bundled';
 import { atmosphereAudio } from './atmosphere-audio';
 import { LineClimb, type PoleSpec, type WireSpanSpec } from './line-climb';
@@ -184,7 +185,7 @@ import { COMES_OUT, HOOK_M, spaceAround, spaceMiddle, type SpaceAround } from '.
 import { clearView, handsFrom, hullAt, lineOf, lockOf, Loose, outThere, REACH_M, SUIT_R, wayRound, type OutThere } from './open-space';
 import { aloftRide, stepDrift, stepFlight, type Sky, type Stick } from './flying';
 import { boxesFor, canShift } from './shove';
-import { RoomPushing, type Pushed, type Someone } from './room-pushing';
+import { RoomPushing, type HoldNow, type Pushed, type PushInput, type Someone } from './room-pushing';
 import { shovable, Shoving, shoves } from './shoving';
 import { rideLook, RIDES, stepRide, teamOf, TIPPED, tips, type RideSpec, type RideState } from './vehicles';
 import { along, approachOf, flightIn, floorIn, guardsOf, mouthOf, progress, runBetween, shiftBetween, STRIP, type Flight } from './stairs';
@@ -2134,7 +2135,7 @@ export class WorldController {
       const pose = on && poseOf(draft, on.piece);
       if (!on || !pose) return t;
       const at = fromPiece({ ...pose, x: mid.x + pose.x, z: mid.z + pose.z }, on.x, on.z);
-      return { ...t, ...at, y: on.y, yawRad: ((pose.turn + on.turn) * Math.PI) / 180 };
+      return { ...t, ...at, y: on.y + (pose.up ?? 0), yawRad: ((pose.turn + on.turn) * Math.PI) / 180 };
     });
   }
   private fallingAbout(): readonly LooseThing[] {
@@ -4248,12 +4249,12 @@ export class WorldController {
       const key = p.piece!.key;
       const pose = draft.lifted.get(key);
       if (!pose) return [];
-      const at = { x: mid.x + pose.x, y: mid.y + p.y, z: mid.z + pose.z, yawRad: (pose.turn * Math.PI) / 180 };
+      const at = { x: mid.x + pose.x, y: mid.y + p.y + (pose.up ?? 0), z: mid.z + pose.z, yawRad: (pose.turn * Math.PI) / 180 };
       const known = this.inHand.made.get(key);
       const same = known && this.inHand.from.includes(p);
       if (!same && this.inHand.from !== now.lifted) this.inHand = { from: now.lifted, made: new Map() };
       // The same object as long as it stays where it is, so that nothing is drawn again for it.
-      if (same && known.x === at.x && known.z === at.z && known.yawRad === at.yawRad) return [known];
+      if (same && known.x === at.x && known.y === at.y && known.z === at.z && known.yawRad === at.yawRad) return [known];
       const size = madeSize(p);
       const parts = same ? known.parts : turnParts(spinParts(p.parts, -(p.spin ?? 0)), -p.turns);
       const thing: LooseThing = {
@@ -4721,6 +4722,10 @@ export class WorldController {
       this.outside.pushing.letGo();
       this.lean(clamp(dtSeconds, 0, 0.1), null);
     }
+    const room = this.outside.pushing.hold?.with.length ? this.getRoomNow() : null;
+    this.residents.lead(room ? this.outside.pushing.helpers(room) : [], (a, b) =>
+      this.outside.active ? this.outside.pushing.around(a, b, this.getRoomNow()) : this.pathBetween(a, b),
+    );
     return done;
   }
   private leaned = false;
@@ -4733,18 +4738,48 @@ export class WorldController {
     if (!room && !pushing.active) return null;
     if (go && (this.might.age += dt) > 1) this.gather();
     const tired = this.might.left < 2;
-    const at = pushing.step(dt, {
+    const input = this.pushInput(room, go && !tired ? go : null, grip);
+    const at = pushing.step(dt, input);
+    if (pushing.notice) [this.height.notice, pushing.notice] = [pushing.notice, null];
+    return at;
+  }
+  private pushInput(room: RoomNow | null, go: { x: number; z: number } | null, grip = 1): PushInput {
+    return {
       room,
       me: { x: this.player.x, z: this.player.z, r: this.playerRadius() },
-      go: tired ? null : go,
+      go,
+      pace: Math.hypot(this.player.vx ?? 0, this.player.vz ?? 0),
       // Whoever slips has less to push with.
-      force: { push: this.might.push * Math.min(1, grip), pull: this.might.pull * Math.min(1, grip) },
+      force: { push: this.might.push * Math.min(1, grip), pull: this.might.pull * Math.min(1, grip), lift: this.might.lift },
       others: room ? this.peopleIn(room) : [],
       floor: Math.max(0.25, this.getFooting().grip),
       things: () => this.getLooseThings(),
-    });
-    if (pushing.notice) [this.height.notice, pushing.notice] = [pushing.notice, null];
-    return at;
+    };
+  }
+  private holdInput(): PushInput {
+    if (this.might.age === Infinity) this.gather();
+    return this.pushInput(this.getRoomNow(), null);
+  }
+  /** Furniture they stand at and could take hold of. */
+  pieceInReach(): { key: string; label: string; x: number; z: number } | null {
+    return this.player.posture === 'stand' ? this.outside.pushing.inReach(this.player, this.playerRadius(), this.getRoomNow()) : null;
+  }
+  grabPiece(): boolean {
+    return this.outside.pushing.grab(this.player, this.playerRadius(), this.getRoomNow());
+  }
+  /** Lift what they hold, or put it down again. Returns why not. */
+  liftPiece(): string | null {
+    return this.outside.pushing.lift(this.holdInput());
+  }
+  /** What they hold, for the screen. */
+  getHolding(): HoldNow | null {
+    return this.outside.pushing.hold ? this.outside.pushing.holding(this.holdInput()) : null;
+  }
+  /** Ask somebody here to take the other end. */
+  askToHelp(id: string): boolean {
+    const input = this.holdInput();
+    const who = input.others.find((o) => o.id === id);
+    return !!who?.helps && this.outside.pushing.join({ id, name: who.name ?? '', force: who.helps }, input);
   }
   private peopleIn(room: RoomNow): Someone[] {
     const near = (a: WorldActorState) =>
@@ -4754,9 +4789,8 @@ export class WorldController {
     return [...this.residents.list(), ...this.peers.values()].filter(near).map((a) => {
       const down = a.posture === 'sit' || a.posture === 'lie';
       // A friend with nothing better to do puts a shoulder to it.
-      const willing =
-        !down && a.locomotion === 'idle' && !a.doing && (a.kind === 'peer' || this.game.axis(a.id, this.game.player.id, 'affection') >= 30);
-      return { id: a.id, x: a.x, z: a.z, down, ...(willing ? { helps: HUMAN_PUSH_N * 0.6 } : {}) };
+      const willing = a.kind === 'peer' ? !down && a.locomotion === 'idle' : lendsAHand(this.game, a.id);
+      return { id: a.id, x: a.x, z: a.z, down, ...(a.kind === 'peer' ? {} : { name: a.name }), ...(willing ? { helps: HUMAN_PUSH_N * 0.6 } : {}) };
     });
   }
   /** Out of furniture that is on the move: the room doesn't know about it until it stands again. */
@@ -5329,12 +5363,18 @@ export class WorldController {
   }
 
   /** What they can push and pull with just now, and the energy they have left for it. */
-  private might = { push: 0, pull: 0, left: 0, age: Infinity };
+  private might = { push: 0, pull: 0, lift: 0, left: 0, age: Infinity };
   private gather(): void {
     const { game } = this;
     const who = game.player.id;
     const spent = (this.legSoFar('heave').min * LABOUR.heave + this.legSoFar('haul').min * LABOUR.haul) / 60;
-    this.might = { push: forceOf(game, who), pull: forceOf(game, who, 'pull'), left: game.stat(who, 'need.energy') - spent, age: 0 };
+    this.might = {
+      push: forceOf(game, who),
+      pull: forceOf(game, who, 'pull'),
+      lift: forceOf(game, who, 'lift'),
+      left: game.stat(who, 'need.energy') - spent,
+      age: 0,
+    };
   }
   /** Hands on a cart or a car: it goes where they push or pull it, and they go along. */
   private stepHeave(input: WorldMoveInput, dt: number): { moved: boolean; portalTriggered: null } {

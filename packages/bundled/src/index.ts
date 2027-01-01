@@ -1550,6 +1550,7 @@ export {
   npcLocationOf,
   npcRoomId,
   pausedTripOf,
+  lendsAHand,
   residentDoing,
   stayingPut,
   stopResident,

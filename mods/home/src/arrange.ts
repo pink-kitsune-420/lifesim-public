@@ -258,10 +258,10 @@ export function registerArranging(api: ModApi): void {
   api.worldOption({
     id: PUSHING,
     anytime: true,
-    label: 'Pushing furniture',
+    label: 'Moving furniture by hand',
     type: 'select',
     default: 'real',
-    description: 'Walk into furniture and keep going to push it. Like real life: a full wardrobe hardly moves. Easy: everything slides.',
+    description: 'Take hold of furniture to drag, turn or lift it. Like real life: a full wardrobe hardly moves. Easy: everything is light.',
     options: [
       { value: 'real', label: 'Like real life' },
       { value: 'easy', label: 'Easy' },

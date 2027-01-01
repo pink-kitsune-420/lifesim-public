@@ -5,6 +5,7 @@
   import FightHud from './FightHud.svelte';
   import DrawingHud from './DrawingHud.svelte';
   import FishingHud from './FishingHud.svelte';
+  import HoldHud from './HoldHud.svelte';
   import HoldButton from './HoldButton.svelte';
   import HeldPanel from './HeldPanel.svelte';
   import LiveInteractionHud from './LiveInteractionHud.svelte';
@@ -24,9 +25,12 @@
     return street.reach.filter((i) => (seen.has(i.id) ? false : (seen.add(i.id), true)));
   });
   const top = $derived(uniqueReach.find((i) => i.kind === 'surface'));
-  const prompts = $derived(
+  const nearest = $derived(
     top ? [...uniqueReach.filter((i) => i !== top).slice(0, 2), top] : uniqueReach.slice(0, street.space ? 5 : street.drone ? 4 : 3),
   );
+  /** Taking hold of furniture has a key of its own, so it stays on offer as well. */
+  const piece = $derived(uniqueReach.find((i) => i.id === 'shove:piece'));
+  const prompts = $derived(piece && !nearest.includes(piece) ? [...nearest.slice(0, 2), piece] : nearest);
   /** The one X is for. */
   const holds = $derived(street.keyed('x') ? null : street.reach.find((i) => i.hold));
   const going = $derived(street.busy || !!session.timedActivity);
@@ -224,7 +228,8 @@
     />{:else if street.caring}<AnimalCare {street} />{:else if street.held}<HeldPanel {street} />{/if}
   <div class="prompts" class:wide={!!street.held} data-over-stage>
     {#if notice}<div class="notice" role="status">{notice}</div>{/if}
-    {#each street.build.active || street.arrange.active || street.wall.at || street.putting || street.caring || street.magic || street.fight.view || street.tense || street.angling.view || hasLive ? [] : prompts as thing (thing.id)}
+    {#if street.holding && !street.tense && !street.fight.view}<HoldHud {street} held={street.holding} />{/if}
+    {#each street.holding || street.build.active || street.arrange.active || street.wall.at || street.putting || street.caring || street.magic || street.fight.view || street.tense || street.angling.view || hasLive ? [] : prompts as thing (thing.id)}
       <div class="prompt" data-testid={thing.kind === 'door' || thing.kind === 'station' ? `world-${thing.kind}-prompt` : 'world-prompt'}>
         <span>
           <strong>{thing.label}</strong>
@@ -232,7 +237,8 @@
         </span>
         <button type="button" class="primary" disabled={!!thing.blocked || (going && thing.kind === 'door')} onclick={() => onUse(thing)}>
           {#if thing === street.keyed('e')}<span class="kbd" aria-hidden="true">[E]</span>
-          {:else if thing === street.keyed('x')}<span class="kbd" aria-hidden="true">[X]</span>{/if}
+          {:else if thing === street.keyed('x')}<span class="kbd" aria-hidden="true">[X]</span>
+          {:else if thing === piece}<span class="kbd" aria-hidden="true">[G]</span>{/if}
           {thing.verb}
         </button>
         {#if thing.hold && thing.target}

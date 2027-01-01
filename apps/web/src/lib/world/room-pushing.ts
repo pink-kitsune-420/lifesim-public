@@ -9,6 +9,7 @@ import {
   type Grip,
   type RoomArrangement,
   type RoomPieceMove,
+  toPiece,
 } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
 import { FloorPhysics, type Push } from '../physics/floor';
@@ -33,13 +34,16 @@ export interface Someone {
   down: boolean;
   /** What they add, in newtons, when they stand by to help. */
   helps?: number;
+  name?: string;
 }
 export interface PushInput {
   room: RoomNow | null;
   me: { x: number; z: number; r: number };
   /** Which way they want to go, as a unit, or null when they stand. */
   go: { x: number; z: number } | null;
-  force: { push: number; pull: number };
+  /** How fast they are going, in m/s. */
+  pace: number;
+  force: { push: number; pull: number; lift: number };
   others: readonly Someone[];
   /** How well the floor holds, against dry wood. */
   floor: number;
@@ -54,20 +58,67 @@ export interface Pushed {
 }
 /** As fast as anybody walks with their weight against something. */
 const PACE = 1.4;
-/** How long they keep walking into it before it is meant: longer for something heavy, which people mostly just walk up to. */
-const meantFor = (kg: number): number => Math.max(0.2, Math.min(0.75, 0.15 + kg * 0.01));
-const TRIED_S = 1.2;
+/** How fast they turn it, in radians a second. */
+const TURNS = 1.5;
+/** Nobody runs into things by accident slower than this, in m/s, and not twice in a row. */
+const RUNS = 2.3;
+const AGAIN_S = 0.8;
+const PERSON_KG = 70;
+/** How close they have to stand to take hold of something, beyond their own width. */
+const AT_HAND = 0.32;
+/** Further than this from their hands and it has slipped away from them. */
+const SLIPS_AT = 0.7;
+/** Longer than this nobody carries by themselves, whatever it weighs: it takes one at each end. */
+const ALONE_M = 1.35;
+const LIFT_M = 0.16;
+/** Hands this far from a corner, where there is that much. */
+const CORNER_M = 0.16;
+/** So long they try before it is said that it won't go. */
+const TRIED_S = 0.7;
+const REACH = 0.1;
+const DEG = 180 / Math.PI;
+/** `lift`: all of it off the floor, or one end. */
+export type Lifted = 'all' | 'end';
+export interface Hold {
+  key: string;
+  /** Where on it, before it is turned. */
+  x: number;
+  z: number;
+  label: string;
+  lift?: Lifted;
+  /** Who carries it with them, and where along it they have hold. */
+  with: { id: string; name: string; x: number; z: number; force: number; there?: boolean }[];
+}
+/** What the screen says about what they hold. */
+export interface HoldNow {
+  label: string;
+  kg: number;
+  lift: Lifted | null;
+  /** What lifting it would do now, or why it can't be. */
+  can: Lifted | null;
+  why: string;
+  /** Who could take the other end. */
+  ask: { id: string; name: string; tag?: string }[];
+  helpers: number;
+  /** Still on their way over. */
+  coming: number;
+}
 /** So long after a push their hands are still on it, and stop it with this much of their strength. */
 const STOPS_S = 0.6;
 const STOPS_WITH = 0.6;
-const REACH = 0.1;
-const DEG = 180 / Math.PI;
+
+/** Where somebody stands who has hold of this spot on its edge. */
+function stepBack(p: StandingPiece, q: { x: number; z: number }): { x: number; z: number } {
+  const side = Math.abs(q.x) / p.w > Math.abs(q.z) / p.d;
+  const at = rotated(q.x + (side ? Math.sign(q.x) * 0.36 : 0), q.z + (side ? 0 : Math.sign(q.z) * 0.36), p.turn / DEG);
+  return { x: p.x + at.x, z: p.z + at.z };
+}
 
 export class RoomPushing {
-  /** Hands on it: which piece, and where on it, before it is turned. */
-  hold: { key: string; x: number; z: number; label: string } | null = null;
-  /** What they leant on last, so that it can be offered to take hold of. */
-  leant: { key: string; label: string; x: number; z: number; at: number } | null = null;
+  /** Hands on it. */
+  hold: Hold | null = null;
+  /** Turning what they hold: 1 to the left as seen from above, -1 to the right. */
+  turning: -1 | 0 | 1 = 0;
   /** Everything stands again: time to `settle`, where changes to the game are made. */
   ripe = false;
   /** Something worth saying, once. */
@@ -83,7 +134,13 @@ export class RoomPushing {
   private lifted = new Map<string, Pose>();
   private piles = new Map<string, PileOn>();
   private draft: RoomDraft | null = null;
-  private trying: { key: string; for: number; meant: number; said: boolean } | null = null;
+  /** How long what they hold hasn't moved, though they want it to. */
+  private trying = 0;
+  /** What they walk into: it is in their way. */
+  private facing: string | null = null;
+  private bumped = -Infinity;
+  /** How far off the floor it is by now. */
+  private up = 0;
   private clock = 0;
   private quiet = 0;
 
@@ -106,9 +163,9 @@ export class RoomPushing {
       return takesFloor(p) ? this.solid({ ...p, ...pose }, room) : [];
     });
   }
-  /** Chairs are walked past as if they weren't there, until somebody walks right up to one: then it is in the way, and gives. */
+  /** Chairs are walked past as if they weren't there, until somebody walks right up to one: then it is in the way. */
   leanedOn(): WorldAABB[] {
-    const p = this.trying && !this.lifted.has(this.trying.key) ? this.pieceNow(this.trying.key) : null;
+    const p = this.facing && !this.lifted.has(this.facing) ? this.pieceNow(this.facing) : null;
     return p && this.seen ? this.solid(p, this.seen) : [];
   }
   private solid(p: StandingPiece, room: RoomNow): WorldAABB[] {
@@ -131,86 +188,285 @@ export class RoomPushing {
     if (!this.physics && !this.hold && (!go || this.ruleAt(room.place) === 'off')) return null;
 
     const at = { x: input.me.x - room.mid.x, z: input.me.z - room.mid.z };
-    const on = this.hold ? this.pieceNow(this.hold.key) : go && this.ahead(at, input.me.r, go, room);
-    if (!on && !this.physics) {
-      this.trying = null;
-      return null;
-    }
-    if (on && !this.hold) {
-      if (this.trying?.key !== on.key) this.trying = { key: on.key, for: 0, meant: meantFor(heftOf(this.game, room.place, on).kg), said: false };
-      this.trying.for += dt;
-    } else if (!on) this.trying = null;
-    if (on && go) this.ripe = false;
-    const means = !!on && !!go && (!!this.hold || this.trying!.for > this.trying!.meant);
-    if (means && !this.physics && !this.begin(room, input)) return null;
+    const { hold } = this;
+    const on = hold ? this.pieceNow(hold.key) : go && this.ahead(at, input.me.r, go, room);
+    // Walking up to something stops them, and no more. Whoever wants it moved takes hold of it.
+    this.facing = !hold && on ? on.key : null;
+    const runs = !hold && !!on && !!go && input.pace > RUNS && this.clock - this.bumped > AGAIN_S;
+    if (hold && !on) this.hold = null;
+    if (hold && on) this.gathered(hold, on, input, room);
+    const turn = hold && on ? this.turning : 0;
+    const means = !!hold && !!on && (!!go || !!turn || !!hold.lift);
+    if (means || runs) this.ripe = false;
+    if ((means || runs) && !this.physics && !this.begin(room, input)) return null;
     const { physics } = this;
     if (!physics) return null;
     this.people(input, room);
 
+    if (runs) {
+      this.bumped = this.clock;
+      const spot = this.touch(on!, at);
+      physics.bump(on!.key, spot, go!, Math.min(input.pace, 5.5), PERSON_KG * (this.easy ? 3 : 1));
+    }
     let push: Push | null = null;
     if (means) {
-      const spot = this.hold ? this.handOn(on) : this.touch(on, at);
-      const toward = go!.x * (spot.x - at.x) + go!.z * (spot.z - at.z);
-      const mine = this.hold && toward < 0 ? input.force.pull : input.force.push;
-      const helpers = input.others.reduce((n, o) => n + (o.helps && !o.down && this.beside(on, o, room) ? o.helps : 0), 0);
+      const spot = this.handOn(on!);
+      const way = go ?? { x: Math.sign(spot.x - at.x) || 1, z: 0 };
+      const toward = way.x * (spot.x - at.x) + way.z * (spot.z - at.z);
+      const mine = toward < 0 ? input.force.pull : input.force.push;
+      const helpers = this.helping(on!, input, room).reduce((n, o) => n + o.force, 0);
       const force = (mine + helpers) * (this.easy ? 12 : 1);
-      push = { body: on.key, ...spot, nx: go!.x, nz: go!.z, force, speed: PACE, wide: 0.36, ...(this.hold ? { held: true } : {}) };
-      this.leant = { key: on.key, label: on.label, x: room.mid.x + spot.x, z: room.mid.z + spot.z, at: this.clock };
+      const kg = this.heft.get(on!.key)?.kg ?? 0;
+      // What they carry slows them down, the more so the nearer it is to all they can manage.
+      const speed = hold.lift === 'all' ? PACE * (1 - 0.5 * Math.min(1, kg / Math.max(1, this.carries(on!, input, room)))) : PACE;
+      push = { body: on!.key, ...spot, nx: way.x, nz: way.z, force, speed, wide: 0.36, held: true };
+      if (turn) Object.assign(push, { turn: turn * TURNS * (speed / PACE) });
+      if (!go) Object.assign(push, turn ? { speed: 0, held: false } : { stops: true });
+      this.pushed = { key: push.body, x: push.nx, z: push.nz, at: this.clock };
     }
     // Nobody lets a chair shoot off: who stops, stops it too.
     const last = this.pushed;
     const near = !push && last && this.clock - last.at < STOPS_S && physics.get(last.key)?.awake ? this.pieceNow(last.key) : null;
-    const hand = near && (this.hold?.key === near.key ? this.handOn(near) : this.touch(near, at));
+    const hand = near && (hold?.key === near.key ? this.handOn(near) : this.touch(near, at));
     const stop: Push | null =
       hand && Math.hypot(hand.x - at.x, hand.z - at.z) < input.me.r + 0.3
         ? { body: near.key, ...hand, nx: last!.x, nz: last!.z, force: input.force.pull * STOPS_WITH, speed: 1, wide: 0.36, stops: true }
         : null;
-    if (push) this.pushed = { key: push.body, x: push.nx, z: push.nz, at: this.clock };
     const was = push && { ...push };
     const before = push && this.pieceNow(push.body)!;
     physics.step(dt, push ? [push] : stop ? [stop] : []);
+    this.raise(dt);
     this.take(physics);
 
-    if (physics.resting || (!push && !physics.awake().length)) this.quiet += dt;
+    if (!this.hold?.lift && this.up <= 0 && (physics.resting || (!push && !physics.awake().length))) this.quiet += dt;
     else this.quiet = 0;
     if (!push && !this.hold && this.quiet > 0.15) this.ripe = true;
     if (!push || !was || !before) return null;
     const now = this.pieceNow(push.body)!;
-    // Where the spot they lean on has got to.
-    const local = rotated(was.x - before.x, was.z - before.z, -before.turn / DEG);
-    const spot = rotated(local.x, local.z, now.turn / DEG);
-    const [dx, dz] = [now.x + spot.x - was.x, now.z + spot.z - was.z];
+    // Where the spot they have hold of has got to. They stay on the same side of it, so they go round with it.
+    const by = (now.turn - before.turn) / DEG;
+    const local = rotated(was.x - before.x, was.z - before.z, by);
+    const spot = { x: now.x + local.x, z: now.z + local.z };
+    const me = rotated(at.x - was.x, at.z - was.z, by);
+    const [dx, dz] = [spot.x + me.x - at.x, spot.z + me.z - at.z];
     const far = Math.hypot(dx, dz);
-    // What has moved stops at a wall sooner or later: no need to say so.
-    if (far >= 1e-5 && this.trying) this.trying.said = true;
-    if (far < 1e-5 && this.trying && this.trying.for > TRIED_S && !this.trying.said) {
-      this.trying.said = true;
-      const kg = this.heft.get(on!.key)?.kg ?? Infinity;
-      this.notice = this.whyNot(on!, kg, input, room);
+    if (Math.hypot(spot.x - at.x, spot.z - at.z) > input.me.r + SLIPS_AT) {
+      this.letGo();
+      this.notice = `${on!.label}: it slips out of your hands.`;
     }
-    return { dx, dz, speed: dt > 0 ? far / dt : 0, yawRad: Math.atan2(was.x - at.x, was.z - at.z) };
+    this.trying = go && far < 1e-5 ? this.trying + dt : 0;
+    if (this.trying > TRIED_S) {
+      this.trying = -4;
+      this.notice = this.whyNot(on!, this.heft.get(on!.key)?.kg ?? Infinity, input, room);
+    }
+    return { dx, dz, speed: dt > 0 ? far / dt : 0, yawRad: Math.atan2(spot.x - at.x, spot.z - at.z) };
   }
 
-  /** Take hold of what they just leant on. */
-  grab(me: { x: number; z: number }, room: RoomNow | null): boolean {
-    // As it stands now, which may be after everything came to rest.
-    this.seen = room;
-    const { leant } = this;
-    const p = leant && this.pieceNow(leant.key);
-    if (!leant || !p || !room) return false;
-    const spot = this.touch(p, { x: me.x - room.mid.x, z: me.z - room.mid.z });
-    const local = rotated(spot.x - p.x, spot.z - p.z, -p.turn / DEG);
-    this.hold = { key: p.key, label: p.label, ...local };
+  /** What they could take hold of: what they stand at and look at. */
+  inReach(
+    me: { x: number; z: number; yawRad: number },
+    r: number,
+    room: RoomNow | null,
+  ): { key: string; label: string; x: number; z: number } | null {
+    if (!room || this.hold || this.ruleAt(room.place) === 'off') return null;
+    const at = { x: me.x - room.mid.x, z: me.z - room.mid.z };
+    const p = this.ahead(at, r + AT_HAND - REACH, { x: Math.sin(me.yawRad), z: Math.cos(me.yawRad) }, room);
+    if (!p || heftOf(this.game, room.place, p).kg === Infinity) return null;
+    const spot = this.touch(p, at);
+    return { key: p.key, label: p.label, x: room.mid.x + spot.x, z: room.mid.z + spot.z };
+  }
+  /** Take hold of it, where their hands find the best grip. */
+  grab(me: { x: number; z: number; yawRad: number }, r: number, room: RoomNow | null): boolean {
+    const found = this.inReach(me, r, room);
+    const p = found && this.pieceNow(found.key);
+    if (!p || !room) return false;
+    this.hold = { key: p.key, label: p.label, ...this.gripSpot(p, { x: me.x - room.mid.x, z: me.z - room.mid.z }), with: [] };
+    this.trying = 0;
     return true;
   }
   letGo(): void {
     this.hold = null;
   }
-  /** What they could take hold of from where they stand: only what they have leant on, so that it isn't offered all the time. */
-  inReach(me: { x: number; z: number }): { key: string; label: string; x: number; z: number } | null {
-    const { leant } = this;
-    if (!leant || this.hold || this.clock - leant.at > 6 || Math.hypot(leant.x - me.x, leant.z - me.z) > 1.1) return null;
-    return leant;
+  /** Lift what they hold, all of it or one end, or put it down again. Returns why not. */
+  lift(input: PushInput): string | null {
+    const { hold } = this;
+    const { room } = input;
+    const p = hold && this.pieceNow(hold.key);
+    if (!hold || !p || !room) return 'You aren’t holding anything.';
+    if (hold.lift) {
+      delete hold.lift;
+      return null;
+    }
+    const { can, why } = this.canLift(p, input, room);
+    if (!can) return why;
+    if (!this.physics && !this.begin(room, input)) return why;
+    hold.lift = can;
+    return null;
+  }
+  /** Somebody comes over to take the end across from them. */
+  join(o: { id: string; name: string; force: number }, input: PushInput): boolean {
+    const { hold } = this;
+    const { room } = input;
+    const p = hold && this.pieceNow(hold.key);
+    if (!hold || !p || !room || hold.with.some((w) => w.id === o.id)) return false;
+    const spot = this.freeSpot(p, hold, room);
+    if (!spot) return false;
+    hold.with.push({ ...o, ...spot });
+    return true;
+  }
+  /** Who has got to it by now, and who had to go. */
+  private gathered(hold: Hold, p: StandingPiece, input: PushInput, room: RoomNow): void {
+    if (!hold.with.length) return;
+    const gone = hold.with.filter((w) => !input.others.some((o) => o.id === w.id));
+    if (gone.length) hold.with = hold.with.filter((w) => !gone.includes(w));
+    for (const h of this.helpers(room)) {
+      const o = input.others.find((q) => q.id === h.id)!;
+      const w = hold.with.find((q) => q.id === h.id)!;
+      // Once they have hold of it they keep it, unless they are left well behind.
+      w.there = Math.hypot(o.x - h.x, o.z - h.z) < (w.there ? 0.9 : 0.15);
+    }
+    if (!hold.lift) return;
+    const { can } = this.canLift(p, input, room);
+    if (can === 'all' || can === hold.lift) return;
+    if (can) hold.lift = can;
+    else delete hold.lift;
+    this.notice = `${p.label}: too much for you alone. It comes down.`;
+  }
+  /** Where those who help stand, in the world, and which way they face. */
+  helpers(room: RoomNow): { id: string; x: number; z: number; yawRad: number }[] {
+    const { hold } = this;
+    const p = hold && this.pieceNow(hold.key);
+    if (!hold || !p) return [];
+    return hold.with.map((w) => {
+      const edge = rotated(w.x, w.z, p.turn / DEG);
+      const out = stepBack(p, w);
+      // Against a wall they squeeze in beside it.
+      const x = Math.max(0.25 - room.w / 2, Math.min(room.w / 2 - 0.25, out.x));
+      const z = Math.max(0.25 - room.d / 2, Math.min(room.d / 2 - 0.25, out.z));
+      return { id: w.id, x: room.mid.x + x, z: room.mid.z + z, yawRad: Math.atan2(p.x + edge.x - x, p.z + edge.z - z) };
+    });
+  }
+  /** From one spot to another, past the corners of what they hold and not through it. */
+  around(from: { x: number; z: number }, to: { x: number; z: number }, room: RoomNow | null): { x: number; z: number }[] {
+    const p = this.hold && this.pieceNow(this.hold.key);
+    if (!p || !room) return [to];
+    const own = (q: { x: number; z: number }) => rotated(q.x - room.mid.x - p.x, q.z - room.mid.z - p.z, -p.turn / DEG);
+    const [a, b] = [own(from), own(to)];
+    const [hw, hd] = [p.w / 2 + 0.3, p.d / 2 + 0.3];
+    const clear = (s: { x: number; z: number }, e: { x: number; z: number }) => {
+      for (let i = 1; i < 20; i++) {
+        const t = i / 20;
+        if (Math.abs(s.x + (e.x - s.x) * t) < hw - 0.02 && Math.abs(s.z + (e.z - s.z) * t) < hd - 0.02) return false;
+      }
+      return true;
+    };
+    if (clear(a, b)) return [to];
+    const corners = [{ x: hw, z: hd }, { x: hw, z: -hd }, { x: -hw, z: -hd }, { x: -hw, z: hd }]; // prettier-ignore
+    const ways = corners.flatMap((c, i) => [[c], [c, corners[(i + 1) % 4]!], [c, corners[(i + 3) % 4]!]]);
+    const long = (way: { x: number; z: number }[]) =>
+      [...way, b].reduce((n, q, i) => n + Math.hypot(q.x - (i ? way[i - 1]! : a).x, q.z - (i ? way[i - 1]! : a).z), 0);
+    const fits = ways.filter((way) => [...way, b].every((q, i) => clear(i ? way[i - 1]! : a, q)));
+    const best = (fits.length ? fits : ways).reduce((m, way) => (long(way) < long(m) ? way : m));
+    const world = (q: { x: number; z: number }) => {
+      const r = rotated(q.x, q.z, p.turn / DEG);
+      return { x: room.mid.x + p.x + r.x, z: room.mid.z + p.z + r.z };
+    };
+    return [...best.map(world), to];
+  }
+  /** What there is to say about what they hold. */
+  holding(input: PushInput): HoldNow | null {
+    const { hold } = this;
+    const { room } = input;
+    const p = hold && this.pieceNow(hold.key);
+    if (!hold || !p || !room) return null;
+    const ask = input.others.flatMap((o) => (o.helps && o.name && !hold.with.some((w) => w.id === o.id) ? [{ id: o.id, name: o.name }] : []));
+    const { can, why } = this.canLift(p, input, room);
+    const kg = Math.round((this.heft.get(p.key) ?? heftOf(this.game, room.place, p)).kg);
+    return {
+      label: p.label,
+      kg,
+      lift: hold.lift ?? null,
+      can,
+      why,
+      ask: hold.with.length ? [] : ask.slice(0, 2),
+      helpers: hold.with.filter((w) => w.there).length,
+      coming: hold.with.filter((w) => !w.there).length,
+    };
+  }
+
+  /** Those who have hold of it too, and those who stand by it and put a shoulder to it. */
+  private helping(p: StandingPiece, input: PushInput, room: RoomNow): { id: string; force: number }[] {
+    const held = this.hold?.key === p.key ? this.hold.with : [];
+    const by = input.others.filter((o) => o.helps && !o.down && !held.some((w) => w.id === o.id) && this.beside(p, o, room));
+    return [...held.filter((w) => w.there), ...by.map((o) => ({ id: o.id, force: o.helps! }))];
+  }
+  /** Who has hold of it with them. Standing by is enough to push, but not to carry. */
+  private hands(p: StandingPiece): { force: number }[] {
+    return this.hold?.key === p.key ? this.hold.with.filter((w) => w.there) : [];
+  }
+  /** Kilograms all of them together can carry. */
+  private carries(p: StandingPiece, input: PushInput, room: RoomNow): number {
+    const helpers = this.hands(p).reduce((n, o) => n + o.force, 0) * (input.force.lift / Math.max(1, input.force.push));
+    return ((input.force.lift + helpers) * (this.ruleAt(room.place) === 'easy' ? 6 : 1)) / 9.81;
+  }
+  private canLift(p: StandingPiece, input: PushInput, room: RoomNow): { can: Lifted | null; why: string } {
+    const { kg } = this.heft.get(p.key) ?? heftOf(this.game, room.place, p);
+    const most = this.carries(p, input, room);
+    const alone = !this.hands(p).length;
+    const long = Math.max(p.w, p.d) > ALONE_M && alone && this.ruleAt(room.place) !== 'easy';
+    if (kg <= most && !long) return { can: 'all', why: '' };
+    const why =
+      kg <= most
+        ? 'Too long to carry by yourself.'
+        : `Too heavy to carry: about ${Math.round(kg)} kg, and ${alone ? 'you' : 'you both'} manage ${Math.round(most)}.`;
+    return { can: kg / 2 <= most ? 'end' : null, why };
+  }
+  /**
+   * Where hands find a hold: on the edge they stand at, both of them clear of its corners. Every piece has these places,
+   * whatever it is, as they come from its size alone.
+   */
+  private gripSpot(p: StandingPiece, at: { x: number; z: number }): { x: number; z: number } {
+    const l = rotated(at.x - p.x, at.z - p.z, -p.turn / DEG);
+    const along = (v: number, half: number) => Math.max(-Math.max(0, half - CORNER_M), Math.min(Math.max(0, half - CORNER_M), v));
+    // The edge they are furthest in front of.
+    return Math.abs(l.x) - p.w / 2 > Math.abs(l.z) - p.d / 2
+      ? { x: (Math.sign(l.x) || 1) * (p.w / 2), z: along(l.z, p.d / 2) }
+      : { x: along(l.x, p.w / 2), z: (Math.sign(l.z) || 1) * (p.d / 2) };
+  }
+  /** The place for the next pair of hands: as far from the others as it gets, where there is room to stand. */
+  private freeSpot(p: StandingPiece, hold: Hold, room: RoomNow): { x: number; z: number } | null {
+    const long = p.w >= p.d ? [{ x: p.w / 2, z: 0 }, { x: -p.w / 2, z: 0 }] : [{ x: 0, z: p.d / 2 }, { x: 0, z: -p.d / 2 }]; // prettier-ignore
+    const wide = p.w >= p.d ? [{ x: 0, z: p.d / 2 }, { x: 0, z: -p.d / 2 }] : [{ x: p.w / 2, z: 0 }, { x: -p.w / 2, z: 0 }]; // prettier-ignore
+    const taken = [hold, ...hold.with];
+    const gap = (q: { x: number; z: number }) => Math.min(...taken.map((t) => Math.hypot(t.x - q.x, t.z - q.z)));
+    const free = [...long, ...wide].filter((q) => {
+      const at = stepBack(p, q);
+      if (gap(q) < 0.3 || Math.abs(at.x) > room.w / 2 - 0.2 || Math.abs(at.z) > room.d / 2 - 0.2) return false;
+      return !room.standing.some((o) => {
+        if (o.key === p.key || o.hidden || o.wall || (o.y ?? 0) > 0 || o.h < 0.3) return false;
+        const l = toPiece(this.pieceNow(o.key) ?? o, at.x, at.z);
+        return Math.abs(l.x) < o.w / 2 + 0.05 && Math.abs(l.z) < o.d / 2 + 0.05;
+      });
+    });
+    return free.length ? free.reduce((best, q) => (gap(q) > gap(best) + 0.01 ? q : best)) : null;
+  }
+  /** Up off the floor, or down again, with everything on it. */
+  private raise(dt: number): void {
+    const to = this.hold?.lift === 'all' ? LIFT_M : 0;
+    if (this.up === to && !to) return;
+    this.up += Math.max(-dt * 0.7, Math.min(dt * 0.7, to - this.up));
+    const key = this.hold?.key ?? this.pushed?.key;
+    const p = key && this.first.find((q) => q.key === key);
+    const now = p && this.pieceNow(p.key);
+    if (!p || !now) return;
+    let more = false;
+    for (const [id, pose] of movedWith(p, { x: now.x, z: now.z, turn: now.turn }, this.first)) {
+      const known = this.lifted.get(id);
+      more ||= !known;
+      if (known) known.up = this.up;
+      else this.lifted.set(id, { ...pose, up: this.up });
+    }
+    if (more) this.show();
   }
 
   /** Everything stands where it is just now: save it. Called before the game is saved, too. */
@@ -235,14 +491,15 @@ export class RoomPushing {
   /** Let everything come to rest where it is. */
   settle(): void {
     this.hold = null;
-    this.trying = null;
+    this.trying = 0;
+    this.up = 0;
     this.ripe = false;
     if (!this.physics) return;
     this.record();
     if (draftIn(this.game.world) === this.draft) setDraft(this.game.world, null);
     this.physics = this.room = this.draft = null;
     this.lifted = new Map();
-    this.quiet = 0;
+    this.up = this.quiet = 0;
     this.redraw();
   }
 
@@ -309,17 +566,24 @@ export class RoomPushing {
     const { physics } = this;
     if (!physics) return;
     physics.place(ME, input.me.x - room.mid.x, input.me.z - room.mid.z);
-    for (const o of input.others) physics.place(WHO + o.id, o.x - room.mid.x, o.z - room.mid.z);
+    for (const o of input.others) {
+      // Whoever carries it with them isn't in its way.
+      const off = this.hold?.with.some((w) => w.id === o.id) ? 1e3 : 0;
+      physics.place(WHO + o.id, o.x - room.mid.x + off, o.z - room.mid.z);
+    }
     for (const p of this.first) {
       const heft = this.heft.get(p.key);
       if (!heft || heft.kg === Infinity) continue;
       const it = this.pieceNow(p.key)!;
       const taken = input.others.some((o) => o.down && farFrom(this.boxOf(it), o.x - room.mid.x, o.z - room.mid.z) < 0.2);
       physics.setMass(p.key, taken ? Infinity : heft.kg);
-      if (!physics.get(p.key)?.awake) continue;
+      if (!physics.get(p.key)?.awake && this.hold?.key !== p.key) continue;
       // On to the rug, or off it.
+      const lift = this.hold?.key === p.key ? this.hold.lift : undefined;
       const { starts, slides } = this.gripOf(heft.feet, it, room, input.floor);
-      physics.setGrip(p.key, slides, starts);
+      // One end up, and the floor holds only the other half.
+      const held = lift === 'all' ? 0.15 : lift ? 0.5 : 1;
+      physics.setGrip(p.key, slides * held, starts * held);
     }
   }
   /** What moves is drawn by itself, and the rest of the room stays as it is. */
@@ -339,8 +603,11 @@ export class RoomPushing {
       if (!this.lifted.has(b.id) && Math.hypot(p.x - b.x, p.z - b.z) < 0.001 && Math.abs(p.turn / DEG - b.yaw) < 0.001) continue;
       for (const [key, at] of movedWith(p, pose, this.first)) put(key, at);
     }
-    if (!more || !this.room) return;
+    if (more) this.show();
+  }
+  private show(): void {
     const { room } = this;
+    if (!room) return;
     const arrangement: RoomArrangement = { w: room.w, d: room.d, pieces: this.first.map(plainPiece) };
     this.draft = {
       place: room.place,

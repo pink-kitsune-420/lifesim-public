@@ -260,6 +260,17 @@ test('a chair is pushed across the room, pulled back, and stands where it was le
   await shot('push-before');
   const events = () => page.evaluate(() => (globalThis as unknown as { lifesim: { session: { game: Game } } }).lifesim.session.game.log.length);
   const first = await events();
+  // Walking into it only stops them.
+  await page.keyboard.down('ArrowUp');
+  await page.waitForTimeout(1200);
+  await page.keyboard.up('ArrowUp');
+  expect(await where()).toEqual({ x: 0, z: -0.75 });
+  // Taking hold of it is what moves it.
+  await page
+    .getByRole('button', { name: /Take hold/ })
+    .first()
+    .click();
+  await expect(page.getByTestId('hold-hud')).toContainText('kg');
   await page.keyboard.down('ArrowUp');
   await page.waitForTimeout(1500);
   await shot('push-during');
@@ -267,15 +278,18 @@ test('a chair is pushed across the room, pulled back, and stands where it was le
   expect((await events()) - first).toBeLessThan(12);
   await page.waitForTimeout(700);
   await page.keyboard.up('ArrowUp');
+  await page.keyboard.press('g');
+  await expect(page.getByTestId('hold-hud')).toHaveCount(0);
   await expect.poll(async () => (await where()).z).toBeLessThan(-1.3);
   const pushed = await where();
   await shot('push-after');
 
-  // Only now is there something to take hold of.
-  await page
-    .getByRole('button', { name: /Take hold/ })
-    .first()
-    .click();
+  // Up off the floor with it, and back.
+  await page.keyboard.press('g');
+  await page.keyboard.press('f');
+  await expect(page.getByTestId('hold-hud')).toContainText('You carry it');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await shot('carry');
   await page.keyboard.down('ArrowDown');
   await page.waitForTimeout(1500);
   await page.keyboard.up('ArrowDown');
@@ -295,5 +309,52 @@ test('a chair is pushed across the room, pulled back, and stands where it was le
     .click();
   await expect(page.getByRole('button', { name: 'Actions', exact: true })).toBeVisible({ timeout: 30_000 });
   expect(await where()).toEqual(last);
+  expect(errors).toEqual([]);
+});
+
+test('a friend walks over, takes the other end of the sofa, and it is carried across the room', async ({ page }) => {
+  test.slow();
+  const errors = watchErrors(page);
+  const shot = (name: string) => page.screenshot({ path: `test-results/screens/rooms-${name}-${test.info().project.name}.png` });
+  const game = Game.create(loadMods(BUNDLED_MODS, DEFAULT_MODS).content, 'city.new-in-town', {
+    seed: 9,
+    player: { name: 'Kai', age: 26, pronouns: 'they' },
+  });
+  const at = { place: 'riverside.flat', room: 'living' };
+  const pieces = [{ key: 'sofa', of: 'sofa', x: 0, z: -1, turn: 0, w: 1.9, d: 0.9, h: 0.84 }];
+  game.emit('home.arrange', { ...at, layout: { w: 8.95, d: 9.94, pieces } });
+  game.emit('move', { who: 'mara', to: at.place });
+  game.emit('relation.add', { from: 'mara', to: game.player.id, deltas: { affection: 60 } });
+  await page.addInitScript(() => localStorage.setItem('lifesim.worldViewMode.v1', 'top-down'));
+  await page.goto('/');
+  await page
+    .locator('input[type=file]')
+    .first()
+    .setInputFiles({ name: 'sofa.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(game.save())) });
+  await expect(page.getByRole('button', { name: 'Actions', exact: true })).toBeVisible({ timeout: 30_000 });
+  const where = () =>
+    page.evaluate(({ place, room }) => {
+      const { world } = (globalThis as unknown as { lifesim: { session: { game: Game } } }).lifesim.session.game;
+      const rooms = world.flags.roomLayouts as unknown as Record<string, Record<string, { pieces: { key: string; z: number }[] }>>;
+      return rooms[place]![room]!.pieces.find((p) => p.key === 'sofa')!.z;
+    }, at);
+  await page.keyboard.down('ArrowUp');
+  await expect(page.getByRole('button', { name: /Take hold/ }).first()).toBeVisible();
+  await page.keyboard.up('ArrowUp');
+  await page.keyboard.press('g');
+  const hud = page.getByTestId('hold-hud');
+  await expect(hud).toContainText(/Too (long|heavy) to carry/);
+  await shot('sofa-alone');
+  await hud.getByRole('button', { name: /^Ask/ }).click();
+  await expect(hud).toContainText('You both have hold of it', { timeout: 20_000 });
+  await page.keyboard.press('f');
+  await expect(hud).toContainText('You carry it together');
+  await page.keyboard.down('ArrowUp');
+  await page.waitForTimeout(1500);
+  await shot('sofa-together');
+  await page.keyboard.up('ArrowUp');
+  await page.keyboard.press('Escape');
+  await expect(hud).toHaveCount(0);
+  await expect.poll(where).toBeLessThan(-1.3);
   expect(errors).toEqual([]);
 });

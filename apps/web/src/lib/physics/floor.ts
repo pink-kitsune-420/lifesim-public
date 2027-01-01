@@ -22,6 +22,7 @@ const SLEEPS_AFTER = 0.2;
 const WAKES = 0.05;
 /** How hard two things rub along each other. */
 const RUB = 0.25;
+const GIVES = 0.6;
 
 export interface FloorBody {
   id: string;
@@ -60,7 +61,7 @@ export interface Push {
   nz: number;
   /** Newtons they can manage standing still; the faster it goes, the less is left. */
   force: number;
-  /** How fast they could go with nothing in the way, in m/s. */
+  /** How fast they could go with nothing in the way, in m/s. 0 only turns it. */
   speed: number;
   /** How far apart the hands are, in metres. */
   wide?: number;
@@ -68,6 +69,8 @@ export interface Push {
   held?: boolean;
   /** They hold it back rather than push: it stops. */
   stops?: boolean;
+  /** They turn it, this fast in radians a second. */
+  turn?: number;
 }
 export interface Floor {
   /** The room it can't leave. */
@@ -160,6 +163,17 @@ export class FloorPhysics {
   setGrip(id: string, grip: number, starts: number): void {
     const b = this.byId.get(id);
     if (b) Object.assign(b, { grip, starts });
+  }
+
+  /** Somebody this heavy runs into it at this speed. Not all of it goes over: people give, and so do their knees. */
+  bump(id: string, at: { x: number; z: number }, n: { x: number; z: number }, speed: number, kg: number): void {
+    const b = this.byId.get(id);
+    if (!b || b.mass === Infinity) return;
+    Object.assign(b, { awake: true, still: 0 });
+    const v = (GIVES * speed * kg) / (kg + b.mass);
+    b.vx += n.x * v;
+    b.vz += n.z * v;
+    b.spin += Math.max(-2, Math.min(2, (b.mass * v * arm(b, at.x, at.z, n.x, n.z) * 0.5) / turnsBy(b)));
   }
 
   /** Something that moves by itself, such as a person, is somewhere else now. */
@@ -279,7 +293,7 @@ export class FloorPhysics {
         const off = ((p.wide ?? 0) / 2) * side;
         const ahead = this.row(null, b, hx + p.nz * off, hz - p.nx * off, p.nx, p.nz);
         // The faster it goes already, the less strength is left for it.
-        const gone = p.stops ? 0 : Math.max(0, Math.min(1, FloorPhysics.apart(ahead) / p.speed));
+        const gone = p.stops || !p.speed ? 0 : Math.max(0, Math.min(1, FloorPhysics.apart(ahead) / p.speed));
         return {
           p,
           ahead,
@@ -289,11 +303,21 @@ export class FloorPhysics {
       });
     });
 
+    const twist = new Map<FloorBody, number>();
     for (let i = 0; i < ROUNDS; i++) {
       for (const { p, ahead, aside, most } of leans) {
         const was = ahead.sum;
-        ahead.sum = Math.max(p.stops ? -most : 0, Math.min(most, was + ((p.stops ? 0 : p.speed) - FloorPhysics.apart(ahead)) * ahead.eff));
+        if (p.speed || p.stops)
+          ahead.sum = Math.max(p.stops ? -most : 0, Math.min(most, was + ((p.stops ? 0 : p.speed) - FloorPhysics.apart(ahead)) * ahead.eff));
         FloorPhysics.pass(ahead, ahead.sum - was);
+        if (p.turn !== undefined) {
+          const { b } = ahead;
+          const reach = most * (b.w + b.d) * 0.25;
+          const had = twist.get(b) ?? 0;
+          const now = Math.max(-reach, Math.min(reach, had + (p.turn - b.spin) * turnsBy(b)));
+          twist.set(b, now);
+          b.spin += (now - had) / turnsBy(b);
+        }
         if (!aside) continue;
         const had = aside.sum;
         aside.sum = Math.max(-most / 2, Math.min(most / 2, had - FloorPhysics.apart(aside) * aside.eff));
