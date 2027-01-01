@@ -6,7 +6,9 @@ import {
   districtKitOf,
   exteriorDoor,
   frameBounds,
+  furnitureBookOf,
   furnitureDefOf,
+  roomFurniture,
   homely,
   HOUSE_PARTS,
   HOUSE_UNIT,
@@ -26,6 +28,8 @@ import {
   type BrigadeStyle,
   type BuildingPart,
   type ExtraSlot,
+  type FurnitureBook,
+  type FurnitureDesign,
   type Fitting,
   type GroundLand,
   type House,
@@ -123,6 +127,10 @@ export interface Book {
   part(id: string | undefined): BuildingPart | undefined;
   tags(item: string): readonly string[];
   furniture?(id: string): FurnitureDefLite | undefined;
+  /** What designs can be made of. */
+  designs?: FurnitureBook;
+  /** Designs set up in a place, and the room each is in. */
+  designsAt?(place: string): readonly { roomId: string; design: FurnitureDesign }[];
 }
 const usual = new Map(HOUSE_PARTS.map((p) => [p.id, p]));
 export const usualBook: Book = { part: (id) => usual.get(id ?? ''), tags: () => [] };
@@ -130,6 +138,11 @@ export const bookOf = (game: Game): Book => ({
   part: (id) => game.content.customRegistry<BuildingPart>('building-parts')?.get(id ?? ''),
   tags: (item) => game.content.items.get(item)?.tags ?? [],
   furniture: (id) => furnitureDefOf<FurnitureDefLite>(game, id),
+  designs: furnitureBookOf(game.content),
+  designsAt: (place) =>
+    (game.world.flags.furniture as Record<string, string[]> | undefined)?.[place]?.length
+      ? roomFurniture<FurnitureDefLite>(game, place).flatMap((f) => (f.def.design ? [{ roomId: f.roomId, design: f.def.design }] : []))
+      : [],
 });
 
 const windowsIn = (world: World, district?: string): HouseLook['windows'] => {
@@ -210,7 +223,7 @@ export function houseObjects(
   const y = lieOfHouse(world, h).low;
   const rawParts = frameParts(h.frame, h.draft, look);
   const furnished = showInterior
-    ? furnishHouse(world, h, look, y, book.furniture)
+    ? furnishHouse(world, h, look, y, book.furniture, book.designs)
     : { parts: [], solids: [], stations: [], rooms: [], hydroSpots: [] };
   const plinth = plinthOf(look.fall);
   const storeyH = houseStorey(look);

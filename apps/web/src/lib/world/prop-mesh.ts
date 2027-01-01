@@ -3,7 +3,7 @@ import { LAMP_FRAGMENT, LAMP_SHINE, lampUniforms, ROOM_SHINE } from './lamp-ligh
 import { scatter, type WindowLight } from './window-light';
 import { boxJoins } from './box-joins';
 import { blockOf, Stretches } from './in-view';
-import { finishNumber, finishShader, groundShader } from './finish-3d';
+import { finishNumber, finishShader, FURNITURE_FINISH, groundShader } from './finish-3d';
 import { buildSoft, leafShader, leafUniforms, type PlacedSoft } from './plants-3d';
 import type { MeshDetailLevel } from '../perf-presets';
 import { isSoft } from './plants';
@@ -151,8 +151,24 @@ class PartWriter {
   }
 
   cylinder(x: number, y: number, z: number, w: number, h: number, d: number, taper: number, ink: boolean, detail: MeshDetailLevel = 'balanced') {
+    // Furniture is looked at from close by, and from under its top: rounder, and closed below when it is off the floor.
+    const close = this.finish >= FURNITURE_FINISH;
     const n =
-      detail === 'high' ? (Math.max(w, d) > 0.5 ? 18 : 10) : detail === 'low' ? (Math.max(w, d) > 0.5 ? 10 : 6) : Math.max(w, d) > 0.5 ? 14 : 8;
+      close && detail !== 'low'
+        ? Math.max(w, d) > 0.3
+          ? 24
+          : 12
+        : detail === 'high'
+          ? Math.max(w, d) > 0.5
+            ? 18
+            : 10
+          : detail === 'low'
+            ? Math.max(w, d) > 0.5
+              ? 10
+              : 6
+            : Math.max(w, d) > 0.5
+              ? 14
+              : 8;
     const mid: V3 = [x, y + h / 2, z];
     const slope = ((1 - taper) * w) / 2 / Math.max(0.01, h);
     const ring = (i: number, top: boolean): V3 => {
@@ -170,6 +186,7 @@ class PartWriter {
       this.tri(a, b, c, mid, [normal(i), normal(i + 1), normal(i + 1)]);
       this.tri(a, c, e, mid, [normal(i), normal(i + 1), normal(i)]);
       this.tri([x, y + h, z], e, c, mid);
+      if (close && y > 0.02 && w > 0.09) this.tri([x, y, z], a, b, mid);
       if (ink && w > 0.09) this.lines.push(...e, ...c);
     }
   }
@@ -650,7 +667,7 @@ export function buildPartsMesh(
       if (p.glass) glass.tint = p.glass === true ? CLEAR : p.glass;
       // The same kind of house up the road keeps other hours.
       out.pane = p.pane ? scatter(p.pane * 97 + Math.round(item.x) * 3 + Math.round(item.z) * 7) : 0;
-      out.finish = finishNumber(p.finish);
+      out.finish = finishNumber(p.finish, p);
       const x = item.x + p.x;
       const y = item.y + p.y;
       const z = item.z + p.z;

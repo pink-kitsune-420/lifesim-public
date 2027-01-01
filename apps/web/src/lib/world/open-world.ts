@@ -14,6 +14,7 @@ import { buildingDrainageParts, isWaterProp, WATER_SIZES } from './water-props';
 import { getInteriorDetail, type InteriorDetail } from '../display';
 import type { ActivityStation } from './activity-stations';
 import type { HouseRoomZone } from './house-furnish';
+import { drawDesign, type DrawnDesign } from './furniture-parts';
 import { houseLook, usualBook, withHouses, type Book } from './house-scene';
 import type { LadderSpec } from './house-climb';
 import { asPiped, streetWater, waterLook, waterObject, waterStands, type PlumbingSpot, type StreetManhole, type UnderStreet } from './water-scene';
@@ -233,7 +234,7 @@ export interface OutdoorObject {
     far: PropPart[];
     mid: PropPart[];
     nearBuilder?: () => PropPart[];
-    interiorBuilder?: () => ModularInteriorResult;
+    interiorBuilder?: (own?: readonly { roomId: string; drawn: DrawnDesign }[]) => ModularInteriorResult;
   };
   /** Shown on the sign of a venue. */
   label?: string;
@@ -2006,7 +2007,7 @@ export function buildOutdoorChunk(
         nearBuilder: () => [...buildNearModularShell(bp, named), ...onOutside(fittings, bp)],
         interiorBuilder: (() => {
           let cached: ModularInteriorResult | null = null;
-          return () => (cached ??= buildModularInterior(bp, x, z, 0));
+          return (own) => (own ? buildModularInterior(bp, x, z, 0, own) : (cached ??= buildModularInterior(bp, x, z, 0)));
         })(),
       },
       ...(named ? { label: named.label, placeId: named.placeId } : {}),
@@ -4040,7 +4041,7 @@ export class OpenWorld implements ChunkStreamer {
         nearBuilder: () => buildNearModularShell(bp, { placeId: id, label }),
         interiorBuilder: (() => {
           let cached: ModularInteriorResult | null = null;
-          return () => (cached ??= buildModularInterior(bp, x, z, y));
+          return (own) => (own ? buildModularInterior(bp, x, z, y, own) : (cached ??= buildModularInterior(bp, x, z, y)));
         })(),
       },
     };
@@ -4952,6 +4953,32 @@ export class OpenWorld implements ChunkStreamer {
     }
     return added ? { ...c, objects, solids } : c;
   }
+  /**
+   * A building with what its people designed themselves standing in it. Looked up when somebody looks inside, so that a
+   * piece that is moved, changed or packed up shows at once; until then it is the same interior, and stays drawn.
+   */
+  private readonly ownBuilt = new Map<string, { key: string; plain: unknown; made: ModularInteriorResult }>();
+  private readonly livedIn = new WeakMap<OutdoorObject, OutdoorObject>();
+  private lived(o: OutdoorObject): OutdoorObject {
+    const known = this.livedIn.get(o);
+    if (known) return known;
+    const [plain, place, { designsAt, designs }] = [o.lod?.interiorBuilder, o.placeId, this.houseBook];
+    if (!plain || !place || !designsAt) return o;
+    const interiorBuilder = (): ModularInteriorResult => {
+      const here = designsAt(place);
+      if (!here.length) return plain();
+      const key = here.map((f) => `${f.roomId}:${designStamp(f.design)}`).join();
+      const known = this.ownBuilt.get(o.id);
+      if (known?.key === key && known.plain === plain) return known.made;
+      const kit = o.blueprint?.kit === 'modern' ? null : o.blueprint?.kit;
+      const made = plain(here.map((f) => ({ roomId: f.roomId, drawn: drawDesign(f.design, designs, kit) })));
+      this.ownBuilt.set(o.id, { key, plain, made });
+      return made;
+    };
+    const as = { ...o, lod: { ...o.lod!, interiorBuilder } };
+    this.livedIn.set(o, as);
+    return as;
+  }
   private asCut(all: OutdoorChunk): OutdoorChunk {
     const { look } = this;
     const whole = this.away.size ? { ...all, ...this.withoutPushed(all) } : all;
@@ -4988,7 +5015,8 @@ export class OpenWorld implements ChunkStreamer {
     const had = new Set(all.objects);
     const roofs = built.objects.filter((o) => o.kind === 'building' && !had.has(o));
     const under = (p: Puddle) => roofs.some((o) => Math.abs(o.x - p.x) < o.w / 2 && Math.abs(o.z - p.z) < o.d / 2);
-    const c = built.puddles.some(under) ? { ...built, puddles: built.puddles.filter((p) => !under(p)) } : built;
+    const dry = built.puddles.some(under) ? { ...built, puddles: built.puddles.filter((p) => !under(p)) } : built;
+    const c = { ...dry, objects: dry.objects.map((o) => this.lived(o)) };
     const cut = this.timber ?? {};
     const broken = this.broken ?? {};
     const hurt = (o: OutdoorObject) => ((o.solid || o.kind === 'building') && !isTree(o) ? broken[spotId(o.x, o.z)] : undefined);

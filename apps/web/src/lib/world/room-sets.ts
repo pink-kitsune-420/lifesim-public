@@ -974,6 +974,8 @@ export class RoomSetter {
     private readonly tall: (shape: FurnShape) => boolean,
     /** Where people come in, each of which has to lead to all the others. */
     private readonly doors: readonly { x: number; z: number }[] = [],
+    /** What the people who live here put in themselves: one walks round it, but it needn't be reached for the rest to go in. */
+    private readonly own: readonly RoomAABB2D[] = [],
   ) {}
   /** What stands so far, chairs apart: those are pushed aside. */
   private readonly heavy: PlacedPiece[] = [];
@@ -983,17 +985,12 @@ export class RoomSetter {
     const { occ, doors, heavy } = this;
     if (!doors.length) return true;
     const all = occ.obstacles;
-    const wide = floodFromDoors(
-      occ.bounds,
-      heavy.map((p) => p.box),
-      doors.slice(0, 1),
-      0.68,
-    );
+    const wide = floodFromDoors(occ.bounds, [...this.own, ...heavy.map((p) => p.box)], doors.slice(0, 1), 0.68);
     if (!doors.every((d) => wide.at(d.x, d.z)) || !heavy.every((p) => idle.has(p.shape) || p.inside || wide.beside(p.box))) return false;
     // And past the chairs as well, sideways.
     const narrow = floodFromDoors(occ.bounds, all, doors, 0.22);
     const shut = new Set(heavy.filter((p) => p.inside).map((p) => p.box));
-    return all.every((o) => shut.has(o) || narrow.beside(o));
+    return all.every((o) => shut.has(o) || this.own.includes(o) || narrow.beside(o));
   }
 
   private lay(set: FurnitureSet, x: number, z: number, q: 0 | 1 | 2 | 3): PlacedPiece[] {

@@ -1,5 +1,6 @@
 import type { WorldAABB } from './world-interfaces';
 import type { OutdoorChunk, OutdoorObject } from './open-world';
+import { turnDesign } from './furniture-parts';
 import { turnParts } from './prop-parts';
 import type { PlacedProp, ScenePlan } from './scene-plan';
 
@@ -56,6 +57,7 @@ const turnProp = (p: PlacedProp, t: QuarterTurn): PlacedProp => ({
   ...turnBox(p, t),
   turns: quarter(p.turns + t),
   parts: turnParts(p.parts, t),
+  ...(p.design ? { design: turnDesign(p.design, t) } : {}),
   ...(p.wall ? { wall: WALLS[(WALLS.indexOf(p.wall) + t) % 4]! } : {}),
 });
 

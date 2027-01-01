@@ -549,7 +549,7 @@ export const FURNITURE_STARTERS: readonly FurnitureStarterDef[] = [
     p('seat', [0, 0.41, 0], [1.4, 0.04, 0.4], 'wood'),
   ]),
   starter('stool', 'Stool', ['stool', 'footstool', 'bar stool'], WOOD, [
-    p('legs', [0, 0, 0], [0.34, 0.42, 0.34], 'wood', { opts: { t: 0.035, round: true } }),
+    p('legs', [0, 0, 0], [0.28, 0.42, 0.28], 'wood', { opts: { t: 0.035, round: true } }),
     p('seat', [0, 0.42, 0], [0.38, 0.04, 0.38], 'wood', { opts: { round: true } }),
   ]),
   starter(

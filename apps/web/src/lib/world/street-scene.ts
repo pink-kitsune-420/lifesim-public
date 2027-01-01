@@ -14,7 +14,7 @@ import { punchGroundOpenings, TerrainDeltaLayer } from './terrain-mesh';
 import { CraftMesh } from './craft-3d';
 import type { Deck } from './decks';
 import { buildLandMesh } from './land-mesh';
-import { modularDoorSpecs, type ModularDoorSpec } from './modular-building';
+import { modularDoorSpecs, type ModularDoorSpec, type ModularInteriorResult } from './modular-building';
 import { isTree, type OpenWorld, type OutdoorChunk, type OutdoorObject } from './open-world';
 import { buildPartsMesh, disposeParts, type WorldMaterials } from './prop-mesh';
 import { fromAfar } from './car-parts';
@@ -87,6 +87,8 @@ interface ThrowPillowEntry {
 interface NearEntry {
   releaseOverride?: () => void;
   o: OutdoorObject;
+  /** What stands inside, as it was when this was made. */
+  interior: ModularInteriorResult | null;
   parts: PropPart[];
   group: THREE.Group;
   doors: DoorLeafEntry[];
@@ -350,6 +352,25 @@ export class StreetScene {
       return true;
     }
     return false;
+  }
+
+  private dropNear(id: string, entry: NearEntry): void {
+    this.group.remove(entry.group);
+    entry.releaseOverride?.();
+    disposeParts(entry.group);
+    for (const dl of entry.doors) {
+      this.group.remove(dl.pivot);
+      disposeParts(dl.pivot);
+    }
+    for (const ad of entry.applianceDoors) {
+      this.group.remove(ad.root);
+      disposeParts(ad.root);
+    }
+    for (const tp of entry.throwPillows) {
+      this.group.remove(tp.root);
+      disposeParts(tp.root);
+    }
+    this.nearMeshes.delete(id);
   }
 
   getStats(): { chunks: number; nearMeshes: number; splitQuads: number } {
@@ -979,6 +1000,18 @@ export class StreetScene {
     const ensureNearParts = (o: OutdoorObject, urgent: boolean): NearEntry | null => {
       if (!o.lod?.nearBuilder) return null;
       let entry = this.nearMeshes.get(o.id);
+      // Somebody has put something of their own in there, or changed it.
+      if (entry && entry.interior !== (o.lod.interiorBuilder?.() ?? null)) {
+        this.dropNear(o.id, entry);
+        const cut = this.cutMeshes.get(o.id);
+        if (cut) {
+          this.group.remove(cut.group);
+          disposeParts(cut.group);
+          this.cutMeshes.delete(o.id);
+        }
+        entry = undefined;
+        urgent = true;
+      }
       if (!entry) {
         if (!urgent && nearBuildsLeft <= 0) {
           hasPendingNear = true;
@@ -1035,6 +1068,7 @@ export class StreetScene {
         entry = {
           releaseOverride,
           o,
+          interior: intBuilt,
           parts,
           group,
           doors,
@@ -1253,22 +1287,7 @@ export class StreetScene {
     // Dispose lazy near+interior meshes once player leaves the hysteresis radius (LOD_DISPOSE_M).
     for (const [id, entry] of this.nearMeshes) {
       if (keepNear.has(id)) continue;
-      this.group.remove(entry.group);
-      entry.releaseOverride?.();
-      disposeParts(entry.group);
-      for (const dl of entry.doors) {
-        this.group.remove(dl.pivot);
-        disposeParts(dl.pivot);
-      }
-      for (const ad of entry.applianceDoors) {
-        this.group.remove(ad.root);
-        disposeParts(ad.root);
-      }
-      for (const tp of entry.throwPillows) {
-        this.group.remove(tp.root);
-        disposeParts(tp.root);
-      }
-      this.nearMeshes.delete(id);
+      this.dropNear(id, entry);
       const cut = this.cutMeshes.get(id);
       if (cut) {
         this.group.remove(cut.group);
@@ -1527,22 +1546,7 @@ export class StreetScene {
       for (const o of q.items) {
         const near = this.nearMeshes.get(o.id);
         if (near) {
-          this.group.remove(near.group);
-          near.releaseOverride?.();
-          disposeParts(near.group);
-          for (const dl of near.doors) {
-            this.group.remove(dl.pivot);
-            disposeParts(dl.pivot);
-          }
-          for (const ad of near.applianceDoors) {
-            this.group.remove(ad.root);
-            disposeParts(ad.root);
-          }
-          for (const tp of near.throwPillows) {
-            this.group.remove(tp.root);
-            disposeParts(tp.root);
-          }
-          this.nearMeshes.delete(o.id);
+          this.dropNear(o.id, near);
         }
         const cut = this.cutMeshes.get(o.id);
         if (cut) {

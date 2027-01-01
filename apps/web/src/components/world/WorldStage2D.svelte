@@ -989,7 +989,7 @@
         doorSpecs?: ReturnType<typeof modularDoorSpecs>;
       }
     >();
-    const nearPartsCache = new WeakMap<OutdoorObject, { turn: number; parts: PropPart[] }>();
+    const nearPartsCache = new WeakMap<OutdoorObject, { turn: number; furn: readonly PropPart[] | null; parts: PropPart[] }>();
     const doorLeafCache = new Map<string, PropPart[]>();
     const getDoorLeafParts = (w: number, h: number, era: Parameters<typeof buildDoorLeafParts>[2], accent: string, trim: string): PropPart[] => {
       const k = `${w.toFixed(2)}|${h.toFixed(2)}|${era}|${accent}|${trim}`;
@@ -2311,15 +2311,17 @@
             const nearDist = detailDistance(o, o.x - cover.x, o.z - cover.z);
             const cutKey = `${Math.round(cover.x * 4)},${Math.round(cover.y * 4)},${Math.round(cover.z * 4)}|${Math.round(camDir.x * 20)},${Math.round(camDir.z * 20)}`;
             let cached = cutCache.get(o);
-            if (!cached || cached.key !== cutKey) {
+            // What its people put in themselves can change while one looks.
+            const inside = nearDist <= 34 && o.lod?.nearBuilder && o.lod.interiorBuilder ? o.lod.interiorBuilder().parts : null;
+            if (!cached || cached.key !== cutKey || (inside && nearPartsCache.get(o)?.furn !== inside)) {
               let cutSource = o;
               if (o.lod?.nearBuilder && nearDist <= 34) {
                 let np = nearPartsCache.get(o);
-                if (!np || np.turn !== turn) {
+                if (!np || np.turn !== turn || np.furn !== inside) {
                   const shell = o.lod.nearBuilder();
-                  const furn = o.lod.interiorBuilder ? o.lod.interiorBuilder().parts : [];
+                  const furn = inside ?? [];
                   const raw = furn.length ? [...shell, ...furn] : shell;
-                  np = { turn, parts: turn ? turnParts(raw, turn) : raw };
+                  np = { turn, furn: inside, parts: turn ? turnParts(raw, turn) : raw };
                   nearPartsCache.set(o, np);
                 }
                 cutSource = { ...o, parts: np.parts };

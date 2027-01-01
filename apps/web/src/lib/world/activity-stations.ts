@@ -68,7 +68,7 @@ export interface ActivityStation {
   yaw?: number;
 }
 
-function minigameForMechanic(mechanic: MinigameMechanic): MinigameSpec {
+export function minigameForMechanic(mechanic: MinigameMechanic): MinigameSpec {
   return BUILTIN_MINIGAMES.find((m) => m.mechanic === mechanic) ?? BUILTIN_MINIGAMES[0]!;
 }
 

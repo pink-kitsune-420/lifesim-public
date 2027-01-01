@@ -1,6 +1,25 @@
-import { parseLateralTag, sewerFlowOf, type ArchitectureMetrics, type FurnitureFitTag, type WorldKitId } from '@lifesim/bundled';
+import {
+  parseLateralTag,
+  sewerFlowOf,
+  type ArchitectureMetrics,
+  type FurnitureBook,
+  type FurnitureDesign,
+  type FurnitureFitTag,
+  type WorldKitId,
+} from '@lifesim/bundled';
 import type { Place, RoomDef } from '@lifesim/engine';
 import type { ActivityStation } from './activity-stations';
+import {
+  designGlow,
+  drawDesign,
+  placeDesign,
+  standDesign,
+  standsInFor,
+  unplaced,
+  type FloorBox,
+  type PlacedDesign,
+  type Unplaced,
+} from './furniture-parts';
 import { CELL_D, cellRow, cellsAmong, cellsIn, type Cell } from './cells';
 import {
   DEFAULT_PROP_COLORS,
@@ -43,6 +62,8 @@ export interface PlacedProp {
   wall?: 'back' | 'left' | 'right' | 'front';
   stationId?: string;
   portalId?: string;
+  /** Somebody's own design: what it is and what its parts are for. */
+  design?: PlacedDesign;
 }
 
 /** A step or a railing. `tread`: how high whoever stands on it is. `sunk`: below the floor, so only seen through the opening. */
@@ -59,6 +80,8 @@ export interface ScenePlan {
   rug: { x: number; z: number; w: number; d: number; color: string } | null;
   /** Where somebody can be locked up in here. */
   cells?: Cell[];
+  /** Pieces that belong in here but find no room. */
+  unplaced?: Unplaced[];
   colliders: WorldAABB[];
   /** Quarter turns it is seen at, when it isn't seen from the front. */
   turned?: 0 | 1 | 2 | 3;
@@ -97,8 +120,13 @@ const FIRELIGHT: typeof PROP_GLOW = {
   nightstand: { r: 1.5, up: 0.9 },
   'bar-counter': { r: 1.5, up: 0.9 },
 };
-export const glowOf = (p: Pick<PlacedProp, 'kind'>, plan: Pick<ScenePlan, 'kit'>) =>
-  PROP_GLOW[p.kind] ?? (plan.kit === 'medieval' || plan.kit === 'primitive' ? FIRELIGHT[p.kind] : undefined);
+export const glowOf = (
+  p: Pick<PlacedProp, 'kind'> & Partial<Pick<PlacedProp, 'h' | 'design'>>,
+  plan: Pick<ScenePlan, 'kit'>,
+): { r: number; c?: string; up?: number } | undefined =>
+  p.design
+    ? designGlow(p.design, p.h ?? 1)
+    : (PROP_GLOW[p.kind] ?? (plan.kit === 'medieval' || plan.kit === 'primitive' ? FIRELIGHT[p.kind] : undefined));
 
 export interface ScenePlanInput {
   kit?: WorldKitId | null;
@@ -112,7 +140,9 @@ export interface ScenePlanInput {
   /** Furniture the room layout already reserves floor for. */
   fixtures: readonly { type: string; x: number; z: number; w: number; d: number }[];
   /** Furniture the player owns and placed in this room. */
-  owned?: readonly { id: string; slot: string; name: string; def?: { look?: { shape: string; w: number; d: number } } }[];
+  owned?: readonly { id: string; slot: string; name: string; def?: { look?: { shape: string; w: number; d: number }; design?: FurnitureDesign } }[];
+  /** What designs can be made of here; left out: what comes with the game. */
+  book?: FurnitureBook;
   /** The colours of the groups who meet here. */
   banners?: readonly { main: string; trim: string }[];
   /** Live shop stockroom fullness (0..1) from the industry supply-chain module. */
@@ -461,6 +491,32 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
       case 'bed':
         add(kit === 'primitive' ? 'straw-bed' : 'bed', s.x, minZ + 1.05, 1.5, kit === 'primitive' ? 0.85 : 2, { ...o, solid: false });
         break;
+    }
+  }
+
+  // What people designed themselves goes in next, at its real size, while there is room: the rest of the room fits in round it.
+  const noRoom: Unplaced[] = [];
+  const designed = owned.flatMap(({ def }) => (def?.design ? [drawDesign(def.design, input.book, kit)] : [])).sort((a, b) => b.w * b.d - a.w * a.d);
+  for (const drawn of designed) {
+    const usual = standsInFor(drawn);
+    const old = usual ? props.findIndex((p) => p.kind === usual && !p.wall) : -1;
+    const was = old >= 0 ? props[old]! : undefined;
+    if (was) props.splice(old, 1);
+    const piece = placeDesign(drawn, 0, 0, 0);
+    const as = (b: FloorBox, h: number): PlacedProp => ({
+      ...piece,
+      x: (b.minX + b.maxX) / 2,
+      z: (b.minZ + b.maxZ) / 2,
+      w: b.maxX - b.minX,
+      d: b.maxZ - b.minZ,
+      h,
+    });
+    const floor = { minX, maxX, minZ, maxZ, free: (b: FloorBox, h: number) => clear(as(b, h), was?.stationId, false) };
+    const at = standDesign({ ...floor, passable: (b, h) => clear(as(b, h), was?.stationId) }, drawn, was) ?? standDesign(floor, drawn, was);
+    if (at) props.push({ ...placeDesign(drawn, at.x, at.z, at.turns), ...(was?.stationId ? { stationId: was.stationId } : {}) });
+    else {
+      noRoom.push(unplaced(drawn));
+      if (was) props.splice(old, 0, was);
     }
   }
 
@@ -959,7 +1015,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     return best;
   };
   // The biggest first, while there is most room.
-  const looks = owned.flatMap(({ def }) => (def?.look ? [def.look] : [])).sort((a, b) => b.w * b.d - a.w * a.d);
+  const looks = owned.flatMap(({ def }) => (def?.look && !def.design ? [def.look] : [])).sort((a, b) => b.w * b.d - a.w * a.d);
   for (const { shape, w, d } of looks) if (isOwnableShape(shape)) stand(shape, w, d);
   // A second small table, until there is a proper one.
   if (homely && !props.some((p) => p.kind === 'long-table')) starterTable();
@@ -982,7 +1038,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
 
   // Other things the player bought: always shown, in the first free stretch of wall.
   for (const item of owned) {
-    if ((item.def?.look && isOwnableShape(item.def.look.shape)) || item.slot === BLOCKAGE || STATE.test(item.slot)) continue;
+    if (item.def?.design || (item.def?.look && isOwnableShape(item.def.look.shape)) || item.slot === BLOCKAGE || STATE.test(item.slot)) continue;
     const t = `${item.slot} ${item.name}`.toLowerCase();
     const kind: PropKind = /bed|mattress/.test(t)
       ? 'bed'
@@ -1069,7 +1125,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
       p.kind === 'pendant' ||
       p.kind === 'floor-lamp' ||
       p.kind === 'plant' ||
-      (p.kind !== 'exam-bed' && !p.wall && !p.stationId && !p.portalId && rnd() < 0.34);
+      (p.kind !== 'exam-bed' && !p.design && !p.wall && !p.stationId && !p.portalId && rnd() < 0.34);
     for (let i = props.length - 1; i >= 0; i--) {
       const p = props[i]!;
       if (gone(p)) props.splice(i, 1);
@@ -1105,6 +1161,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     rug,
     ...(arch ? { wallHeight: wallH, architecture: arch } : {}),
     ...(cells ? { cells } : {}),
+    ...(noRoom.length ? { unplaced: noRoom } : {}),
     colliders: [
       ...props
         .filter((p) => p.solid)

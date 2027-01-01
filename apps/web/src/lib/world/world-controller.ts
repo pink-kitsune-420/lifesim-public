@@ -1,4 +1,8 @@
 import {
+  designOf,
+  designStamp,
+  furnitureBookOf,
+  type FurnitureBook,
   applyCollisionWear,
   forceOf,
   LABOUR,
@@ -135,6 +139,7 @@ import { benchIn, benchOf, cellFor, cellsOf, heldLook, heldThings, stocksSpot, t
 import { houseEntrySpot, type HouseRoomZone } from './house-furnish';
 import { bookOf } from './house-scene';
 import { CHUNK_METRES, OpenWorld, type OutdoorDoor } from './open-world';
+import { designStations, restHeightAt, servesAs, type Unplaced } from './furniture-parts';
 import { actPerch, SEAT_SURFACE, type ActPerchOptions, type Perch } from './perches';
 import { roomForAct, type ActPlace } from './player-act';
 import { Residents } from './residents';
@@ -699,6 +704,12 @@ function spaceOf(room: RoomDef, fpRoom?: FloorplanRoom): GarmentSpace {
 const reserved = (space: GarmentSpace): WorldAABB[] =>
   roomObstacles(space).map((o) => ({ minX: o.x - o.w / 2, maxX: o.x + o.w / 2, minZ: o.z - o.d / 2, maxZ: o.z + o.d / 2, heightM: o.height }));
 
+/** Changes when a piece does, not only when there is another one. */
+const stampOf = (f: { id: string; def?: unknown }): string => {
+  const design = designOf(f.def);
+  return design ? `${f.id}~${designStamp(design)}` : f.id;
+};
+
 /** Groups hang their colours in the first room of the place where they meet, unless they would rather nobody knew. */
 export const bannersIn = (game: Game, place: Place, room: RoomDef): { main: string; trim: string }[] =>
   roomsOfPlace(place)[0]?.id === room.id
@@ -721,6 +732,8 @@ export function buildInteriorZone(
   architecture?: ArchitectureMetrics,
   /** Optional multi-species fit tags stocked by the building's founding tradition. */
   traditionFits?: { acceptedFits?: readonly FurnitureFitTag[]; inclusive?: boolean },
+  /** What furniture people design themselves can be made of. */
+  designBook?: FurnitureBook,
 ): InteriorZone {
   const spots = spotsOfRoom(room);
   const laid = spaceOf(room, fpRoom);
@@ -890,6 +903,7 @@ export function buildInteriorZone(
     stations,
     fixtures: space.furniture,
     owned,
+    ...(designBook ? { book: designBook } : {}),
     banners,
     stockRatio,
     ...(architecture ? { architecture } : {}),
@@ -898,7 +912,9 @@ export function buildInteriorZone(
   });
   // From here on only what is really there is in the way.
   colliders.splice(0, colliders.length, ...plan.colliders);
-  return { ...base, stations, plan };
+  // At what people designed themselves, by what its parts are for.
+  const own = plan.props.flatMap((p) => designStations(p, room.id));
+  return { ...base, stations: own.length ? [...stations, ...own] : stations, plan };
 }
 
 /** The route planner has its rooms centred; stairs on one side put this one off centre. */
@@ -2759,7 +2775,7 @@ export class WorldController {
       let bAt = this.outside.open.buildingAt(this.player.x, this.player.z, this.player.y);
       if (bAt && here && bAt.room.placeId === here.id && bAt.obj?.lod?.interiorBuilder) {
         let props = bAt.obj.lod.interiorBuilder().workProps.filter((p) => p.roomId === bAt!.room.roomId);
-        const has = (list: readonly { kind: string }[]) => place.kinds.some((k) => list.some((p) => p.kind === k));
+        const has = (list: readonly PlacedProp[]) => list.some((p) => servesAs(p, place.kinds));
         if (!has(props)) {
           const targetRoom = roomForAct(place, roomsOfPlace(here), bAt.room.roomId);
           if (targetRoom && targetRoom.id !== bAt.room.roomId) {
@@ -2794,7 +2810,7 @@ export class WorldController {
       }
     }
     if (!this.outside.active) {
-      const has = (z: InteriorZone) => place.kinds.some((k) => z.plan?.props.some((p) => p.kind === k));
+      const has = (z: InteriorZone) => !!z.plan?.props.some((p) => servesAs(p, place.kinds));
       const room = here && !has(this.zone) ? roomForAct(place, roomsOfPlace(here), this.zone.room.id) : null;
       if (room && room.id !== this.zone.room.id) this.enterRoomById(room.id);
     }
@@ -3434,6 +3450,11 @@ export class WorldController {
         let bestDist = Infinity;
         let bestH: number | undefined;
         for (const p of props) {
+          if (p.design) {
+            const on = restHeightAt(p, x, z);
+            if (on && on.off < bestDist) [bestDist, bestH] = [on.off, on.y];
+            continue;
+          }
           const sh = SEAT_SURFACE[p.kind];
           if (sh === undefined || p.wall) continue;
           const d = Math.hypot(x - p.x, z - p.z);
@@ -3446,7 +3467,15 @@ export class WorldController {
       }
       return this.zone.plan?.architecture?.seatHeightM;
     }
-    return this.outside.open.architectureAt(x, z, y)?.seatHeightM;
+    // In a building or a house: what one sits on says so itself, when it isn't of the usual height.
+    let seat: ActivityStation | undefined;
+    let least = 0.9;
+    for (const s of this.zone.stations) {
+      if ((s.posture !== 'sit' && s.posture !== 'lie') || (s.y !== undefined && Math.abs(s.y - y) > 1)) continue;
+      const off = Math.hypot(s.x - x, s.z - z);
+      if (off < least) [seat, least] = [s, off];
+    }
+    return seat?.seatHeightM ?? this.outside.open.architectureAt(x, z, y)?.seatHeightM;
   }
 
   getPlayer(): WorldActorState {
@@ -3973,9 +4002,20 @@ export class WorldController {
     const trad = resolveBuildingTradition(this.game, place.id);
     const arch = isStandardTradition(trad) ? undefined : architectureForTradition(trad);
     const tradFits = isStandardTradition(trad) ? undefined : { acceptedFits: trad.acceptedFits, inclusive: trad.inclusive };
-    const key = `${place.id}:${room.id}:${room.kind}:${place.name}:${trad.id}:${owned.map((f) => f.id).join(',')}:${banners.map((b) => b.main).join(',')}`;
+    const key = `${place.id}:${room.id}:${room.kind}:${place.name}:${trad.id}:${owned.map((f) => stampOf(f)).join(',')}:${banners.map((b) => b.main).join(',')}`;
     if (key !== this.zoneKey) {
-      this.zone = buildInteriorZone(place, room, fpRoom, owned, kitId, banners, shopFullnessOf(this.game.world, place.id), arch, tradFits);
+      this.zone = buildInteriorZone(
+        place,
+        room,
+        fpRoom,
+        owned,
+        kitId,
+        banners,
+        shopFullnessOf(this.game.world, place.id),
+        arch,
+        tradFits,
+        furnitureBookOf(this.game.content),
+      );
       this.zoneKey = key;
       this.bare = null;
     }
@@ -4010,6 +4050,13 @@ export class WorldController {
     const here = groundPiles(this.game).filter((p) => p.up && p.place === this.game.player.location && p.room === zone.room.id);
     const games = tableGames(zone, here);
     this.zone = games.length ? { ...zone, stations: [...zone.stations, ...games] } : zone;
+  }
+
+  /** Pieces that belong in the room the player is in but find no room there. */
+  getUnplaced(): readonly Unplaced[] {
+    if (!this.outside.active) return this.zone.plan?.unplaced ?? [];
+    const at = this.outside.open.buildingAt(this.player.x, this.player.z, this.player.y);
+    return at?.obj?.lod?.interiorBuilder?.().unplaced.filter((u) => u.roomId === at.room.roomId) ?? [];
   }
 
   private modularSurfacesForRoom(room: HouseRoomZone): Surface[] {
@@ -4946,7 +4993,7 @@ export class WorldController {
     if (this.outside.active || !this.zone.flights.length) return [];
     const place = this.game.world.places[this.game.player.location];
     const furniture = place ? roomFurniture(this.game, place.id) : [];
-    const key = `${this.zoneKey}|${furniture.map((f) => `${f.id}${f.roomId}`).join()}`;
+    const key = `${this.zoneKey}|${furniture.map((f) => `${stampOf(f)}${f.roomId}`).join()}`;
     if (key !== this.others.key) {
       const fp = floorplanOfPlace(place);
       const list = this.zone.flights.flatMap((flight) => {
@@ -4966,6 +5013,7 @@ export class WorldController {
           shopFullnessOf(this.game.world, place.id),
           arch,
           tradFits,
+          furnitureBookOf(this.game.content),
         );
         const back = zone.flights.find((f) => f.to === this.zone.room.id);
         return back ? [{ zone, flight, back, at: shiftBetween(flight, back) }] : [];

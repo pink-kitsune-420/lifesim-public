@@ -19,10 +19,27 @@ const ORDER: readonly WallFinish[] = [
   'asphalt',
   'seamed',
   'earth',
+  'grain',
+  'weave',
+  'leather',
+  'metal',
+  'iron',
+  'glaze',
+  'marble',
 ];
+const GRAIN = ORDER.indexOf('grain') + 1;
+/** From here on they are what furniture is made of. */
+export const FURNITURE_FINISH = GRAIN;
+/** The same wood, running up, and running away. */
+const GRAIN_UP = ORDER.length + 1;
+const GRAIN_DEEP = ORDER.length + 2;
 
-/** What the shader knows a finish by; 0 is plain colour. */
-export const finishNumber = (f: WallFinish | undefined): number => (f ? ORDER.indexOf(f) + 1 : 0);
+/** What the shader knows a finish by; 0 is plain colour. `of`: what it is on, as wood runs along the longest side of a board. */
+export const finishNumber = (f: WallFinish | undefined, of?: { w: number; h: number; d: number }): number => {
+  if (!f) return 0;
+  if (f === 'grain' && of) return of.h > of.w && of.h > of.d ? GRAIN_UP : of.d > of.w ? GRAIN_DEEP : GRAIN;
+  return ORDER.indexOf(f) + 1;
+};
 
 const HEAD = /* glsl */ `
 varying float vFinish;
@@ -110,8 +127,33 @@ const COLOUR = /* glsl */ `
       vec2 l = fnLaid(fnAt, fnDot, vec2(0.5, 40.0), 0.03, 0.0, 0.0);
       c *= 1.0 + patchy * 0.16;
       c *= 1.0 - l.x * 0.24;
-    } else {
+    } else if (fn == 13) {
       c *= 1.0 + patchy * 0.16 + (fnNoise(fnAt * 3.0) - 0.5) * 0.1;
+    } else if (fn == ${GRAIN} || fn >= ${GRAIN_UP}) {
+      // Long streaks along the board, bent a little as growth rings are, over a slow change of tone.
+      vec2 g = fn == ${GRAIN_UP} || (fn == ${GRAIN_DEEP} && fnSteep < 0.2) ? fnAt.yx : fnAt;
+      float fine = clamp(0.02 / (max(fnDot.x, fnDot.y) * 2.0) - 0.3, 0.0, 1.0);
+      float bend = fnNoise(g * vec2(1.3, 5.0)) * 0.05;
+      float ring = fnNoise(vec2(g.x * 1.1, (g.y + bend) * 46.0));
+      float pore = fnNoise(vec2(g.x * 5.0, g.y * 170.0));
+      c *= 1.0 + patchy * 0.1 + (ring - 0.5) * 0.26 * fine + (pore - 0.5) * 0.12 * fine;
+    } else if (fn == ${ORDER.indexOf('weave') + 1}) {
+      float seen = clamp(0.012 / (max(fnDot.x, fnDot.y) * 2.5) - 0.4, 0.0, 1.0);
+      vec2 t = fnAt / 0.012;
+      float over = mod(floor(t.x) + floor(t.y), 2.0);
+      vec2 f = abs(fract(t) - 0.5);
+      c *= 1.0 + patchy * 0.08 + ((over - 0.5) * 0.09 - max(f.x, f.y) * 0.14 + 0.05) * seen;
+    } else if (fn == ${ORDER.indexOf('leather') + 1}) {
+      float seen = clamp(0.02 / (max(fnDot.x, fnDot.y) * 2.5) - 0.3, 0.0, 1.0);
+      float crease = smoothstep(0.42, 0.5, fnNoise(fnAt * 42.0)) - smoothstep(0.5, 0.58, fnNoise(fnAt * 42.0));
+      c *= 1.0 + patchy * 0.18 - crease * 0.16 * seen;
+    } else if (fn == ${ORDER.indexOf('metal') + 1}) {
+      c *= 1.0 + (fnNoise(fnAt * vec2(3.0, 190.0)) - 0.5) * 0.07;
+    } else if (fn == ${ORDER.indexOf('iron') + 1}) {
+      c *= 1.0 + (fnNoise(fnAt * 34.0) - 0.5) * 0.22 + patchy * 0.1;
+    } else if (fn == ${ORDER.indexOf('marble') + 1}) {
+      float vein = abs(fnNoise(fnAt * 3.2 + vec2(fnNoise(fnAt * 7.0)) * 1.4) - 0.5);
+      c *= 1.0 + patchy * 0.08 - (1.0 - smoothstep(0.0, 0.05, vein)) * 0.16 + (fnNoise(fnAt * 60.0) - 0.5) * 0.04;
     }
     // Rain splashes the foot of a wall, and what runs down it leaves streaks.
     if (fn <= 5 && fnSteep > 0.9) {
@@ -122,6 +164,19 @@ const COLOUR = /* glsl */ `
     diffuseColor.rgb = c;
   }`;
 
+// How smooth it is and how much of a metal. Full metal would be black here, with nothing round it to mirror.
+const SHEEN = /* glsl */ `
+  if (vFinish > ${FURNITURE_FINISH - 0.5}) {
+    int fs = int(vFinish + 0.5);
+    if (fs == ${ORDER.indexOf('metal') + 1}) { roughnessFactor = 0.3; metalnessFactor = 0.45; }
+    else if (fs == ${ORDER.indexOf('iron') + 1}) { roughnessFactor = 0.58; metalnessFactor = 0.3; }
+    else if (fs == ${ORDER.indexOf('glaze') + 1}) { roughnessFactor = 0.24; }
+    else if (fs == ${ORDER.indexOf('marble') + 1}) { roughnessFactor = 0.34; }
+    else if (fs == ${ORDER.indexOf('leather') + 1}) { roughnessFactor = 0.5; }
+    else if (fs == ${ORDER.indexOf('weave') + 1}) { roughnessFactor = 1.0; }
+    else { roughnessFactor = 0.62; }
+  }`;
+
 type Shader = Parameters<THREE.Material['onBeforeCompile']>[0];
 
 export function finishShader(shader: Shader): void {
@@ -129,7 +184,10 @@ export function finishShader(shader: Shader): void {
     '#include <begin_vertex>',
     '#include <begin_vertex>\nvFinish = aFinish;',
   );
-  shader.fragmentShader = `${HEAD}\n${shader.fragmentShader}`.replace('#include <color_fragment>', `#include <color_fragment>\n${COLOUR}`);
+  shader.fragmentShader = `${HEAD}\n${shader.fragmentShader}`
+    .replace('#include <color_fragment>', `#include <color_fragment>\n${COLOUR}`)
+    // Only where light is worked out from how smooth a thing is: a drawing in flat tones has no such line to replace.
+    .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n${SHEEN}`);
 }
 
 // The ground fills most of the picture, and only four of them lie on it. It has a shader of its own that knows no others:

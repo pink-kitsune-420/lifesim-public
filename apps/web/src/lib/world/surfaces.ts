@@ -1,5 +1,6 @@
 import { gameOfItem, type GroundPile, type Surface } from '@lifesim/bundled';
 import type { ActivityStation } from './activity-stations';
+import { designSurfaces, servesAs } from './furniture-parts';
 import type { PropKind } from './prop-parts';
 import type { PlacedProp, ScenePlan } from './scene-plan';
 import type { InteriorZone } from './world-controller';
@@ -31,6 +32,7 @@ export function surfacesOf(plan: ScenePlan | null): Surface[] {
   let list = known.get(plan);
   if (!list) {
     list = plan.props.flatMap((p) => {
+      if (p.design) return designSurfaces(p);
       const top = !p.wall && p.y === 0 && TOPS[p.kind];
       if (!top) return [];
       const label = p.kind === 'desk' && plan.props.some((q) => q.kind === 'stove') ? 'Kitchen table' : top[0];
@@ -59,7 +61,7 @@ const SEATS: readonly PropKind[] = ['chair', 'stool', 'armchair', 'sofa'];
 /** Where to play from: a seat drawn up to the table, or else standing at its clearest side. */
 function placeAt(zone: InteriorZone, props: readonly PlacedProp[], s: Surface, at: { x: number; z: number }) {
   const far = (p: { x: number; z: number }) => Math.hypot(p.x - at.x, p.z - at.z);
-  const seat = props.filter((p) => SEATS.includes(p.kind) && reachTo(s, p.x, p.z) <= 0.5).sort((a, b) => far(a) - far(b))[0];
+  const seat = props.filter((p) => servesAs(p, SEATS) && reachTo(s, p.x, p.z) <= 0.5).sort((a, b) => far(a) - far(b))[0];
   const facing = (p: { x: number; z: number }) => Math.atan2(at.x - p.x, at.z - p.z);
   if (seat) return { x: seat.x, z: seat.z, yaw: facing(seat), posture: 'sit' as const };
   const sides = [

@@ -332,6 +332,51 @@ export function paintParts(
   if (over.length) paintCrown(ctx, parts, over, x, y, z, 0, proj, look);
 }
 
+/** What a piece of furniture is made of, in a few strokes: streaks of wood, a gleam on metal or china, a vein in stone. */
+function paintFinish(ctx: CanvasRenderingContext2D, p: PropPart, x: number, y: number, w: number, h: number, main: string, up: boolean): void {
+  const long = Math.max(w, h);
+  const thin = Math.min(w, h);
+  if (long < 16 || thin < 4) return;
+  const streak = (at: number, from: number, to: number) => {
+    ctx.moveTo(up ? x + w * at : x + w * from, up ? y + h * from : y + h * at);
+    ctx.lineTo(up ? x + w * at : x + w * to, up ? y + h * to : y + h * at);
+  };
+  ctx.save();
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  if (p.finish === 'grain') {
+    ctx.globalAlpha *= 0.4;
+    ctx.strokeStyle = tone(main, -0.2);
+    const n = Math.min(4, Math.max(1, Math.floor(thin / 7)));
+    for (let i = 0; i < n; i++) streak((i + 0.5) / n, 0.06 + ((i * 0.37) % 0.3), 0.96 - ((i * 0.23) % 0.28));
+    ctx.stroke();
+  } else if (p.finish === 'marble') {
+    ctx.globalAlpha *= 0.4;
+    ctx.strokeStyle = tone(main, -0.24);
+    ctx.moveTo(x + w * 0.12, y + h * 0.9);
+    ctx.lineTo(x + w * 0.38, y + h * 0.42);
+    ctx.lineTo(x + w * 0.62, y + h * 0.56);
+    ctx.lineTo(x + w * 0.84, y + h * 0.1);
+    ctx.stroke();
+  } else if (p.finish === 'metal' || p.finish === 'glaze' || p.finish === 'leather') {
+    ctx.globalAlpha *= p.finish === 'metal' ? 0.5 : 0.35;
+    ctx.fillStyle = tone(main, 0.4);
+    const band = Math.max(1, thin * (p.finish === 'leather' ? 0.1 : 0.16));
+    if (up) ctx.fillRect(x + w * 0.22, y + h * 0.05, band, h * 0.9);
+    else ctx.fillRect(x + w * 0.05, y + h * 0.2, w * 0.9, band);
+  } else if (p.finish === 'weave' && thin > 14) {
+    ctx.globalAlpha *= 0.16;
+    ctx.strokeStyle = tone(main, -0.3);
+    const n = Math.min(14, Math.floor(h / 5));
+    for (let i = 1; i < n; i++) {
+      ctx.moveTo(x + 1, y + (h * i) / n);
+      ctx.lineTo(x + w - 1, y + (h * i) / n);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 /** One part, square on, with its own centre at (x, base, z). Outlines in `pts` count from (ox, oz). */
 export function paintPart(
   ctx: CanvasRenderingContext2D,
@@ -391,6 +436,11 @@ export function paintPart(
         face(bottom - rise - deep, deep, bottom - rise - deep, [s, 0, 0, s * kz]);
       }
       if (p.glass) ctx.restore();
+      if (p.finish && !glow && !p.glass) {
+        const up = p.h > p.w;
+        if (rise > 4) paintFinish(ctx, p, cx - w / 2, bottom - rise, w, rise, main, up);
+        if (deep > 4) paintFinish(ctx, p, cx - w / 2, bottom - rise - deep, w, deep, main, p.d > p.w);
+      }
       if (outline && !p.glass) {
         pen(ctx, look, main, s);
         ctx.strokeRect(cx - w / 2, bottom - rise - deep, w, rise + deep);

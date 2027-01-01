@@ -12,11 +12,24 @@ import {
   STOREY,
   underFlight,
   worldKitOf,
+  type FurnitureBook,
+  type FurnitureDesign,
   type FurnitureFitTag,
   type House,
 } from '@lifesim/bundled';
 import type { World } from '@lifesim/engine';
 import type { ActivityStation } from './activity-stations';
+import {
+  designStations,
+  drawDesign,
+  placeDesign,
+  standDesign,
+  standsInFor,
+  unplaced,
+  waysThrough,
+  type DrawnDesign,
+  type Unplaced,
+} from './furniture-parts';
 import { plinthOf, houseStorey, type HouseLook } from './house-parts';
 import {
   box,
@@ -44,6 +57,7 @@ export interface FurnitureDefLite {
   slot: string;
   name: string;
   look?: { shape: string; w: number; d: number };
+  design?: FurnitureDesign;
 }
 
 export interface HouseRoomZone {
@@ -66,6 +80,8 @@ export interface HouseFurnished {
   stations: ActivityStation[];
   rooms: HouseRoomZone[];
   hydroSpots: { id: string; label: string; arcane: boolean; x: number; z: number }[];
+  /** Pieces that belong in one of the rooms but find no room there. */
+  unplaced?: (Unplaced & { roomId: string })[];
 }
 
 const USE_LABEL: Record<string, string> = {
@@ -254,6 +270,7 @@ export function furnishHouse(
   look: HouseLook,
   groundLowY: number,
   lookupFurniture?: (id: string) => FurnitureDefLite | undefined,
+  designBook?: FurnitureBook,
 ): HouseFurnished {
   const b = frameBounds(h.frame);
   if (!Number.isFinite(b.x0)) return { parts: [], solids: [], stations: [], rooms: [], hydroSpots: [] };
@@ -272,6 +289,7 @@ export function furnishHouse(
   const solids: WorldAABB[] = [];
   const stations: ActivityStation[] = [];
   const hydroSpots: HouseFurnished['hydroSpots'] = [];
+  const noRoom: NonNullable<HouseFurnished['unplaced']> = [];
   let hydroPlaced = false;
   const distGround = world.districts[h.district]?.ground;
   const domeGround = distGround
@@ -302,6 +320,7 @@ export function furnishHouse(
     }
 
     const ownedHere: Spec[] = [];
+    const designed: DrawnDesign[] = [];
     const coveredSlots = new Set<string>();
     for (const fid of placedIds) {
       const assigned = roomMap[fid];
@@ -309,6 +328,10 @@ export function furnishHouse(
       if (!assigned && rooms[0] !== r) continue;
       const def = lookupFurniture?.(fid);
       if (!def) continue;
+      if (def.design) {
+        designed.push(drawDesign(def.design, designBook, kit));
+        continue;
+      }
       const shape = guessShape(def);
       coveredSlots.add(def.slot === 'seat' ? 'seating' : def.slot);
       ownedHere.push({
@@ -560,7 +583,29 @@ export function furnishHouse(
       }
     }
 
-    const specs = [...ownedHere, ...defaults];
+    // What people designed themselves first, at its real size; the rest stands round it.
+    const replaced = new Set<string>();
+    for (const drawn of designed.sort((a, b) => b.w * b.d - a.w * a.d)) {
+      const floor = {
+        ...occBounds,
+        free: (q: Omit<RoomAABB2D, 'id'>) => ![...occ.doorZones, ...occ.obstacles].some((o) => overlaps2D({ ...q, id: '' }, o, 0.02)),
+      };
+      const at = standDesign({ ...floor, passable: waysThrough(occ) }, drawn) ?? standDesign(floor, drawn);
+      if (!at) {
+        noRoom.push({ ...unplaced(drawn), roomId: r.roomId });
+        continue;
+      }
+      const usual = standsInFor(drawn);
+      if (usual) replaced.add(usual);
+      const p = placeDesign(drawn, at.x, at.z, at.turns);
+      const aabb = { minX: p.x - p.w / 2, maxX: p.x + p.w / 2, minZ: p.z - p.d / 2, maxZ: p.z + p.d / 2 };
+      occ.obstacles.push({ id: p.id, ...aabb });
+      taken.push(aabb);
+      for (const q of p.parts) parts.push({ ...q, x: q.x + p.x - hcx, y: q.y + yOff, z: q.z + p.z - hcz, houseLayer: layer });
+      if (p.solid) solids.push({ ...aabb, baseM: r.floorY, heightM: Math.max(0.4, p.h) });
+      stations.push(...designStations(p, r.roomId, `house:${h.id}:`, r.floorY));
+    }
+    const specs = [...ownedHere, ...defaults.filter((s) => !replaced.has(s.shape))];
     const tryPlace = (spec: Spec): { x: number; z: number; turns: number; fw: number; fd: number; aabb: RoomAABB2D } | null => {
       if (spec.w > rw - pad * 2 && spec.d > rw - pad * 2) return null;
       const wallMap: Record<string, 'back' | 'left' | 'right' | 'front'> = { n: 'back', w: 'left', e: 'right', s: 'front' };
@@ -653,5 +698,5 @@ export function furnishHouse(
     }
   }
 
-  return { parts, solids, stations, rooms, hydroSpots };
+  return { parts, solids, stations, rooms, hydroSpots, ...(noRoom.length ? { unplaced: noRoom } : {}) };
 }

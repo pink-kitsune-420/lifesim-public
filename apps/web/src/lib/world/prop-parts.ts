@@ -26,7 +26,27 @@ export { buildDoorLeafParts, propEraForKit, type PropEra };
 
 /** What a wall, a roof or paving is made of: see `finish-3d.ts`. */
 export type WallFinish =
-  'brick' | 'ashlar' | 'rubble' | 'plaster' | 'boards' | 'tiles' | 'slate' | 'thatch' | 'setts' | 'flags' | 'asphalt' | 'seamed' | 'earth';
+  | 'brick'
+  | 'ashlar'
+  | 'rubble'
+  | 'plaster'
+  | 'boards'
+  | 'tiles'
+  | 'slate'
+  | 'thatch'
+  | 'setts'
+  | 'flags'
+  | 'asphalt'
+  | 'seamed'
+  | 'earth'
+  // Furniture: wood along its longest side, woven cloth, hide, bare metal, wrought iron, china or plastic, polished stone.
+  | 'grain'
+  | 'weave'
+  | 'leather'
+  | 'metal'
+  | 'iron'
+  | 'glaze'
+  | 'marble';
 
 export interface PropPart {
   /**
@@ -121,6 +141,8 @@ export type PropKind =
   | GasKind
   | PowerKind
   | WaterKind
+  /** Put together from parts, see `furniture-parts.ts`. */
+  | 'design'
   | 'sofa'
   | 'armchair'
   | 'bed'
@@ -615,6 +637,8 @@ export function buildProp(
     if (themed) return themed;
   }
   switch (kind) {
+    case 'design':
+      return [];
     case 'sofa':
     case 'armchair': {
       const seats = kind === 'sofa' ? Math.max(2, Math.round(w / 0.85)) : 1;

@@ -1,4 +1,6 @@
+import { placesOn, type FurnitureUse } from '@lifesim/bundled';
 import type { RoomSpotDef } from '@lifesim/engine';
+import { kindOfUse, servesAs, usesFor } from './furniture-parts';
 import type { PropKind } from './prop-parts';
 import type { PlacedProp } from './scene-plan';
 import type { ActPlace } from './player-act';
@@ -82,18 +84,59 @@ export interface ActPerchOptions {
   nudge?: { x: number; z: number; yawRad: number };
 }
 
+/** The furniture somebody is at, as what they do there needs it. */
+function onIt(p: PlacedProp, use: FurnitureUse | undefined, turns: number): NonNullable<Perch['on']> {
+  return {
+    kind: use ? kindOfUse(use) : p.kind,
+    surface: use ? p.y + use.y : (WORKTOP[p.kind] ?? SEAT_SURFACE[p.kind] ?? p.y + p.h),
+    reach: { x: 0, z: 0 },
+    foot: use?.kind === 'lie' ? { x: p.x + use.x, z: p.z + use.z, w: use.w, d: use.d } : { x: p.x, z: p.z, w: p.w, d: p.d },
+    turns,
+  };
+}
+
 /** The free place at any of this furniture that is closest to `target` (or `at`). */
 function nearest(kinds: readonly PropKind[], side: Side, at: Point, props: readonly PlacedProp[], taken: readonly Point[], slotIndex?: number) {
   const candidates = props
-    .filter((p) => kinds.includes(p.kind) && !p.wall)
+    .filter((p) => servesAs(p, kinds) && !p.wall)
     .map((prop) => {
+      const uses = usesFor(prop, kinds);
+      // On somebody's own design: where its seats and mattresses really are.
+      if (uses.length) {
+        const slots = uses.flatMap((u) => {
+          const yaw = ((u.turns ?? 0) * Math.PI) / 2;
+          const wide = (u.turns ?? 0) % 2 ? u.d : u.w;
+          const deep = ((u.turns ?? 0) % 2 ? u.w : u.d) / 2 + GAP;
+          const n = side === 'on' ? placesOn(u) : Math.max(1, Math.floor(wide / 0.72));
+          const out = side === 'on' ? 0 : side === 'front' ? deep : -deep;
+          return Array.from({ length: n }, (_, i) => {
+            const k = ((i + 0.5) / n - 0.5) * wide;
+            return {
+              x: prop.x + u.x + Math.sin(yaw) * out + Math.cos(yaw) * k,
+              z: prop.z + u.z + Math.cos(yaw) * out - Math.sin(yaw) * k,
+              yaw: side === 'front' ? yaw + Math.PI : yaw,
+              prop,
+              use: u,
+              seatSlots: n,
+            };
+          });
+        });
+        return { prop, slots, dist: Math.hypot(prop.x - at.x, prop.z - at.z) };
+      }
       const base = beside(prop, side);
       const along = prop.turns % 2 ? prop.d : prop.w;
       const n = side === 'on' && prop.kind !== 'sofa' && prop.kind !== 'bench' && prop.kind !== 'bed' ? 1 : Math.max(1, Math.floor(along / 0.72));
       const slots = Array.from({ length: n }, (_, i) => {
         const k = ((i + 0.5) / n - 0.5) * along;
         const across = (prop.turns * Math.PI) / 2 + Math.PI / 2;
-        return { x: base.x + Math.sin(across) * k, z: base.z + Math.cos(across) * k, yaw: base.yaw, prop, seatSlots: n };
+        return {
+          x: base.x + Math.sin(across) * k,
+          z: base.z + Math.cos(across) * k,
+          yaw: base.yaw,
+          prop,
+          use: undefined as FurnitureUse | undefined,
+          seatSlots: n,
+        };
       });
       return { prop, slots, dist: Math.hypot(prop.x - at.x, prop.z - at.z) };
     })
@@ -146,13 +189,7 @@ export function actPerch(
     const nz = nudge ? -Math.sin(yaw) * nudge.x + Math.cos(yaw) * nudge.z : 0;
     const pos = side === 'on' ? { x: spot.x + nx, z: spot.z + nz } : clamp(spot.x + nx, spot.z + nz);
     const turns = ((Math.round(yaw / (Math.PI / 2)) % 4) + 4) % 4;
-    const on = {
-      kind: prop.kind,
-      surface: WORKTOP[prop.kind] ?? SEAT_SURFACE[prop.kind] ?? prop.y + prop.h,
-      reach: { x: 0, z: 0 },
-      foot: { x: prop.x, z: prop.z, w: prop.w, d: prop.d },
-      turns,
-    };
+    const on = onIt(prop, spot.use, turns);
     if (side === 'on') {
       return {
         x: pos.x,
@@ -209,14 +246,13 @@ export function perchFor(
   if (posture === 'sit') {
     const seat = nearest(SEATS, 'on', at, props, taken);
     if (seat) {
-      const p = seat.prop;
       const turns = ((Math.round(seat.yaw / (Math.PI / 2)) % 4) + 4) % 4;
       return {
         x: seat.x,
         z: seat.z,
         yaw: seat.yaw,
         posture,
-        on: { kind: p.kind, surface: SEAT_SURFACE[p.kind] ?? p.y + p.h, reach: { x: 0, z: 0 }, foot: { x: p.x, z: p.z, w: p.w, d: p.d }, turns },
+        on: onIt(seat.prop, seat.use, turns),
       };
     }
     return { ...clamp(at.x, at.z), yaw: 0, posture: spot?.tags?.includes('workout') ? 'sit' : 'stand' };
@@ -224,14 +260,13 @@ export function perchFor(
   if (posture === 'lie') {
     const bed = nearest(BEDS, 'on', at, props, taken);
     if (bed) {
-      const p = bed.prop;
       const turns = ((Math.round(bed.yaw / (Math.PI / 2)) % 4) + 4) % 4;
       return {
         x: bed.x,
         z: bed.z,
         yaw: bed.yaw,
         posture,
-        on: { kind: p.kind, surface: SEAT_SURFACE[p.kind] ?? p.y + p.h, reach: { x: 0, z: 0 }, foot: { x: p.x, z: p.z, w: p.w, d: p.d }, turns },
+        on: onIt(bed.prop, bed.use, turns),
       };
     }
   }

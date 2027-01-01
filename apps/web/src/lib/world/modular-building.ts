@@ -20,7 +20,7 @@ import {
 } from '@lifesim/bundled';
 import type { PlacedProp } from './scene-plan';
 import type { ActivityStation } from './activity-stations';
-import { flat, lonely, RoomSetter, scaleWish, wishesFor, type FurnSpec, type PlacedSet } from './room-sets';
+import { flat, lonely, RoomSetter, scaleWish, wishesFor, type FurnSpec, type PlacedSet, type Wish } from './room-sets';
 import { buildPrimitiveHut, primitiveHearthAccents, primitiveRidgePoles } from './era-buildings';
 import { buildFutureBuilding, FUTURE_PLACES, FUTURE_SHOP } from './future-buildings';
 import type { HouseRoomZone } from './house-furnish';
@@ -68,7 +68,18 @@ import {
   type PropPart,
 } from './prop-parts';
 import { benchAmong, cellsAmong, type Bench, type Cell } from './cells';
-import { createRoomOccupancy, type RoomAABB2D } from './room-slot-solver';
+import { createRoomOccupancy, overlaps2D, type RoomAABB2D } from './room-slot-solver';
+import {
+  designStations,
+  designSurfaces,
+  placeDesign,
+  standDesign,
+  standsInFor,
+  unplaced,
+  waysThrough,
+  type DrawnDesign,
+  type Unplaced,
+} from './furniture-parts';
 import { buildWornBuilding } from './ruined-buildings';
 import type { RoomTemplateKind } from './room-themes';
 import { propColorsFor } from './scene-plan';
@@ -97,6 +108,8 @@ export interface ModularInteriorResult {
   /** The chairs at the tables where visitors sit, by what they are called. */
   visiting: (Box2D & { id: string; roomId: string })[];
   yard: (Box2D & { floorY: number }) | null;
+  /** Pieces that belong in one of the rooms but find no room there. */
+  unplaced: (Unplaced & { roomId: string })[];
 }
 
 interface Box2D {
@@ -2784,7 +2797,15 @@ function gapsRound(
   return out;
 }
 
-export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ = 0, groundY = 0): ModularInteriorResult {
+export function buildModularInterior(
+  bp: BuildingBlueprint,
+  worldX = 0,
+  worldZ = 0,
+  groundY = 0,
+  /** What whoever lives here designed themselves, by the room it is in. */
+  own: readonly { roomId: string; drawn: DrawnDesign }[] = [],
+): ModularInteriorResult {
+  const noRoom: ModularInteriorResult['unplaced'] = [];
   const parts: PropPart[] = [];
   const solids: WorldAABB[] = [];
   const stations: ActivityStation[] = [];
@@ -3324,14 +3345,60 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
     // Somewhere to stand in the middle of a home: it is where one comes in and where people meet.
     if (['home', 'infill'].includes(bp.category) && ['living', 'hall', 'cottage', 'parlour', 'common'].includes(rk) && rw * rd > 24 && rd > 5)
       occ.doorZones.push({ id: `${rm.id}:middle`, minX: rm.rect.x - 0.5, maxX: rm.rect.x + 0.5, minZ: rm.rect.z - 0.5, maxZ: rm.rect.z + 0.5 });
+    const replaced = new Set<string>();
+    const theirs: RoomAABB2D[] = [];
+    for (const { drawn } of own.filter((o) => o.roomId === rm.id).sort((a, b) => b.drawn.w * b.drawn.d - a.drawn.w * a.drawn.d)) {
+      const floor = {
+        ...occ.bounds,
+        free: (q: Box2D, h: number) =>
+          ![...occ.doorZones, ...occ.obstacles, ...(h > 1.1 ? windowZones : [])].some((o) => overlaps2D({ ...q, id: '' }, o, 0.02)),
+      };
+      const doorsHere = ways.map((z) => ({ x: (z.minX + z.maxX) / 2, z: (z.minZ + z.maxZ) / 2 }));
+      const at = standDesign({ ...floor, passable: waysThrough(occ, doorsHere) }, drawn) ?? standDesign(floor, drawn);
+      if (!at) {
+        noRoom.push({ ...unplaced(drawn), roomId: rm.id });
+        continue;
+      }
+      const usual = standsInFor(drawn);
+      if (usual) replaced.add(usual);
+      const p = placeDesign(drawn, at.x, at.z, at.turns);
+      const aabb = { id: p.id, minX: p.x - p.w / 2, maxX: p.x + p.w / 2, minZ: p.z - p.d / 2, maxZ: p.z + p.d / 2 };
+      occ.obstacles.push(aabb);
+      theirs.push(aabb);
+      placedAABBs.push({ ...aabb, roomId: rm.id });
+      for (const q of p.parts) parts.push({ ...q, x: q.x + p.x, y: q.y + yOff, z: q.z + p.z, houseLayer: layer });
+      const it = placeDesign(drawn, worldX + (flip ? -p.x : p.x), worldZ + (flip ? -p.z : p.z), at.turns + flip);
+      const floorY = groundY + yOff;
+      if (it.solid)
+        solids.push({
+          minX: it.x - it.w / 2,
+          maxX: it.x + it.w / 2,
+          minZ: it.z - it.d / 2,
+          maxZ: it.z + it.d / 2,
+          baseM: floorY,
+          heightM: Math.max(0.4, it.h),
+        });
+      stations.push(...designStations(it, rm.id, `bldg:${bp.id}:`, floorY));
+      surfaces.push(...designSurfaces(it, floorY).map((t) => ({ ...t, id: `bldg:${bp.id}:${rm.id}:${t.id}`, roomId: rm.id })));
+      workProps.push({ ...it, parts: [], roomId: rm.id });
+    }
     const setter = new RoomSetter(
       occ,
       windowZones,
       (shape) => TALL_PROP_SHAPES.has(shape),
       ways.map((z) => ({ x: (z.minX + z.maxX) / 2, z: (z.minZ + z.maxZ) / 2 })),
+      theirs,
     );
+    const without = (wish: Wish): Wish =>
+      replaced.size
+        ? wish.flatMap((set) => {
+            const pieces = set.pieces.filter((p) => !replaced.has(p.shape));
+            return pieces.length ? [{ ...set, pieces }] : [];
+          })
+        : wish;
     const laid: PlacedSet[] = [];
-    for (const wish of wishes ?? lonely(specsForBlueprintRoom(rm, bp))) laid.push(...setter.grant(arch ? scaleWish(wish, furnHScale) : wish));
+    for (const wish of wishes ?? lonely(specsForBlueprintRoom(rm, bp)))
+      laid.push(...setter.grant(without(arch ? scaleWish(wish, furnHScale) : wish)));
     let bare = true;
     for (const { rug } of laid) if (rug) (spread(rug.x, rug.z, rug.w, rug.d), (bare = false));
     if (bare && rw >= 3.2 && rd >= 3 && ['bedroom', 'suite', 'study', 'library'].includes(rk))
@@ -3376,6 +3443,7 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
     pews: bp.rooms.flatMap((rm) => thingsIn(rm.id, 'pew').map(({ id: _, ...b }) => ({ ...b, roomId: rm.id }))),
     visiting: bp.rooms.flatMap((rm) => thingsIn(rm.id, 'visiting-chair').map((b) => ({ ...b, roomId: rm.id }))),
     yard: yard ?? null,
+    unplaced: noRoom,
     cells: bp.rooms.flatMap((rm) => cellsAmong(thingsIn(rm.id, 'cell-')).map((c) => ({ ...c, roomId: rm.id }))),
     benches: bp.rooms.flatMap((rm) => {
       const it = benchAmong(thingsIn(rm.id, ''));
