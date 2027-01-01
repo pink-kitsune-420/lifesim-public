@@ -178,6 +178,13 @@ function whatIsBelow(open: OpenWorld, at: { x: number; z: number }): string {
   return door?.label ?? 'the rooftops';
 }
 
+/** The same table top, after the room was drawn again and with it pushed a little. */
+function sameTop(all: readonly Surface[], top: Surface): Surface | undefined {
+  if (all.includes(top)) return top;
+  const far = (s: Surface) => Math.hypot(s.x - top.x, s.z - top.z) + Math.abs(s.y - top.y);
+  return all.filter((s) => s.label === top.label && far(s) < 1).sort((a, b) => far(a) - far(b))[0];
+}
+
 export class StreetState {
   outside = $state(false);
   /** True when standing inside a cohesive open-world modular building. */
@@ -310,9 +317,9 @@ export class StreetState {
 
     // Walked away from the table.
     if (this.putting) {
-      const { surface } = this.putting;
-      const here = ctrl.getSurfaces().includes(surface);
-      if (!here || (!this.everything && reachTo(surface, ctrl.getPlayer().x, ctrl.getPlayer().z) > 1.3)) this.putting = null;
+      const surface = sameTop(ctrl.getSurfaces(), this.putting.surface);
+      if (!surface || (!this.everything && reachTo(surface, ctrl.getPlayer().x, ctrl.getPlayer().z) > 1.3)) this.putting = null;
+      else if (surface !== this.putting.surface) this.putting = { ...this.putting, surface };
     }
     if (this.caring && this.caredFor !== session.version) this.care(this.caring.id);
     if (this.outside !== ctrl.isOutside) this.outside = ctrl.isOutside;
@@ -1626,9 +1633,15 @@ export class StreetState {
     }
   }
 
-  choosePut(surface: Surface): void {
+  choosePut(top: Surface): void {
     const game = session.game;
     if (!game) return;
+    // The table they have just leant on comes to rest first.
+    if (this.ctrl?.getPushing().active) {
+      session.mutate((g) => settlePushing(g));
+      this.ctrl.syncFromGame(false);
+    }
+    const surface = (this.ctrl && sameTop(this.ctrl.getSurfaces(), top)) ?? top;
     const choices = thingsToPutOn(game, surface);
     this.putting = choices.length ? { surface, choices } : null;
   }
