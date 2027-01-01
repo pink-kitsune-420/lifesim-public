@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BUNDLED_MODS, DEFAULT_MODS, groundPiles, putOnSurface, roomFurniture, roomLayout, type RoomPiece } from '@lifesim/bundled';
+import { BUNDLED_MODS, DEFAULT_MODS, groundPiles, putOnSurface, roomFurniture, roomLayout, toPiece, type RoomPiece } from '@lifesim/bundled';
 import { Game, loadMods } from '@lifesim/engine';
 import { draftIn, type StandingPiece } from '../src/lib/world/arranged-room';
 import { copyOf, freeFor, keepInside, movedWith, pieceAt, snapTo, warningsOf, type ArrangeSpace } from '../src/lib/world/room-arrange';
@@ -243,5 +243,17 @@ describe('arranging a room in the life itself', () => {
       far = Math.max(far, Math.hypot(ctrl.getPlayer().x - from.x, ctrl.getPlayer().z - from.z));
     }
     expect(far).toBeGreaterThan(0.8);
+  });
+
+  it('lets nobody begin inside a table that stands where they come in', () => {
+    const { game, ctrl } = life();
+    const { mid, w, d, place, room } = ctrl.getRoomNow()!;
+    const me = ctrl.getPlayer();
+    const table = { key: 'table', of: 'long-table', x: me.x - mid.x, z: me.z - mid.z, w: 1.8, d: 1, turn: 0 };
+    game.emit('home.arrange', { place, room, layout: { w, d, pieces: [table] } });
+    const again = new WorldController(Game.load(content, JSON.parse(JSON.stringify(game.save()))).game);
+    const on = toPiece({ ...table, x: mid.x + table.x, z: mid.z + table.z }, again.getPlayer().x, again.getPlayer().z);
+    expect(Math.abs(on.x) < 0.9 && Math.abs(on.z) < 0.5).toBe(false);
+    expect(again.getRoomNow()!.room).toBe(room);
   });
 });
