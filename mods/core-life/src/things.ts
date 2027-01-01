@@ -11,7 +11,7 @@ export interface RestingThing {
   id: string;
   x: number;
   z: number;
-  /** Metres above the floor of its room, or the ground. */
+  /** Metres above the floor of its room, or the ground. With it, it lies exactly here; without, a view finds a good spot near by. */
   y?: number;
   tilt?: Tilt;
   /** On furniture. */
@@ -26,6 +26,8 @@ const HIGHEST_M = 200;
 const FAR_M = 1e6;
 
 const fine = (n: number) => Math.round(n * 1000) / 1000 || 0;
+/** Long things would be off by a hand's breadth at their far end. */
+const finer = (n: number) => Math.round(n * 1e5) / 1e5 || 0;
 const number = (v: unknown, most: number): number | null => (typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= most ? fine(v) : null);
 
 /** A tilt of length 1, or nothing when it is upright or not one at all. */
@@ -35,7 +37,7 @@ export function cleanTilt(raw: unknown): Tilt | undefined {
   if (!(size > 1e-6)) return undefined;
   // The same turn can be written two ways: always the one with w above 0.
   const sign = (raw[3] as number) < 0 ? -1 : 1;
-  const [x, y, z, w] = (raw as number[]).map((n) => fine((sign * n) / size)) as [number, number, number, number];
+  const [x, y, z, w] = (raw as number[]).map((n) => finer((sign * n) / size)) as [number, number, number, number];
   return w === 1 ? undefined : [x, y, z, w];
 }
 
@@ -53,7 +55,7 @@ export function cleanResting(raw: unknown): RestingThing[] {
       id: r.id,
       x,
       z,
-      ...(y ? { y } : {}),
+      ...(y === null ? {} : { y }),
       ...(tilt ? { tilt } : {}),
       ...(r.up === true ? { up: true as const } : {}),
       ...(r.room === null || typeof r.room === 'string' ? { room: r.room } : {}),
@@ -85,7 +87,7 @@ function settled(was: GroundItem, t: RestingThing): GroundItem {
     x: t.x,
     z: t.z,
     ...(t.up ? { up: true as const } : {}),
-    ...(t.y ? { y: t.y } : {}),
+    ...(t.y === undefined ? {} : { y: t.y }),
     ...(t.tilt ? { tilt: t.tilt } : {}),
   };
 }

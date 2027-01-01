@@ -412,10 +412,14 @@ writes these for you: **Export… → LifeSim pack** gives a file you can share 
 - **Grip**: a design stands on its lowest part. Castors roll; anything else goes by its material, which can say so itself with
   `"feet": "rubber"`. Code mods add to two registries of core-life: `thing-feet` (`{ id, label, starts, slides, rolls? }`, the share of its weight it
   takes to start it and to keep it going on wood) and `floor-grips` (`{ id, label, holds, sinks }`: times as good as wood, and what feet sink in).
-- **Physics of a world**: the registry `physics-rules` holds ways for things to behave (`{ id, label, gravity, strength, bounce, grip, tips, breaks }`, all
+- **Physics of a world**: the registry `physics-rules` holds ways for things to behave (`{ id, label, gravity, strength, bounce, grip, tips, breaks, still }`, all
   relative to real life), and `world-physics` says which one a world goes by (`{ id: <scenario id>, rules }`; left out, it is like real life). The player
   can choose another with the option `core-life.physics`. A ground's `pull` comes on top, so things weigh less on a moon. `physicsRulesOf(game)` and
   `gravityAt(game, place?)` read them. Gravity, strength and grip count for moving furniture now; the others are for things that fall.
+  `still: true` means that nothing falls or rolls at all. Your items need no physics of their own: shape and roundness come from how an item is drawn
+  (its `shape`), and weight from `weightKg`. Shapes: `bottle`, `tall-bottle`, `carton`, `jar`, `tin`, `pills`, `packet`, `sack`, `loaf`, `eggs`, `produce`,
+  `fruit`, `ball`, `pearl`, `fish`, `rock`, `phone`, `laptop`, `gadget`, `umbrella`, `roller`, `kettlebell`, `toolbox`, `book`, `mug`, `plate`, `bag`,
+  `plant`, `lamp`, `crate`, `box`.
 - **Materials** change with the world for a design with `"matchWorld": true`: `worlds` says what each becomes, by world kit.
 - `furnitureStarters[]` adds starting points to the builder: `id`, `label`, `words` (what people might call it) and `design`.
 - A piece stands at its real size. Where there is no floor for it, the furnish screen says how much it needs.

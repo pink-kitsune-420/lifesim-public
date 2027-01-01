@@ -8,6 +8,7 @@ import { applyPixelArtPass, pixelArtTargetHeight } from '../../lib/rig2d/pixel-a
 import type { RenderStyleOverlayPass } from '../../lib/rig3d/render-styles';
 import type { OpenWorld } from '../../lib/world/open-world';
 import { glowOf, wallHeightOf } from '../../lib/world/scene-plan';
+import { paintTilted } from './paint-tilt-2d';
 import { turnedParts, type LooseThing } from '../../lib/world/street-things';
 import type { InteriorZone } from '../../lib/world/world-controller';
 import {
@@ -32,6 +33,18 @@ import { overPaper } from './surface-2d';
 import { clipToWater, paintSeaBed, paintWaterline, seaThings, type WaterView } from './paint-water-2d';
 
 /** Behind someone under water: the bottom, what grows and lies on it, and the surface when it is near. */
+/** Something lying about, upright or not. */
+function paintThing(
+  ctx: CanvasRenderingContext2D,
+  t: LooseThing,
+  at: { x: number; y: number; z: number },
+  proj: Projection2D,
+  look: PaintLook,
+): void {
+  if (t.lie) paintTilted(ctx, t.parts, at, t.lie, t.yawRad, proj, look);
+  else paintParts(ctx, turnedParts(t), at.x, at.y, at.z, proj, look);
+}
+
 export function paintVnWater(
   ctx: CanvasRenderingContext2D,
   open: OpenWorld,
@@ -114,8 +127,8 @@ export function paintVnBackdrop(
     }
     // The front of the room is behind the speakers, so what lies there is shown along the back.
     for (const t of things)
-      if (!t.on) paintParts(ctx, turnedParts(t), t.x, 0, Math.min(t.z, minZ + 1.6), proj, look);
-      else if (t.on.z < minZ + 1.6) paintParts(ctx, turnedParts(t), t.x, t.y, t.z, proj, look);
+      if (!t.on) paintThing(ctx, t, { x: t.x, y: 0, z: Math.min(t.z, minZ + 1.6) }, proj, look);
+      else if (t.on.z < minZ + 1.6) paintThing(ctx, t, t, proj, look);
     for (const a of animals) paintAnimal(ctx, a.shape, { x: a.x, y: 0, z: Math.min(a.z, minZ + 1.8), yaw: a.yawRad }, proj, look);
   } else if (loose) {
     // The whole ship, seen from as far off as it takes.
@@ -129,7 +142,7 @@ export function paintVnBackdrop(
       ...objects.map((o) => ({ z: o.z + o.d / 2, draw: () => paintOutdoorObject(ctx, o, proj, look) })),
       ...things.map((t) => {
         const b = turnBody(t, turn);
-        return { z: b.z + 0.02, draw: () => paintParts(ctx, turnedParts(b), b.x, b.y, b.z, proj, look) };
+        return { z: b.z + 0.02, draw: () => paintThing(ctx, b, b, proj, look) };
       }),
     ];
     for (const o of standing.sort((a, b) => a.z - b.z)) o.draw();
@@ -168,7 +181,7 @@ export function paintVnBackdrop(
         open.near(at.x, at.z, width / s / 2 + 14).flatMap((c) => c.fields),
         { proj, width, height, lift: (x, z) => open.groundAt(x, z), from: at.z - 40, style: look.style },
       ),
-      ...things.map((t) => ({ z: t.z, draw: () => paintParts(ctx, turnedParts(t), t.x, t.y, t.z, proj, look) })),
+      ...things.map((t) => ({ z: t.z, draw: () => paintThing(ctx, t, t, proj, look) })),
     ];
     for (const o of standing.filter((q) => q.z < at.z).sort((a, b) => a.z - b.z)) o.draw();
   }

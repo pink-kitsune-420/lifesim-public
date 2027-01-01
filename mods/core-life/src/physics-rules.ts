@@ -20,6 +20,8 @@ export interface PhysicsRulesDef {
   tips: 'all' | 'light' | 'none';
   /** What happens to what falls hard: it breaks and spills, it only spills, or nothing. */
   breaks: 'all' | 'spills' | 'none';
+  /** Nothing falls or rolls at all: things stay where they are put. */
+  still?: true;
 }
 /** Which rules a world goes by when nobody has chosen. Registry `world-physics`; the id is that of a scenario. */
 export interface WorldPhysicsDef {
@@ -62,6 +64,17 @@ export const PHYSICS_RULES: readonly PhysicsRulesDef[] = [
     tips: 'light',
     breaks: 'none',
   },
+  {
+    id: 'still',
+    label: 'Off: things stay where they are put',
+    gravity: 1,
+    strength: 1,
+    bounce: 1,
+    grip: 1,
+    tips: 'none',
+    breaks: 'none',
+    still: true,
+  },
 ];
 
 const OPTION = 'core-life.physics';
@@ -81,6 +94,7 @@ export function cleanPhysicsRules(def: Partial<PhysicsRulesDef> & { id: Id }): P
     grip: within(def.grip, 0.05, 3, 1),
     tips: oneOf(def.tips, ['all', 'light', 'none'], 'all'),
     breaks: oneOf(def.breaks, ['all', 'spills', 'none'], 'all'),
+    ...(def.still === true ? { still: true as const } : {}),
   };
 }
 

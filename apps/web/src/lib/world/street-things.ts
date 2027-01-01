@@ -30,6 +30,7 @@ import {
   type OwnedVehicle,
   type Surface,
   type SurfaceRover,
+  type GroundPile,
 } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
 import { aircraftDeck } from './aircraft-parts';
@@ -44,8 +45,10 @@ import { workDeck } from './work-decks';
 import { vehicleModOverlayParts } from './garage-props';
 import type { OpenWorld } from './open-world';
 import { DEFAULT_PROP_COLORS, buildProp, hashText, turnParts, type PropKind, type PropPart } from './prop-parts';
+import { rotated } from './facing';
 import { surfaceAt, surfaceAtList } from './surfaces';
 import { teamCoat } from './teams';
+import { lieOf, type Lie } from './tilted';
 import { CART_RIDE, HORSE_RIDE, rideLook, RIDES, waitsHitched, type RideSpec } from './vehicles';
 import type { InteriorZone } from './world-controller';
 
@@ -66,6 +69,8 @@ export interface LooseThing {
   /** The ship whose skin it is part of. */
   of?: string;
   yawRad: number;
+  /** It has fallen over, or lies on something: how, before `yawRad` turns it. Its size is then that of how it lies. */
+  lie?: Lie;
   w: number;
   d: number;
   h: number;
@@ -524,6 +529,8 @@ export function roofHatch(at: { x: number; y: number; z: number }): LooseThing {
   };
 }
 
+const labelOfPile = (p: GroundPile) => p.items.map((i) => (i.qty > 1 ? `${i.label} ×${i.qty}` : i.label)).join(', ') || 'Something';
+
 export function thingsOnGround(
   game: Game,
   open: OpenWorld,
@@ -553,25 +560,58 @@ export function thingsOnGround(
     // If the furniture it stood on has gone, it's on the floor.
     const top = p.up ? (outdoors ? (modSurfaces ? surfaceAtList(modSurfaces, at.x, at.z) : null) : surfaceAt(zone.plan, at.x, at.z)) : null;
     // Against a wall it ends up in front of it.
-    if (!top) at = outdoors ? open.nearestFree(at.x, at.z, 0.15) : zone.clampPosition(at.x, at.z, 0.2);
+    if (!top && p.y === undefined) at = outdoors ? open.nearestFree(at.x, at.z, 0.15) : zone.clampPosition(at.x, at.z, 0.2);
     const [first] = p.items;
     // One thing by itself, or a stack of what is stacked.
     const only = p.items.length === 1 && (first!.qty === 1 || stacks(game.content.items.get(first!.id))) ? first!.id : null;
     const look = only ? itemLook(game.content.items.get(only), only, first!.qty) : null;
+    const parts = look?.parts ?? buildProp('parcel', 0.42, 0.3, DEFAULT_PROP_COLORS, h);
+    const ground = outdoors && p.room === null ? open.groundAt(at.x, at.z) : (modRoom?.floorY ?? 0);
+    // A height is counted from the ground. Without one it lies on the floor of the house it is in.
+    const floorY =
+      ground +
+      (outdoors && p.room === null && p.y === undefined ? Math.max(0, (open.houseAt(at.x, at.z, ground + 0.3)?.floorY ?? ground) - ground) : 0);
+    // Only who is in the room can tell that the furniture is gone.
+    const gone =
+      p.up && !top && (!outdoors || (!!modRoom && at.x > modRoom.minX && at.x < modRoom.maxX && at.z > modRoom.minZ && at.z < modRoom.maxZ));
+    // It came to rest by itself: exactly there, and like that. What it lay on may have gone since.
+    if (p.y !== undefined && !gone) {
+      const { lie, w, h: tall, d } = lieOf(parts, p.tilt ? [...p.tilt] : [0, 0, 0, 1]);
+      const yawRad = ((p.turns ?? 0) * Math.PI) / 2;
+      const over = rotated(lie.x, lie.z, yawRad);
+      return [
+        {
+          key: `${p.id}:${only}${look ? Math.min(9, first!.qty) : ''}:${at.x}:${at.z}:${p.y}:${p.tilt?.join()}:${p.turns ?? 0}`,
+          kind: 'item' as const,
+          id: p.id,
+          label: labelOfPile(p),
+          x: at.x - over.x,
+          y: floorY + p.y - lie.y,
+          z: at.z - over.z,
+          ...(top ? { on: { x: top.x, z: top.z, w: top.w, d: top.d } } : {}),
+          yawRad,
+          lie,
+          w,
+          h: tall,
+          d,
+          parts,
+        },
+      ];
+    }
     return [
       {
         key: `${p.id}:${only}${look ? Math.min(9, first!.qty) : ''}:${at.x.toFixed(2)}:${at.z.toFixed(2)}:${top?.y ?? 0}`,
         kind: 'item' as const,
         id: p.id,
-        label: p.items.map((i) => (i.qty > 1 ? `${i.label} ×${i.qty}` : i.label)).join(', ') || 'Something',
+        label: labelOfPile(p),
         ...at,
-        y: top?.y ?? (outdoors && p.room === null ? open.groundAt(at.x, at.z) : 0),
+        y: top?.y ?? floorY,
         ...(top ? { on: { x: top.x, z: top.z, w: top.w, d: top.d } } : {}),
         yawRad: ((p.turns ?? 0) * Math.PI) / 2,
         w: look?.size ?? 0.42,
         d: look?.size ?? 0.3,
         h: look?.h ?? 0.4,
-        parts: look?.parts ?? buildProp('parcel', 0.42, 0.3, DEFAULT_PROP_COLORS, h),
+        parts,
       },
     ];
   });

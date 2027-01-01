@@ -52,6 +52,19 @@ export interface PushInput {
   floor: number;
   things(): readonly LooseThing[];
 }
+/** A piece that is being moved, in metres from the middle of the room, and how fast: metres and radians a second. */
+export interface MovingPiece {
+  piece: StandingPiece;
+  x: number;
+  z: number;
+  turn: number;
+  up: number;
+  vx: number;
+  vz: number;
+  spin: number;
+  /** Somebody has hands on it, or had until it stopped: they take care of what stands on it. */
+  steady: boolean;
+}
 /** What came of it: how far they go along with it this time, and which way they face. */
 export interface Pushed {
   dx: number;
@@ -144,6 +157,8 @@ export class RoomPushing {
   /** What they walk into: it is in their way. */
   private facing: string | null = null;
   private bumped = -Infinity;
+  /** What they have had hold of since everything last lay still. */
+  private readonly handled = new Set<string>();
   /** How far off the floor it is by now. */
   private up = 0;
   private clock = 0;
@@ -159,6 +174,28 @@ export class RoomPushing {
     return !!this.physics;
   }
 
+  /** Every piece that isn't where the game has it, and how fast it goes: what lies on it or in its way feels that. */
+  moving(): MovingPiece[] {
+    return [...this.lifted].flatMap(([key, pose]) => {
+      const piece = this.first.find((q) => q.key === key);
+      const b = this.physics?.get(key);
+      return piece
+        ? [
+            {
+              piece,
+              x: pose.x,
+              z: pose.z,
+              turn: pose.turn,
+              up: pose.up ?? 0,
+              vx: b?.vx ?? 0,
+              vz: b?.vz ?? 0,
+              spin: b?.spin ?? 0,
+              steady: this.handled.has(key),
+            },
+          ]
+        : [];
+    });
+  }
   /** What somebody walking about bumps into while it moves, in world metres. */
   obstacles(): WorldAABB[] {
     const { room } = this;
@@ -210,6 +247,7 @@ export class RoomPushing {
 
     if (runs) {
       this.bumped = this.clock;
+      this.handled.delete(on!.key);
       const spot = this.touch(on!, at);
       physics.bump(on!.key, spot, go!, Math.min(input.pace, 5.5), PERSON_KG * (this.easy ? 3 : 1));
     }
@@ -286,6 +324,7 @@ export class RoomPushing {
     const p = found && this.pieceNow(found.key);
     if (!p || !room) return false;
     this.hold = { key: p.key, label: p.label, ...this.gripSpot(p, { x: me.x - room.mid.x, z: me.z - room.mid.z }), with: [] };
+    this.handled.add(p.key);
     this.trying = 0;
     return true;
   }
@@ -500,6 +539,7 @@ export class RoomPushing {
     this.up = 0;
     this.ripe = false;
     if (!this.physics) return;
+    this.handled.clear();
     this.record();
     if (draftIn(this.game.world) === this.draft) setDraft(this.game.world, null);
     this.physics = this.room = this.draft = null;

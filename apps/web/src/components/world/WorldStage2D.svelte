@@ -124,6 +124,7 @@
   import type { ActorBillboardEntry } from '../../lib/world/actor-billboard-2d';
   import { decomposeCutawayLayers } from './cutaway-sort';
   import { detailDistance } from '../../lib/world/street-scene';
+  import { paintTilted } from './paint-tilt-2d';
   import { onFloor, orderFrom, paintPartsAt, paintRoomSpun, shadowAt, spinAbout, spun, spunBox, type Spin } from './paint-spin-2d';
   import {
     splayAt,
@@ -2857,7 +2858,8 @@
                 paintPartsAt(ctx, parts.filter((p) => p.s === 'leaves'), at.x, t.y, at.z, yaw, proj, look); // prettier-ignore
                 ctx.globalAlpha = 1;
               }
-              paintPartsAt(ctx, inside ? parts.filter((p) => p.s !== 'leaves') : parts, at.x, t.y, at.z, yaw, proj, look);
+              if (t.lie) paintTilted(ctx, parts, { x: at.x, y: t.y, z: at.z }, t.lie, yaw, proj, look);
+              else paintPartsAt(ctx, inside ? parts.filter((p) => p.s !== 'leaves') : parts, at.x, t.y, at.z, yaw, proj, look);
             });
             ctx.restore();
           },

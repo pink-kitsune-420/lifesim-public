@@ -187,6 +187,8 @@ import { COMES_OUT, HOOK_M, spaceAround, spaceMiddle, type SpaceAround } from '.
 import { clearView, handsFrom, hullAt, lineOf, lockOf, Loose, outThere, REACH_M, SUIT_R, wayRound, type OutThere } from './open-space';
 import { aloftRide, stepDrift, stepFlight, type Sky, type Stick } from './flying';
 import { boxesFor, canShift } from './shove';
+import { lyingAt } from './room-piles';
+import { ThingPhysics, type Around } from './thing-physics';
 import { RoomPushing, type HoldNow, type Pushed, type PushInput, type Someone } from './room-pushing';
 import { shovable, Shoving, shoves } from './shoving';
 import { rideLook, RIDES, stepRide, teamOf, TIPPED, tips, type RideSpec, type RideState } from './vehicles';
@@ -301,6 +303,8 @@ interface OutsideState {
   shoving: Shoving;
   /** Furniture pushed about indoors. */
   pushing: RoomPushing;
+  /** Loose things that fall, roll and are kicked about. */
+  tumbling: ThingPhysics;
   active: boolean;
   /** The game location this position belongs to. */
   placeId: string;
@@ -417,6 +421,7 @@ function openOutside(game: Game): OutsideState {
     open,
     shoving: new Shoving(game, open),
     pushing: new RoomPushing(game, () => out.controller?.syncFromGame(false)),
+    tumbling: new ThingPhysics(game),
     active: false,
     placeId: '',
     x: 0,
@@ -536,9 +541,12 @@ function openOutside(game: Game): OutsideState {
 
 const round = (n: number) => Math.round(n * 100) / 100;
 
-/** Whatever is being pushed about stands where it is now: before they do something else, or leave. */
+/** Whatever is being pushed about or falling comes to rest now: before they do something else, or leave. */
 export function settlePushing(game: Game): void {
-  outsideOf.get(game)?.pushing.settle();
+  const out = outsideOf.get(game);
+  // The furniture first: what has fallen off it lies somewhere else by now.
+  out?.pushing.settle();
+  out?.tumbling.settle();
 }
 
 /**
@@ -2101,7 +2109,7 @@ export class WorldController {
   /** Parked vehicles, dropped things, cut trees and so on around the player. */
   getLooseThings(): readonly LooseThing[] {
     const lifted = this.liftedThings();
-    const list = this.carriedAlong(this.fallingAbout());
+    const list = this.outside.tumbling.showing(this.carriedAlong(this.fallingAbout()));
     return lifted.length ? [...list, ...lifted] : list;
   }
   /** Out from under what was put down where they stand: the nearest free spot in the same room. */
@@ -2136,8 +2144,12 @@ export class WorldController {
       const on = draft.piles!.get(t.id);
       const pose = on && poseOf(draft, on.piece);
       if (!on || !pose) return t;
-      const at = fromPiece({ ...pose, x: mid.x + pose.x, z: mid.z + pose.z }, on.x, on.z);
-      return { ...t, ...at, y: on.y + (pose.up ?? 0), yawRad: ((pose.turn + on.turn) * Math.PI) / 180 };
+      const yawRad = ((pose.turn + on.turn) * Math.PI) / 180;
+      const at = lyingAt(t, fromPiece({ ...pose, x: mid.x + pose.x, z: mid.z + pose.z }, on.x, on.z), yawRad);
+      // The room has been drawn without the piece meanwhile, and so without its top.
+      const under = draft.arrangement.pieces.find((p) => p.key === on.piece);
+      const top = under && { x: mid.x + pose.x, z: mid.z + pose.z, w: under.w, d: under.d };
+      return { ...t, ...at, ...(top ? { on: top } : {}), y: on.y + (pose.up ?? 0), yawRad };
     });
   }
   private fallingAbout(): readonly LooseThing[] {
@@ -4680,9 +4692,40 @@ export class WorldController {
 
   step(dtSeconds: number, given: WorldMoveInput, onPortal?: (portal: WorldPortal) => void): { moved: boolean; portalTriggered: WorldPortal | null } {
     this.keepIn();
+    const was = { x: this.player.x, z: this.player.z };
     const done = this.stepOnce(dtSeconds, given, onPortal);
     this.keepIn();
+    this.tumble(clamp(dtSeconds, 0, 0.1), was);
     return done;
+  }
+  /** What fell, rolls or is kicked aside goes on by itself. */
+  private tumble(dt: number, was: { x: number; z: number }): void {
+    const { tumbling, pushing } = this.outside;
+    const me = this.player;
+    const walks = me.posture === 'stand' && !this.outside.ride && !this.flying && dt > 0;
+    const [vx, vz] = walks ? [(me.x - was.x) / dt, (me.z - was.z) / dt] : [0, 0];
+    // Nobody walks that fast: they were put somewhere else.
+    const jumped = Math.hypot(vx, vz) > 12;
+    const walker = walks && !jumped ? { x: me.x, y: me.y, z: me.z, vx, vz } : null;
+    tumbling.step(
+      dt,
+      this.carriedAlong(this.lyingAbout()),
+      () => this.aroundThings(),
+      walker,
+      pushing.active ? pushing.moving() : [],
+      this.outside.active ? '' : this.zone.zoneId,
+    );
+  }
+  private aroundThings(): Around {
+    const now = this.getRoomNow();
+    const { open } = this.outside;
+    return {
+      room: now && { id: now.room, place: now.place, mid: now.mid, w: now.w, d: now.d, inset: now.inset, standing: now.standing, built: now.built },
+      surfaces: this.getSurfaces(),
+      ground: (x, z) => (this.outside.active ? open.groundAt(x, z) : 0),
+      boxes: (x, z, r) => (this.outside.active ? open.boxesNear(x, z, r) : []),
+      free: (x, z) => (this.outside.active ? open.nearestFree(x, z, 0.06) : this.zone.clampPosition(x, z, 0.06)),
+    };
   }
   private stepOnce(
     dtSeconds: number,
@@ -5422,6 +5465,9 @@ export class WorldController {
   }
   getShoving(): Shoving {
     return this.outside.shoving;
+  }
+  getTumbling(): ThingPhysics {
+    return this.outside.tumbling;
   }
   getPushing(): RoomPushing {
     return this.outside.pushing;

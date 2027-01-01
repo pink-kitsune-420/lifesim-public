@@ -1,7 +1,9 @@
 import { currentRoomOf, fromPiece, groundPiles, toPiece, type MovedPile } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
 import type { PileOn, StandingPiece } from './arranged-room';
+import { rotated } from './facing';
 import type { LooseThing } from './street-things';
+import { both, yawed } from './tilted';
 
 // Things lying on furniture go where it goes, whether it is arranged or pushed.
 
@@ -25,11 +27,23 @@ export function pilesOn(
       .sort((a, b) => (b.y ?? 0) + b.h - (a.y ?? 0) - a.h)[0];
     const thing = things.find((t) => t.kind === 'item' && t.id === pile.id);
     if (!under || !thing) continue;
-    out.set(pile.id, { piece: under.key, ...toPiece(under, x, z), turn: (thing.yawRad * 180) / Math.PI - under.turn, y: thing.y });
+    out.set(pile.id, {
+      piece: under.key,
+      ...toPiece(under, x, z),
+      turn: (thing.yawRad * 180) / Math.PI - under.turn,
+      y: thing.y,
+      ...(thing.lie ? { lie: thing.lie } : {}),
+    });
   }
   return out;
 }
 type Stands = Pick<StandingPiece, 'key' | 'x' | 'z' | 'turn' | 'hidden'>;
+/** The middle of what lies there, when `at` is the spot it counts from. */
+export function lyingAt(t: Pick<LooseThing, 'lie'>, at: { x: number; z: number }, yaw: number): { x: number; z: number } {
+  if (!t.lie) return at;
+  const over = rotated(t.lie.x, t.lie.z, yaw);
+  return { x: at.x - over.x, z: at.z - over.z };
+}
 /** Where they lie now that what they lie on has moved. */
 export function pilesMoved(
   piles: ReadonlyMap<string, PileOn>,
@@ -41,6 +55,8 @@ export function pilesMoved(
     const [old, it] = [was, now].map((l) => l.find((p) => p.key === on.piece && !p.hidden));
     if (!it || (old && old.x === it.x && old.z === it.z && old.turn === it.turn)) return [];
     const at = fromPiece(it, on.x, on.z);
-    return [{ id, x: mid.x + at.x, z: mid.z + at.z, turns: ((Math.round((it.turn + on.turn) / 90) % 4) + 4) % 4 }];
+    const spot = { id, x: mid.x + at.x, z: mid.z + at.z };
+    if (on.lie) return [{ ...spot, turns: 0, tilt: both(yawed(((it.turn + on.turn) * Math.PI) / 180), on.lie.q) }];
+    return [{ ...spot, turns: ((Math.round((it.turn + on.turn) / 90) % 4) + 4) % 4 }];
   });
 }

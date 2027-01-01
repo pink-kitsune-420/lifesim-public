@@ -151,6 +151,46 @@ describe('pushing furniture about', () => {
     expect(sofa).toBeGreaterThan(0.02);
     expect(sofa).toBeLessThan(chair);
   });
+  it('shakes off what stands on it when somebody runs into it, and takes it along when it is dragged', () => {
+    const laden = () => {
+      const l = life();
+      const at = { place: l.game.player.location, room: l.room().room };
+      const pieces = [{ key: 'little', of: 'side-table', x: 0, z: 0, turn: 0, w: 0.45, d: 0.45, h: 0.5 }];
+      l.game.emit('home.arrange', { ...at, layout: { w: l.room().w, d: l.room().d, pieces } });
+      l.ctrl.syncFromGame(true);
+      const top = l.ctrl.getSurfaces()[0]!;
+      l.game.emit('item.add', { who: l.game.player.id, item: 'ing.olive-oil', qty: 1 });
+      expect(putOnSurface(l.game, top, 'ing.olive-oil', top)).toBeNull();
+      l.ctrl.syncFromGame(false);
+      const bottle = () => l.ctrl.getLooseThings().find((t) => t.kind === 'item')!;
+      expect(bottle().y).toBeCloseTo(top.y, 3);
+      return { l, top, bottle, p: standing(l, 'little') };
+    };
+    const a = laden();
+    const go = behind(a.l, a.p, { x: 1, z: 0 });
+    const { player } = a.l.ctrl as unknown as { player: WorldActorState };
+    Object.assign(player, { x: player.x - 0.02, vx: 5, vz: 0 });
+    for (let i = 0; i < 40; i++) a.l.ctrl.step(1 / 60, { moveX: go.x, moveZ: go.z, sprint: true });
+    walk(a.l, null, 4);
+    settlePushing(a.l.game);
+    a.l.ctrl.syncFromGame(false);
+    expect(far(standing(a.l, 'little'), a.p)).toBeGreaterThan(0.1);
+    // It fell over at least, and is saved like that.
+    expect(groundPiles(a.l.game)[0]!.tilt).toBeDefined();
+    expect(a.bottle().h).toBeLessThan(0.2);
+
+    const b = laden();
+    shove(b.l, behind(b.l, b.p, { x: 1, z: 0 }), 1.2);
+    walk(b.l, null, 0.5);
+    settlePushing(b.l.game);
+    b.l.ctrl.syncFromGame(false);
+    const now = standing(b.l, 'little');
+    const [m, t] = [b.l.room().mid, b.bottle()];
+    expect(far(now, b.p)).toBeGreaterThan(0.2);
+    expect(t.y).toBeCloseTo(b.top.y, 1);
+    expect(t.h).toBeGreaterThan(0.2);
+    expect(Math.hypot(t.x - m.x - now.x, t.z - m.z - now.z)).toBeLessThan(0.3);
+  });
   it('stops when they stop, instead of gliding on', () => {
     const l = life();
     const p = light(l);

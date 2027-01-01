@@ -550,6 +550,8 @@ export class StreetState {
     if (said) this.notice = said;
     const pushing = ctrl.getPushing();
     if (pushing.ripe) session.mutate(() => pushing.settle());
+    const tumbling = ctrl.getTumbling();
+    if (tumbling.ripe && !pushing.active) session.mutate(() => tumbling.settle());
     this.lookAtHold(ctrl);
     const me = ctrl.getPlayer();
     const high = ctrl.flying ? Math.max(0, Math.round(me.y - ctrl.groundAt(me.x, me.z))) : 0;
@@ -1643,7 +1645,7 @@ export class StreetState {
     const game = session.game;
     if (!game) return;
     // The table they have just leant on comes to rest first.
-    if (this.ctrl?.getPushing().active) {
+    if (this.ctrl?.getPushing().active || this.ctrl?.getTumbling().active) {
       session.mutate((g) => settlePushing(g));
       this.ctrl.syncFromGame(false);
     }

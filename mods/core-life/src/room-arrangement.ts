@@ -49,6 +49,8 @@ export interface MovedPile {
   x: number;
   z: number;
   turns?: number;
+  /** How it lies, if it came to rest by itself: then all of its turning is in here. */
+  tilt?: readonly [number, number, number, number];
 }
 
 const mm = (v: number): number => Math.round(v * 1000) / 1000 || 0;

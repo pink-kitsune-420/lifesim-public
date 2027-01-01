@@ -166,7 +166,8 @@ describe('putting things on tables', () => {
     g.emit('home.unfurnish', { place: home, item: 'side-table' });
     ctrl.syncFromGame(false);
     const thing = ctrl.getLooseThings().find((t) => t.kind === 'item')!;
-    expect(thing.y).toBe(0);
+    // The floor of a house is a step up from the street.
+    expect(thing.y).toBeCloseTo(ctrl.getRoomNow()!.mid.y, 6);
     expect(thing.on).toBeUndefined();
     expect(ctrl.getZone().stations.some((t) => t.kind === 'chess')).toBe(false);
   });

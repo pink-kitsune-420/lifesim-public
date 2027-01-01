@@ -5671,6 +5671,25 @@ export class OpenWorld implements ChunkStreamer {
    * Whether someone can't be at a point. With `feet`, how high they are, what lies below them is no obstacle; and
    * whether water is one depends on what they go `by`.
    */
+  /** Whatever stands within so many metres, as plain boxes between two heights. Roofs and ramps count as far as their lowest. */
+  boxesNear(x: number, z: number, r: number): (WorldAABB & { y0: number; y1: number })[] {
+    const ground = this.groundAt(x, z);
+    const out: (WorldAABB & { y0: number; y1: number })[] = [];
+    const take = (b: WorldAABB) => {
+      if (b.maxX < x - r || b.minX > x + r || b.maxZ < z - r || b.minZ > z + r) return false;
+      const [mx, mz] = [(b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2];
+      const [y0, y1] = [bottomOf(b, mx, mz, ground), topOf(b, mx, mz, ground)];
+      if (y1 - y0 > 0.02) out.push({ ...b, y0, y1 });
+      return false;
+    };
+    this.parked.forEach(take);
+    this.forEachChunkNear(x, z, r, (c) => {
+      this.spatialOf(c).solids.queryAABB(x - r, x + r, z - r, z + r, take);
+      this.forEachModularInteriorSolid(c, x, z, r, take);
+      return false;
+    });
+    return out;
+  }
   blocked(x: number, z: number, radius: number, feet?: number, by: GoingBy = 'foot'): boolean {
     if (by === 'dive') {
       // Under the water only what is under it counts, and boats overhead near the surface.

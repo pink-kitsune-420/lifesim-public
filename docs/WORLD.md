@@ -340,6 +340,9 @@ what it weighs and what you can do with it:
 - On a wet or icy floor things slide more easily, but so do your feet.
 - Nothing is moved while somebody sits or lies on it, and nobody is pushed over.
 
+**Loose things fall and roll.** Whatever you put down drops from your hand and comes to rest as it lands. Walk into it and it is kicked aside, unless it is
+heavy. What stands on furniture goes along when you move it gently, and may slide off when it is jerked or bumped. Everything stays where it came to rest.
+
 **How things behave** depends on the world. Realistic ones are like real life. In Glimmerfell and Highspire things are lighter and you are stronger. On a
 moon everything weighs less, so you can drag a full wardrobe. You can choose for yourself under **Settings → World → How things behave**.
 

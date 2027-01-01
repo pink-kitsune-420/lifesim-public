@@ -3,6 +3,7 @@
 
 import { money, type Game, type Id, type ModApi } from '@lifesim/engine';
 import {
+  cleanTilt,
   changeLayouts,
   containerItemCount,
   designPrice,
@@ -272,10 +273,15 @@ export function registerArranging(api: ModApi): void {
   type World = Game['world'];
   /** What lay on a piece goes where the piece went. */
   const movePiles = (world: World, piles: readonly MovedPile[] | undefined) => {
-    const now = world.flags.groundItems as unknown as Record<string, { x?: number; z?: number; turns?: number }> | undefined;
+    const now = world.flags.groundItems as unknown as
+      Record<string, { x?: number; z?: number; turns?: number; tilt?: readonly number[] }> | undefined;
     if (!now || !piles?.length) return;
     const next = { ...now };
-    for (const { id, x, z, turns } of piles) if (Object.hasOwn(next, id)) next[id] = { ...next[id], x, z, ...(turns === undefined ? {} : { turns }) };
+    for (const { id, x, z, turns, tilt: lies } of piles) {
+      if (!Object.hasOwn(next, id)) continue;
+      const tilt = cleanTilt(lies);
+      next[id] = { ...next[id], x, z, ...(turns === undefined ? {} : { turns }), ...(tilt ? { tilt } : {}) };
+    }
     world.flags.groundItems = next as never;
   };
   api.event<{ place: Id; room: string; layout: RoomArrangement | null; piles?: MovedPile[] }>({

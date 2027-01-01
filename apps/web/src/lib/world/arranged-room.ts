@@ -36,6 +36,7 @@ import type { FurnShape } from './room-sets';
 import type { PlacedProp } from './scene-plan';
 import { boxesFor } from './shove';
 import type { WorldAABB } from './world-interfaces';
+import type { Lie } from './tilted';
 
 // What the three ways a room is furnished have in common once somebody arranges it: single rooms (`scene-plan.ts`),
 // houses people built (`house-furnish.ts`) and buildings in town (`modular-building.ts`). Each says what stands in its
@@ -621,6 +622,8 @@ export interface PileOn {
   z: number;
   turn: number;
   y: number;
+  /** How it lies, if it has fallen over. */
+  lie?: Lie;
 }
 /** Where a piece of a draft is at this moment. */
 export function poseOf(draft: RoomDraft, key: string): Pose | undefined {

@@ -42,7 +42,7 @@ describe('where things come to rest', () => {
     expect(restThings(g, [{ id: '1', x: 1.23456, z: 0.5, y: 0.4, tilt: [0, 0, -2, -2] }, { id: '2', x: 2.5, z: 1 }])).toBe(2); // prettier-ignore
     expect(g.log.length).toBe(events + 1);
     const [a, b] = groundPiles(g);
-    expect(a).toMatchObject({ x: 1.235, z: 0.5, y: 0.4, tilt: [0, 0, 0.707, 0.707], room: 'living' });
+    expect(a).toMatchObject({ x: 1.235, z: 0.5, y: 0.4, tilt: [0, 0, 0.70711, 0.70711], room: 'living' });
     // It fell off what it stood on, and its quarter turns are in the tilt now.
     expect(a).not.toHaveProperty('up');
     expect(a).not.toHaveProperty('turns');

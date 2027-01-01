@@ -1,6 +1,7 @@
 // Being somewhere exact: the player's saved spot, the town plan that must not shift under a save, travelling by
 // actually going there, and things left on the ground. Views only draw this; every change is an event.
 
+import { physicsRulesOf } from './physics-rules';
 import { fmtDateTime, nextOpening, type ActionCtx, type Game, type Id, type ModApi, type Place, type World, owns, flagsOf } from '@lifesim/engine';
 import type { Sunken } from './diving';
 import type { TravelMode } from './index';
@@ -167,6 +168,9 @@ export function groundPiles(game: Game): GroundPile[] {
 
 export const nextPileId = (game: Game) => String(1 + Math.max(0, ...Object.keys(groundOf(game.world)).map(Number)));
 
+/** More things than this about somebody, and what they put down goes together in a heap. */
+const APART = 24;
+
 /** Where the player is standing, as far as things on the floor are concerned. */
 function footing(game: Game): Omit<GroundItem, 'id'> {
   const place = game.player.location;
@@ -295,11 +299,24 @@ export function registerStreet(api: ModApi): void {
       const yaw = worldPositionOf(g.world)?.yaw ?? 0;
       // In front of your feet, not on them.
       if (at.x !== undefined) Object.assign(at, { x: round2(at.x + Math.sin(yaw) * 0.6), z: round2(at.z! + Math.cos(yaw) * 0.6) });
-      const near = pilesHere(g).find(
-        (p) => !p.up && (p.x === undefined ? at.x === undefined : Math.hypot(p.x - (at.x ?? 1e9), p.z! - (at.z ?? 1e9)) < 0.8),
-      );
+      const close = (p: GroundPile, far: number) => Math.hypot(p.x! - at.x!, p.z! - at.z!) < far;
+      const floor = pilesHere(g).filter((p) => !p.up && (p.x === undefined) === (at.x === undefined));
+      // Where things fall and roll, each is a thing of its own, unless there are more than anybody can tell apart.
+      const apart = !physicsRulesOf(g).still && floor.length < APART;
+      const near = floor.find((p) => p.x === undefined || (!apart && close(p, 0.8)));
+      if (!near && at.x !== undefined) {
+        // Beside what lies there already, not inside it.
+        const spot = { x: at.x, z: at.z! };
+        for (let i = 0; i < 24 && floor.some((p) => close(p, 0.22)); i++) {
+          const [far, a] = [0.26 * (1 + Math.floor(i / 8)), yaw + (i * Math.PI) / 4];
+          Object.assign(at, { x: round2(spot.x + Math.cos(a) * far), z: round2(spot.z + Math.sin(a) * far) });
+        }
+      }
       const id = near?.id ?? nextPileId(g);
-      if (!near) g.emit('world.ground.add', { id, ...at });
+      // On an upper floor or a roof, as high up as they are themselves.
+      const pos = worldPositionOf(g.world);
+      const up = at.room === null && pos?.up && !pos.flying && !pos.loose && !pos.ride && !pos.tree ? pos.up : 0;
+      if (!near) g.emit('world.ground.add', { id, ...at, ...(up > 0 ? { y: round2(up) } : {}) });
       transferStorageItem(g, ctx.actor.id, 'person', `ground:${id}`, item);
       g.narrate(`You put down the ${g.content.items.get(item)!.label.toLowerCase()}.`, 'info');
     },
