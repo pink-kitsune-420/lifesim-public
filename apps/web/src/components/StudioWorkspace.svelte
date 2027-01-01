@@ -512,7 +512,7 @@
   @media (max-width: 960px) and (min-height: 651px) {
     .live-panel:has(:global(.wardrobe .handles)),
     .live-panel:has(:global(.wardrobe .fabric)) {
-      max-height: min(58dvh, 32rem);
+      max-height: min(50dvh, 32rem);
     }
   }
   @media (max-height: 650px) and (max-width: 960px) {

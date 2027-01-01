@@ -1,5 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { BODY_ANIMATION_CATALOG, ORAL_ANIMATION_CATALOG } from '../apps/web/src/lib/rig3d/animation-catalog';
 import { openCreatorTools } from './fixtures';
+
+const BUILT_IN = BODY_ANIMATION_CATALOG.length + ORAL_ANIMATION_CATALOG.length;
 
 async function openLabTab(page: Page, controls: Locator, name: string) {
   if (name === 'Debug') {
@@ -219,8 +222,8 @@ test('Animation Lab library selects built-in layers and runtime add-on clips ind
   const controls = page.getByRole('region', { name: 'Animation controls' });
   const library = controls.getByTestId('animation-library');
   await expect(library).toBeVisible();
-  await expect(library.locator('.animation-card[data-source="builtin"]')).toHaveCount(44);
-  await expect(library.locator('.results-meta')).toContainText('Showing 44 of 44 animations');
+  await expect(library.locator('.animation-card[data-source="builtin"]')).toHaveCount(BUILT_IN);
+  await expect(library.locator('.results-meta')).toContainText(`Showing ${BUILT_IN} of ${BUILT_IN} animations`);
 
   const follow = controls.getByRole('checkbox', { name: 'Frame camera on pose select' });
   await expect(follow).not.toBeChecked();
@@ -243,10 +246,10 @@ test('Animation Lab library selects built-in layers and runtime add-on clips ind
         cameraPreset: 'hands',
       });
     });
-    await expect(library.locator('.results-meta')).toContainText('Showing 45 of 45 animations');
+    await expect(library.locator('.results-meta')).toContainText(`Showing ${BUILT_IN + 1} of ${BUILT_IN + 1} animations`);
     await controls.getByLabel('Animation source').selectOption('addon');
     await controls.getByLabel('Search animations').fill('calibration');
-    await expect(library.locator('.results-meta')).toContainText('Showing 1 of 45 animations');
+    await expect(library.locator('.results-meta')).toContainText(`Showing 1 of ${BUILT_IN + 1} animations`);
     const modCard = controls.getByTestId('animation-mod:studio.library-test:calibration');
     await expect(modCard).toContainText('Studio Test Add-on');
     await modCard.hover();
@@ -257,11 +260,11 @@ test('Animation Lab library selects built-in layers and runtime add-on clips ind
 
     await library.getByRole('button', { name: 'Clear filters', exact: true }).click();
     await controls.getByLabel('Active animations only').check();
-    await expect(library.locator('.results-meta')).toContainText('Showing 3 of 45 animations');
+    await expect(library.locator('.results-meta')).toContainText(`Showing 3 of ${BUILT_IN + 1} animations`);
     await controls.getByTestId('animation-body:walk').hover();
     await expect(modCard).toHaveAttribute('aria-pressed', 'true');
     await modCard.click();
-    await expect(library.locator('.results-meta')).toContainText('Showing 2 of 45 animations');
+    await expect(library.locator('.results-meta')).toContainText(`Showing 2 of ${BUILT_IN + 1} animations`);
     await expect(controls.getByTestId('animation-body:walk')).toHaveAttribute('aria-pressed', 'true');
     await expect(controls.getByTestId('animation-oral:kiss')).toHaveAttribute('aria-pressed', 'true');
   } finally {
@@ -302,6 +305,8 @@ test('Animation Lab keyboard navigation follows visible groups and their labelle
   await page.keyboard.press('ArrowRight');
   await expect(poses).toBeFocused();
   await expect(panel).toHaveAccessibleName('Poses & Motion');
+  await page.keyboard.press('ArrowRight');
+  await expect(bar.getByRole('tab', { name: '2D Puppet Animator' })).toBeFocused();
   await page.keyboard.press('ArrowRight');
   await expect(bar.getByRole('tab', { name: 'Interactions' })).toBeFocused();
   await expect(panel).toHaveAccessibleName('Interactions');

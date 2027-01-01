@@ -64,7 +64,7 @@ test('lab saves a mesh check, restores camera and slider state, and keeps pinned
   await page.goto('/#animation-lab');
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
   const tab = (name: string) => page.getByRole('tab', { name, exact: true }).click();
-  await expect(page.getByRole('tab')).toHaveCount(4);
+  await expect(page.getByRole('tab')).toHaveCount(5);
   await click('Dev tools');
   await expect(page.locator('.detail-summary')).toContainText(/fold/i, { timeout: 15000 });
   await click('Pause');

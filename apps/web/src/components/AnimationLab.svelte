@@ -3663,6 +3663,25 @@
       flex-wrap: nowrap;
       overflow-x: auto;
     }
+    /* The clothing tools need the width for themselves. */
+    .preview :global(.stage-toolbar:has(.direct-tools.wide)) {
+      flex-wrap: wrap;
+    }
+    .preview :global(.stage-toolbar > .direct-tools.wide) {
+      flex: 1 1 100%;
+    }
+    /* While they are open, the person and the settings below share what is left. */
+    .preview :global(.direct-tools.wide + .compare-bar) {
+      display: none;
+    }
+    .animation-lab:has(:global(.direct-tools.wide)) .tabs-bar {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .animation-lab:has(:global(.direct-tools.wide)) .tabs-bar button {
+      flex: none;
+    }
     .preview :global(.stage-toolbar > *) {
       flex: none;
       white-space: nowrap;

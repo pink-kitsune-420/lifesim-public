@@ -75,7 +75,7 @@
   <div class="stage-toolbar">
     {#if showDirectTools}
       {#key editorRegistry}
-        <div class="direct-tools">
+        <div class="direct-tools" class:wide={clothing}>
           {#if !clothing}<StudioSculpt bind:this={tool} bind:active={sculpting} gesture={surfaceGesture} />{/if}
           {#if !sculpting && (paletteDressState ?? 'clothed') === 'clothed'}
             <StudioClothing
@@ -231,7 +231,8 @@
     gap: 0.4rem;
     min-width: 0;
   }
-  :global(.rig3d-stage.sculpting) .direct-tools {
+  :global(.rig3d-stage.sculpting) .direct-tools,
+  .direct-tools.wide {
     flex: 1 1 100%;
   }
   :global(.rig3d-stage.sculpting) .direct-tools :global(> :only-child) {

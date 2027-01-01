@@ -14,6 +14,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Fixed seats in Scene Studio: actors now sit on sofas, chairs and beds instead of sinking to the floor beside them.
 - Fixed furniture moved to another room of a player-built house staying in the first room.
 - Fixed the prop form's Tint and Posture, which did nothing. The builder takes their place, and saved props still open.
+- Fixed the clothing tools in Animation Lab on phones, which were squeezed into a strip too narrow to read or press, and gave the settings below them more room.
+- Fixed the Day 1 guide covering the buttons on the jail screen on phones. It now waits until you're out.
 
 ## [0.12.9-alpha] - 2026-12-31
 

@@ -2,6 +2,7 @@
   import { dayOf, owns } from '@lifesim/engine';
   import {
     dirtyDishesAt,
+    heldOf,
     interactionModeOf,
     liveInteractionOf,
     openKitchenPickerLive,
@@ -21,6 +22,9 @@
 
   const isVisualWorld = $derived(ui.worldViewMode !== 'text');
   const liveActive = $derived(Boolean(session.version >= 0 && session.game && liveInteractionOf(session.game.world, session.game.player.id)));
+
+  /** Locked up, there is nothing to go and do, and what can be done there takes up that corner. */
+  const held = $derived(Boolean(session.version >= 0 && session.game && heldOf(session.game.world, session.game.player.id)));
 
   interface Suggestion {
     id: string;
@@ -220,7 +224,7 @@
   });
 </script>
 
-{#if info && info.dayNum <= 3 && !ui.guideDismissed && !(isVisualWorld && liveActive)}
+{#if info && info.dayNum <= 3 && !ui.guideDismissed && !held && !(isVisualWorld && liveActive)}
   <section
     class="guide-bar"
     class:floating={isVisualWorld}

@@ -50,6 +50,14 @@ test('two players in one room read each other’s bubbles', async ({ page, brows
   const port = await srv.listen(0, '127.0.0.1');
   const context = await browser.newContext({ baseURL: test.info().project.use.baseURL });
   const other = await context.newPage();
+  // The server tells everyone who is in which room whenever somebody walks into one.
+  let together = false;
+  page.on('websocket', (ws) =>
+    ws.on('framereceived', ({ payload }) => {
+      const msg = JSON.parse(String(payload)) as { type: string; rooms?: Record<string, unknown[]> };
+      if (msg.type === 'room_directory') together = Object.values(msg.rooms ?? {}).some((who) => who.length === 2);
+    }),
+  );
   try {
     for (const p of [page, other]) {
       await start(p, 'top-down');
@@ -62,6 +70,8 @@ test('two players in one room read each other’s bubbles', async ({ page, brows
       await expect(p.getByTestId('mp-connect-btn')).toHaveCount(0);
       await p.evaluate(() => ((globalThis as any).lifesim.ui.multiplayerOpen = false));
     }
+    // Someone who has only just connected isn't in the room yet, and doesn't hear what is said there.
+    await expect.poll(() => together).toBe(true);
     await other.keyboard.press('t');
     await page.keyboard.press('t');
     const chat = page.getByTestId('world-chat');

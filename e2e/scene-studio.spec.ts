@@ -137,9 +137,24 @@ test('studio mixes a reusable look, previews changes and restores identical art'
       for (let i = 0; i < pixels.length; i += 53) n = (n * 31 + pixels[i]!) | 0;
       return n;
     });
+  // Kept pictures of plants sit on whole pixels, and browsers smooth edges in their own way from one drawing to the next.
+  // So what should look the same is compared in blocks of 16 pixels: how far apart the most different one is.
+  const view = () =>
+    stage.evaluate((el) => {
+      const { data } = (el as HTMLCanvasElement).getContext('2d')!.getImageData(0, 0, 1280, 720);
+      const sums = new Array<number>(80 * 45 * 3).fill(0);
+      for (let i = 0; i < data.length; i++) {
+        if (i % 4 === 3) continue;
+        const px = i >> 2;
+        sums[(Math.floor(px / 1280 / 16) * 80 + ((px % 1280) >> 4)) * 3 + (i % 4)]! += data[i]! / 256;
+      }
+      return sums;
+    });
+  const apart = (a: number[], b: number[]) => a.reduce((most, v, i) => Math.max(most, Math.abs(v - b[i]!)), 0);
+  const SAME = 10;
   await expect(label('Scene art direction')).toHaveValue('Indigo Press');
   await expect.poll(hash).not.toBe(0);
-  const before = await hash();
+  const before = await view();
   await button('Edit scene style').click();
   await label('Face source').selectOption('Anime Cel');
   await label('Finish').selectOption('duotone');
@@ -147,8 +162,8 @@ test('studio mixes a reusable look, previews changes and restores identical art'
   await label('Style name').press('Tab');
   await label('Before and after').fill('45');
   await expect(page.getByAltText('Opening frame')).toBeVisible();
-  const after = await hash();
-  expect(after).not.toBe(before);
+  const after = await view();
+  expect(apart(before, after)).toBeGreaterThan(SAME * 2);
   const download = page.waitForEvent('download');
   await button('Save style').click();
   const file = await (await download).path();
@@ -158,12 +173,12 @@ test('studio mixes a reusable look, previews changes and restores identical art'
   expect(look.finish.technique).toBe('duotone');
   expect(JSON.stringify(look).includes('data:image')).toBe(false);
   await button('Revert').click();
-  expect(await hash()).toBe(before);
+  expect(apart(await view(), before)).toBeLessThan(SAME);
   await button('Edit scene style').click();
   await label('Style file').setInputFiles(file);
   await expect(label('Style name')).toHaveValue('Harbor print');
   await button('Done').click();
-  expect(await hash()).toBe(after);
+  expect(apart(await view(), after)).toBeLessThan(SAME);
   await button('AI art').click();
   await page.getByText('Review style instructions').click();
   await expect(page.getByRole('dialog')).toContainText('indigo brush contours');
@@ -186,7 +201,7 @@ test('studio mixes a reusable look, previews changes and restores identical art'
   await expect(grid).toHaveValue('1');
   await button('Done').click();
   await page.locator('header input[type=file]').setInputFiles(scene);
-  await expect.poll(hash).toBe(after);
+  await expect.poll(async () => apart(await view(), after)).toBeLessThan(SAME);
   expect(errors).toEqual([]);
 });
 
