@@ -38,6 +38,7 @@ import {
   type Belongings,
   type OwnThing,
   type StandingPiece,
+  type BuiltIn,
 } from './arranged-room';
 import { boundsOf, rotated, splitTurn } from './facing';
 import {
@@ -146,6 +147,8 @@ export interface ModularInteriorResult {
   unplaced: (Unplaced & { roomId: string })[];
   /** What stands in each room, as an arrangement counts it. */
   standing: (StandingPiece & { roomId: string })[];
+  /** What the building itself takes up of each room, in world metres. */
+  builtIn: (BuiltIn & { roomId: string })[];
   /** What is being moved about right now: drawn by itself, in world metres. */
   lifted: (PlacedProp & { roomId: string; floorY: number })[];
 }
@@ -2870,6 +2873,7 @@ export function buildModularInterior(
 ): ModularInteriorResult {
   const noRoom: ModularInteriorResult['unplaced'] = [];
   const standing: ModularInteriorResult['standing'] = [];
+  const builtIn: ModularInteriorResult['builtIn'] = [];
   const held: ModularInteriorResult['lifted'] = [];
   const labelOf = (id: string) => belongs?.thing(id)?.label;
   const parts: PropPart[] = [];
@@ -3030,6 +3034,14 @@ export function buildModularInterior(
         );
         if (b) doorZones.push(b);
       }
+    /** The stairs as they are, and the floor at the end of them. */
+    const takesUp = (x0: number, x1: number, z0: number, z1: number, way = false) => {
+      const b = clipToRoom('', x0, x1, z0, z1, minX, maxX, minZ, maxZ);
+      if (!b) return;
+      const [xs, zs] = [[b.minX, b.maxX].map((x) => worldX + (flip ? -x : x)), [b.minZ, b.maxZ].map((z) => worldZ + (flip ? -z : z))];
+      const box = { minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) };
+      builtIn.push({ ...box, label: 'Stairs', ...(way ? { way } : {}), roomId: rm.id });
+    };
     // Wide or winding stairs in a wing, with room to step on at the foot and off at the head.
     for (const [i, s] of (walls ?? []).entries())
       if (s.ramp && Math.abs((s.baseM ?? 0) - yOff) < 0.3) {
@@ -3045,10 +3057,16 @@ export function buildModularInterior(
           maxZ,
         );
         if (b) stairZones.push(b);
+        takesUp(s.minX, s.maxX, s.minZ, s.maxZ);
+        if (!s.ramp.low) takesUp(s.minX, s.maxX, s.maxZ, s.maxZ + 0.8, true);
       }
     // Stairwell + landings clearance
     if (stair) {
       const maxStairLv = maxStairStoreyOf(bp);
+      const { well, startZ, endZ } = stair;
+      if (rm.storey <= maxStairLv) takesUp(well.minX, well.maxX, well.minZ, well.maxZ);
+      if (rm.storey < maxStairLv) takesUp(well.minX, well.maxX, startZ, startZ + 0.8, true);
+      if (rm.storey > 0 && rm.storey <= maxStairLv) takesUp(well.minX, well.maxX, endZ - 0.8, endZ, true);
       if (rm.storey < maxStairLv) {
         const sb = clipToRoom(
           'stair:flight',
@@ -3578,7 +3596,7 @@ export function buildModularInterior(
         const y = at.sp.shape === 'clock' ? (arch ? 1.65 * (bp.storeyH / 2.8) : 1.65) : 0;
         raws.set(note(at.sp.shape, { ...at, y }, tallOf(raw), true), { ...at, raw });
       }
-      const usual = pairsOf(here, mid);
+      const usual = pairsOf(here, mid, undefined, bp.kit);
       here.length = 0;
       const made = standArrangement<PlacedProp>({
         ...layout,
@@ -3626,7 +3644,7 @@ export function buildModularInterior(
       standing.push(...awayPieces(made.away, labelOf).map((p) => ({ ...p, roomId: rm.id })));
     }
     const up = held.filter((p) => p.roomId === rm.id);
-    standing.push(...piecesOf([...here, ...up], mid, labelOf).map((p) => ({ ...p, roomId: rm.id })));
+    standing.push(...piecesOf([...here, ...up], mid, labelOf, bp.kit).map((p) => ({ ...p, roomId: rm.id })));
 
     /** Just off the wall that is at the back in the world. */
     function worldBack(off: number) {
@@ -3675,6 +3693,7 @@ export function buildModularInterior(
     yard: yard ?? null,
     unplaced: noRoom,
     standing,
+    builtIn,
     lifted: held,
     cells: bp.rooms.flatMap((rm) => cellsAmong(thingsIn(rm.id, 'cell-')).map((c) => ({ ...c, roomId: rm.id }))),
     benches: bp.rooms.flatMap((rm) => {

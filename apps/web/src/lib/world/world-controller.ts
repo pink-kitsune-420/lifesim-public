@@ -1,3 +1,4 @@
+import type { BuiltSpot } from './room-arrange';
 import { belongingsOf, draftIn, layoutStamp, poseOf, type Belongings, type StandingPiece } from './arranged-room';
 import { madeSize, spinParts } from './facing';
 import {
@@ -747,6 +748,8 @@ export interface RoomNow {
   doors: readonly { x: number; z: number }[];
   /** How far inside that size the walls begin. */
   inset: number;
+  /** What the building takes up of it. */
+  built: readonly BuiltSpot[];
 }
 
 /** Project a RoomDef + FloorplanRoom into a bounded walkable meter-space InteriorZone. */
@@ -4161,6 +4164,8 @@ export class WorldController {
         lifted: plan.lifted ?? [],
         doors: portals.map((p) => ({ x: p.x - x, z: p.z - z })),
         inset: 0.02,
+        // Its stairs have a strip of their own beside it.
+        built: [],
       };
       this.roomNow = { from: plan, room: room.id, now };
       return now;
@@ -4194,6 +4199,14 @@ export class WorldController {
       doors: doors.filter(inside).map((p) => ({ x: p.x - mid.x, z: p.z - mid.z })),
       // Half the thickness of the walls of a house that was built.
       inset: built ? 0.02 : 0.12,
+      built: here(has.builtIn).map((b) => ({
+        x: (b.minX + b.maxX) / 2 - mid.x,
+        z: (b.minZ + b.maxZ) / 2 - mid.z,
+        w: b.maxX - b.minX,
+        d: b.maxZ - b.minZ,
+        label: b.label,
+        ...(b.way ? { way: true } : {}),
+      })),
     };
     this.roomNow = { from: has, room: room.roomId, now };
     return now;

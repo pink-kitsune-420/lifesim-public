@@ -137,6 +137,20 @@ describe('pushing furniture about', () => {
       rest(l);
     }
   });
+  it('stops at the stairs', () => {
+    const l = life('easy');
+    const now = l.room();
+    const stairs = now.built.find((b) => !b.way)!;
+    const edge = stairs.x + stairs.w / 2;
+    const chair = { key: 'seat', of: 'armchair', x: edge + 0.8, z: stairs.z, w: 0.8, d: 0.75, turn: 0 };
+    l.game.emit('home.arrange', { place: now.place, room: now.room, layout: { w: now.w, d: now.d, pieces: [chair] } });
+    l.ctrl.syncFromGame(false);
+    const go = behind(l, standing(l, 'seat'), { x: -1, z: 0 });
+    walk(l, go, 4);
+    const it = at(l, 'seat');
+    expect(it.x).toBeLessThan(chair.x - 0.2);
+    expect(it.x - 0.4).toBeGreaterThan(edge - 0.03);
+  });
   it('can be switched off, and stays off in places that aren’t theirs', () => {
     const l = life('off');
     const p = light(l);

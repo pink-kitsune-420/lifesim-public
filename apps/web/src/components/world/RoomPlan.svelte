@@ -4,7 +4,7 @@
 
   // The room from above, to scale. The same draft as in the world: what moves here moves there.
   let svg = $state<SVGSVGElement | null>(null);
-  const { w, d, inset, doors } = $derived(arranger.space);
+  const { w, d, inset, doors, built = [] } = $derived(arranger.space);
   const PAD = 0.35;
   const shown = $derived(
     arranger.pieces
@@ -70,6 +70,14 @@
         x1={-w / 2}
         x2={w / 2}
       />{/each}
+    {#each built as b, i (i)}
+      {#if !b.way}
+        <g class="built">
+          <rect x={b.x - b.w / 2} y={b.z - b.d / 2} width={b.w} height={b.d} />
+          <text x={b.x} y={b.z} font-size="0.18">{b.label}</text>
+        </g>
+      {/if}
+    {/each}
     {#each doors as door, i (i)}
       <circle class="door" cx={Math.max(-w / 2, Math.min(w / 2, door.x))} cy={Math.max(-d / 2, Math.min(d / 2, door.z))} r="0.28">
         <title>Door</title>
@@ -155,6 +163,12 @@
   }
   .door {
     fill: color-mix(in srgb, var(--sodium) 45%, transparent);
+  }
+  .built rect {
+    fill: color-mix(in srgb, var(--line) 55%, transparent);
+  }
+  .built {
+    pointer-events: none;
   }
   .piece {
     cursor: grab;

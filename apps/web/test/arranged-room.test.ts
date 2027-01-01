@@ -13,6 +13,8 @@ import {
   type BuildingVisualKit,
   type RoomArrangement,
   type RoomPiece,
+  depthBetween,
+  takesFloor,
 } from '@lifesim/bundled';
 import { Game, loadMods } from '@lifesim/engine';
 import { belongings, layoutStamp, plainPiece, setDraft, type StandingPiece, type ThingRow } from '../src/lib/world/arranged-room';
@@ -216,6 +218,30 @@ describe.each(Object.entries(ROOMS))('%s', (_, draw) => {
     const put = later.standing.filter((p) => p.own);
     expect(later.unplaced.concat(put.map((p) => p.of))).toEqual(['shelf-x']);
     if (put.length) expect(poses(draw(noted(later), shelf))).toEqual(poses(later));
+  });
+});
+
+describe('the stairs of a built house', () => {
+  it('are known in the rooms below and above, and nothing is put in them', () => {
+    const fittings = { wiring: { part: 'x', done: true } } as const;
+    const look = { part: (id?: string) => byId.get(id ?? ''), fall: 0, windows: 'glass' as const, light: 'lamp' as const, seed: 1, fittings };
+    const levels = new Set<number>();
+    for (const bp of BUILDING_BLUEPRINTS) {
+      const h = newHouse(g, g.player.id, { x: 80, z: 80, district: Object.keys(g.world.districts)[0]! }, bp.build(g));
+      const house = { ...h, frame: { ...h.draft }, draft: {}, fittings };
+      if (!Object.values(house.frame).some((p) => p.kind === 'stairs')) continue;
+      const made = furnishHouse(g.world, house, look, 0);
+      for (const b of made.builtIn!.filter((q) => !q.way)) {
+        const r = made.rooms.find((q) => q.roomId === b.roomId)!;
+        levels.add(r.level);
+        for (const p of made.standing!.filter((q) => q.roomId === b.roomId && !q.hidden && !q.fixed && takesFloor(q))) {
+          const at = { ...p, x: (r.minX + r.maxX) / 2 + p.x, z: (r.minZ + r.maxZ) / 2 + p.z };
+          const stairs = { x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2, w: b.maxX - b.minX, d: b.maxZ - b.minZ, turn: 0 };
+          expect(depthBetween(at, stairs), `${bp.id}: ${p.key}`).toBeLessThan(0.08);
+        }
+      }
+    }
+    expect([...levels]).toEqual(expect.arrayContaining([0, 1]));
   });
 });
 

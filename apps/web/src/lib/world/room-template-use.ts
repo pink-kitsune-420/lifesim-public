@@ -10,7 +10,7 @@ import {
   type WorldKitId,
 } from '@lifesim/bundled';
 import { ownThing, plainShape, shapeLabel, type Belongings, type OwnThing, type StandingPiece } from './arranged-room';
-import { copyOf, keepInside, type ArrangeSpace } from './room-arrange';
+import { copyOf, inBuilding, keepInside, type ArrangeSpace } from './room-arrange';
 
 // Putting a saved room into another one: what is here already goes to its place in it, what isn't is looked for in this
 // world, and what finds no room or has no like here is said by name.
@@ -23,6 +23,8 @@ export interface RoomSupply {
   like(shape: string): readonly { id: string; label: string; w: number; d: number; h: number; hand: number }[];
   /** How high a usual piece of a shape is. */
   tall(shape: string, w: number, d: number): number;
+  /** What this world has nothing of. */
+  strange?(shape: string): boolean;
   /** Everything is free here, so a usual piece may simply be there. */
   free: boolean;
 }
@@ -37,12 +39,13 @@ const shapeIn = (t: RoomTemplate, p: RoomPiece): string => (p.own ? (t.shapes?.[
 
 export function useRoomTemplate(t: RoomTemplate, now: readonly StandingPiece[], space: ArrangeSpace, supply: RoomSupply): UsedRoom {
   const left: UsedRoom['left'] = [];
-  const { arrangement, left: tight } = fitArrangement(t.layout, space.w, space.d);
+  const { arrangement: fitted, left: tight } = fitArrangement(t.layout, space.w, space.d);
   const nameOf = (p: RoomPiece) => t.designs?.find((d) => d.id === p.of)?.name ?? supply.thing(p.of)?.label ?? shapeLabel(shapeIn(t, p) || p.of);
   for (const p of tight) left.push({ name: nameOf(p), why: 'room' });
 
   // What belongs to the building stays as it is.
   const fixed = now.filter((p) => p.fixed);
+  const arrangement = { ...fitted, pieces: besideWhatIsBuilt(fitted.pieces, fixed, space) };
   const rest = now.filter((p) => !p.fixed);
   const keys = new Set(now.map((p) => p.key));
   const inHand = new Map<string, number>();
@@ -65,7 +68,7 @@ export function useRoomTemplate(t: RoomTemplate, now: readonly StandingPiece[], 
     const at = keepInside(next, space);
     const it = { ...next, ...at };
     // A chimney or a stair is in the way here.
-    if (takesFloor(it) && fixed.some((f) => takesFloor(f) && depthBetween(it, f) > 0.08)) return void left.push({ name: as.label, why: 'room' });
+    if (it.h > 0.12 && inTheBuilding(it, fixed, space, 'in')) return void left.push({ name: as.label, why: 'room' });
     put.push(it);
   };
   const wanted = [...arrangement.pieces].sort((a, b) => Number(!!b.own) - Number(!!a.own));
@@ -81,7 +84,7 @@ export function useRoomTemplate(t: RoomTemplate, now: readonly StandingPiece[], 
         continue;
       }
     }
-    if (!shape) {
+    if (!shape || supply.strange?.(shape)) {
       left.push({ name: nameOf(p), why: 'world' });
       continue;
     }
@@ -110,6 +113,38 @@ export function useRoomTemplate(t: RoomTemplate, now: readonly StandingPiece[], 
   // What was here and isn't in the template is put away.
   const away = rest.map((p): StandingPiece => ({ ...p, hidden: true }));
   return { pieces: [...fixed, ...put, ...away], left, designs: [...designs.values()].filter((d) => put.some((p) => p.of === d.id)) };
+}
+
+const inTheBuilding = (p: RoomPiece, fixed: readonly RoomPiece[], space: ArrangeSpace, which: 'in' | 'way' | 'door'): boolean =>
+  takesFloor(p) && (inBuilding(p, space, which) || fixed.some((f) => takesFloor(f) && depthBetween(p, f) > 0.08));
+
+/** What would stand in the stairs or against the chimney goes to the nearest free spot, rather along its wall than away from it. */
+function besideWhatIsBuilt(pieces: readonly RoomPiece[], fixed: readonly RoomPiece[], space: ArrangeSpace): RoomPiece[] {
+  const out = [...pieces];
+  // Nothing has to make way for a mat.
+  const counts = (p: RoomPiece) => takesFloor(p) && p.of !== 'rug' && p.of !== 'mat';
+  for (const [i, p] of out.entries()) {
+    if (!counts(p) || !inTheBuilding(p, fixed, space, 'way')) continue;
+    const sideways = Math.round(p.turn / 90) % 2 !== 0;
+    let best: { p: RoomPiece; cost: number } | null = null;
+    for (let dx = -space.w; dx <= space.w; dx += 0.1)
+      for (let dz = -space.d; dz <= space.d; dz += 0.1) {
+        const cost = Math.hypot(dx * (sideways ? 2 : 1), dz * (sideways ? 1 : 2));
+        if (best && cost >= best.cost) continue;
+        const to = { ...p, x: p.x + dx, z: p.z + dz };
+        const at = keepInside(to, space);
+        if (Math.abs(at.x - to.x) + Math.abs(at.z - to.z) > 0.01 || inTheBuilding(to, fixed, space, 'door')) continue;
+        if (out.some((q) => q !== p && counts(q) && depthBetween(to, q) > 0.02)) continue;
+        best = { p: to, cost };
+      }
+    if (!best) continue;
+    // What stands on it comes along.
+    const on = { x: best.p.x - p.x, z: best.p.z - p.z };
+    for (const [j, q] of out.entries())
+      if (q.y && !q.wall && depthBetween(q, { ...p, w: p.w + 0.02, d: p.d + 0.02 }) > 0) out[j] = { ...q, x: q.x + on.x, z: q.z + on.z };
+    out[i] = best.p;
+  }
+  return out;
 }
 
 /** Another one of a piece: of a usual one it is one from the shop, where things cost something. */

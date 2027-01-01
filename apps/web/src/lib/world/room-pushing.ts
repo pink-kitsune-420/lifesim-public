@@ -1,4 +1,13 @@
-import { cleanTurn, pushingRule, roomLayout, settlePushed, takesFloor, type RoomArrangement, type RoomPieceMove } from '@lifesim/bundled';
+import {
+  cleanTurn,
+  depthBetween,
+  pushingRule,
+  roomLayout,
+  settlePushed,
+  takesFloor,
+  type RoomArrangement,
+  type RoomPieceMove,
+} from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
 import { FloorPhysics, type Push } from '../physics/floor';
 import { draftIn, plainPiece, setDraft, type PileOn, type Pose, type RoomDraft, type StandingPiece } from './arranged-room';
@@ -255,6 +264,10 @@ export class RoomPushing {
             if (HOLLOW.has(shape)) return { ...body, hollow: true };
             return TUCKS.has(shape) ? { ...body, low: { back: shape === 'stool' ? 0 : 0.1 } } : body;
           }),
+        // The stairs stay where they are, unless something has been put into them: that has to be able to come out again.
+        ...room.built
+          .filter((b) => !b.way && !floor.some((p) => depthBetween(p, { ...b, turn: 0 }) > 0.03))
+          .map((b, i) => ({ id: `built:${i}`, x: b.x, z: b.z, yaw: 0, w: b.w, d: b.d, mass: Infinity, grip: 1 })),
         // Nobody is run over: people stand like posts.
         { id: ME, x: input.me.x - room.mid.x, z: input.me.z - room.mid.z, yaw: 0, w: me, d: me, mass: Infinity, grip: 1 },
         ...input.others.map((o) => ({ id: WHO + o.id, x: o.x - room.mid.x, z: o.z - room.mid.z, yaw: 0, w: 0.42, d: 0.42, mass: Infinity, grip: 1 })),

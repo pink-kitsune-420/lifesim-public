@@ -168,7 +168,7 @@ export class RoomArrangeState {
     this.kind = now.kind;
     this.mid = now.mid;
     this.here = true;
-    this.space = { w: now.w, d: now.d, inset: now.inset, doors: now.doors };
+    this.space = { w: now.w, d: now.d, inset: now.inset, doors: now.doors, built: now.built };
     this.arranged = !!roomLayout(game.world, now.place, now.room);
     this.pieces = this.first = now.standing;
     this.past = [];

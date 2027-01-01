@@ -44,6 +44,7 @@ import {
   type Belongings,
   type OwnThing,
   type StandingPiece,
+  type BuiltIn,
 } from './arranged-room';
 import { facingOf, madeSize } from './facing';
 import { plinthOf, houseStorey, type HouseLook } from './house-parts';
@@ -93,6 +94,8 @@ export interface HouseFurnished {
   unplaced?: (Unplaced & { roomId: string })[];
   /** What stands in each room, as an arrangement counts it. */
   standing?: (StandingPiece & { roomId: string })[];
+  /** What the house itself takes up of each room, in world metres. */
+  builtIn?: (BuiltIn & { roomId: string })[];
   /** What is being moved about right now: drawn by itself, in world metres. */
   lifted?: (PlacedProp & { roomId: string; floorY: number })[];
 }
@@ -206,6 +209,33 @@ function clearancesOf(h: House): ClearBox[] {
       const wz = h.at.z + (p.z + (axis === 'z' ? 0.5 : 0)) * UNIT;
       out.push({ level: p.level, minX: wx - 0.65, maxX: wx + 0.65, minZ: wz - 0.65, maxZ: wz + 0.65 });
       out.push({ level: p.level + 1, minX: wx - 0.65, maxX: wx + 0.65, minZ: wz - 0.65, maxZ: wz + 0.65 });
+    }
+  }
+  return out;
+}
+
+/** The stairs and ladders that take up part of a room, and the floor one steps off them on. */
+function builtInto(h: House, r: HouseRoomZone): (BuiltIn & { roomId: string })[] {
+  const out: (BuiltIn & { roomId: string })[] = [];
+  const add = (label: string, x0: number, z0: number, x1: number, z1: number, way = false) => {
+    const box = { minX: Math.max(r.minX, x0), maxX: Math.min(r.maxX, x1), minZ: Math.max(r.minZ, z0), maxZ: Math.min(r.maxZ, z1) };
+    if (box.maxX - box.minX > 0.05 && box.maxZ - box.minZ > 0.05) out.push({ ...box, label, ...(way ? { way } : {}), roomId: r.roomId });
+  };
+  for (const p of Object.values(h.frame)) {
+    if (p.level !== r.level && p.level + 1 !== r.level) continue;
+    if (p.kind === 'stairs') {
+      const squares = underFlight(p);
+      const [xs, zs] = [squares.map(([x]) => h.at.x + x * UNIT), squares.map(([, z]) => h.at.z + z * UNIT)];
+      add('Stairs', Math.min(...xs), Math.min(...zs), Math.max(...xs) + UNIT, Math.max(...zs) + UNIT);
+      // Below one steps on at the foot, above one steps off past the head.
+      const [[ax, az], [bx, bz]] =
+        p.level === r.level ? [squares[0]!, squares[1] ?? squares[0]!] : [squares.at(-1)!, squares.at(-2) ?? squares.at(-1)!];
+      const [x, z] = [h.at.x + (2 * ax - bx) * UNIT, h.at.z + (2 * az - bz) * UNIT];
+      if (ax !== bx || az !== bz) add('Stairs', x, z, x + UNIT, z + UNIT, true);
+    } else if (p.kind === 'ladder') {
+      const axis = p.axis ?? 'x';
+      const [x, z] = [h.at.x + (p.x + (axis === 'x' ? 0.5 : 0)) * UNIT, h.at.z + (p.z + (axis === 'z' ? 0.5 : 0)) * UNIT];
+      add('Ladder', x - 0.35, z - 0.35, x + 0.35, z + 0.35);
     }
   }
   return out;
@@ -715,7 +745,7 @@ export function furnishHouse(
         mid,
         w: rw,
         d: rd,
-        usual: pairsOf(placed, mid),
+        usual: pairsOf(placed, mid, undefined, kit),
         things: mine,
         thing: (id) => belongs.thing(id),
         tall: tallOf,
@@ -791,7 +821,7 @@ export function furnishHouse(
         yaw: Math.atan2(-fx, -fz),
       });
     }
-    const list = piecesOf([...placed, ...held.filter((p) => p.roomId === r.roomId)], mid, labelOf);
+    const list = piecesOf([...placed, ...held.filter((p) => p.roomId === r.roomId)], mid, labelOf, kit);
     standing.push(...[...list, ...awayPieces(away, labelOf)].map((p) => ({ ...p, roomId: r.roomId })));
   }
 
@@ -802,6 +832,7 @@ export function furnishHouse(
     rooms,
     hydroSpots,
     standing,
+    builtIn: rooms.flatMap((r) => builtInto(h, r)),
     ...(noRoom.length ? { unplaced: noRoom } : {}),
     ...(held.length ? { lifted: held } : {}),
   };

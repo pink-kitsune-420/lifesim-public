@@ -151,9 +151,15 @@ describe('a saved room in another one', () => {
     expect(left.map((l) => l.why).sort()).toEqual(expect.arrayContaining(['room']));
     expect(useRoomTemplate(big, [], { ...space, w: 6, d: 6 }, free).left).toEqual([{ name: expect.any(String), why: 'world' }]);
   });
-  it('leaves out what would stand in the chimney', () => {
+  it('puts what would stand in the chimney beside it, and leaves it out when there is no room', () => {
     const now = [standing('chimney', 'fireplace', { fixed: true, x: -1.4, z: -1.7 })];
-    expect(useRoomTemplate(t, now, space, free).left).toEqual([{ name: 'Bookcase', why: 'room' }]);
+    const { pieces, left } = useRoomTemplate(t, now, space, free);
+    expect(left).toEqual([]);
+    const shelf = pieces.find((p) => p.of === 'bookcase')!;
+    expect(shelf.z).toBeCloseTo(-1.7);
+    expect(Math.abs(shelf.x + 1.4)).toBeGreaterThan(0.9);
+    const wall = [standing('chimney', 'fireplace', { fixed: true, w: 4, d: 4 })];
+    expect(useRoomTemplate(t, wall, space, free).left.map((l) => l.name)).toContain('Bookcase');
   });
 });
 
@@ -253,5 +259,57 @@ describe('a saved room as the set of a scene', () => {
     const project = { ...createDefaultScene3DProject({} as never), set: ROOM_STARTERS[0]! };
     expect(parseScene3DProject(JSON.stringify(project)).set).toEqual(ROOM_STARTERS[0]);
     expect(parseScene3DProject(JSON.stringify({ ...project, set: { format: 'lifesim-room', layout: 'x' } })).set).toBeUndefined();
+  });
+});
+
+describe('stairs in the room', () => {
+  const room = (setting: string) => {
+    const { content } = loadMods(BUNDLED_MODS, setting === 'city' ? DEFAULT_MODS : modsForSetting(BUNDLED_MODS, setting, DEFAULT_MODS));
+    const sc = content.scenarios.all().find((x) => content.scenarios.ownerOf(x.id) === setting)!;
+    const game = Game.create(content, sc.id, {
+      seed: 11,
+      player: { name: 'Kai', age: 26, pronouns: 'she' },
+      options: { 'home.arrange-where': 'anywhere' },
+    });
+    return { game, now: new WorldController(game).getRoomNow()! };
+  };
+  it.each([
+    ['city', 'cosy-living', 1],
+    ['aldermere', 'hall-of-the-manor', 1],
+    // Here they have a strip of their own beside the room.
+    ['farlight', 'mess-table', 0],
+  ])('a room in %s knows where they are, and nothing of %s is put into them', (setting, id, flights) => {
+    const { game, now } = room(setting);
+    const stairs = now.built.filter((b) => !b.way);
+    expect(stairs).toHaveLength(flights);
+    for (const b of stairs) {
+      expect(Math.abs(b.x) + b.w / 2).toBeLessThanOrEqual(now.w / 2 + 0.01);
+      expect(Math.abs(b.z) + b.d / 2).toBeLessThanOrEqual(now.d / 2 + 0.01);
+    }
+    // What the town itself puts there never stands in them.
+    expect(warningsOf(now.standing, now).filter((w) => w.id.startsWith('built:'))).toEqual([]);
+    const t = ROOM_STARTERS.find((x) => x.id.endsWith(id))!;
+    const used = useRoomTemplate(t, now.standing, now, supplyFor(game, now.place));
+    expect(used.left).toEqual([]);
+    expect(warningsOf(used.pieces.filter((p) => !p.hidden), now).filter((w) => !/^(reach|door):/.test(w.id))).toEqual([]); // prettier-ignore
+  });
+  it('keeps the hearth of an old house, which stands where others have a television', () => {
+    const { game, now } = room('aldermere');
+    const hearth = now.standing.find((p) => p.label === 'Fireplace')!;
+    expect(hearth).toMatchObject({ of: 'tv', fixed: true });
+    const t = ROOM_STARTERS.find((x) => x.id.endsWith('cosy-living'))!;
+    expect(t.layout.pieces.some((p) => p.of === 'tv')).toBe(true);
+    const used = useRoomTemplate(t, now.standing, now, supplyFor(game, now.place));
+    expect(used.pieces.filter((p) => p.of === 'tv')).toEqual([hearth]);
+    expect(used.left).toContainEqual({ name: 'TV', why: 'world' });
+    expect(room('city').now.standing.find((p) => p.of === 'tv')).toMatchObject({ label: 'TV' });
+    expect(room('city').now.standing.find((p) => p.of === 'tv')!.fixed).toBeUndefined();
+  });
+  it('says so when something is put there by hand', () => {
+    const space = { ...spaceOf(ROOM_STARTERS[0]!), doors: [], built: [{ x: -1, z: 0, w: 1, d: 2, label: 'Stairs' }, { x: -1, z: 1.4, w: 1, d: 0.8, label: 'Stairs', way: true }] }; // prettier-ignore
+    const text = (x: number, z: number) => warningsOf([standing('a', 'bookcase', { x, z, label: 'Bookcase' })], space).map((w) => w.text);
+    expect(text(-1, 0)).toEqual(['Bookcase stands in the stairs.']);
+    expect(text(-1, 1.5)).toEqual(['Bookcase stands in the way to the stairs.']);
+    expect(text(1, 0)).toEqual([]);
   });
 });

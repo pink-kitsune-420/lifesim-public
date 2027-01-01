@@ -11,7 +11,31 @@ export interface ArrangeSpace {
   /** How far inside that size the walls begin. */
   inset: number;
   doors: readonly { x: number; z: number }[];
+  /** What the building takes up of the room. */
+  built?: readonly BuiltSpot[];
 }
+/** Stairs and the like, from the middle of the room. `way`: only the floor in front of it. */
+export interface BuiltSpot {
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  label: string;
+  way?: boolean;
+}
+const inBuilt = (p: Pick<RoomPiece, 'x' | 'z' | 'w' | 'd' | 'turn'>, room: ArrangeSpace, deep: number): BuiltSpot | undefined =>
+  room.built?.find((b) => depthBetween(p, { ...b, turn: 0 }) > deep);
+/** Whether a piece would stand in the stairs (`in`), at least on the way to them (`way`), or else in front of a door (`door`). */
+export const inBuilding = (p: RoomPiece, room: ArrangeSpace, which: 'in' | 'way' | 'door'): boolean =>
+  !!room.built?.some((b) => (!b.way || which !== 'in') && depthBetween(p, { ...b, turn: 0 }) > 0.08) ||
+  (which === 'door' && room.doors.some((o) => depthBetween(p, doorway(o, room)) > 0.08));
+const doorway = (door: { x: number; z: number }, room: ArrangeSpace) => ({
+  x: clamp(door.x, room.w / 2 - 0.3),
+  z: clamp(door.z, room.d / 2 - 0.3),
+  w: 0.6,
+  d: 0.6,
+  turn: 0,
+});
 
 const clamp = (v: number, r: number): number => (r <= 0 ? 0 : Math.max(-r, Math.min(r, v)));
 const cm = (v: number): number => Math.round(v * 1000) / 1000 || 0;
@@ -136,10 +160,14 @@ export function warningsOf(pieces: readonly StandingPiece[], room: ArrangeSpace)
         out.push({ id: `in:${[a.key, b.key].sort().join('|')}`, text: `${a.label} and ${b.label} stand in each other.` });
     }
   const shut = new Set<string>();
+  for (const p of up) {
+    const b = inBuilt(p, room, 0.08);
+    if (!b || p.fixed || (b.way && !solid.includes(p))) continue;
+    out.push({ id: `built:${p.key}`, text: b.way ? `${p.label} stands in the way to the ${b.label.toLowerCase()}.` : `${p.label} stands in the ${b.label.toLowerCase()}.` }); // prettier-ignore
+  }
   for (const door of room.doors)
     for (const p of solid) {
-      const way = { x: clamp(door.x, room.w / 2 - 0.3), z: clamp(door.z, room.d / 2 - 0.3), w: 0.6, d: 0.6, turn: 0 };
-      if (!shut.has(p.key) && depthBetween(p, way) > 0.08) {
+      if (!shut.has(p.key) && depthBetween(p, doorway(door, room)) > 0.08) {
         shut.add(p.key);
         out.push({ id: `door:${p.key}`, text: `${p.label} stands in front of a door.` });
       }
@@ -150,7 +178,10 @@ export function warningsOf(pieces: readonly StandingPiece[], room: ArrangeSpace)
       const r = pieceReach(p);
       return { id: p.key, minX: p.x - r.x, maxX: p.x + r.x, minZ: p.z - r.z, maxZ: p.z + r.z };
     };
-    const walk = floodFromDoors(bounds, solid.map(box), [...room.doors], 0.44, 0.2);
+    const stairs = (room.built ?? [])
+      .filter((b) => !b.way)
+      .map((b, i) => ({ id: `built:${i}`, minX: b.x - b.w / 2, maxX: b.x + b.w / 2, minZ: b.z - b.d / 2, maxZ: b.z + b.d / 2 }));
+    const walk = floodFromDoors(bounds, [...solid.map(box), ...stairs], [...room.doors], 0.44, 0.2);
     for (const p of solid)
       if (!shut.has(p.key) && !p.fixed && !walk.beside(box(p))) out.push({ id: `reach:${p.key}`, text: `Nobody can get to ${p.label}.` });
   }
@@ -177,6 +208,7 @@ export function freeFor(
         const far = Math.hypot(at.x - near.x, at.z - near.z) + (turn ? 0.3 : 0);
         if (best && far >= best.far) continue;
         if (!size.flat && taken.some((q) => depthBetween({ ...p, ...at }, q) > 0.01)) continue;
+        if (!size.flat && inBuilt({ ...p, ...at }, room, 0.01)) continue;
         best = { ...at, turn, far };
       }
   return best ? { x: best.x, z: best.z, turn: best.turn } : { ...keepInside({ ...probe, ...near, turn: 0 }, room), turn: 0 };

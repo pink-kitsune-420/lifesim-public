@@ -1251,7 +1251,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
 /** What stands in a room, as an arrangement counts it: what anybody who arranges it starts from. */
 export function standingIn(plan: ScenePlan, labelOf?: (own: string) => string | undefined): StandingPiece[] {
   const { floor, rug } = plan;
-  const list = piecesOf([...plan.props, ...(plan.lifted ?? [])], floor, labelOf);
+  const list = piecesOf([...plan.props, ...(plan.lifted ?? [])], floor, labelOf, plan.kit);
   if (rug) {
     const own = rug.piece?.own ? rug.piece.of : rug.own;
     const piece = rug.piece ?? {
@@ -1270,7 +1270,7 @@ export function standingIn(plan: ScenePlan, labelOf?: (own: string) => string | 
 }
 
 const clampTo = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
-const stays = (p: PlacedProp): boolean => mobility(p) === 'fixed' || mobility(p) === 'passing';
+const stays = (p: PlacedProp, kit?: string | null): boolean => mobility(p, kit) === 'fixed' || mobility(p, kit) === 'passing';
 const isState = (o: { slot: string }) => o.slot === BLOCKAGE || STATE.test(o.slot);
 
 /** The room as it has been arranged. */
@@ -1285,7 +1285,7 @@ function arrangedPlan(input: ScenePlanInput, layout: RoomLayoutNow): ScenePlan {
       ? rugParts(w, d, base.rug?.color ?? colors.fabric)
       : scalePropParts(buildProp(kind, w, d, colors, seed + look * 131) ?? [], 1, arch ? propVerticalScale(kind, arch) : 1, 1);
 
-  const usual = pairsOf(base.props, mid);
+  const usual = pairsOf(base.props, mid, undefined, base.kit);
   const ways = [...input.portals, ...(input.flights ?? []).map(approachOf)];
   const { stood, away, noRoom } = standArrangement<PlacedProp>({
     ...layout,
@@ -1359,7 +1359,7 @@ function arrangedPlan(input: ScenePlanInput, layout: RoomLayoutNow): ScenePlan {
 /** What was done at a piece is done where it stands now, from the same side of it. */
 function followed(input: ScenePlanInput, base: ScenePlan, props: PlacedProp[]): NonNullable<ScenePlan['moved']> {
   const out = new Map<string, { x: number; z: number; yaw?: number } | null>();
-  const pairs = pairsOf(base.props, base.floor).filter(({ it }) => !stays(it));
+  const pairs = pairsOf(base.props, base.floor, undefined, base.kit).filter(({ it }) => !stays(it, base.kit));
   const was = pairs.map(({ it }) => it);
   const taken = new Set<PlacedProp>();
   const now = new Map<PlacedProp, PlacedProp | null>();

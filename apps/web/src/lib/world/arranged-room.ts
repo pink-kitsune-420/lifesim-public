@@ -50,6 +50,17 @@ export interface StandingPiece extends RoomPiece {
   lost?: true;
 }
 
+/** What the building itself takes up of a room, like a flight of stairs, in world metres. */
+export interface BuiltIn {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  label: string;
+  /** Only the way to it: floor to walk on, that is better left clear. */
+  way?: boolean;
+}
+
 // ------------------------------------------------------------------------------------------------ what can be moved
 
 /** Parts of the building, or held in place by something: pipes, flues, hooks, mortar. */
@@ -97,8 +108,11 @@ const HUNG = new Set<string>(['picture', 'mirror', 'clock']);
 /** A fire is the same fireplace whether it burns or not. */
 export const familyOf = (kind: string): string => kind.replace(/-(lit|on)$/, '');
 
-export function mobility(p: Pick<PlacedProp, 'kind' | 'wall' | 'portalId' | 'y'>): 'free' | 'hung' | 'fixed' | 'passing' {
-  const kind = familyOf(p.kind);
+/** Where nobody has a television, the same spot in the room has the hearth. */
+export const hearthFor = (shape: string, kit?: string | null): boolean => shape === 'tv' && kit === 'medieval';
+
+export function mobility(p: Pick<PlacedProp, 'kind' | 'wall' | 'portalId' | 'y'>, kit?: string | null): 'free' | 'hung' | 'fixed' | 'passing' {
+  const kind = hearthFor(p.kind, kit) ? 'fireplace' : familyOf(p.kind);
   if (p.portalId) return 'passing';
   if (PASSING.has(p.kind)) return 'passing';
   if (p.wall) return HUNG.has(p.kind) ? 'hung' : 'fixed';
@@ -355,20 +369,22 @@ export const piecesOf = (
   props: readonly PlacedProp[],
   mid: { x: number; z: number },
   labelOf?: (own: string) => string | undefined,
-): StandingPiece[] => pairsOf(props, mid, labelOf).map(({ piece }) => piece);
+  kit?: string | null,
+): StandingPiece[] => pairsOf(props, mid, labelOf, kit).map(({ piece }) => piece);
 /** The same, each with what it was made from. */
 export function pairsOf<P extends PlacedProp>(
   props: readonly P[],
   mid: { x: number; z: number },
   labelOf?: (own: string) => string | undefined,
+  kit?: string | null,
 ): { piece: StandingPiece; it: P }[] {
   const keys = new Set<string>(props.flatMap((p) => (p.piece ? [p.piece.key] : [])));
   return props.flatMap((p): { piece: StandingPiece; it: P }[] => {
-    const can = mobility(p);
+    const can = mobility(p, kit);
     if (can === 'passing') return [];
     const own = p.piece ? (p.piece.own ? p.piece.of : undefined) : p.own;
     const of = p.piece?.of ?? own ?? familyOf(p.kind);
-    const label = (own && labelOf?.(own)) || p.design?.name || shapeLabel(own ? familyOf(p.kind) : of);
+    const label = (own && labelOf?.(own)) || p.design?.name || shapeLabel(hearthFor(p.kind, kit) ? 'fireplace' : own ? familyOf(p.kind) : of);
     const at = { x: round(p.x - mid.x), z: round(p.z - mid.z) };
     if (p.piece) return [{ it: p, piece: { ...p.piece, ...at, h: p.h, label } }];
     const key = freeKey(of, keys);

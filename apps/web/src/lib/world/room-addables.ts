@@ -16,7 +16,7 @@ import {
 } from '@lifesim/bundled';
 import { money, type Game } from '@lifesim/engine';
 
-import { plainShape, shapeOfThing } from './arranged-room';
+import { hearthFor, plainShape, shapeOfThing } from './arranged-room';
 import { drawDesign } from './furniture-parts';
 import { designPicture } from './furniture-picture';
 import { buildProp } from './prop-parts';
@@ -70,6 +70,7 @@ export function supplyFor(game: Game, place: string): RoomSupply {
     },
     like: (shape) => byShape.get(plainShape(shape)) ?? [],
     tall: tallOf,
+    strange: (shape) => hearthFor(shape, kit),
     free: sandboxRulesOf(game).freeShopping,
   };
 }
