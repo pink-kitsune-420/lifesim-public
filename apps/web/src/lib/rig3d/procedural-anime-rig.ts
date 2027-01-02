@@ -223,7 +223,9 @@ import {
   type SkinPerfusionUniforms,
 } from './universal-human-material';
 import { createShadeProxyManager } from './shade-proxy';
-import { createInkLineManager, enableInkHull, inkHullPx, lineArtAmount } from './ink-lines';
+import { createInkLineManager, enableInkHull } from './ink-lines';
+import { applyChestBreathScale, computeSoftBodySlotCount, createResidualContactCore, resolveRigOutlineMetrics } from './procedural-rig-sections';
+export { applyChestBreathScale, computeSoftBodySlotCount, createResidualContactCore, resolveRigOutlineMetrics } from './procedural-rig-sections';
 import { baseInkMarks, createInkMarks } from './ink-marks';
 
 import { buildHeadProps, computeHeadHairAnchors, createHairController, foldGarmentDepthIntoHairAnchors } from './rig-head-hair';
@@ -321,14 +323,10 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
 
   // Always pre-attach shared-geometry outlines so 2D Flat-Anime mode toggles instantaneously without rebuilding;
   // in 3D mode, visibleIn3D mirrors each art style's outlineWeight setting (0 extra 3D draw calls when disabled).
-  const outlineWeight = profile.outlineWeight;
-  const outlineColor = render.lineColor || '#231928';
-  const outlineThick = 0.0012 + Math.max(0.35, outlineWeight) * 0.0014;
-  // Line art (Phase 3): hulls with a width in screen pixels and a per-vertex taper, part-ID lines in the line pass.
-  // The anime styles show every hull in 3D (hair, garments, species parts); editorial realism keeps the old hull.
-  const inkAmount = lineArtAmount(profile);
-  const inkFull = inkAmount >= 0.5;
-  const inkPx = inkHullPx(profile);
+  const { outlineWeight, outlineColor, outlineThick, rigidOutlineThick, inkAmount, inkFull, inkPx } = resolveRigOutlineMetrics(
+    profile,
+    render.lineColor,
+  );
   const inkMats: THREE.ShaderMaterial[] = [];
   // Hull lines thin on parts behind the hips and thicken a touch in front (the bone exists once the skeleton does).
   let inkDepthBone: THREE.Object3D | null = null;
@@ -368,7 +366,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     return mesh;
   };
   // Meshes without a hull (species parts, the add-on's own meshes) get the same one once they are on the rig.
-  const rigidHullMat = trackMat(inkHull(createOutlineMaterial(outlineColor, 0.0011 + Math.max(0.35, outlineWeight) * 0.0012)));
+  const rigidHullMat = trackMat(inkHull(createOutlineMaterial(outlineColor, rigidOutlineThick)));
   const inkLines = createInkLineManager(root, profile, {
     headCenter: () => (bonesByName.head ? bonesByName.head.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 0.06, 0)) : null),
     attachHull: (mesh) => {
@@ -419,7 +417,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   }
   // Spare bones for soft-tissue spring bones (T-2520): soft bodies claim them and reparent them under their parent
   // bone. Unclaimed slots carry no skin weight, so they cost nothing but a bone matrix.
-  const SOFT_BODY_SLOTS = pal.dressState === 'uncensored' && isAdultHooksAllowed(pal.age ?? 0) ? 14 : 12;
+  const SOFT_BODY_SLOTS = computeSoftBodySlotCount(pal);
   const softSlots: THREE.Bone[] = [];
   for (let i = 0; i < SOFT_BODY_SLOTS; i++) {
     const b = new THREE.Bone();
@@ -1387,12 +1385,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const omitted = new Set<string>();
   function residualCore(segment: string, parent: number, radius: number) {
     omitted.add(segment);
-    cores.push({
-      id: segment,
-      bone: bones[parent]!,
-      end: bones[parent + 1]!.position.clone().multiplyScalar(residualFraction),
-      radius: radius * ev.scaleXZ,
-    });
+    cores.push(createResidualContactCore(segment, bones, parent, radius, ev.scaleXZ, residualFraction));
   }
   if (!hasHand(pal, 'left')) residualCore('lWrist-lElbow', 7, 0.035);
   if (!hasHand(pal, 'right')) residualCore('rWrist-rElbow', 11, 0.035);
@@ -3114,10 +3107,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     return busy;
   };
   function fitChest(wave: number) {
-    const chestExp = wave * 0.015;
-    bones[2]!.scale.set(1 + chestExp * 0.45, baseChestScaleY, 1 + chestExp * 0.58);
-    bones[5]!.position.y = restWorldPositions[5]!.y - restWorldPositions[2]!.y + chestExp * 0.25;
-    bones[9]!.position.y = restWorldPositions[9]!.y - restWorldPositions[2]!.y + chestExp * 0.25;
+    applyChestBreathScale(bones, restWorldPositions, baseChestScaleY, wave);
   }
   let lastFabricTime: number | undefined;
   const update: Rig3DInstance['update'] = (dtSeconds, elapsedSeconds, deferSurfaces, snapBody = false, stride) => {
