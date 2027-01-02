@@ -152,6 +152,14 @@
   import { atmosphereAudio } from '../lib/world/atmosphere-audio';
   import { computeLiveFocusTarget } from '../lib/world/live-focus-camera';
   import { LiveStation3DProps } from '../lib/world/live-station-raycast';
+  import { VRComfortVisuals } from '../lib/vr/vr-comfort-visuals';
+  import { VRHandsBridge } from '../lib/vr/vr-hands';
+  import { formatVRHudSnapshot, VRHud3D, type VRHudButtonId } from '../lib/vr/vr-hud';
+  import { VRLocomotionController, type VRLocomotionStepResult } from '../lib/vr/vr-locomotion';
+  import { applyVRPerfPreset, type AppliedVRPerf } from '../lib/vr/vr-perf';
+  import { VRSessionManager } from '../lib/vr/vr-session';
+  import { effectiveEyeOffsetM, vrSettings } from '../lib/vr/vr-settings';
+  import { VR_EXPERIMENTAL_NOTICE, type VRControllerState, type VRHandedness, type VRStatus, type XRFrameLike } from '../lib/vr/xr-types';
   import {
     actorRigCacheKey,
     actorVitalityFromGame,
@@ -570,6 +578,105 @@
   const fields = new Fields3D();
   const tackle = new Tackle3D();
   const movers3D = new StreetMovers3D();
+  // Experimental WebXR VR stack — dormant and zero-cost when VR is inactive.
+  const vrRig = new THREE.Group();
+  vrRig.name = 'vr-rig';
+  const vrSession = new VRSessionManager();
+  const vrLocomotion = new VRLocomotionController();
+  const vrHands = new VRHandsBridge();
+  const vrVisuals = new VRComfortVisuals();
+  const vrHud = new VRHud3D();
+  let vrSupported = $state(false);
+  let vrActive = $state(false);
+  let vrStatus = $state<VRStatus>('idle');
+  let vrError = $state<string | null>(null);
+  let vrPerfApplied: AppliedVRPerf | null = null;
+  let vrPrevCamMode: WorldCameraMode | null = null;
+  let vrPrevTrigger: Record<VRHandedness, boolean> = { left: false, right: false };
+  let vrLastStep: VRLocomotionStepResult | null = null;
+  let vrFrameLoopFn: ((nowMs: number, xrFrame?: XRFrameLike) => void) | null = null;
+  let vrDesktopRafFn: ((nowMs: number) => void) | null = null;
+  let vrProfileOverride: typeof perfPresets.profile | null = null;
+  const activePerf = () => vrProfileOverride ?? perfPresets.profile;
+  const unsubVrSession = vrSession.subscribe(() => {
+    vrSupported = vrSession.supported;
+    vrActive = vrSession.active;
+    vrStatus = vrSession.status;
+    vrError = vrSession.error;
+  });
+  function handleVrHudButton(btn: VRHudButtonId): void {
+    if (btn === 'locomotion') vrSettings.cycleLocomotion();
+    else if (btn === 'turn') vrSettings.cycleTurnMode();
+    else if (btn === 'vignette') vrSettings.cycleVignette();
+    else if (btn === 'playStyle') vrSettings.togglePlayStyle();
+    else if (btn === 'exit') void exitVR();
+  }
+  function onVrSessionEnded(): void {
+    if (renderer) {
+      renderer.setAnimationLoop(null);
+    }
+    vrHands.releaseAll(worldCtrl);
+    vrLocomotion.reset();
+    vrVisuals.hide();
+    vrHud.hide();
+    if (scene) {
+      scene.remove(vrRig, vrVisuals.group, vrHud.mesh);
+    }
+    if (perspCam) {
+      perspCam.remove(vrVisuals.vignetteMesh);
+      vrRig.remove(perspCam);
+    }
+    vrPerfApplied?.restore();
+    vrPerfApplied = null;
+    vrProfileOverride = null;
+    playerRig?.setHeadVisible?.(true);
+    if (vrPrevCamMode !== null) {
+      cameraMode = vrPrevCamMode;
+      camCtrl.setMode(vrPrevCamMode);
+      vrPrevCamMode = null;
+    }
+    vrPrevTrigger = { left: false, right: false };
+    vrLastStep = null;
+    if (vrDesktopRafFn && !rafId) {
+      rafId = requestAnimationFrame(vrDesktopRafFn);
+    }
+  }
+  async function enterVR(): Promise<void> {
+    if (!renderer || !scene || !perspCam || !worldCtrl || vrSession.active) return;
+    vrPrevCamMode = cameraMode;
+    const ok = await vrSession.enter(renderer, { onSessionEnd: onVrSessionEnded });
+    if (!ok) {
+      vrPrevCamMode = null;
+      return;
+    }
+    cancelAnimationFrame(rafId);
+    rafId = 0;
+    viewControlsOpen = false;
+    vrPerfApplied = applyVRPerfPreset(renderer, vrSettings.current, perfPresets.profile, (prof) => {
+      vrProfileOverride = prof === perfPresets.profile ? null : prof;
+      applyShadowQuality(prof.shadowQuality);
+    });
+    vrLocomotion.reset();
+    const me = worldCtrl.getPlayer();
+    vrRig.position.set(me.x, me.y + effectiveEyeOffsetM(vrSettings.current), me.z);
+    vrRig.rotation.set(0, 0, 0);
+    vrRig.add(perspCam);
+    perspCam.position.set(0, 0, 0);
+    perspCam.quaternion.identity();
+    perspCam.add(vrVisuals.vignetteMesh);
+    scene.add(vrRig, vrVisuals.group, vrHud.mesh);
+    playerRig?.setHeadVisible?.(false);
+    renderer.setAnimationLoop((time, frame) => {
+      vrFrameLoopFn?.(time, frame as unknown as XRFrameLike | undefined);
+    });
+  }
+  async function exitVR(): Promise<void> {
+    await vrSession.exit();
+  }
+  async function toggleVR(): Promise<void> {
+    if (vrSession.active) await exitVR();
+    else await enterVR();
+  }
   movers3D.prepare = async (what) => {
     const cam = cameraMode === 'isometric-25d' ? orthoCam : perspCam;
     if (renderer && scene && cam) await shadersReady(renderer, what, cam, scene);
@@ -1348,7 +1455,7 @@
     activeActorFrame++;
     const me = worldCtrl?.getPlayer();
     const gap = (a: WorldActorState) => (me ? Math.hypot(a.x - me.x, a.z - me.z) : 0);
-    const maxPeople = Math.min(MOST_PEOPLE, perfPresets.profile.maxPeople);
+    const maxPeople = Math.min(MOST_PEOPLE, activePerf().maxPeople);
     const drawn = [...actors].sort((a, b) => gap(a) - gap(b)).slice(0, maxPeople);
     const activeIds = new Set(drawn.map((a) => a.id));
     for (const [id, entry] of actorRigs.entries()) {
@@ -1366,7 +1473,7 @@
         farPuppets.delete(id);
       }
     }
-    const npcLod = perfPresets.profile.npcLod;
+    const npcLod = activePerf().npcLod;
     if (cam) {
       actorFrustumMat.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
       actorFrustum.setFromProjectionMatrix(actorFrustumMat);
@@ -2149,11 +2256,40 @@
     let submerged = 0;
     const loop = (nowMs: number) => {
       rafId = requestAnimationFrame(loop);
+      stepAndRenderFrame(nowMs);
+    };
+    vrDesktopRafFn = loop;
+    vrFrameLoopFn = (nowMs: number, xrFrame?: XRFrameLike) => {
+      stepAndRenderFrame(nowMs, xrFrame);
+    };
+    void vrSession.checkSupport();
+    const lifesimHost = ((globalThis as { lifesim?: Record<string, unknown> }).lifesim ??= {});
+    Object.defineProperty(lifesimHost, 'vr', {
+      configurable: true,
+      get() {
+        return {
+          supported: vrSession.supported,
+          active: vrSession.active,
+          status: vrSession.status,
+          error: vrSession.error,
+          rigYawRad: vrLocomotion.rigYawOffsetRad,
+          teleportValid: vrLocomotion.teleportValid,
+          teleportAiming: vrLocomotion.teleportAiming,
+          vignetteAlpha: vrLocomotion.vignetteAlpha,
+          heldLabel: vrHands.heldSummary,
+          twoHandFurnitureHold: vrHands.twoHandFurnitureHold,
+          hudSummary: vrHud.snapshot,
+          settings: { ...vrSettings.current },
+        };
+      },
+    });
+    const stepAndRenderFrame = (nowMs: number, xrFrame?: XRFrameLike) => {
       if (document.hidden || (modalOpen && !ui.stageInWorld)) {
         lastMs = nowMs;
         return;
       }
       if (!renderer || !scene || !perspCam || !orthoCam || !worldCtrl || !canvasEl) return;
+      const inVR = Boolean(xrFrame && vrSession.active && vrSession.refSpace);
       const rawDt = Math.min(0.05, Math.max(0.001, (nowMs - lastMs) / 1000));
       const frameMs = nowMs - lastMs;
       if (!dragging && frameMs > 0 && frameMs < 250) frameCostMs += 0.18 * (frameMs - frameCostMs);
@@ -2168,14 +2304,13 @@
       const adaptiveMs = behind ? Math.max(60, steadyFrameMs) : slowWork ? steadyFrameMs : undefined;
       const pixelRatio = Math.min(
         effectiveStagePixelRatio(window.devicePixelRatio || 1, cw, dragging ? frameCostMs : undefined, adaptiveMs),
-        perfPresets.profile.maxDpr,
+        activePerf().maxDpr,
         behind > 1 ? STANDSTILL_SIZE : 2,
       );
       let resized = false;
       if (
-        renderer.getPixelRatio() !== pixelRatio ||
-        canvasEl.width !== Math.floor(cw * pixelRatio) ||
-        canvasEl.height !== Math.floor(ch * pixelRatio)
+        !inVR &&
+        (renderer.getPixelRatio() !== pixelRatio || canvasEl.width !== Math.floor(cw * pixelRatio) || canvasEl.height !== Math.floor(ch * pixelRatio))
       ) {
         renderer.setDrawingBufferSize(cw, ch, pixelRatio);
         resized = true;
@@ -2332,10 +2467,72 @@
         const diff = Math.atan2(Math.sin(steers.state.yawRad + Math.PI - cur), Math.cos(steers.state.yawRad + Math.PI - cur));
         camCtrl.setOptions({ yawRad: cur + diff * (1 - Math.exp(-rawDt * 4)) });
       }
+      let vrMove: { moveX: number; moveZ: number } | null = null;
+      let vrControllers: Record<VRHandedness, VRControllerState> | null = null;
+      let vrHead: ReturnType<VRSessionManager['readHeadPose']> = null;
+      if (inVR && xrFrame && vrSession.refSpace) {
+        const rigOrigin = { x: vrRig.position.x, y: vrRig.position.y, z: vrRig.position.z };
+        vrHead = vrSession.readHeadPose(xrFrame, vrSession.refSpace, rigOrigin, vrLocomotion.rigYawOffsetRad);
+        vrControllers = vrSession.readControllers(xrFrame, vrSession.refSpace, rigOrigin, vrLocomotion.rigYawOffsetRad, rawDt);
+        const loco = vrLocomotion.step(rawDt, {
+          controllers: vrControllers,
+          headYawRad: vrHead?.yawRad ?? vrLocomotion.rigYawOffsetRad,
+          settings: vrSettings.current,
+          groundAt: (x, z) => worldCtrl!.groundAt(x, z),
+          isBlocked: (x, y, z) => {
+            if (!worldCtrl!.isOutside) {
+              const r = worldCtrl!.getRoomNow();
+              return r ? Math.abs(x - r.mid.x) > r.w / 2 - r.inset || Math.abs(z - r.mid.z) > r.d / 2 - r.inset : false;
+            }
+            return worldCtrl!.getOpenWorld().solidAt(x, y, z, worldCtrl!.diving);
+          },
+          onTeleport: (target) => worldCtrl!.teleportPlayer(target.x, target.z),
+        });
+        vrLastStep = loco;
+        vrMove = { moveX: loco.moveX, moveZ: loco.moveZ };
+        const hudConsumed: Partial<Record<VRHandedness, boolean>> = {};
+        vrHud.updateTransform(vrHead, vrControllers.left, vrControllers.right, vrSettings.current);
+        let hoveredBtn: VRHudButtonId | null = null;
+        for (const side of ['left', 'right'] as const) {
+          const c = vrControllers[side];
+          const isHudHand = vrSettings.current.hudHand === side;
+          if (!c.connected || isHudHand) {
+            vrPrevTrigger[side] = c.trigger > 0.65;
+            continue;
+          }
+          const hit = vrHud.hitTest(c.pose.position, c.pose.forward);
+          if (hit) {
+            hoveredBtn = hit;
+            const nowTrig = c.trigger > 0.65;
+            if (nowTrig && !vrPrevTrigger[side]) {
+              handleVrHudButton(hit);
+              hudConsumed[side] = true;
+            }
+            vrPrevTrigger[side] = nowTrig;
+          } else {
+            vrPrevTrigger[side] = c.trigger > 0.65;
+          }
+        }
+        const invBag = session.game ? Object.values(session.game.player.inventory ?? {}).reduce((a, b) => a + b, 0) : 0;
+        vrHud.updateContent(
+          formatVRHudSnapshot(vrSettings.current, {
+            location: placeName,
+            heldLabel: vrHands.heldSummary ?? worldCtrl.getHands().now?.label ?? null,
+            bagCount: invBag,
+            hoveredButton: hoveredBtn,
+          }),
+        );
+        vrHands.step(rawDt, vrControllers, {
+          ctrl: worldCtrl,
+          mutate: (fn) => session.mutate(fn),
+          say: (t) => (statusNotice = t),
+          hudConsumed,
+        });
+      }
       const camYaw = camCtrl.getOptions().yawRad;
       street.arrange.heading = camYaw;
-      const walk = computeWalkMoveVector(keysHeld, joystickVec, camYaw);
-      const isFpv = cameraMode === 'first-person';
+      const walk = vrMove ? { moveX: vrMove.moveX, moveZ: vrMove.moveZ, sprint: false } : computeWalkMoveVector(keysHeld, joystickVec, camYaw);
+      const isFpv = inVR || cameraMode === 'first-person';
       const tStep0 = perfProfiler.begin('sim.step');
       const stepRes = worldCtrl.stepSince(frameMs / 1000, {
         moveX: walk.moveX,
@@ -2343,9 +2540,9 @@
         sprint: walk.sprint,
         ahead: (keysHeld.forward ? 1 : 0) - (keysHeld.backward ? 1 : 0) - joystickVec.y,
         ...street.airKeys.read(),
-        facingYawRad: camYaw + Math.PI,
+        facingYawRad: inVR ? (vrHead?.yawRad ?? vrLocomotion.rigYawOffsetRad) + Math.PI : camYaw + Math.PI,
         strafeMode: isFpv,
-        ...(chase
+        ...(chase && !inVR
           ? {
               throttle: (keysHeld.forward ? 1 : 0) - (keysHeld.backward ? 1 : 0) - joystickVec.y,
               steer: (keysHeld.right ? 1 : 0) - (keysHeld.left ? 1 : 0) + joystickVec.x,
@@ -2663,6 +2860,12 @@
           playerRig.setHandIkTarget?.('left', leftHand);
           playerRig.setHandIkTarget?.('right', rightHand);
           handled = true;
+        } else if (inVR && vrControllers) {
+          const vrIk = vrHands.getHandsAt(player);
+          if (vrIk) {
+            reachOut(playerRig, { ...player, hands: vrIk });
+            handled = true;
+          } else handsOn(playerRig, null, animElapsed);
         } else if (player.hands && !act && !air && !flat && !hands) {
           reachOut(playerRig, player);
           handled = true;
@@ -2780,11 +2983,11 @@
       const tRigs0 = perfProfiler.begin('3d.rigs');
       const activeCamForCull = cameraMode === 'isometric-25d' ? orthoCam : perspCam;
       if (playerRig && playerBody) {
-        if (perfPresets.profile.npcLod === 'off') {
+        if (activePerf().npcLod === 'off') {
           if (playerBody.look(999, { forceOff: true })) styleDirty = true;
         } else {
           const pPx = tallOnScreen(player.x, player.y, player.z);
-          if (playerBody.look(pPx, { stripOutlines: perfPresets.profile.npcLod === 'aggressive' || pPx < 115 })) styleDirty = true;
+          if (playerBody.look(pPx, { stripOutlines: activePerf().npcLod === 'aggressive' || pPx < 115 })) styleDirty = true;
         }
       }
       syncSecondaryActors([...secondary, ...farther], animDt, animElapsed, activeCamForCull);
@@ -2800,7 +3003,7 @@
       stains3D.update(worldCtrl.getStains(), (x, z) => worldCtrl!.groundAt(x, z));
       if (stains3D.mesh.parent !== scene) scene.add(stains3D.mesh);
       const falling =
-        worldCtrl.isOutside && !worldCtrl.diving && !reducedMotionNow() && perfPresets.profile.weatherScale > 0
+        worldCtrl.isOutside && !worldCtrl.diving && !reducedMotionNow() && activePerf().weatherScale > 0
           ? weatherOver(session.game!.world)?.id
           : undefined;
       const skipRoof = (x: number, z: number) => worldCtrl!.getOpenWorld().underRoof(x, z);
@@ -2923,52 +3126,54 @@
 
       // Their own head shows again while they look out of something else.
       if (focus) playerRig?.setHeadVisible?.(true);
-      const camRes = camCtrl.update({
-        camera: perspCam,
-        orthoCamera: orthoCam,
-        aspect: cw / Math.max(1, ch),
-        dtSeconds: rawDt,
-        elapsedSeconds: animElapsed,
-        playerRig: focus ? null : playerRig,
-        // A swimmer is followed from above the water, and something small by looking right at it.
-        playerPos: {
-          x: hub.x,
-          y: focus
-            ? focus.y - (isFpv ? 1.45 : 0.85)
-            : worldCtrl.diving
-              ? player.y - 0.25
-              : player.water === undefined
-                ? player.y
-                : Math.max(player.y, player.water - 0.55),
-          z: hub.z,
-        },
-        playerYawRad: hub.yawRad,
-        locomotion: player.locomotion,
-        roomBounds: act && cameraMode !== 'third-person' ? null : span,
-        allowFrontCutaway: !outdoors,
-        outdoors,
-        wide: sense.wide,
-        lead: sense.lead,
-        solidAt: outdoors
-          ? (x, y, z) => {
-              const ow = worldCtrl!.getOpenWorld();
-              const ignore = !isFpv
-                ? (ow.buildingAt(hub.x, hub.z, hub.y)?.obj ??
-                  (() => {
-                    const md = ow.modularDoorsNear(hub.x, hub.z, 2.0)[0];
-                    if (!md) return null;
-                    return (
-                      ow
-                        .near(hub.x, hub.z, 18)
-                        .flatMap((c) => c.objects)
-                        .find((o) => o.id === md.buildingId) ?? null
-                    );
-                  })())
-                : null;
-              return ow.solidAt(x, y, z, worldCtrl!.diving, ignore);
-            }
-          : undefined,
-      });
+      const camRes = inVR
+        ? { activeCamera: perspCam, isFirstPerson: true, isOrtho25D: false }
+        : camCtrl.update({
+            camera: perspCam,
+            orthoCamera: orthoCam,
+            aspect: cw / Math.max(1, ch),
+            dtSeconds: rawDt,
+            elapsedSeconds: animElapsed,
+            playerRig: focus ? null : playerRig,
+            // A swimmer is followed from above the water, and something small by looking right at it.
+            playerPos: {
+              x: hub.x,
+              y: focus
+                ? focus.y - (isFpv ? 1.45 : 0.85)
+                : worldCtrl.diving
+                  ? player.y - 0.25
+                  : player.water === undefined
+                    ? player.y
+                    : Math.max(player.y, player.water - 0.55),
+              z: hub.z,
+            },
+            playerYawRad: hub.yawRad,
+            locomotion: player.locomotion,
+            roomBounds: act && cameraMode !== 'third-person' ? null : span,
+            allowFrontCutaway: !outdoors,
+            outdoors,
+            wide: sense.wide,
+            lead: sense.lead,
+            solidAt: outdoors
+              ? (x, y, z) => {
+                  const ow = worldCtrl!.getOpenWorld();
+                  const ignore = !isFpv
+                    ? (ow.buildingAt(hub.x, hub.z, hub.y)?.obj ??
+                      (() => {
+                        const md = ow.modularDoorsNear(hub.x, hub.z, 2.0)[0];
+                        if (!md) return null;
+                        return (
+                          ow
+                            .near(hub.x, hub.z, 18)
+                            .flatMap((c) => c.objects)
+                            .find((o) => o.id === md.buildingId) ?? null
+                        );
+                      })())
+                    : null;
+                  return ow.solidAt(x, y, z, worldCtrl!.diving, ignore);
+                }
+              : undefined,
+          });
       if (worldCtrl.diving && !camRes.isOrtho25D && !camRes.isFirstPerson) {
         // Down there with them, not looking in from above the surface.
         const top = worldCtrl.groundAt(player.x, player.z);
@@ -3061,10 +3266,10 @@
       if (streetScene) {
         if (
           streetScene.setRenderProfile({
-            lodNearM: perfPresets.profile.lodNearM,
-            drawRangeM: perfPresets.profile.drawRangeM,
-            meshDetail: perfPresets.profile.meshDetail,
-            groundCover: perfPresets.profile.groundCover,
+            lodNearM: activePerf().lodNearM,
+            drawRangeM: activePerf().drawRangeM,
+            meshDetail: activePerf().meshDetail,
+            groundCover: activePerf().groundCover,
           })
         ) {
           styleDirty = true;
@@ -3126,7 +3331,7 @@
           }
         }
         const shadowSig = `${zone.zoneId}|${Math.round(hub.x * 33)},${Math.round(hub.y * 33)},${Math.round(hub.z * 33)}|${Math.round(player.yawRad * 20)}|${player.locomotion}|${player.posture}|${sun.key}|${useFlat2D ? 1 : 0}|${act ? 1 : 0}|${moverHash}`;
-        const usual = shadowIntervalMs(perfPresets.profile.shadowCadence, perfPresets.preset);
+        const usual = shadowIntervalMs(activePerf().shadowCadence, inVR ? activePerf().id : perfPresets.preset);
         const intervalMs = behind && pace ? Math.max(usual, pace.took * 8) : usual;
         if (shadowDirty || (shadowSig !== lastShadowSig && nowMs - lastShadowUpdateMs >= intervalMs)) {
           renderer.shadowMap.needsUpdate = true;
@@ -3139,8 +3344,16 @@
           perfProfiler.count('shadowSkips', 1);
         }
       }
+      if (inVR && vrLastStep && vrControllers) {
+        vrRig.position.set(player.x, player.y + effectiveEyeOffsetM(vrSettings.current), player.z);
+        vrRig.rotation.set(0, vrLocomotion.rigYawOffsetRad, 0);
+        vrRig.updateMatrixWorld(true);
+        vrVisuals.update(vrLastStep, vrControllers);
+      }
       const tRender0 = perfProfiler.begin('3d.render');
-      if (useFlat2D && hemiLight && keyLight && rimLight && fillLight) {
+      if (inVR) {
+        renderer.render(scene, perspCam);
+      } else if (useFlat2D && hemiLight && keyLight && rimLight && fillLight) {
         const flatProfile = resolveStyleProfile(art.render);
         const tFlat0 = perfProfiler.begin('3d.flatPass');
         const flatRoots: THREE.Object3D[] = [];
@@ -3187,14 +3400,16 @@
       };
       bubbles?.place(heads, cw, ch);
 
-      applyPixelPostPassIfNeeded({
-        flat2DStyle: useFlat2D ? 'auto' : 'cel',
-        overlayCanvas: overlayCanvasEl,
-        baseCanvas: canvasEl,
-        cw,
-        ch,
-        overlayPass: rs.surface.overlayPass,
-      });
+      if (!inVR) {
+        applyPixelPostPassIfNeeded({
+          flat2DStyle: useFlat2D ? 'auto' : 'cel',
+          overlayCanvas: overlayCanvasEl,
+          baseCanvas: canvasEl,
+          cw,
+          ch,
+          overlayPass: rs.surface.overlayPass,
+        });
+      }
 
       pace?.drawn(performance.now());
       const workMs = performance.now() - drawStartMs;
@@ -3264,6 +3479,17 @@
 
   let forgetUnplaced = () => {};
   onDestroy(() => {
+    unsubVrSession();
+    vrFrameLoopFn = null;
+    vrDesktopRafFn = null;
+    if (vrSession.active) void vrSession.exit();
+    vrHands.releaseAll(worldCtrl);
+    vrVisuals.dispose();
+    vrHud.dispose();
+    vrPerfApplied?.restore();
+    vrPerfApplied = null;
+    vrProfileOverride = null;
+    if (scene) scene.remove(vrRig, vrVisuals.group, vrHud.mesh);
     forgetUnplaced();
     street.arrange.leave(worldCtrl);
     clearBuildPreview();
@@ -3753,6 +3979,31 @@
               </button>
             {/if}
           </div>
+        </div>
+        <div class="wcm-section">
+          <span class="wcm-label">VR (Experimental)</span>
+          <div class="wcm-row" role="group" aria-label="WebXR VR controls">
+            <button
+              type="button"
+              class="wcm-chip"
+              class:active={vrActive}
+              disabled={!vrSupported && !vrActive}
+              data-testid="world-vr-toggle"
+              title={!vrSupported && !vrActive
+                ? 'WebXR immersive-vr is unavailable in this browser or no headset runtime was found'
+                : VR_EXPERIMENTAL_NOTICE}
+              onclick={() => void toggleVR()}
+            >
+              {vrActive ? 'Exit VR' : vrStatus === 'entering' ? 'Entering VR…' : 'Enter VR (Experimental)'}
+            </button>
+          </div>
+          <small class="wcm-note" data-testid="world-vr-status">
+            {vrError
+              ? `VR error: ${vrError}`
+              : !vrSupported && !vrActive
+                ? `${VR_EXPERIMENTAL_NOTICE}. WebXR is unavailable in this browser.`
+                : VR_EXPERIMENTAL_NOTICE}
+          </small>
         </div>
       </WorldCameraMenu>
     </div>

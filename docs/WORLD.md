@@ -398,6 +398,10 @@ heavy. What stands on furniture goes along when you move it gently, and may slid
 **How things behave** depends on the world. Realistic ones are like real life. In Glimmerfell and Highspire things are lighter and you are stronger. On a
 moon everything weighs less, so you can drag a full wardrobe. You can choose for yourself under **Settings → World → How things behave**.
 
+### Virtual reality (Experimental — not tried on a real headset)
+
+In the 3D view, **Camera & Display → VR (Experimental)** exposes WebXR headset support with teleport arc + smooth walk, snap/smooth turning, dynamic comfort vignette, seated/standing height calibration, a minimal wrist/floating HUD, two-hand grabbing/throwing/furniture pushing wired into Step 4 physics, and an automatic 72+ Hz stereo performance preset. Preferences live in **Settings → Display → VR**. See [docs/VR.md](VR.md) for the module map, tuning guide, emulator tests, and real-hardware QA checklist.
+
 **Settings → World** has **Arrange rooms** (in your own places, or anywhere) and **Moving furniture by hand** (like real life, easy, or off).
 
 ## Things to do outdoors

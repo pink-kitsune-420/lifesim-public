@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { BUNDLED_MODS, DEFAULT_MODS, shardsOf } from '@lifesim/bundled';
 import { Game, loadMods } from '@lifesim/engine';
 import { shardParts } from '../src/lib/world/shard-parts';
+import { ON_FLOOR } from '../src/lib/world/stain-shapes';
 import { itemLook } from '../src/lib/world/item-parts';
 import { ThingPhysics, type Around } from '../src/lib/world/thing-physics';
 import type { LooseThing } from '../src/lib/world/street-things';
@@ -103,6 +104,7 @@ describe('ThingPhysics breaking and spilling', () => {
     expect(shardParts(patch)).toBe(parts);
     for (const p of parts) {
       expect(Math.hypot(p.x, p.z)).toBeLessThanOrEqual(patch.r);
+      expect(p.y).toBeGreaterThan(ON_FLOOR);
     }
     expect(shardsOf({ flags: { shards: { next: 8, list: [patch] } } } as never)).toHaveLength(1);
   });
