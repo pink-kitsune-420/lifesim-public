@@ -86,3 +86,25 @@ export function applyProportionToPalette(palette: RigPalette, cfg: ProportionCon
     legLenScale: clamp((palette.legLenScale ?? 1) * lr, 0.65, 1.35),
   };
 }
+
+/** Human-readable proportion summary pill text shared across Creator Hub previews & cards. */
+export function formatProportionSummary(cfg: ProportionConfig): string {
+  const norm = normalizeProportionConfig(cfg);
+  const meta = PROPORTION_PRESETS.find((p) => p.id === norm.preset) ?? PROPORTION_PRESETS[0]!;
+  return `${meta.label} · Head ${norm.headScale.toFixed(2)}× · Height ${norm.heightScale.toFixed(2)}× · Limbs ${norm.limbRatio.toFixed(2)}×`;
+}
+
+/** Safely read normalized proportion settings from a passport or Creator Hub record payload. */
+export function proportionFromPassportMeta(raw: unknown): ProportionConfig {
+  if (!raw || typeof raw !== 'object') return defaultProportionConfig();
+  const obj = raw as { proportion?: unknown; creatorMeta?: { proportion?: unknown } };
+  return normalizeProportionConfig(obj.creatorMeta?.proportion ?? obj.proportion);
+}
+
+/** Non-destructively attach normalized proportion metadata onto an exported passport/card object. */
+export function attachProportionToPassport<T extends Record<string, unknown>>(card: T, cfg: ProportionConfig): T & { proportion: ProportionConfig } {
+  return {
+    ...card,
+    proportion: normalizeProportionConfig(cfg),
+  };
+}

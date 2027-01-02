@@ -17,10 +17,13 @@
   import { createWorldMaterials } from '../lib/world/prop-mesh';
   import {
     applyProportionToPalette,
+    attachProportionToPassport,
     chibiPresetIdForProportion,
     defaultProportionConfig,
+    formatProportionSummary,
     isChibiProportion,
     normalizeProportionConfig,
+    proportionFromPassportMeta,
     type ProportionConfig,
   } from '../lib/creator/proportion-presets';
   import { BODY_ANIMATION_CATALOG } from '../lib/rig3d/animation-catalog';
@@ -319,9 +322,25 @@
     return exportCatalogAsset(entry, { ...options, format, era: propEra as 'modern' | 'medieval' | 'scifi' });
   }
 
+  function handleHubTabKeydown(e: KeyboardEvent) {
+    const idx = VALID_TABS.indexOf(activeTab);
+    if (idx < 0) return;
+    let nextIdx = -1;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % VALID_TABS.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + VALID_TABS.length) % VALID_TABS.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = VALID_TABS.length - 1;
+    if (nextIdx < 0) return;
+    e.preventDefault();
+    const nextTab = VALID_TABS[nextIdx]!;
+    setTab(nextTab);
+    const bar = e.currentTarget as HTMLElement | null;
+    bar?.querySelector<HTMLButtonElement>(`[data-testid="hub-tab-${nextTab}"]`)?.focus();
+  }
+
   function characterPassport(): ExportedFile {
     const cleanName = charName.trim() || 'Traveler';
-    const card = exportCharacterCard(
+    const baseCard = exportCharacterCard(
       {
         name: cleanName,
         age: 25,
@@ -331,6 +350,7 @@
       } as Parameters<typeof exportCharacterCard>[0],
       { setting: 'city' },
     );
+    const card = attachProportionToPassport(baseCard as unknown as Record<string, unknown>, charProportion);
     return {
       blob: new Blob([JSON.stringify(card, null, 2)], { type: 'application/json' }),
       filename: `${fileName(cleanName)}.lifesim-character.json`,
@@ -378,9 +398,9 @@
   function useAssetFromShelf(rec: CreatorAssetRecord) {
     if (rec.kind === 'character') {
       charName = rec.name;
+      charProportion = proportionFromPassportMeta(rec.payload);
       const meta = (rec.payload as { creatorMeta?: Record<string, unknown> }).creatorMeta;
       if (meta) {
-        if (meta.proportion) charProportion = normalizeProportionConfig(meta.proportion);
         if (typeof meta.artStyleId === 'string') charArtStyleId = meta.artStyleId;
         if (typeof meta.customRigSlotKey === 'string' || meta.customRigSlotKey === null) {
           charCustomRigSlot = (meta.customRigSlotKey as string | null) ?? null;
@@ -428,7 +448,7 @@
       ← LifeSim
     </a>
     <strong class="hub-brand">Creator Hub</strong>
-    <div class="hub-tabs" role="tablist" aria-label="Creator workspaces">
+    <div class="hub-tabs" role="tablist" aria-label="Creator workspaces" onkeydown={handleHubTabKeydown}>
       {#each [['characters', 'Characters'], ['scenes', 'Scenes (2D/3D)'], ['animations', 'Animations'], ['props', 'Props & Builds'], ['worlds', 'Worlds & Packs'], ['library', 'My Library']] as [id, label]}
         <button
           type="button"
@@ -472,6 +492,7 @@
 
             <aside class="hub-card" aria-label="Character quick editor">
               <h2>Modular Character</h2>
+              <p class="hub-proportion-pill" data-testid="hub-proportion-summary">{formatProportionSummary(charProportion)}</p>
               <label>Name<input type="text" maxlength="48" bind:value={charName} /></label>
               <label>
                 Species
@@ -1038,7 +1059,44 @@
   .muted {
     color: #9aa8bf;
   }
+  .hub-proportion-pill {
+    margin: -4px 0 2px;
+    padding: 4px 8px;
+    border-radius: 999px;
+    background: #121826;
+    border: 1px solid #2b364d;
+    color: #9ec5ff;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.3;
+  }
   @media (max-width: 820px) {
+    .hub-nav {
+      gap: 6px 8px;
+      padding: 8px 10px;
+    }
+    .hub-tabs {
+      order: 3;
+      width: 100%;
+      flex: 1 0 100%;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+      padding-bottom: 2px;
+    }
+    .hub-tabs::-webkit-scrollbar {
+      display: none;
+    }
+    .hub-tabs button {
+      flex: 0 0 auto;
+      min-height: 36px;
+      white-space: nowrap;
+    }
+    .hub-nav .hub-btn {
+      margin-left: auto;
+      min-height: 36px;
+    }
     .hub-body {
       flex-direction: column;
     }
