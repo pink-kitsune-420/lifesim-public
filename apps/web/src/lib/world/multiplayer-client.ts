@@ -119,6 +119,37 @@ export interface SharedRideLook {
   mods?: string[];
   scale?: number;
 }
+export interface SharedHeldItem {
+  id: string;
+  label: string;
+  twoHanded: boolean;
+  kind?: string;
+  color?: string;
+}
+export interface SyncedRoomArrange {
+  roomId: string;
+  place: string;
+  room: string;
+  kind: 'home.arrange' | 'home.nudge';
+  rev: number;
+  layout?: { w: number; d: number; pieces: { key: string; of: string; x: number; z: number; w: number; d: number; h: number; turn: number }[] };
+  nudge?: { key: string; x: number; z: number; turn?: number };
+}
+export interface SyncedLooseThing {
+  roomId: string;
+  id: string;
+  action: 'settle' | 'throw' | 'pickup' | 'break';
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  yaw: number;
+  outdoors?: boolean;
+  label?: string;
+  kind?: string;
+}
 export interface RemotePeerState {
   id: string;
   /** Who they are in the life lived on the server. */
@@ -142,6 +173,8 @@ export interface RemotePeerState {
   locomotion: WorldLocomotion;
   /** What they are busy with, if anything. */
   motion?: string;
+  /** Compact summary of an item held in the peer's hands. */
+  held?: SharedHeldItem;
   /** What they ride, and where it is. */
   ride?: SharedPlace & { mode: string; /** In the air: how high. */ y?: number; look?: SharedRideLook };
   /** Where on a deck they are: whose, by peer id, or '' for their own. */
@@ -313,6 +346,8 @@ export class WorldMultiplayerClient {
   companions: HostCompanionSnapshot[] = [];
   chat: WorldChatMessage[] = [];
   tables = new Map<string, SyncedTableState>();
+  roomArrangements = new Map<string, SyncedRoomArrange>();
+  roomThings = new Map<string, Map<string, SyncedLooseThing>>();
   roomScreens = new Map<string, SyncedScreenState>();
   private serverHttpBase = '';
   pendingPrompt: ConsentPromptRequest | null = null;
@@ -490,6 +525,7 @@ export class WorldMultiplayerClient {
       locomotion: WorldLocomotion;
       wearMode: string;
       motion?: string;
+      held?: SharedHeldItem | null;
     } & RidingSent;
   }): void {
     const existing = this.peers.get(raw.id);
@@ -512,6 +548,7 @@ export class WorldMultiplayerClient {
       posture: raw.transform.posture,
       locomotion: raw.transform.locomotion,
       motion: raw.transform.motion || undefined,
+      ...(raw.transform.held ? { held: raw.transform.held } : {}),
       ...ridingIn(raw.transform),
       wearMode: this.resolveWearMode(raw.transform.wearMode, clothedOverride),
       clothedOverride,
@@ -592,6 +629,7 @@ export class WorldMultiplayerClient {
         locomotion: WorldLocomotion;
         wearMode: string;
         motion?: string;
+        held?: SharedHeldItem | null;
       } & RidingSent;
       if (peer && t) {
         peer.roomId = t.roomId;
@@ -604,6 +642,7 @@ export class WorldMultiplayerClient {
         peer.posture = t.posture;
         peer.locomotion = t.locomotion;
         peer.motion = t.motion || undefined;
+        peer.held = t.held ?? undefined;
         Object.assign(peer, ridingIn(t));
         peer.wearMode = this.resolveWearMode(t.wearMode, peer.clothedOverride);
       }
@@ -642,6 +681,20 @@ export class WorldMultiplayerClient {
     } else if (type === 'media_sync' && msg.screen) {
       const scr = msg.screen as SyncedScreenState;
       this.roomScreens.set(scr.roomId, scr);
+    } else if (type === 'room_arrange_sync' && msg.arrange) {
+      const arr = msg.arrange as SyncedRoomArrange;
+      if (arr && typeof arr.roomId === 'string') this.roomArrangements.set(arr.roomId, arr);
+    } else if (type === 'thing_physics_sync' && msg.thing) {
+      const thing = msg.thing as SyncedLooseThing;
+      if (thing && typeof thing.roomId === 'string' && typeof thing.id === 'string') {
+        let bucket = this.roomThings.get(thing.roomId);
+        if (!bucket) {
+          bucket = new Map();
+          this.roomThings.set(thing.roomId, bucket);
+        }
+        if (thing.action === 'pickup') bucket.delete(thing.id);
+        else bucket.set(thing.id, thing);
+      }
     } else if (type === 'consent_prompt' && msg.request) {
       const req = msg.request as ConsentPromptRequest;
       const sender = this.peers.get(req.fromId);
@@ -684,6 +737,7 @@ export class WorldMultiplayerClient {
     locomotion: WorldLocomotion;
     wearMode: string;
     motion?: string;
+    held?: SharedHeldItem | null;
     ride?: RemotePeerState['ride'];
     aboard?: RemotePeerState['aboard'];
     drone?: RemotePeerState['drone'];
@@ -707,6 +761,7 @@ export class WorldMultiplayerClient {
       posture: input.posture,
       locomotion: input.locomotion,
       motion: input.motion,
+      ...(input.held ? { held: input.held } : {}),
       ...(input.ride ? { ride: input.ride } : {}),
       ...(input.aboard ? { aboard: input.aboard } : {}),
       ...(input.drone ? { drone: input.drone } : {}),
@@ -717,6 +772,31 @@ export class WorldMultiplayerClient {
   sendChat(text: string, scope: 'room' | 'world' = 'room'): void {
     if (!text.trim()) return;
     this.send({ type: 'chat', text: text.trim().slice(0, 400), scope });
+  }
+
+  sendRoomArrangeSync(arrange: SyncedRoomArrange): void {
+    this.roomArrangements.set(arrange.roomId, arrange);
+    this.send({ type: 'room_arrange_sync', ...arrange });
+  }
+
+  sendThingPhysicsSync(thing: SyncedLooseThing): void {
+    let bucket = this.roomThings.get(thing.roomId);
+    if (!bucket) {
+      bucket = new Map();
+      this.roomThings.set(thing.roomId, bucket);
+    }
+    if (thing.action === 'pickup') bucket.delete(thing.id);
+    else bucket.set(thing.id, thing);
+    this.send({ type: 'thing_physics_sync', ...thing });
+  }
+
+  getRoomArrange(roomId: string): SyncedRoomArrange | undefined {
+    return this.roomArrangements.get(roomId);
+  }
+
+  getRoomThings(roomId: string): SyncedLooseThing[] {
+    const bucket = this.roomThings.get(roomId);
+    return bucket ? [...bucket.values()] : [];
   }
 
   joinTable(tableId: string, kind: 'chess' | 'checkers' | 'poker', state?: unknown): void {
@@ -880,6 +960,8 @@ export class WorldMultiplayerClient {
     this.skipStatus = { activeCount: 0, skippableCount: 0, required: 0, earliestEnd: null, peers: [] };
     this.peers.clear();
     this.roomScreens.clear();
+    this.roomArrangements.clear();
+    this.roomThings.clear();
     this.companions = [];
     this.pendingPrompt = null;
     if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {

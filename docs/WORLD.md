@@ -594,3 +594,5 @@ Spatial views (`2D Side`, `2.5D`, and `3D`) default to **Live In-World** interac
 ## With other people
 
 Friends can live in the same world as you, each in the view they like. See [hosting a world](HOSTING.md).
+
+- **Multiplayer physics, hands & room sync:** `apps/world-server/protocol.mjs` validates and clamps `held`, `room_arrange_sync`, and `thing_physics_sync` messages (rejecting prototype keys, non-finite coordinates, >128 pieces, and >25 m/s velocities); `world-room.mjs` broadcasts strictly within the peer's room and replays latest room arrangements and settled loose things to late joiners; `WorldHost.allowed` enforces bounds on `home.arrange`, `home.nudge`, and `world.thing.*` events.

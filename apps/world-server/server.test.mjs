@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createWorldServer } from './server.mjs';
 import { sanitizeTableForPeer } from './world-room.mjs';
+import { quantizeTransform, sanitizeHeldSummary, sanitizeLooseThingSync, sanitizeRoomArrangeSync } from './protocol.mjs';
 import { AGE_GATE, HOST_TRUST_WARNING, discoverInviteUrls, verifyInviteCode } from './config.mjs';
 
 function openWs(url) {
@@ -485,4 +486,160 @@ test('sanitizeTableForPeer strips opponent hole cards per peer, respects spectat
   const showdownTable = { ...pokerTable, state: { ...pokerTable.state, stage: 'showdown' } };
   const forP1Showdown = sanitizeTableForPeer(showdownTable, 'p1', {});
   assert.deepEqual(forP1Showdown.state.hands.p2, ['7c', '2h']);
+});
+
+test('Step 8: protocol sanitizers reject malformed/malicious held, arrange, and loose-thing payloads', () => {
+  // Held summary validation
+  assert.equal(sanitizeHeldSummary(null), null);
+  assert.equal(sanitizeHeldSummary({ id: '__proto__', label: 'Mug' }), null);
+  assert.deepEqual(sanitizeHeldSummary({ id: 'mug-1', label: '  \x00Blue\nMug  ', twoHanded: 1, color: '#2266aa' }), {
+    id: 'mug-1',
+    label: 'BlueMug',
+    twoHanded: false,
+    color: '#2266aa',
+  });
+  const validHeld = sanitizeHeldSummary({ id: 'mug-1', label: 'Blue\x07Mug', twoHanded: true, kind: 'cup', color: '#2266aa' });
+  assert.deepEqual(validHeld, { id: 'mug-1', label: 'BlueMug', twoHanded: true, kind: 'cup', color: '#2266aa' });
+
+  const t = quantizeTransform({ roomId: 'living', x: 1, z: 2, held: validHeld });
+  assert.deepEqual(t.held, validHeld);
+  assert.equal('held' in quantizeTransform({ roomId: 'living', x: 1, z: 2, held: { id: 'bad/id', label: 'X' } }), false);
+
+  // Room arrange validation
+  assert.equal(sanitizeRoomArrangeSync({ roomId: 'living', place: 'home', room: 'living', kind: 'home.arrange', layout: null }), null);
+  assert.equal(
+    sanitizeRoomArrangeSync({
+      roomId: 'living',
+      place: 'home',
+      room: 'living',
+      kind: 'home.arrange',
+      layout: { w: 6, d: 6, pieces: Array.from({ length: 129 }, (_, i) => ({ key: `p${i}`, of: 'chair', x: 0, z: 0, w: 0.5, d: 0.5, h: 0.8 })) },
+    }),
+    null,
+  );
+  assert.equal(
+    sanitizeRoomArrangeSync({
+      roomId: 'living',
+      place: 'home',
+      room: 'living',
+      kind: 'home.nudge',
+      nudge: { key: 'table', x: Number.NaN, z: 1 },
+    }),
+    null,
+  );
+  const okArr = sanitizeRoomArrangeSync({
+    roomId: 'living',
+    place: 'home',
+    room: 'living',
+    kind: 'home.arrange',
+    rev: 3,
+    layout: { w: 8, d: 7, pieces: [{ key: 't1', of: 'table', x: 1.5, z: -0.5, w: 1.4, d: 0.8, h: 0.75, turn: 90 }] },
+  });
+  assert.equal(okArr.layout.pieces.length, 1);
+
+  // Loose thing validation & velocity clamping
+  assert.equal(sanitizeLooseThingSync({ roomId: 'living', id: 'mug1', action: 'throw', x: Number.POSITIVE_INFINITY, z: 0 }), null);
+  assert.equal(sanitizeLooseThingSync({ roomId: 'living', id: '__proto__', action: 'settle', x: 0, z: 0 }), null);
+  const okThing = sanitizeLooseThingSync({ roomId: 'living', id: 'mug1', action: 'throw', x: 1, y: 1.2, z: -0.5, vx: 999, vy: -999, vz: 2 });
+  assert.equal(okThing.vx, 25);
+  assert.equal(okThing.vy, -25);
+  assert.equal(okThing.vz, 2);
+});
+
+test('Step 8: room-scoped broadcast and late-joiner sync for held items, room arrangements, and loose things', async () => {
+  const srv = createWorldServer({
+    worldName: 'Physics Sync House',
+    inviteCode: 'sync-code',
+    maxPlayers: 4,
+    bindMode: 'local',
+    port: 0,
+    adultEnabled: false,
+    enabledRooms: ['living', 'kitchen'],
+  });
+  const port = await srv.listen(0, '127.0.0.1');
+  const wsUrl = `ws://127.0.0.1:${port}/ws`;
+  const join = async (name) => {
+    const c = await openWs(wsUrl);
+    c.ws.send(
+      JSON.stringify({
+        type: 'hello',
+        confirmedAdult18: true,
+        confirmedHostTrust: true,
+        inviteCode: 'sync-code',
+        card: { name, pronouns: 'they', wearMode: 'clothed' },
+      }),
+    );
+    await c.nextMsg((m) => m.type === 'welcome');
+    return c;
+  };
+  let a, b, c, late;
+  try {
+    a = await join('Alice');
+    b = await join('Bob');
+    c = await join('Carol');
+    // Put Carol in kitchen (isolated from living)
+    c.ws.send(JSON.stringify({ type: 'transform', roomId: 'kitchen', x: 0, z: 0, yawRad: 0 }));
+    await c.nextMsg((m) => m.type === 'room_peers' && m.roomId === 'kitchen');
+
+    // Held-item transform reaches same-room peer Bob
+    a.ws.send(
+      JSON.stringify({
+        type: 'transform',
+        roomId: 'living',
+        x: 1,
+        z: 1,
+        yawRad: 0,
+        held: { id: 'mug-1', label: 'Coffee Mug', twoHanded: false, kind: 'cup' },
+      }),
+    );
+    const pt = await b.nextMsg((m) => m.type === 'peer_transform' && m.transform.held?.id === 'mug-1');
+    assert.equal(pt.transform.held.label, 'Coffee Mug');
+
+    // Room arrangement broadcast reaches Bob
+    a.ws.send(
+      JSON.stringify({
+        type: 'room_arrange_sync',
+        roomId: 'living',
+        place: 'home',
+        room: 'living',
+        kind: 'home.arrange',
+        rev: 1,
+        layout: { w: 7, d: 6, pieces: [{ key: 'desk', of: 'desk', x: 1, z: -1, w: 1.2, d: 0.6, h: 0.75, turn: 0 }] },
+      }),
+    );
+    const arrMsg = await b.nextMsg((m) => m.type === 'room_arrange_sync');
+    assert.equal(arrMsg.arrange.rev, 1);
+
+    // Loose thing broadcast reaches Bob
+    a.ws.send(
+      JSON.stringify({
+        type: 'thing_physics_sync',
+        roomId: 'living',
+        id: 'apple-1',
+        action: 'settle',
+        x: 2.1,
+        y: 0.05,
+        z: 0.4,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        yaw: 0.5,
+      }),
+    );
+    const thMsg = await b.nextMsg((m) => m.type === 'thing_physics_sync');
+    assert.equal(thMsg.thing.id, 'apple-1');
+
+    // Late joiner Dave in living receives latest arrangement & settled loose thing immediately
+    late = await join('Dave');
+    const lateArr = await late.nextMsg((m) => m.type === 'room_arrange_sync');
+    const lateThing = await late.nextMsg((m) => m.type === 'thing_physics_sync');
+    assert.equal(lateArr.arrange.layout.pieces[0].key, 'desk');
+    assert.equal(lateThing.thing.id, 'apple-1');
+
+    // Carol in kitchen must NOT have received living room arrange/thing messages
+    await assert.rejects(() => c.nextMsg((m) => m.type === 'room_arrange_sync' || m.type === 'thing_physics_sync', 200));
+  } finally {
+    for (const sock of [a, b, c, late]) sock?.ws?.close();
+    await srv.close();
+  }
 });

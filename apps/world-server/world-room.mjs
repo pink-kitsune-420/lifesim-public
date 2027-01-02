@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { encodeWsText, quantizeTransform } from './protocol.mjs';
+import { encodeWsText, quantizeTransform, sanitizeLooseThingSync, sanitizeRoomArrangeSync } from './protocol.mjs';
 
 const DEFAULT_TABLETOP_POLICY = {
   disablePvpAutoplay: true,
@@ -80,6 +80,16 @@ export function createWorldRoomManager(config, sendFn, life = null) {
   const bannedPeerIds = new Set();
   const tables = new Map(); // tableId -> { id, kind, hostId, seats: string[], revision, state }
   const roomScreens = new Map(); // roomId -> SyncedScreen
+  const roomArrangements = new Map(); // roomId -> latest sanitized arrange/nudge
+  const roomThings = new Map(); // roomId -> Map<thingId, sanitized loose thing>
+  const sendRoomPhysicsSnapshot = (socket, roomId) => {
+    const arr = roomArrangements.get(roomId);
+    if (arr) sendFn(socket, { type: 'room_arrange_sync', fromId: 'server', arrange: arr });
+    const things = roomThings.get(roomId);
+    if (things && things.size > 0) {
+      for (const thing of things.values()) sendFn(socket, { type: 'thing_physics_sync', fromId: 'server', thing });
+    }
+  };
   const pendingConsents = new Map(); // reqId -> { id, fromId, toId, actionLabel, createdAt }
   let worldTime = 9 * 60; // Monotonic total minutes since Day 1 00:00
   let weather = 'clear';
@@ -424,6 +434,7 @@ export function createWorldRoomManager(config, sendFn, life = null) {
       sendFn(socket, companionsPayload());
       const initScreen = roomScreens.get(peer.transform.roomId);
       if (initScreen) sendFn(socket, { type: 'media_sync', screen: effectiveScreenForViewer(peer, initScreen) });
+      sendRoomPhysicsSnapshot(socket, peer.transform.roomId);
       broadcastAll(clock);
       broadcastAll(roomDirectoryPayload());
       broadcastSameRoom(peer.transform.roomId, (viewer) => ({ type: 'peer_join', peer: publicPeerSummary(viewer, peer) }), id);
@@ -508,6 +519,7 @@ export function createWorldRoomManager(config, sendFn, life = null) {
           sendFn(peer.socket, { type: 'room_peers', roomId: next.roomId, peers: peersInNewRoom });
           const nextScreen = roomScreens.get(next.roomId);
           if (nextScreen) sendFn(peer.socket, { type: 'media_sync', screen: effectiveScreenForViewer(peer, nextScreen) });
+          sendRoomPhysicsSnapshot(peer.socket, next.roomId);
           broadcastSameRoom(next.roomId, (viewer) => ({ type: 'peer_join', peer: publicPeerSummary(viewer, peer) }), id);
           broadcastAll(roomDirectoryPayload());
         } else {
@@ -541,6 +553,29 @@ export function createWorldRoomManager(config, sendFn, life = null) {
           tellLife();
           sendFn(peer.socket, { type: 'life_state', who: peer.who, save: life.state() });
         }
+      } else if (msg.type === 'room_arrange_sync') {
+        const arrange = sanitizeRoomArrangeSync({ ...msg, roomId: msg.roomId ?? peer.transform.roomId });
+        if (!arrange || arrange.roomId !== peer.transform.roomId) return;
+        roomArrangements.set(arrange.roomId, arrange);
+        broadcastSameRoom(arrange.roomId, { type: 'room_arrange_sync', fromId: id, arrange }, id);
+      } else if (msg.type === 'thing_physics_sync') {
+        const thing = sanitizeLooseThingSync({ ...msg, roomId: msg.roomId ?? peer.transform.roomId });
+        if (!thing || thing.roomId !== peer.transform.roomId) return;
+        let bucket = roomThings.get(thing.roomId);
+        if (!bucket) {
+          bucket = new Map();
+          roomThings.set(thing.roomId, bucket);
+        }
+        if (thing.action === 'pickup') {
+          bucket.delete(thing.id);
+        } else {
+          if (!bucket.has(thing.id) && bucket.size >= 64) {
+            const oldest = bucket.keys().next().value;
+            if (oldest !== undefined) bucket.delete(oldest);
+          }
+          bucket.set(thing.id, thing);
+        }
+        broadcastSameRoom(thing.roomId, { type: 'thing_physics_sync', fromId: id, thing }, id);
       } else if (msg.type === 'chat') {
         const text = String(msg.text || '')
           .trim()

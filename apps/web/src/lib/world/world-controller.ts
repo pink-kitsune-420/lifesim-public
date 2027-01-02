@@ -4443,6 +4443,20 @@ export class WorldController {
   getHolding(): HoldNow | null {
     return this.outside.pushing.hold ? this.outside.pushing.holding(this.holdInput()) : null;
   }
+  /** Compact read-only summary of what the player currently holds for multiplayer sync. */
+  getHeldSummary(): { id: string; label: string; twoHanded: boolean; kind?: string } | null {
+    const handNow = this.outside.hands.now;
+    if (handNow) {
+      const id = (this.outside.hands.heldPileId || handNow.label).replace(/[^a-zA-Z0-9:._-]/g, '_').slice(0, 64);
+      if (id) return { id, label: handNow.label.slice(0, 48), twoHanded: handNow.two };
+    }
+    const piece = this.getHolding();
+    if (piece) {
+      const id = `piece:${piece.label.replace(/[^a-zA-Z0-9:._-]/g, '_').slice(0, 56)}`;
+      return { id, label: piece.label.slice(0, 48), twoHanded: true, kind: 'furniture' };
+    }
+    return null;
+  }
   /** Ask somebody here to take the other end. */
   askToHelp(id: string): boolean {
     const input = this.holdInput();
