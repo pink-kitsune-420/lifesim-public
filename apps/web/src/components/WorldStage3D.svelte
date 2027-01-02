@@ -3,15 +3,19 @@
   import { talkPartnerOf } from '../lib/world/world-talk';
   import WorldCameraMenu from './world/WorldCameraMenu.svelte';
   import CreatorExportModal, { type CollectedExportScene } from './world/CreatorExportModal.svelte';
-  import { layoutOf } from '../lib/export/building-layout';
   import { openBuilding } from '../lib/creator/building-files';
-  import { buildDistrictWorldPack, buildPlaceBlueprint, type BuildingBlueprintV1 } from '../lib/export/asset-catalog-exporter';
+  import { type BuildingBlueprintV1 } from '../lib/export/asset-catalog-exporter';
   import { loadVrmOrGlbFromBuffer } from '../lib/rig3d/vrm-loader';
   import { canRenderCustomMeshOverrides, customAssetOverrides, makeOverrideSlotKey } from '../lib/export/asset-importer';
-  import { exportSceneToGlb, triggerBlobDownload } from '../lib/export/scene-exporter';
   import { stageCurrentWorldLocation } from '../lib/scene3d/scene3d-bridge';
   import { passports } from '../lib/passports.svelte';
-  import { propEraForKit } from '../lib/world/era-props';
+  import {
+    applyActorWearState,
+    buildStagedLocationPayload,
+    captureCanvasPhotoPng,
+    computeJoystickVectorFromOrigin,
+  } from './world/world-stage-shared';
+  import { collectWorldExportScene3D, exportWorldQuickGlb } from './world/world-stage-3d-export';
   import { AFLOAT, isSwimming } from '../lib/world/in-water';
   import { lieOf, MIDDLE } from '../lib/world/swim-body';
   import { waterTint } from '../lib/world/sea-floor';
@@ -49,7 +53,6 @@
     resolveWorldProfile,
     roomsOfPlace,
     shaveHairZones,
-    snapshotCharacterCard,
     trimHairZones,
     waxHairZones,
     type ArtStylePreset,
@@ -233,8 +236,7 @@
     return safeWorldDressState(readSavedDressState(session.game), session.game?.player.age, adultAllowed);
   });
   function changeWear(next: WorldDressState) {
-    const safe = safeWorldDressState(next, session.game?.player.age, adultAllowed);
-    session.mutate((game) => setSavedDressState(game, safe));
+    const safe = applyActorWearState(session, next, adultAllowed);
     worldCtrl?.setWearMode(safe);
     styleDirty = true;
   }
@@ -267,180 +269,35 @@
   let creatorExportOpen = $state(false);
 
   function collectExportScene(): CollectedExportScene | null {
-    if (!scene || !worldCtrl) return null;
-    const g = session.game;
-    const me = worldCtrl.getPlayer();
-    const isOutdoors = street.inOpenStreet;
-    const curRoomId = street.insideBuilding ? street.insideRoomId : activeRoomId;
-    const roomName = !isOutdoors ? (roomsInPlace.find((r) => r.id === curRoomId)?.name ?? null) : null;
-
-    const architecture: THREE.Object3D[] = [];
-    const furnitureAndProps: THREE.Object3D[] = [];
-    const vehicles: THREE.Object3D[] = [];
-    let indoorBounds: { minX: number; maxX: number; minZ: number; maxZ: number } | null = null;
-    let fallbackRadiusM: number | undefined;
-    if (isOutdoors) {
-      if (streetScene?.group.visible) architecture.push(streetScene.group);
-      if (movers3D.group.visible && movers3D.group.children.length > 0) vehicles.push(movers3D.group);
-    } else if (builtRoom?.group.visible) {
-      architecture.push(builtRoom.group);
-    } else if (streetScene) {
-      const bldg = streetScene.getBuildingExportAt(me.x, me.z);
-      if (bldg) {
-        architecture.push(...bldg.architecture);
-        furnitureAndProps.push(...bldg.furniture);
-        indoorBounds = bldg.bounds;
-      } else if (streetScene.group.visible) {
-        architecture.push(streetScene.group);
-        fallbackRadiusM = 16;
-      }
-    }
-    if (actProps3D.group.visible && actProps3D.group.children.length > 0) {
-      furnitureAndProps.push(actProps3D.group);
-    }
-
-    const safePassport = (actorId: string): Record<string, unknown> | null => {
-      if (!g || !Object.hasOwn(g.world.characters, actorId)) return null;
-      try {
-        return snapshotCharacterCard(g, actorId, { includeWriting: true, includePortrait: false }) as unknown as Record<string, unknown>;
-      } catch {
-        return null;
-      }
-    };
-
-    const characters: Array<{
-      id: string;
-      name: string;
-      root: THREE.Object3D;
-      isPlayer: boolean;
-      roleLabel: string;
-      passport: Record<string, unknown> | null;
-    }> = [];
-    if (playerRig?.root.visible) {
-      const pid = g?.player.id ?? 'player';
-      characters.push({
-        id: pid,
-        name: g?.player.name || 'player',
-        root: playerRig.root,
-        isPlayer: true,
-        roleLabel: 'You',
-        passport: safePassport(pid),
-      });
-    }
-    for (const [id, entry] of actorRigs.entries()) {
-      if (!entry.rig.root.visible) continue;
-      if (indoorBounds) {
-        if (entry.x < indoorBounds.minX || entry.x > indoorBounds.maxX || entry.z < indoorBounds.minZ || entry.z > indoorBounds.maxZ) continue;
-      } else if (fallbackRadiusM) {
-        if (Math.hypot(entry.x - me.x, entry.z - me.z) > fallbackRadiusM) continue;
-      }
-      const actor = g?.world.characters[id];
-      const actorName = actor?.name || id;
-      const roleFlag = actor?.flags?.role;
-      const roleLabel = typeof roleFlag === 'string' && roleFlag.trim() ? roleFlag.trim() : actor ? 'Resident' : 'Passerby';
-      characters.push({
-        id,
-        name: actorName,
-        root: entry.rig.root,
-        isPlayer: false,
-        roleLabel,
-        passport: safePassport(id),
-      });
-    }
+    if (!worldCtrl) return null;
     const activeCam = cameraMode === 'isometric-25d' ? orthoCam : perspCam;
-    const lights: THREE.Light[] = [];
-    if (keyLight) lights.push(keyLight);
-    if (fillLight) lights.push(fillLight);
-    if (rimLight) lights.push(rimLight);
-    if (ceilingLamp) lights.push(ceilingLamp);
-
-    const skyColorHex = scene.background instanceof THREE.Color ? `#${scene.background.getHexString()}` : '#6e8ec4';
-    const sunColorHex = keyLight ? `#${keyLight.color.getHexString()}` : '#fff5e0';
-    const sunDirVec = keyLight ? keyLight.position.clone().sub(keyLight.target.position).normalize() : new THREE.Vector3(0.45, 0.78, 0.42);
-    const rawStyle = g ? artStyleForCharacter(g, g.player.id) : 'editorial-realism';
-    const artStyleId = typeof rawStyle === 'string' ? rawStyle : rawStyle.id;
-
-    const curPlaceId = (street.insideBuilding && street.insidePlaceId) || g?.player.location || '';
-    const curPlace = curPlaceId && g ? g.world.places[curPlaceId] : undefined;
-    const curDistrictId = curPlace?.district ?? '';
-    const curDistrict = curDistrictId && g ? g.world.districts[curDistrictId] : undefined;
-    const curEra = propEraForKit(g ? resolveWorldProfile(g, curDistrictId || undefined).eraFamily : undefined);
-    const districtPlaces = curDistrictId && g ? Object.values(g.world.places).filter((p) => p.district === curDistrictId) : [];
-    const districtPlaceIds = new Set(districtPlaces.map((p) => p.id));
-    const districtResidentCount = g
-      ? Object.values(g.world.characters).filter((ch) => ch.id !== g.player.id && ch.age >= ADULT_AGE && districtPlaceIds.has(ch.location)).length
-      : 0;
-
-    return {
-      inputs: {
-        characters,
-        architecture,
-        furnitureAndProps,
-        vehicles,
-        camera: activeCam,
-        lights,
-      },
-      defaults: {
-        worldName: g?.world.scenario ?? 'LifeSim World',
-        placeName,
-        roomName,
-        artStyleId,
-        origin: { x: me.x, y: me.y, z: me.z },
-        ...(fallbackRadiusM ? { radiusM: fallbackRadiusM } : {}),
-        skyColorHex,
-        sunColorHex,
-        sunDirection: [sunDirVec.x, sunDirVec.y, sunDirVec.z],
-        sunIntensity: keyLight ? Math.max(0.5, keyLight.intensity * 1.4) : 3.0,
-      },
-      isOutdoors,
-      summary: {
-        placeName,
-        roomName,
-        characterCount: characters.length,
-        artStyleId,
-      },
-      buildingInfo: {
-        placeId: curPlaceId,
-        placeName: curPlace?.name || placeName,
-        roomCount: curPlace ? roomsOfPlace(curPlace).length : 0,
-        era: curEra,
-      },
-      worldInfo: {
-        districtId: curDistrictId,
-        districtName: curDistrict?.name || placeName,
-        placeCount: districtPlaces.length,
-        residentCount: districtResidentCount,
-      },
-      buildBlueprint:
-        g && curPlaceId
-          ? () =>
-              buildPlaceBlueprint(g, curPlaceId, { era: curEra, ...(isOutdoors ? {} : { layout: layoutOf(architecture, curRoomId || undefined) }) })
-          : undefined,
-      buildWorldPack: g && curDistrictId ? () => buildDistrictWorldPack(g, { districtId: curDistrictId }) : undefined,
-    };
+    return collectWorldExportScene3D({
+      scene,
+      game: session.game,
+      playerPos: worldCtrl.getPlayer(),
+      isOutdoors: street.inOpenStreet,
+      insideBuilding: street.insideBuilding,
+      insidePlaceId: street.insidePlaceId,
+      insideRoomId: street.insideRoomId,
+      activeRoomId,
+      roomsInPlace,
+      placeName,
+      streetScene,
+      moversGroup: movers3D.group,
+      builtRoomGroup: builtRoom?.group ?? null,
+      actPropsGroup: actProps3D.group,
+      playerRigRoot: playerRig?.root ?? null,
+      actorRigs,
+      camera: activeCam,
+      keyLight,
+      fillLight,
+      rimLight,
+      ceilingLamp,
+    });
   }
 
   async function quickExportSceneGlb() {
-    const snap = collectExportScene();
-    if (!snap) {
-      statusNotice = 'Open a 3D scene first to export.';
-      return;
-    }
-    try {
-      const name = snap.summary.roomName ? `${snap.summary.placeName}-${snap.summary.roomName}` : snap.summary.placeName;
-      const res = await exportSceneToGlb(snap.inputs, {
-        ...snap.defaults,
-        name,
-        format: 'glb',
-        rigMode: 'rigged',
-        recenterToOrigin: true,
-        ...(snap.isOutdoors ? { radiusM: 40 } : {}),
-      });
-      triggerBlobDownload(res.blob, res.filename);
-      statusNotice = `Exported ${res.filename} (${res.manifest.stats.triangleCount.toLocaleString()} tris).`;
-    } catch (err) {
-      statusNotice = `Export failed: ${(err as Error).message || String(err)}`;
-    }
+    statusNotice = await exportWorldQuickGlb(collectExportScene());
   }
   let directorBodyLoop = $state<string>('auto');
   let directorModAnim = $state<string>('');
@@ -622,15 +479,9 @@
     else enterPhotoMode();
   }
   function capturePhotoPng(): void {
-    if (!canvasEl) return;
-    canvasEl.toBlob((blob) => {
-      if (!blob) return;
-      const file = `lifesim-photo-3d-${Date.now()}.png`;
-      triggerBlobDownload(blob, file);
-      const host = ((globalThis as { lifesim?: Record<string, unknown> }).lifesim ??= {});
-      host.lastPhoto = { capturedAt: Date.now(), width: canvasEl!.width, height: canvasEl!.height, view: '3d', file };
+    captureCanvasPhotoPng(canvasEl, '3d', () => {
       photoStatus = 'Saved PNG';
-    }, 'image/png');
+    });
   }
   let vrStatus = $state<VRStatus>('idle');
   let vrError = $state<string | null>(null);
@@ -2226,12 +2077,7 @@
   }
   function onJoyPointerMove(e: PointerEvent) {
     if (!joystickActive) return;
-    const maxR = 34;
-    const dx = e.clientX - joyOrigin.x;
-    const dy = e.clientY - joyOrigin.y;
-    const mag = Math.hypot(dx, dy);
-    const scale = mag > maxR ? maxR / mag : 1;
-    joystickVec = { x: (dx * scale) / maxR, y: (dy * scale) / maxR };
+    joystickVec = computeJoystickVectorFromOrigin(e.clientX, e.clientY, joyOrigin, 34);
   }
   function onJoyPointerUp() {
     joystickActive = false;
@@ -3874,39 +3720,17 @@
           const g = session.game;
           const ctrl = worldCtrl;
           if (!g || !ctrl) return;
-          const place = g.world.places[g.player.location];
-          if (!place) return;
-          const zone = ctrl.getZone();
-          const me = ctrl.getPlayer();
-          const isExt = ctrl.isOutside && !street.insideBuilding;
-          const placeRooms = roomsOfPlace(place);
-          const resolvedRoomId = isExt ? null : (placeRooms.find((r) => r.id === zone.room?.id)?.id ?? placeRooms[0]?.id ?? null);
-          const npcs = (isExt ? ctrl.getNpcsPresent() : ctrl.getNpcsInRoom()).slice(0, 3);
-          stageCurrentWorldLocation({
+          const payload = buildStagedLocationPayload({
             game: g,
-            place,
-            roomId: resolvedRoomId,
-            mode: isExt ? 'exterior' : 'interior',
-            worldX: isExt ? me.x : 0,
-            worldZ: isExt ? me.z : 0,
-            timeMinutes: minuteOfDay(g.world.time),
-            weather: weatherOver(g.world)?.id ?? 'clear',
-            actors: [me, ...npcs].map((a) => {
-              const pal = palettes.of(g, session.version, a, undefined, adultAllowed);
-              return {
-                id: a.id,
-                name: a.name,
-                palette: pal,
-                x: isExt || ctrl.isOutside ? (a.id === me.id ? 0 : Math.max(-2.5, Math.min(2.5, a.x - me.x))) : a.x,
-                y: a.y,
-                z: isExt || ctrl.isOutside ? (a.id === me.id ? 0 : Math.max(-2, Math.min(2, a.z - me.z))) : a.z,
-                yawRad: a.yawRad,
-                clip: a.motion || 'idle',
-                expression: 'neutral',
-                wear: pal.dressState === 'uncensored' ? 'uncensored' : pal.dressState === 'basewear' ? 'basewear' : 'clothed',
-              };
-            }),
+            roomId: ctrl.getZone().room?.id,
+            isOutside: ctrl.isOutside,
+            insideBuilding: street.insideBuilding,
+            me: ctrl.getPlayer(),
+            npcs: ctrl.isOutside && !street.insideBuilding ? ctrl.getNpcsPresent() : ctrl.getNpcsInRoom(),
+            paletteOf: (a) => palettes.of(g, session.version, a as never, undefined, adultAllowed),
+            relativeOutdoorCoords: true,
           });
+          if (payload) stageCurrentWorldLocation(payload);
         }}
       >
         <div class="wcm-section">

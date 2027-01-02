@@ -8,6 +8,8 @@
   import PhotoModeBar from './PhotoModeBar.svelte';
   import { stageCurrentWorldLocation2D } from '../../lib/scene3d/scene3d-bridge';
   import { foregroundHidesSubject, subjectClearanceRect } from '../../lib/world/foreground-clearance-2d';
+  import { applyActorWearState, buildStagedLocationPayload, captureCanvasPhotoPng, computeJoystickVectorFromOrigin } from './world-stage-shared';
+  import { drawActorLabel2D } from './world-stage-2d-hud';
   let cameraMenuOpen = $state(false);
   let photoMode = $state(false);
   let photoStatus = $state<string | null>(null);
@@ -18,20 +20,9 @@
     if (photoMode) cameraMenuOpen = false;
   }
   function capturePhotoPng(): void {
-    if (!canvasEl) return;
-    canvasEl.toBlob((blob) => {
-      if (!blob) return;
-      const file = `lifesim-photo-2d-${Date.now()}.png`;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = file;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      const host = ((globalThis as { lifesim?: Record<string, unknown> }).lifesim ??= {});
-      host.lastPhoto = { capturedAt: Date.now(), width: canvasEl!.width, height: canvasEl!.height, view: view, file };
+    captureCanvasPhotoPng(canvasEl, view, () => {
       photoStatus = 'Saved PNG';
-    }, 'image/png');
+    });
   }
   import { onDestroy, onMount, untrack } from 'svelte';
   import { isTree, type OutdoorObject } from '../../lib/world/open-world';
@@ -276,8 +267,7 @@
     return safeWorldDressState(readSavedDressState(session.game), session.game?.player.age, adultAllowed);
   });
   function changeWear(next: WorldDressState) {
-    const safe = safeWorldDressState(next, session.game?.player.age, adultAllowed);
-    session.mutate((game) => setSavedDressState(game, safe));
+    const safe = applyActorWearState(session, next, adultAllowed);
     worldCtrl?.setWearMode(safe);
     dirty = true;
     lastSig = '';
@@ -989,12 +979,7 @@
   }
   function onJoyPointerMove(e: PointerEvent) {
     if (!joystickActive) return;
-    const maxR = 32;
-    const dx = e.clientX - joyOrigin.x;
-    const dy = e.clientY - joyOrigin.y;
-    const mag = Math.hypot(dx, dy);
-    const scale = mag > maxR ? maxR / mag : 1;
-    joystickVec = { x: (dx * scale) / maxR, y: (dy * scale) / maxR };
+    joystickVec = computeJoystickVectorFromOrigin(e.clientX, e.clientY, joyOrigin, 32);
   }
   function onJoyPointerUp() {
     joystickActive = false;
@@ -1002,26 +987,7 @@
   }
 
   function drawActorLabel(ctx: CanvasRenderingContext2D, actor: WorldStageActor, px: number, y: number, selected: boolean) {
-    const raw = (actor.shortName || '').trim();
-    const lbl =
-      raw.length <= 32
-        ? raw
-        : raw
-            .slice(0, 32)
-            .replace(/\s+\S*$/, '')
-            .trim() || raw.slice(0, 31) + '…';
-    ctx.save();
-    ctx.font = '700 10.5px system-ui, -apple-system, sans-serif';
-    const tw = Math.max(32, ctx.measureText(lbl).width + 14);
-    ctx.fillStyle = actor.isPlayer ? 'rgba(245, 158, 11, 0.94)' : selected ? 'rgba(251, 191, 36, 0.96)' : 'rgba(20, 22, 29, 0.88)';
-    ctx.beginPath();
-    ctx.roundRect?.(px - tw / 2, y - 9, tw, 17, 8);
-    ctx.fill();
-    ctx.fillStyle = actor.isPlayer || selected ? '#14161d' : '#f8fafc';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(lbl, px, y);
-    ctx.restore();
+    drawActorLabel2D(ctx, actor, px, y, selected);
   }
 
   interface Layer {
@@ -4215,37 +4181,24 @@
         const g = session.game;
         const ctrl = worldCtrl;
         if (!g || !ctrl) return;
-        const place = g.world.places[g.player.location];
-        if (!place) return;
-        const zone = ctrl.getZone();
-        const me = ctrl.getPlayer();
-        const isExt = ctrl.isOutside && !street.insideBuilding;
-        const placeRooms = roomsOfPlace(place);
-        const resolvedRoomId = isExt ? null : (placeRooms.find((r) => r.id === zone.room?.id)?.id ?? placeRooms[0]?.id ?? null);
-        const npcs = (isExt ? ctrl.getNpcsPresent() : ctrl.getNpcsInRoom()).slice(0, 3);
-        stageCurrentWorldLocation2D({
+        const payload = buildStagedLocationPayload({
           game: g,
-          place,
-          roomId: resolvedRoomId,
-          mode: isExt ? 'exterior' : 'interior',
-          worldX: isExt ? me.x : 0,
-          worldZ: isExt ? me.z : 0,
-          view,
-          tilt,
-          zoom,
-          timeMinutes: minuteOfDay(g.world.time),
-          weather: weatherOver(g.world)?.id ?? 'clear',
-          actors: [me, ...npcs].map((a) => ({
-            id: a.id,
-            name: a.name,
-            palette: palettes.of(g, session.version, a, undefined, adultAllowed),
-            x: a.id === me.id ? 0 : Math.max(-2.5, Math.min(2.5, a.x - me.x)),
-            y: a.y,
-            z: a.id === me.id ? 0 : Math.max(-2, Math.min(2, a.z - me.z)),
-            yawRad: a.yawRad,
-            clip: a.motion || 'idle',
-          })),
+          roomId: ctrl.getZone().room?.id,
+          isOutside: ctrl.isOutside,
+          insideBuilding: street.insideBuilding,
+          me: ctrl.getPlayer(),
+          npcs: ctrl.isOutside && !street.insideBuilding ? ctrl.getNpcsPresent() : ctrl.getNpcsInRoom(),
+          paletteOf: (a) => palettes.of(g, session.version, a as never, undefined, adultAllowed),
+          relativeOutdoorCoords: true,
         });
+        if (payload) {
+          stageCurrentWorldLocation2D({
+            ...payload,
+            view,
+            tilt,
+            zoom,
+          });
+        }
       }}
     >
       <div class="wcm-section">
