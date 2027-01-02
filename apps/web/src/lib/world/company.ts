@@ -177,6 +177,7 @@ export function shareWhereabouts(ctrl: WorldController): void {
         }
       : {};
   const { x, y, z, yawRad, posture, locomotion, wearMode, motion, physicalHeightM, ducking } = ctrl.getPlayer();
+  const held = ctrl.getHeldSummary();
   // In open space, below the ship is as good a place to be as above it.
   const up = ctrl.weightless ? y : Math.max(0, y - ctrl.groundAt(x, z));
   const heightMm = physicalHeightM !== undefined && Math.abs(physicalHeightM - 1.7) >= 0.01 ? Math.round(physicalHeightM * 1000) : undefined;
@@ -193,6 +194,7 @@ export function shareWhereabouts(ctrl: WorldController): void {
     locomotion,
     wearMode,
     motion,
+    ...(held ? { held } : {}),
     ...riding(ctrl),
     ...sent,
   });
@@ -309,6 +311,7 @@ export function companyHere(ctrl: WorldController): WorldActorState[] {
             ...(p.duck ? { ducking: true } : {}),
           },
         );
+        if (p.held) who.heldItem = p.held;
         return (p.ride || p.aboard ? seatedOn(who, p.id, p.aboard) : who) ?? [];
       }),
   ]);

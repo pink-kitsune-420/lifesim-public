@@ -113,12 +113,33 @@ export class WorldHost {
     if (typeof type !== 'string' || RESERVED.test(type) || !this.game.content.events.has(type)) return false;
     if (data === null) return true;
     if (typeof data !== 'object' || Array.isArray(data)) return false;
+    const obj = data as Record<string, unknown>;
+    if (type === 'home.arrange') {
+      const lay = obj.layout as { pieces?: unknown } | undefined;
+      if (!lay || typeof lay !== 'object' || !Array.isArray(lay.pieces) || lay.pieces.length > 128) return false;
+      for (const p of lay.pieces) {
+        if (!p || typeof p !== 'object') return false;
+        const pp = p as { x?: unknown; z?: unknown };
+        if (!Number.isFinite(Number(pp.x)) || !Number.isFinite(Number(pp.z))) return false;
+      }
+    } else if (type === 'home.nudge') {
+      for (const k of ['x', 'z'] as const) {
+        if (obj[k] !== undefined && (!Number.isFinite(Number(obj[k])) || Math.abs(Number(obj[k])) > 100)) return false;
+      }
+    } else if (type.startsWith('world.thing.')) {
+      for (const k of ['x', 'y', 'z'] as const) {
+        if (obj[k] !== undefined && !Number.isFinite(Number(obj[k]))) return false;
+      }
+      for (const k of ['vx', 'vy', 'vz'] as const) {
+        if (obj[k] !== undefined && (!Number.isFinite(Number(obj[k])) || Math.abs(Number(obj[k])) > 30)) return false;
+      }
+    }
     // Someone new may turn up in the world, but not take the place of anyone who is there, or be played.
     const { character } = data as { character?: { id?: unknown; isPlayer?: unknown } };
     if (type === 'character.add' && (!character || character.isPlayer || this.game.world.characters[String(character.id)])) return false;
     // Nobody decides what another player does or feels.
     return PEOPLE.every((key) => {
-      const about = (data as Record<string, unknown>)[key];
+      const about = obj[key];
       return typeof about !== 'string' || about === who || !this.isPlayer(about);
     });
   }

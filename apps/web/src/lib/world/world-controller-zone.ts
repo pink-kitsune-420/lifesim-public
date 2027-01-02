@@ -249,6 +249,8 @@ export interface WorldActorState {
   stance?: Stance;
   /** Where their hands are, when those are on something. */
   hands?: HandsAt;
+  /** Compact summary of the item a remote peer is visibly holding. */
+  heldItem?: { id: string; label: string; twoHanded: boolean; kind?: string; color?: string };
   /** Falling, or getting up again: where every joint of them is, in their own terms. */
   limp?: JointWorldMap;
   /** About to lose their balance, and which way. */
