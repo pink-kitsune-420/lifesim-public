@@ -3,6 +3,7 @@ import type { Game } from '@lifesim/engine';
 import type { HouseRoomZone } from './house-furnish';
 import type { OpenWorld } from './open-world';
 import { box, seededRandom, shade, type PropPart } from './prop-parts';
+import { ON_FLOOR } from './stain-shapes';
 import type { LooseThing } from './street-things';
 import type { InteriorZone } from './world-controller';
 
@@ -28,13 +29,13 @@ export function shardParts(s: ShardPatch): PropPart[] {
     const yaw = rnd() * Math.PI;
     const base = s.accent && i % 3 === 1 ? s.accent : s.color;
     const c = shade(base, (rnd() - 0.5) * 0.22);
-    parts.push({ ...box(x, 0.012, z, w, h, d, c), yaw });
+    parts.push({ ...box(x, ON_FLOOR + 0.004, z, w, h, d, c), yaw });
   }
   if (glass) {
     for (let i = 0; i < 2; i++) {
       const a = rnd() * Math.PI * 2;
       const dist = rnd() * s.r * 0.55;
-      parts.push({ ...box(Math.cos(a) * dist, 0.016, Math.sin(a) * dist, 0.025, 0.006, 0.018, '#f2fbff'), yaw: rnd() * Math.PI });
+      parts.push({ ...box(Math.cos(a) * dist, ON_FLOOR + 0.008, Math.sin(a) * dist, 0.025, 0.006, 0.018, '#f2fbff'), yaw: rnd() * Math.PI });
     }
   }
   cached.set(s, parts);
