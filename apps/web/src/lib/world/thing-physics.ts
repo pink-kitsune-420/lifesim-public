@@ -1,9 +1,10 @@
-import { gravityAt, groundPiles, physicsRulesOf, restThings, type RestingThing, type Surface } from '@lifesim/bundled';
+import { gravityAt, groundPiles, loosen, physicsRulesOf, restThings, type Loosened, type RestingThing, type Surface } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
 import { SolidPhysics, STEP, type Pose, type SolidSpec } from '../physics/solid';
 import type { StandingPiece } from './arranged-room';
 import type { LooseThing } from './street-things';
 import type { MovingPiece } from './room-pushing';
+import { lookOf, setStirred, SMALL, smallWeight } from './small-parts';
 import { over, pieceSolid, pileWeight, solidityOf, wallSolids } from './thing-solids';
 import { both, lieOf, yawed } from './tilted';
 
@@ -30,6 +31,8 @@ export interface Around {
   boxes: (x: number, z: number, r: number) => readonly { minX: number; maxX: number; minZ: number; maxZ: number; y0: number; y1: number }[];
   /** The nearest spot out of doors that isn't inside something. */
   free: (x: number, z: number) => { x: number; z: number };
+  /** The small things that are still on their furniture, and where it is now. */
+  small?: () => readonly LooseThing[];
   /** Whoever else is about: things bounce off them, and they notice. */
   people?: () => readonly { id: string; x: number; y: number; z: number }[];
 }
@@ -92,6 +95,8 @@ export class ThingPhysics {
   /** Those that have moved since. */
   private readonly moved = new Set<string>();
   private readonly looks = new Map<string, LooseThing>();
+  /** Pieces that are drawn without their small things for now, and those by themselves, as they stood. */
+  private readonly bare = new Map<string, LooseThing[]>();
   private seen: unknown = undefined;
   private readonly speeds = new Map<string, { vx: number; vz: number }>();
   private time = 0;
@@ -154,7 +159,7 @@ export class ThingPhysics {
 
   /** On by `dt` seconds. `list` is what lies about, as the game has it. */
   step(dt: number, list: readonly LooseThing[], around: () => Around, me: Walker | null, moving: readonly MovingPiece[] = [], where = ''): void {
-    const items = list.filter((t) => t.kind === 'item');
+    const own = list.filter((t) => t.kind === 'item');
     const ground = this.game.world.flags.groundItems ?? null;
     if (physicsRulesOf(this.game).still) {
       this.stop();
@@ -169,6 +174,9 @@ export class ThingPhysics {
       return;
     }
     this.where = where;
+    // What is on the furniture counts only once something is going on.
+    const wanted = this.physics || this.grip || this.shoves.size || this.fresh.size || moving.length;
+    const items = wanted ? [...own, ...this.onFurniture(around)] : own;
     for (const t of items) this.takeOff(items, around, t);
     for (const id of this.shoves.keys()) {
       const t = items.find((q) => q.id === id);
@@ -187,7 +195,7 @@ export class ThingPhysics {
     if (!physics) return;
     // Picked up while it was still rolling.
     for (const id of [...this.looks.keys()])
-      if (!Object.hasOwn((ground ?? {}) as object, id)) {
+      if (!id.startsWith(SMALL) && !Object.hasOwn((ground ?? {}) as object, id)) {
         physics.remove(id);
         this.looks.delete(id);
         this.moved.delete(id);
@@ -218,10 +226,37 @@ export class ThingPhysics {
       }
     }
     for (const [id, b] of physics.bodies) if (b.awake && b.im) this.moved.add(id);
+    this.takeDown();
     if (moves) this.version++;
     this.comeAcross(items, around);
     // While furniture is on its way, so is what stands on it.
     this.ripe = !moving.length && !this.grip && (!physics.awake || this.time > LONGEST_S);
+  }
+
+  /** The small things about: as they stand, or as they stood before something stirred them. */
+  private onFurniture(around: () => Around): LooseThing[] {
+    const now = (this.around?.small ?? around().small)?.() ?? [];
+    return this.bare.size ? [...now.filter((t) => !this.bare.has(t.small!.piece)), ...[...this.bare.values()].flat()] : [...now];
+  }
+  /** A piece with something on it that moves is drawn without all that is on it, which is drawn by itself meanwhile. */
+  private takeDown(): void {
+    let more = false;
+    for (const id of this.moved) {
+      const home = this.looks.get(id)?.small;
+      if (!home || this.bare.has(home.piece)) continue;
+      const all = (this.around?.small?.() ?? []).filter((t) => t.small!.piece === home.piece);
+      this.bare.set(
+        home.piece,
+        all.map((t) => this.looks.get(t.id) ?? t),
+      );
+      more = true;
+    }
+    if (more) this.tell();
+  }
+  private tell(): void {
+    const { place, room } = this.from;
+    const pieces = new Map([...this.bare].map(([piece, all]) => [piece, all.map((t) => t.small!.bit)]));
+    setStirred(this.game.world, room === null ? null : { place, room, pieces });
   }
 
   /** Out of a hand: it starts where that was. */
@@ -319,6 +354,7 @@ export class ThingPhysics {
       const jolt = Math.hypot(m.vx - was.vx, m.vz - was.vz) > (m.steady ? JOLT_HELD : JOLT);
       const near = { x: m.x, z: m.z, turn: m.turn, w: w + 0.1, d: d + 0.1 };
       for (const t of items) {
+        if (t.small && t.small.piece !== key) continue;
         if (this.moved.has(t.id) || !over(near, t.x - room.mid.x, t.z - room.mid.z)) continue;
         if (t.on ? !jolt : Math.hypot(m.vx, m.vz) < 0.05) continue;
         this.begin(items, around, t);
@@ -405,6 +441,8 @@ export class ThingPhysics {
     }
   }
   private weight(id: string): number {
+    const home = id.startsWith(SMALL) ? this.looks.get(id)?.small : undefined;
+    if (home) return smallWeight(this.game, home);
     const pile = groundPiles(this.game).find((p) => p.id === id);
     return pile ? pileWeight(this.game, pile) : Infinity;
   }
@@ -451,6 +489,7 @@ export class ThingPhysics {
     const { from, physics } = this;
     for (const t of items) {
       if (this.looks.has(t.id) || Math.hypot(t.x - first.x, t.z - first.z) > NEAR_M) continue;
+      this.looks.set(t.id, t);
       const { shapes, bounce } = solidityOf(t.parts);
       const rules = physicsRulesOf(this.game);
       physics.add({
@@ -462,7 +501,6 @@ export class ThingPhysics {
         asleep: true,
         ...this.poseOf(t, from),
       });
-      this.looks.set(t.id, t);
     }
   }
   private poseOf(t: LooseThing, from: { x: number; y: number; z: number }): Pose {
@@ -491,6 +529,7 @@ export class ThingPhysics {
   showing(list: readonly LooseThing[]): readonly LooseThing[] {
     const { physics, from } = this;
     if (!physics || !this.moved.size) return list;
+    if (this.bare.size) list = this.withSmall(list);
     if (this.shown?.version === this.version && this.shown.list === list) return this.shown.out;
     const last = new Map(this.shown?.out.map((t) => [t.id, t]));
     const out = list.map((t) => {
@@ -508,6 +547,13 @@ export class ThingPhysics {
     return out;
   }
 
+  private joined: { list: readonly LooseThing[]; n: number; out: readonly LooseThing[] } | null = null;
+  private withSmall(list: readonly LooseThing[]): readonly LooseThing[] {
+    if (this.joined?.list !== list || this.joined.n !== this.bare.size)
+      this.joined = { list, n: this.bare.size, out: [...list, ...[...this.bare.values()].flat()] };
+    return this.joined.out;
+  }
+
   /** Tell the game where everything has come to rest. What is still moving gets there at once. */
   settle(): void {
     const { physics, from, around } = this;
@@ -516,21 +562,58 @@ export class ThingPhysics {
     me?.put({ x: 1e4, y: 0, z: 0, q: [0, 0, 0, 1] });
     for (let i = 0; i < 240 && physics.awake; i++) physics.step(1 / 60);
     const rests: RestingThing[] = [];
+    const off: Loosened[] = [];
     const piles = new Map(groundPiles(this.game).map((p) => [p.id, p]));
     for (const id of this.moved) {
       const b = physics.bodies.get(id);
       if (!b) continue;
       const pose = b.pose();
+      const look = this.looks.get(id);
+      // Nudged, and still where it belongs: it is part of the furniture again.
+      if (look?.small && this.asItWas(look, pose)) continue;
       let [x, z] = [from.x + pose.x, from.z + pose.z];
       if (!from.room && around) ({ x, z } = around.free(x, z));
       // On furniture it goes along with it; lying in a heap it doesn't.
       const up = !!around?.surfaces.some((s) => over(s, x, z) && Math.abs(b.y + from.y - s.y) < 0.6 && b.y + from.y > s.y - 0.02);
       // Counted from the floor of its room, or from the ground if the game doesn't know it is in one.
       const y = piles.get(id)?.room === null ? pose.y + from.y - (around?.ground(x, z) ?? 0) : pose.y;
-      rests.push({ id, x, z, y, tilt: pose.q, ...(up ? { up: true as const } : {}) });
+      const rest = { x, z, y, tilt: pose.q, ...(up ? { up: true as const } : {}) };
+      if (look?.small) off.push({ ...rest, home: look.small, look: lookOf(look.parts) });
+      else rests.push({ id, ...rest });
     }
     this.stop();
     restThings(this.game, rests);
+    if (off.length) loosen(this.game, off);
+    // None of this has just left anybody's hands.
+    this.seen = this.game.world.flags.groundItems ?? null;
+  }
+  private asItWas(t: LooseThing, pose: Pose): boolean {
+    const was = this.poseOf(t, this.from);
+    const turned = Math.abs(was.q[0] * pose.q[0] + was.q[1] * pose.q[1] + was.q[2] * pose.q[2] + was.q[3] * pose.q[3]);
+    return Math.hypot(was.x - pose.x, was.y - pose.y, was.z - pose.z) < 0.012 && turned > 0.9995;
+  }
+  /** One that is still on its furniture, or has just come off it, as it is at this moment: to be taken in hand. */
+  lifts(id: string): Loosened | null {
+    const look = this.looks.get(id);
+    const b = this.physics?.bodies.get(id);
+    if (!look?.small || !b) return null;
+    const pose = b.pose();
+    const loose = { home: look.small, look: lookOf(look.parts), x: this.from.x + pose.x, z: this.from.z + pose.z, y: pose.y, tilt: pose.q };
+    this.physics!.remove(id);
+    this.looks.delete(id);
+    this.moved.delete(id);
+    const rest = this.bare.get(look.small.piece);
+    if (rest) {
+      this.bare.set(
+        look.small.piece,
+        rest.filter((t) => t.id !== id),
+      );
+      this.joined = null;
+      this.tell();
+    }
+    if (this.grip?.id === id) this.grip = null;
+    this.version++;
+    return loose;
   }
   /** Whatever moves is forgotten, and lies where the game has it. */
   stop(): void {
@@ -543,6 +626,9 @@ export class ThingPhysics {
     this.clear = 0;
     this.looks.clear();
     this.moved.clear();
+    if (this.bare.size) setStirred(this.game.world, null);
+    this.bare.clear();
+    this.joined = null;
     this.version++;
   }
 }

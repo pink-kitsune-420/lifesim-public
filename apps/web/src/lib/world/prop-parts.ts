@@ -100,6 +100,8 @@ export interface PropPart {
   yaw?: number;
   /** What it is made of, where that shows. */
   finish?: WallFinish;
+  /** It is part of a small thing that somebody could take away: which one, like `mug.2` for the second mug of this piece. See `small-parts.ts`. */
+  bit?: string;
   /** The piece of furniture it is a part of, in a building that is drawn with all that stands in it. One of these for each piece. */
   of?: PieceOf;
   /** Lies flat on an outside wall, a few centimetres thick: only its outer face is worth drawing. For houses further off. */
@@ -135,6 +137,8 @@ export interface PropPart {
 /** One piece of furniture in a building: what it is, and where somebody put it. */
 export interface PieceOf {
   readonly name: string;
+  /** What it is called among the pieces of its room: see `RoomPiece`. */
+  key?: string;
   readonly room?: string;
   /** Quarter turns. */
   readonly turns?: number;
@@ -345,6 +349,8 @@ export const box = (x: number, y: number, z: number, w: number, h: number, d: nu
   c,
   ...(glow ? { glow } : {}),
 });
+/** These parts are one small thing that can be taken away by itself: a name of `SMALL_KINDS`, a dot and a number. */
+export const bit = (name: string, ...parts: PropPart[]): PropPart[] => parts.map((p) => ({ ...p, bit: name }));
 /** Marks the board a building's name is written on. */
 export const asBoard = (p: PropPart): PropPart => ({ ...p, board: true });
 /** The board of a building with a name, whatever built it. */
@@ -381,13 +387,17 @@ function legs(w: number, d: number, h: number, c: string, t = 0.06): PropPart[] 
 
 const BOOKS = ['#b5524a', '#4f7ea8', '#d6a84d', '#5d8a66', '#7a5c94', '#c9bda8'];
 
-function shelfRow(w: number, y: number, z: number, maxH: number, rnd: () => number, colors = BOOKS): PropPart[] {
+function shelfRow(w: number, y: number, z: number, maxH: number, rnd: () => number, colors = BOOKS, each = 'book', row = 0): PropPart[] {
   const out: PropPart[] = [];
   let x = -w / 2;
   while (x < w / 2 - 0.08) {
     const bw = 0.07 + rnd() * 0.1;
     if (x + bw > w / 2) break;
-    if (rnd() > 0.12) out.push(box(x + bw / 2, y, z, bw * 0.92, maxH * (0.62 + rnd() * 0.34), 0.2, colors[Math.floor(rnd() * colors.length)]!));
+    if (rnd() > 0.12)
+      out.push({
+        ...box(x + bw / 2, y, z, bw * 0.92, maxH * (0.62 + rnd() * 0.34), 0.2, colors[Math.floor(rnd() * colors.length)]!),
+        bit: `${each}.${row * 100 + out.length + 1}`,
+      });
     x += bw;
   }
   return out;
@@ -560,6 +570,8 @@ export interface ThrowPillowSpec {
   propW: number;
   propD: number;
   storey?: number;
+  /** The piece it lies on. */
+  at?: { room: string; key?: string };
 }
 
 /** Pure dynamic throw-pillow placement: slides away on sofas or sets aside beside armchairs while occupied. */
@@ -684,7 +696,7 @@ export function buildProp(
       if (!opts?.omitPillow) {
         const px = kind === 'sofa' ? -inner / 2 + 0.18 : -inner / 2 + 0.16;
         const pz = kind === 'sofa' ? -d / 2 + 0.36 : -d / 2 + 0.34;
-        parts.push(box(px, 0.47, pz, 0.32, 0.28, 0.12, accent));
+        parts.push(...bit('cushion.1', box(px, 0.47, pz, 0.32, 0.28, 0.12, accent)));
       }
       return parts;
     }
@@ -695,9 +707,9 @@ export function buildProp(
         box(0, 0.26, 0.04, w - 0.08, 0.22, d - 0.14, LINEN),
         box(0, 0.47, d * 0.14, w - 0.03, 0.09, d * 0.68, fabric),
         box(0, 0.5, -d * 0.18, w - 0.03, 0.075, 0.22, shade(fabric, 0.35)),
-        box(-w * 0.23, 0.48, -d / 2 + 0.36, w * 0.4, 0.13, 0.38, '#ffffff'),
-        box(w * 0.23, 0.48, -d / 2 + 0.36, w * 0.4, 0.13, 0.38, '#ffffff'),
-        box(0, 0.5, -d / 2 + 0.55, 0.4, 0.16, 0.16, accent),
+        ...bit('pillow.1', box(-w * 0.23, 0.48, -d / 2 + 0.36, w * 0.4, 0.13, 0.38, '#ffffff')),
+        ...bit('pillow.2', box(w * 0.23, 0.48, -d / 2 + 0.36, w * 0.4, 0.13, 0.38, '#ffffff')),
+        ...bit('cushion.1', box(0, 0.5, -d / 2 + 0.64, 0.4, 0.16, 0.16, accent)),
       ];
     case 'plant': {
       const m = Math.min(w, d);
@@ -707,8 +719,8 @@ export function buildProp(
       return [
         ...legs(w, d, 0.36, woodDark),
         box(0, 0.36, 0, w, 0.06, d, wood),
-        box(-w * 0.36, 0.42, 0, 0.24, 0.04, 0.19, '#4f7ea8'),
-        cyl(w * 0.4, 0.42, 0.02, 0.09, 0.1, trim),
+        ...bit('book.1', box(-w * 0.36, 0.42, 0, 0.24, 0.04, 0.19, '#4f7ea8')),
+        ...bit('mug.1', cyl(w * 0.4, 0.42, 0.02, 0.09, 0.1, trim)),
       ];
     case 'tv':
       return [
@@ -728,7 +740,7 @@ export function buildProp(
       for (let i = 0; i < 5; i++) {
         const y = 0.06 + i * 0.48;
         parts.push(box(0, y - 0.04, 0, w, 0.04, d, wood));
-        if (i < 4) parts.push(...shelfRow(w - 0.16, y, 0, 0.4, rnd));
+        if (i < 4) parts.push(...shelfRow(w - 0.16, y, 0, 0.4, rnd, BOOKS, 'book', i));
       }
       return parts;
     }
@@ -738,7 +750,7 @@ export function buildProp(
       for (let i = 0; i < 3; i++) {
         const y = 0.16 + i * 0.47;
         parts.push(box(0, y - 0.03, 0, w, 0.03, d, METAL));
-        const goods = shelfRow(w - 0.08, y, d * 0.24, 0.36, rnd, ['#e2725b', '#f2c14e', '#5fa8a0', '#8fb8de', '#f4efe6', '#9a6fb0']);
+        const goods = shelfRow(w - 0.08, y, d * 0.24, 0.36, rnd, ['#e2725b', '#f2c14e', '#5fa8a0', '#8fb8de', '#f4efe6', '#9a6fb0'], 'goods', i);
         parts.push(...(ratio < 0.99 ? goods.filter(() => rnd() < Math.max(0.05, ratio)) : goods));
       }
       parts.push(box(0, 1.54, 0, w, 0.12, 0.08, accent));
@@ -752,11 +764,14 @@ export function buildProp(
         box(0, 0.7, 0, w, 0.05, d, wood),
         box(w / 2 - 0.24, 0.12, 0, 0.4, 0.58, d - 0.08, shade(wood, -0.08)),
         box(w / 2 - 0.24, 0.42, d / 2 - 0.03, 0.14, 0.03, 0.03, METAL),
-        box(-0.12, 0.75, -d * 0.2, 0.18, 0.08, 0.14, DARK),
-        box(-0.12, 0.8, -d * 0.22, 0.54, 0.34, 0.035, '#1c222c'),
-        box(-0.12, 0.825, -d * 0.2, 0.49, 0.29, 0.01, '#86c5da', true),
-        box(-0.12, 0.75, d * 0.18, 0.42, 0.02, 0.15, '#d5dbe2'),
-        cyl(w / 2 - 0.16, 0.75, -d * 0.2, 0.1, 0.12, accent),
+        ...bit(
+          'screen.1',
+          box(-0.12, 0.75, -d * 0.2, 0.18, 0.08, 0.14, DARK),
+          box(-0.12, 0.8, -d * 0.22, 0.54, 0.34, 0.035, '#1c222c'),
+          box(-0.12, 0.825, -d * 0.2, 0.49, 0.29, 0.01, '#86c5da', true),
+        ),
+        ...bit('keyboard.1', box(-0.12, 0.75, d * 0.18, 0.42, 0.02, 0.15, '#d5dbe2')),
+        ...bit('mug.1', cyl(w / 2 - 0.16, 0.75, -d * 0.2, 0.1, 0.12, accent)),
       ];
     case 'chair':
       return [...legs(w, d, 0.44, woodDark, 0.045), box(0, 0.42, 0, w, 0.06, d, fabric), box(0, 0.48, -d / 2 + 0.03, w, 0.46, 0.05, wood)];
@@ -768,8 +783,8 @@ export function buildProp(
         cyl(0, 0.04, 0, 0.08, 0.68, DARK),
         cyl(0, 0.71, 0, Math.min(w, d), 0.045, wood),
         // At the edges, where people sit: the middle is free for whatever is put there.
-        cyl(-0.27, 0.755, 0.06, 0.08, 0.09, trim),
-        cyl(0.27, 0.755, -0.05, 0.13, 0.02, trim),
+        ...bit('mug.1', cyl(-0.27, 0.755, 0.06, 0.08, 0.09, trim)),
+        ...bit('plate.1', cyl(0.27, 0.755, -0.05, 0.13, 0.02, trim)),
       ];
     case 'long-table':
       return [...legs(w, d, 0.7, woodDark, 0.07), box(0, 0.62, 0, w - 0.16, 0.08, d - 0.16, woodDark), box(0, 0.7, 0, w, 0.05, d, wood)];
@@ -794,6 +809,7 @@ export function buildProp(
         for (let c = 0; c < 8; c++)
           if ((r + c) % 2) parts.push(box((c - 3.5) * cell, 0.74, (r - 3.5) * cell, cell, 0.008, cell, '#3b2a20'));
           else parts.push(box((c - 3.5) * cell, 0.74, (r - 3.5) * cell, cell, 0.008, cell, '#f1e6d0'));
+      let men = 0;
       for (const [c, r, dark] of [
         [1, 0, 1],
         [3, 0, 1],
@@ -804,7 +820,7 @@ export function buildProp(
         [5, 7, 0],
         [3, 7, 0],
       ] as const)
-        parts.push(cyl((c - 3.5) * cell, 0.748, (r - 3.5) * cell, cell * 0.6, 0.1, dark ? '#4a3528' : '#fbf6ea', 0.55));
+        parts.push(...bit(`chessman.${++men}`, cyl((c - 3.5) * cell, 0.748, (r - 3.5) * cell, cell * 0.6, 0.1, dark ? '#4a3528' : '#fbf6ea', 0.55)));
       return parts;
     }
     case 'card-table':
@@ -812,11 +828,11 @@ export function buildProp(
         ...legs(w, d, 0.68, woodDark),
         box(0, 0.68, 0, w, 0.07, d, woodDark),
         box(0, 0.75, 0, w - 0.12, 0.012, d - 0.12, '#2f7a52'),
-        box(-0.12, 0.762, 0.05, 0.08, 0.008, 0.12, '#ffffff'),
-        box(-0.02, 0.762, 0.05, 0.08, 0.008, 0.12, '#ffffff'),
-        box(0.14, 0.762, -0.06, 0.08, 0.03, 0.12, '#b5413f'),
-        cyl(0.28, 0.762, 0.12, 0.06, 0.05, '#e0b34c'),
-        cyl(-0.28, 0.762, -0.12, 0.06, 0.07, '#4f7ea8'),
+        ...bit('cards.1', box(-0.12, 0.762, 0.05, 0.08, 0.008, 0.12, '#ffffff')),
+        ...bit('cards.2', box(-0.02, 0.762, 0.05, 0.08, 0.008, 0.12, '#ffffff')),
+        ...bit('cards.3', box(0.14, 0.762, -0.06, 0.08, 0.03, 0.12, '#b5413f')),
+        ...bit('chips.1', cyl(0.28, 0.762, 0.12, 0.06, 0.05, '#e0b34c')),
+        ...bit('chips.2', cyl(-0.28, 0.762, -0.12, 0.06, 0.07, '#4f7ea8')),
       ];
     case 'kitchen-unit': {
       const n = Math.max(1, Math.round(w / 0.55));
@@ -826,7 +842,10 @@ export function buildProp(
         parts.push(box(x, 0.13, d / 2, w / n - 0.05, 0.68, 0.02, shade(accent, 0.12)));
         parts.push(box(x, 0.7, d / 2 + 0.02, 0.16, 0.025, 0.02, METAL));
       }
-      parts.push(cyl(-w * 0.3, 0.91, -d * 0.1, 0.14, 0.2, '#c9694f'), cyl(-w * 0.3 + 0.2, 0.91, -d * 0.14, 0.12, 0.16, trim));
+      parts.push(
+        ...bit('jar.1', cyl(-w * 0.3, 0.91, -d * 0.1, 0.14, 0.2, '#c9694f')),
+        ...bit('jar.2', cyl(-w * 0.3 + 0.2, 0.91, -d * 0.14, 0.12, 0.16, trim)),
+      );
       return parts;
     }
     case 'stove': {
@@ -851,7 +870,7 @@ export function buildProp(
             [1, 1],
           ] as const
         ).map(([a, b]) => cyl(a * w * 0.23, 0.92, b * d * 0.22, 0.17, 0.02, '#515b68')),
-        cyl(-w * 0.23, 0.94, d * 0.2, 0.2, 0.13, '#c9553f'),
+        ...bit('pot.1', cyl(-w * 0.23, 0.94, d * 0.2, 0.2, 0.13, '#c9553f')),
         box(0, 1.62, -d * 0.18, w, 0.12, d * 0.6, METAL),
         box(0, 1.74, -d * 0.3, w * 0.4, 0.7, d * 0.32, shade(METAL, 0.15)),
         ...(!ov
@@ -919,15 +938,22 @@ export function buildProp(
       parts.push(box(0, 0.96, 0.02, w + 0.06, 0.06, d + 0.06, bar ? shade(wood, -0.1) : STONE));
       if (bar) {
         for (let i = 0; i < 4; i++)
-          parts.push(cyl(-w * 0.32 + i * 0.13, 1.02, -d * 0.16, 0.075, 0.26, ['#3f7a4c', '#a8642f', '#c9a94d', '#7a3b3b'][i]!, 0.6));
+          parts.push(
+            ...bit(`bottle.${i + 1}`, cyl(-w * 0.32 + i * 0.13, 1.02, -d * 0.16, 0.075, 0.26, ['#3f7a4c', '#a8642f', '#c9a94d', '#7a3b3b'][i]!, 0.6)),
+          );
         parts.push(box(w * 0.18, 1.02, 0, 0.34, 0.06, 0.16, DARK));
         for (const k of [-0.1, 0, 0.1]) parts.push(cyl(w * 0.18 + k, 1.08, 0, 0.035, 0.24, '#d8b45c'));
       } else if (kind === 'cafe-counter') {
         parts.push(box(-w * 0.3, 1.02, -0.04, 0.5, 0.36, 0.34, '#b9c3cd'), box(-w * 0.3, 1.38, -0.04, 0.54, 0.04, 0.38, DARK));
-        parts.push(box(-w * 0.3, 1.08, 0.14, 0.4, 0.14, 0.02, DARK), cyl(-w * 0.3, 1.02, 0.18, 0.08, 0.08, '#ffffff'));
+        parts.push(box(-w * 0.3, 1.08, 0.14, 0.4, 0.14, 0.02, DARK), ...bit('mug.1', cyl(-w * 0.3, 1.02, 0.18, 0.08, 0.08, '#ffffff')));
         parts.push(box(w * 0.22, 1.02, 0, 0.66, 0.02, 0.34, wood));
         for (const k of [-0.2, 0, 0.2])
-          parts.push(ball(w * 0.22 + k, 1.04, 0.02, 0.15, ['#c98a4b', '#e2b36f', '#8a4e35'][Math.round(k * 5 + 1)]!, 0.7));
+          parts.push(
+            ...bit(
+              `pastry.${Math.round(k * 5 + 2)}`,
+              ball(w * 0.22 + k, 1.04, 0.02, 0.15, ['#c98a4b', '#e2b36f', '#8a4e35'][Math.round(k * 5 + 1)]!, 0.7),
+            ),
+          );
       } else {
         parts.push(box(w * 0.24, 1.02, 0, 0.34, 0.14, 0.3, DARK), box(w * 0.24, 1.16, -0.05, 0.32, 0.22, 0.04, '#86c5da', true));
       }
@@ -991,7 +1017,7 @@ export function buildProp(
         box(0, 0.78, 0, w + 0.04, 0.05, d + 0.03, '#ffffff'),
         cyl(0, 0.83, 0.02, Math.min(0.42, d * 0.8), 0.08, '#f4f7f9', 1.2),
         cyl(0, 0.83, -d * 0.36, 0.035, 0.22, METAL),
-        cyl(w * 0.36, 0.83, 0, 0.07, 0.15, accent),
+        ...bit('bottle.1', cyl(w * 0.36, 0.83, 0, 0.07, 0.15, accent)),
         cyl(-0.08, 0.18, -d / 2 + 0.03, 0.028, 0.48, '#3b82b8'),
         cyl(0.08, 0.18, -d / 2 + 0.03, 0.028, 0.48, '#c94e3b'),
         cyl(0, 0.24, -d / 2 + 0.04, 0.048, 0.42, '#6d747a'),
@@ -1004,10 +1030,13 @@ export function buildProp(
         for (let i = 0; i < 4; i++) {
           const x = -w / 2 + (i + 0.75) * (w / 4.5);
           parts.push(
-            box(x, y + 0.05, 0.03, 0.05, 0.15 - r * 0.02, 0.18, '#1f242c'),
-            box(x + 0.13, y + 0.05, 0.03, 0.05, 0.15 - r * 0.02, 0.18, '#1f242c'),
+            ...bit(
+              `dumbbell.${r * 4 + i + 1}`,
+              box(x, y + 0.05, 0.03, 0.05, 0.15 - r * 0.02, 0.18, '#1f242c'),
+              box(x + 0.13, y + 0.05, 0.03, 0.05, 0.15 - r * 0.02, 0.18, '#1f242c'),
+              box(x + 0.065, y + 0.1, 0.03, 0.09, 0.03, 0.03, METAL),
+            ),
           );
-          parts.push(box(x + 0.065, y + 0.1, 0.03, 0.09, 0.03, 0.03, METAL));
         }
       }
       return parts;
@@ -1089,7 +1118,7 @@ export function buildProp(
       return [
         box(-w * 0.22, 0, 0, w * 0.48, 0.5, d * 0.9, '#b98a55'),
         box(w * 0.26, 0, 0.04, w * 0.42, 0.42, d * 0.8, '#a97b48'),
-        box(-w * 0.12, 0.5, -0.02, w * 0.42, 0.4, d * 0.72, '#c59a66'),
+        ...bit('box.1', box(-w * 0.12, 0.5, -0.02, w * 0.42, 0.4, d * 0.72, '#c59a66')),
         box(-w * 0.22, 0.22, d * 0.45, w * 0.48, 0.05, 0.012, '#8f673b'),
         box(w * 0.26, 0.18, d * 0.44, w * 0.42, 0.05, 0.012, '#8f673b'),
       ];
@@ -1173,8 +1202,7 @@ export function buildProp(
         box(0, 0, 0, w, 0.5, d, wood),
         box(0, 0.27, d / 2, w - 0.07, 0.18, 0.02, shade(wood, 0.15)),
         box(0, 0.05, d / 2, w - 0.07, 0.18, 0.02, shade(wood, 0.15)),
-        cyl(0.11, 0.5, -0.07, 0.1, 0.16, accent),
-        cyl(0.11, 0.64, -0.07, 0.21, 0.17, '#fbe3ae', 0.65, true),
+        ...bit('lamp.1', cyl(0.11, 0.5, -0.07, 0.1, 0.16, accent), cyl(0.11, 0.64, -0.07, 0.21, 0.17, '#fbe3ae', 0.65, true)),
       ];
     case 'wardrobe':
       return [
@@ -1362,9 +1390,9 @@ export function buildProp(
         box(0, 0, cd * 0.12, cw - 0.14, 0.86, cd * 0.56, wood),
         box(0, 0.86, cd * 0.12, cw - 0.04, 0.07, cd * 0.64, woodDark),
         // Goods crates
-        box(-cw * 0.28, 0.93, cd * 0.12, 0.46, 0.28, 0.38, '#c29b61'),
-        box(cw * 0.02, 0.93, cd * 0.1, 0.44, 0.22, 0.36, '#d97706'),
-        box(cw * 0.3, 0.93, cd * 0.14, 0.4, 0.3, 0.34, '#65a30d'),
+        ...bit('box.1', box(-cw * 0.28, 0.93, cd * 0.12, 0.46, 0.28, 0.38, '#c29b61')),
+        ...bit('box.2', box(cw * 0.02, 0.93, cd * 0.1, 0.44, 0.22, 0.36, '#d97706')),
+        ...bit('box.3', box(cw * 0.3, 0.93, cd * 0.14, 0.4, 0.3, 0.34, '#65a30d')),
         // Striped faction-tinted awning
         box(0, 2.22, 0, cw + 0.24, 0.12, cd + 0.36, canopyMain),
         box(-cw * 0.28, 2.29, 0, cw * 0.22, 0.04, cd + 0.38, canopyTrim),

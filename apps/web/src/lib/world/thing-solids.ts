@@ -34,7 +34,6 @@ export function solidityOf(parts: readonly PropPart[]): Solidity {
     y0 = Math.min(y0, p.y - (lx || lz ? fat : 0));
     y1 = Math.max(y1, p.y + p.h + (lx || lz ? fat : 0));
   }
-  const size = (v: number) => Math.max(0.012, v);
   const [w, h, d] = [size(x1 - x0), size(y1 - y0), size(z1 - z0)];
   const at = { x: (x0 + x1) / 2, y: y0, z: (z0 + z1) / 2 };
   const bulk = (p: PropPart) => p.w * p.d * (p.s === 'limb' ? Math.hypot(p.h, ...(p.lean ?? [0, 0])) : p.h);
@@ -52,6 +51,7 @@ export function solidityOf(parts: readonly PropPart[]): Solidity {
   return is;
 }
 
+const size = (v: number) => Math.max(0.012, v);
 /** Everything in a pile together, in kilograms. */
 export const pileWeight = (game: Game, p: Pick<GroundPile, 'items'>): number =>
   Math.max(
@@ -69,7 +69,9 @@ export function pieceSolid(game: Game, place: string, p: StandingPiece, top: Sur
   const high = top ? Math.max(0.05, top.y - floorY - (p.y ?? 0)) : p.h;
   const box = (x: number, y: number, z: number, w: number, h: number, d: number): Shape => ({ kind: 'box', x, y, z, w, h, d });
   let shapes: Shape[];
-  if (HOLLOW.has(shape) || (shape === 'design' && top)) {
+  // Things stand between its boards, and not in a block of wood.
+  if (p.boards) shapes = p.boards.map((b) => ({ kind: 'box', x: b.x, y: b.y, z: b.z, w: size(b.w), h: size(b.h), d: size(b.d) }));
+  else if (HOLLOW.has(shape) || (shape === 'design' && top)) {
     const leg = 0.05;
     const [lx, lz] = [p.w / 2 - leg, p.d / 2 - leg];
     shapes = [box(0, high - 0.04, 0, p.w, 0.04, p.d), ...[-1, 1].flatMap((i) => [-1, 1].map((k) => box(i * lx, 0, k * lz, leg, high - 0.04, leg)))];

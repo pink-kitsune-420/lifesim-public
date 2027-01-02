@@ -423,6 +423,11 @@ writes these for you: **Export… → LifeSim pack** gives a file you can share 
 - **Things in hand**: `takeInHand(game, item | null)` and `inHandOf(game)` say what somebody holds, which stays in their inventory. `takeUp(game, pile)`
   and `layDown(game, item, at)` go between the ground and the hands, and `throwSpeed(game, kg)` is how hard somebody can throw. The actions
   `core-life.hold`, `core-life.stow` and `core-life.throw` do the same in words.
+- **Small things on furniture** are parts of its drawing with a name: in `apps/web`, wrap them in `bit('mug.1', …)` (`prop-parts.ts`), each one once per
+  piece. The word before the dot is the kind, and the item `small.<kind>` is what it becomes when somebody takes it, so a new kind needs an item
+  (`SMALL_KINDS` lists those there are; an unknown one becomes `small.thing`). Draw it standing on something and clear of its neighbours, or it jumps when it is
+  touched: `small-things.test.ts` checks that, and lists small parts nobody has named. In the game, `loosen(game, things)` takes them off and
+  `smallGone(world, place, room)` says what is missing, by piece. Nothing is saved for what nobody has moved.
 - **Materials** change with the world for a design with `"matchWorld": true`: `worlds` says what each becomes, by world kit.
 - `furnitureStarters[]` adds starting points to the builder: `id`, `label`, `words` (what people might call it) and `design`.
 - A piece stands at its real size. Where there is no floor for it, the furnish screen says how much it needs.

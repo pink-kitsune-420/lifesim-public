@@ -25,6 +25,7 @@ import { findPuddles, type Puddle } from './puddles';
 import { fruited, plantPatch, speck, type Left } from './plants';
 import { growing, hashed, shedsAt, lookKey, lookOf, seasonalGround, seasonalParts, type Look } from './seasonal';
 import { AFLOAT, depthOf, stopsIn, type GoingBy } from './in-water';
+import { cleared, goneNow } from './small-parts';
 import { furnishWater, type SeaKind } from './sea-floor';
 import { fishingBoat } from './boat-parts';
 import { brokenParts } from './broken-things';
@@ -4980,7 +4981,7 @@ export class OpenWorld implements ChunkStreamer {
       if (!key) return plain();
       const known = this.ownBuilt.get(o.id);
       if (known?.key === key && known.plain === plain) return known.made;
-      const made = plain(belongings(place, o.blueprint?.kit === 'modern' ? null : o.blueprint?.kit));
+      const made = cleared(plain(belongings(place, o.blueprint?.kit === 'modern' ? null : o.blueprint?.kit)), goneNow(this.world, place));
       this.ownBuilt.set(o.id, { key, plain, made });
       return made;
     };

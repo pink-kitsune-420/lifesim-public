@@ -1,5 +1,5 @@
 import type { PropEra } from './era-props';
-import { ball, box, cyl, shade, type PropKind, type PropPart } from './prop-parts';
+import { bit, ball, box, cyl, shade, type PropKind, type PropPart } from './prop-parts';
 
 // What stands in cellars, crypts, cells and tower rooms.
 
@@ -87,7 +87,7 @@ function bunk(w: number, d: number, era: PropEra): PropPart[] {
     box(0, 0.39, 0, w - 0.06, 0.12, d - 0.06, sheet),
     box(0, 0.5, d * 0.16, w - 0.02, 0.05, d * 0.62, cover),
     box(0, 0.54, d * 0.16 - d * 0.29, w - 0.02, 0.03, 0.16, shade(cover, 0.25)),
-    box(0, 0.5, -d / 2 + 0.24, w * 0.68, 0.1, 0.3, shade(sheet, 0.12)),
+    ...bit('pillow.1', box(0, 0.5, -d / 2 + 0.24, w * 0.68, 0.1, 0.3, shade(sheet, 0.12))),
   ];
 }
 function basin(w: number, d: number, era: PropEra): PropPart[] {
@@ -96,8 +96,11 @@ function basin(w: number, d: number, era: PropEra): PropPart[] {
       // A stool with a bowl of water on it
       ...[-1, 1].map((x) => box(x * (w / 2 - 0.06), 0, 0, 0.06, 0.5, d * 0.7, OAK_DARK)),
       box(0, 0.5, 0, w, 0.05, d, OAK),
-      cyl(0, 0.55, 0, d * 0.95, 0.12, era === 'industrial' ? '#dfe3e6' : '#8a6f55', 1.15),
-      cyl(0, 0.66, 0, d * 0.88, 0.015, '#7fa8bd'),
+      ...bit(
+        'bowl.1',
+        cyl(0, 0.55, 0, d * 0.95, 0.12, era === 'industrial' ? '#dfe3e6' : '#8a6f55', 1.15),
+        cyl(0, 0.66, 0, d * 0.88, 0.015, '#7fa8bd'),
+      ),
     ];
   const steel = era === 'arcane' ? '#8f86ad' : '#b4bfcc';
   return [
@@ -183,7 +186,7 @@ export function buildStoreyProp(kind: StoreyKind, w: number, d: number, era: Pro
       return [
         box(0, 0, 0, w, 0.3, d, shade(STONE, -0.08)),
         box(0, 0.3, 0, w - 0.08, 0.08, d - 0.08, '#cdae62'),
-        box(-w * 0.34, 0.38, 0, w * 0.2, 0.09, d * 0.7, '#b9a98a'),
+        ...bit('pillow.1', box(-w * 0.34, 0.38, 0, w * 0.2, 0.09, d * 0.7, '#b9a98a')),
       ];
   }
 }

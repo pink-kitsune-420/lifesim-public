@@ -34,7 +34,6 @@ import {
   awayPieces,
   collidersOf,
   pairsOf,
-  piecesOf,
   plainShape,
   standArrangement,
   standOwn,
@@ -782,9 +781,13 @@ export function furnishHouse(
       });
     }
 
+    const up = held.filter((p) => p.roomId === r.roomId);
+    const pairs = pairsOf<PlacedProp>([...placed, ...up], mid, labelOf, kit);
+    const keys = new Map(pairs.map(({ it, piece }) => [it, piece.key]));
     for (const p of placed) {
       const of = {
         name: p.name,
+        ...(keys.has(p) ? { key: keys.get(p) } : {}),
         room: r.roomId,
         turns: p.turns,
         ...(p.spin ? { spin: p.spin } : {}),
@@ -821,8 +824,7 @@ export function furnishHouse(
         yaw: Math.atan2(-fx, -fz),
       });
     }
-    const list = piecesOf([...placed, ...held.filter((p) => p.roomId === r.roomId)], mid, labelOf, kit);
-    standing.push(...[...list, ...awayPieces(away, labelOf)].map((p) => ({ ...p, roomId: r.roomId })));
+    standing.push(...[...pairs.map((q) => q.piece), ...awayPieces(away, labelOf)].map((p) => ({ ...p, roomId: r.roomId })));
   }
 
   return {

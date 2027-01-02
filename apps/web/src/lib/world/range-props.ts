@@ -1,4 +1,4 @@
-import { box, cyl, shade, type PropKind, type PropPart } from './prop-parts';
+import { bit, box, cyl, shade, type PropKind, type PropPart } from './prop-parts';
 
 // What stands on a firing range: figures printed on board, the bank of earth behind them, and the line they are shot from.
 
@@ -41,8 +41,8 @@ export function buildRangeProp(kind: RangeKind, w: number, d: number): PropPart[
       return [
         ...[-1, 1].map((s) => box(s * (w / 2 - 0.08), 0, 0, 0.07, 0.86, d * 0.8, POST)),
         box(0, 0.86, 0, w, 0.06, d, shade(POST, 0.18)),
-        box(-w * 0.26, 0.92, 0, 0.17, 0.07, 0.11, '#b5503c'),
-        box(w * 0.2, 0.92, 0.02, 0.26, 0.05, 0.16, '#4d6b53'),
+        ...bit('box.1', box(-w * 0.26, 0.92, 0, 0.17, 0.07, 0.11, '#b5503c')),
+        ...bit('box.2', box(w * 0.2, 0.92, 0.02, 0.26, 0.05, 0.16, '#4d6b53')),
       ];
     case 'range-flag':
       return [cyl(0, 0, 0, 0.07, 3.6, '#c9ccd0'), box(0.42, 2.95, 0, 0.78, 0.5, 0.03, '#d23f34')];

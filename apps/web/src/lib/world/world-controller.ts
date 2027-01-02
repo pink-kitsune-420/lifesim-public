@@ -95,6 +95,7 @@ import {
   pinTownPlan,
   roomFurniture,
   groundPiles,
+  loosen,
   leaveBoat,
   leaveMount,
   riddenBy,
@@ -146,6 +147,8 @@ import { planCarryPath, roomObstacles } from '../garment-route';
 import { buildRoomActivityStations, type ActivityStation } from './activity-stations';
 import { within, type Cell } from './cells';
 import { benchIn, benchOf, cellFor, cellsOf, heldLook, heldThings, stocksSpot, tableOf } from './held-here';
+import { lookOf, smallOn } from './small-parts';
+import { yawed } from './tilted';
 import { houseEntrySpot, type HouseRoomZone } from './house-furnish';
 import { bookOf } from './house-scene';
 import { CHUNK_METRES, OpenWorld, type OutdoorDoor } from './open-world';
@@ -155,7 +158,7 @@ import { roomForAct, type ActPlace } from './player-act';
 import { Residents } from './residents';
 import { floorKind, resolveRoomTemplateKind, roomTheme } from './room-themes';
 import { turnParts } from './prop-parts';
-import { BLOCKAGE, buildScenePlan, propColorsFor, standingIn, type PlacedProp, type ScenePlan } from './scene-plan';
+import { BLOCKAGE, buildScenePlan, planWithout, propColorsFor, standingIn, type PlacedProp, type ScenePlan } from './scene-plan';
 import { surfacesOf, tableGames } from './surfaces';
 import {
   cargoRideSpec,
@@ -958,7 +961,7 @@ export function buildInteriorZone(
     clampPosition,
   };
   const stations = buildRoomActivityStations(place, room, base, kit);
-  const plan = buildScenePlan({
+  const whole = buildScenePlan({
     kit,
     place,
     room,
@@ -978,6 +981,7 @@ export function buildInteriorZone(
     ...(traditionFits?.acceptedFits?.length ? { acceptedFits: traditionFits.acceptedFits } : {}),
     ...(traditionFits?.inclusive ? { inclusive: true } : {}),
   });
+  const plan = planWithout(whole, belongs?.gone?.(room.id));
   // From here on only what is really there is in the way.
   colliders.splice(0, colliders.length, ...plan.colliders);
   // At what people designed themselves, by what its parts are for.
@@ -4300,6 +4304,43 @@ export class WorldController {
     });
   }
   private pieces = 0;
+  private smallNow: { now: RoomNow; list: readonly LooseThing[] } | null = null;
+  /** The small things on the furniture of this room that nobody has touched yet. They are drawn as part of it. */
+  getSmallThings(): readonly LooseThing[] {
+    const now = this.getRoomNow();
+    if (!now) return [];
+    if (this.smallNow?.now !== now) this.smallNow = { now, list: now.standing.flatMap((p) => smallOn(this.game, now, p)) };
+    const draft = draftIn(this.game.world);
+    if (!draft?.lifted.size || draft.place !== now.place || draft.room !== now.room) return this.smallNow.list;
+    // On furniture that is being moved about, they are where that is.
+    return now.standing.flatMap((p) => {
+      const pose = draft.lifted.get(p.key);
+      return smallOn(this.game, now, pose ? { ...p, x: pose.x, z: pose.z, turn: pose.turn } : p, pose?.up);
+    });
+  }
+  /** Whatever there is to take hold of: what lies about, and what stands on the furniture. */
+  getThingsAbout(): readonly LooseThing[] {
+    const small = this.getSmallThings();
+    return small.length ? [...this.getLooseThings(), ...small] : this.getLooseThings();
+  }
+  /** One of them becomes a thing of its own, where it is at this moment. Returns it as it lies there now. Changes the game. */
+  loosen(t: LooseThing): LooseThing | null {
+    if (!t.small) return t;
+    const now = this.getRoomNow();
+    if (!now) return null;
+    const yaw = yawed(t.yawRad);
+    const from = this.outside.tumbling.lifts(t.id) ?? {
+      home: t.small,
+      look: lookOf(t.parts),
+      x: t.x,
+      y: t.y - now.mid.y,
+      z: t.z,
+      tilt: yaw,
+      up: true as const,
+    };
+    const [id] = loosen(this.game, [from]);
+    return (id && this.getLooseThings().find((q) => q.kind === 'item' && q.id === id)) || null;
+  }
 
   private modularSurfacesForRoom(room: HouseRoomZone): Surface[] {
     const bAt = this.outside.open.buildingAt((room.minX + room.maxX) / 2, (room.minZ + room.maxZ) / 2, room.floorY);
@@ -4791,7 +4832,7 @@ export class WorldController {
     let around: Around | null = null;
     return {
       around: () => (around ??= this.aroundThings()),
-      things: this.getLooseThings(),
+      things: this.getThingsAbout(),
       outside: this.outside.active,
       lift: this.might.lift,
       blocked: (x, y, z) => this.inWall(x, y, z),
@@ -4823,6 +4864,7 @@ export class WorldController {
     return {
       room: now && { id: now.room, place: now.place, mid: now.mid, w: now.w, d: now.d, inset: now.inset, standing: now.standing, built: now.built },
       surfaces: this.getSurfaces(),
+      small: () => this.getSmallThings(),
       ground: (x, z) => (this.outside.active ? open.groundAt(x, z) : 0),
       boxes: (x, z, r) => (this.outside.active ? open.boxesNear(x, z, r) : []),
       free: (x, z) => (this.outside.active ? open.nearestFree(x, z, 0.06) : this.zone.clampPosition(x, z, 0.06)),

@@ -9,6 +9,7 @@ import { transferStorageItem } from './carry';
 import { joined } from './grounds';
 import { MONEY, pay } from './ledger';
 import { currentRoomOf, roomsOfPlace } from './rooms';
+import { bringLook, carryLook, lookCarried, type SmallHome, type SmallLook } from './small-things';
 import { sewersFull } from './taps';
 import { inHandOf, takeInHand } from './things';
 
@@ -152,6 +153,9 @@ export interface GroundItem {
   y?: number;
   /** How it lies, if not upright: a turn in space as x, y, z, w. */
   tilt?: readonly [number, number, number, number];
+  /** It was part of some furniture: how it looks, and where it belongs. */
+  look?: SmallLook;
+  home?: SmallHome;
 }
 export interface GroundPile extends GroundItem {
   items: { id: Id; label: string; qty: number }[];
@@ -304,7 +308,10 @@ export function registerStreet(api: ModApi): void {
       const floor = pilesHere(g).filter((p) => !p.up && (p.x === undefined) === (at.x === undefined));
       // Where things fall and roll, each is a thing of its own, unless there are more than anybody can tell apart.
       const apart = !physicsRulesOf(g).still && floor.length < APART;
-      const near = floor.find((p) => p.x === undefined || (!apart && close(p, 0.8)));
+      // What looks like itself and nothing else doesn't go into a heap.
+      const near = lookCarried(g.world, ctx.actor.id, item)
+        ? undefined
+        : floor.find((p) => !p.look && (p.x === undefined || (!apart && close(p, 0.8))));
       if (!near && at.x !== undefined) {
         // Beside what lies there already, not inside it.
         const spot = { x: at.x, z: at.z! };
@@ -317,7 +324,8 @@ export function registerStreet(api: ModApi): void {
       // On an upper floor or a roof, as high up as they are themselves.
       const pos = worldPositionOf(g.world);
       const up = at.room === null && pos?.up && !pos.flying && !pos.loose && !pos.ride && !pos.tree ? pos.up : 0;
-      if (!near) g.emit('world.ground.add', { id, ...at, ...(up > 0 ? { y: round2(up) } : {}) });
+      const was = bringLook(g, ctx.actor.id, item);
+      if (!near) g.emit('world.ground.add', { id, ...at, ...(up > 0 ? { y: round2(up) } : {}), ...was });
       // The one they held, and not the next one out of the bag.
       if (inHandOf(g, ctx.actor.id) === item) takeInHand(g, null, ctx.actor.id);
       transferStorageItem(g, ctx.actor.id, 'person', `ground:${id}`, item);
@@ -342,7 +350,8 @@ export function registerStreet(api: ModApi): void {
       const found = pilesHere(g).find((p) => p.id === pile);
       const stack = found?.items.find((i) => i.id === item);
       if (!found || !stack) return;
-      transferStorageItem(g, ctx.actor.id, `ground:${pile}`, 'person', item, stack.qty);
+      if (!transferStorageItem(g, ctx.actor.id, `ground:${pile}`, 'person', item, stack.qty).ok) return;
+      carryLook(g, ctx.actor.id, found, item);
       if (found.items.length === 1) g.emit('world.ground.remove', { id: pile! });
       g.narrate(`You pick up the ${stack.label.toLowerCase()}.`, 'info');
     },

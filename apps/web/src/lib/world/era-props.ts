@@ -1,5 +1,5 @@
 import type { WorldKitId } from '@lifesim/bundled';
-import { shade, type PropColors, type PropKind, type PropPart } from './prop-parts';
+import { bit, shade, type PropColors, type PropKind, type PropPart } from './prop-parts';
 
 export type PropEra = 'primitive' | 'medieval' | 'industrial' | 'arcane' | 'modern' | 'scifi';
 
@@ -164,20 +164,22 @@ export function eraPropOverride(kind: PropKind, w: number, d: number, colors: Pr
         return [
           ...eraLegs(w, d, 0.68, '#5a3d24', 0.09),
           eraBox(0, 0.68, 0, w, 0.07, d, '#7a5433'),
-          eraBox(-w * 0.22, 0.75, -d * 0.1, 0.34, 0.04, 0.24, '#d9cdb8'),
-          eraBox(w * 0.22, 0.75, d * 0.08, 0.18, 0.05, 0.04, '#e5dcc8'),
-          eraCyl(w * 0.26, 0.75, -d * 0.18, 0.12, 0.13, clay),
+          ...bit('papers.1', eraBox(-w * 0.22, 0.75, -d * 0.1, 0.34, 0.04, 0.24, '#d9cdb8')),
+          ...bit('tool.1', eraBox(w * 0.22, 0.75, d * 0.08, 0.18, 0.05, 0.04, '#e5dcc8')),
+          ...bit('mug.1', eraCyl(w * 0.26, 0.75, -d * 0.18, 0.12, 0.13, clay)),
         ];
       }
       if (era === 'medieval') {
         return [
           ...eraLegs(w, d, 0.7, woodDark, 0.07),
           eraBox(0, 0.7, 0, w, 0.06, d, wood),
-          eraBox(-0.1, 0.76, 0.04, 0.42, 0.02, 0.28, '#f0e2be'),
-          eraCyl(w * 0.26, 0.76, -d * 0.18, 0.08, 0.08, iron),
-          eraCyl(w * 0.26, 0.84, -d * 0.18, 0.02, 0.18, '#f5efe0'),
-          eraCyl(-w * 0.3, 0.76, -d * 0.18, 0.08, 0.16, '#efe6d0'),
-          eraBall(-w * 0.3, 0.96, -d * 0.18, 0.065, '#f6b84c', 1.3, true),
+          ...bit('papers.1', eraBox(-0.1, 0.76, 0.04, 0.42, 0.02, 0.28, '#f0e2be')),
+          ...bit('jar.1', eraCyl(w * 0.26, 0.76, -d * 0.18, 0.08, 0.08, iron), eraCyl(w * 0.26, 0.84, -d * 0.18, 0.02, 0.18, '#f5efe0')),
+          ...bit(
+            'candle.1',
+            eraCyl(-w * 0.3, 0.76, -d * 0.18, 0.08, 0.16, '#efe6d0'),
+            eraBall(-w * 0.3, 0.96, -d * 0.18, 0.065, '#f6b84c', 1.3, true),
+          ),
         ];
       }
       if (era === 'industrial') {
@@ -187,24 +189,24 @@ export function eraPropOverride(kind: PropKind, w: number, d: number, colors: Pr
           eraBox(w / 2 - 0.24, 0.12, 0, 0.4, 0.58, d - 0.08, '#5a3c25'),
           eraBox(w / 2 - 0.24, 0.42, d / 2 - 0.03, 0.12, 0.03, 0.03, brass),
           // Open ledger book
-          eraBox(-0.12, 0.755, 0.06, 0.46, 0.04, 0.3, '#f3ebd6'),
-          eraBox(-0.12, 0.795, 0.06, 0.03, 0.012, 0.3, '#5c3c24'),
+          ...bit('book.1', eraBox(-0.12, 0.755, 0.06, 0.46, 0.04, 0.3, '#f3ebd6'), eraBox(-0.12, 0.795, 0.06, 0.03, 0.012, 0.3, '#5c3c24')),
           // Brass banker's lamp with emerald green shade
-          eraCyl(w * 0.26, 0.755, -d * 0.18, 0.14, 0.04, brass),
-          eraCyl(w * 0.26, 0.795, -d * 0.18, 0.035, 0.28, brass),
-          eraBox(w * 0.26, 1.04, -d * 0.15, 0.24, 0.1, 0.14, '#2d6a4f', true),
+          ...bit(
+            'lamp.1',
+            eraCyl(w * 0.26, 0.755, -d * 0.18, 0.14, 0.04, brass),
+            eraCyl(w * 0.26, 0.795, -d * 0.18, 0.035, 0.28, brass),
+            eraBox(w * 0.26, 1.04, -d * 0.15, 0.24, 0.1, 0.14, '#2d6a4f', true),
+          ),
           // Brass inkstand
-          eraCyl(-w * 0.32, 0.755, -d * 0.16, 0.09, 0.06, brass),
+          ...bit('jar.1', eraCyl(-w * 0.32, 0.755, -d * 0.16, 0.09, 0.06, brass)),
         ];
       }
       if (era === 'arcane') {
         return [
           ...eraLegs(w, d, 0.7, '#3f304f', 0.075),
           eraBox(0, 0.7, 0, w, 0.06, d, '#57436b'),
-          eraBox(-0.12, 0.76, 0.05, 0.42, 0.07, 0.3, '#6d28d9'),
-          eraBox(-0.12, 0.83, 0.05, 0.36, 0.015, 0.24, '#fef3c7'),
-          eraCyl(w * 0.26, 0.76, -d * 0.18, 0.1, 0.12, '#ca8a04'),
-          eraBall(w * 0.26, 0.94, -d * 0.18, 0.12, '#38bdf8', 1, true),
+          ...bit('book.1', eraBox(-0.12, 0.76, 0.05, 0.42, 0.07, 0.3, '#6d28d9'), eraBox(-0.12, 0.83, 0.05, 0.36, 0.015, 0.24, '#fef3c7')),
+          ...bit('ornament.1', eraCyl(w * 0.26, 0.76, -d * 0.18, 0.1, 0.12, '#ca8a04'), eraBall(w * 0.26, 0.94, -d * 0.18, 0.12, '#38bdf8', 1, true)),
         ];
       }
       // scifi
@@ -213,7 +215,7 @@ export function eraPropOverride(kind: PropKind, w: number, d: number, colors: Pr
         eraBox(0, 0.7, 0, w, 0.05, d, alloy),
         eraBox(0, 0.75, -d * 0.16, w * 0.62, 0.04, 0.18, '#475569'),
         eraBox(0, 0.86, -d * 0.16, w * 0.56, 0.3, 0.02, holo, true),
-        eraBox(-w * 0.28, 0.75, d * 0.16, 0.28, 0.015, 0.14, '#38bdf8', true),
+        ...bit('keyboard.1', eraBox(-w * 0.28, 0.75, d * 0.16, 0.28, 0.015, 0.14, '#38bdf8', true)),
       ];
     }
 
@@ -221,8 +223,7 @@ export function eraPropOverride(kind: PropKind, w: number, d: number, colors: Pr
       if (era === 'primitive') {
         return [
           eraBox(0, 0, 0, w * 0.9, 0.42, d, '#6b472a'),
-          eraCyl(-w * 0.2, 0.42, 0, 0.34, 0.44, '#c4a47a'),
-          eraCyl(-w * 0.2, 0.84, 0, 0.36, 0.04, '#5a3d24'),
+          ...bit('basket.1', eraCyl(-w * 0.2, 0.42, 0, 0.34, 0.44, '#c4a47a'), eraCyl(-w * 0.2, 0.84, 0, 0.36, 0.04, '#5a3d24')),
           eraBox(w * 0.26, 0.42, 0, 0.12, 0.72, 0.12, '#7a5433'),
         ];
       }
@@ -231,8 +232,8 @@ export function eraPropOverride(kind: PropKind, w: number, d: number, colors: Pr
           eraBox(0, 0, 0, w, 0.52, d, woodDark),
           eraBox(0, 0.52, -d * 0.18, w * 0.86, 0.68, 0.05, '#8c2f35'),
           eraBox(0, 0.58, -d * 0.15, w * 0.72, 0.54, 0.02, '#c89d54'),
-          eraCyl(-w * 0.34, 0.52, 0.06, 0.08, 0.18, '#efe6d0'),
-          eraCyl(w * 0.34, 0.52, 0.06, 0.08, 0.18, '#efe6d0'),
+          ...bit('candle.1', eraCyl(-w * 0.34, 0.52, 0.06, 0.08, 0.18, '#efe6d0')),
+          ...bit('candle.2', eraCyl(w * 0.34, 0.52, 0.06, 0.08, 0.18, '#efe6d0')),
         ];
       }
       if (era === 'industrial') {
@@ -248,8 +249,7 @@ export function eraPropOverride(kind: PropKind, w: number, d: number, colors: Pr
       if (era === 'arcane') {
         return [
           eraBox(0, 0, 0, w * 0.85, 0.56, d, '#3b2f4f'),
-          eraCyl(0, 0.56, 0, 0.28, 0.14, brass, 0.7),
-          eraBall(0, 0.86, 0, 0.38, '#38bdf8', 1, true),
+          ...bit('ornament.1', eraCyl(0, 0.56, 0, 0.28, 0.14, brass, 0.7), eraBall(0, 0.86, 0, 0.38, '#38bdf8', 1, true)),
         ];
       }
       // scifi holo-projector credenza
@@ -276,7 +276,7 @@ export function eraPropOverride(kind: PropKind, w: number, d: number, colors: Pr
           eraBox(0, 0, 0, w, 0.92, d, stone),
           eraBox(0, 0.14, d / 2 - 0.02, w * 0.62, 0.42, 0.04, '#2a1f18'),
           eraBall(0, 0.24, d / 2 - 0.04, 0.22, '#ea580c', 0.65, true),
-          eraCyl(0, 0.92, 0, Math.min(w, d) * 0.55, 0.32, iron, 0.9),
+          ...bit('pot.1', eraCyl(0, 0.92, 0, Math.min(w, d) * 0.55, 0.32, iron, 0.9)),
           eraBox(0, 0.92, -d * 0.28, w * 0.42, 1.3, d * 0.36, '#7a746c'),
         ];
       }
@@ -286,8 +286,8 @@ export function eraPropOverride(kind: PropKind, w: number, d: number, colors: Pr
           eraBox(0, 0, 0, w, 0.88, d, '#252629'),
           eraBox(0, 0.16, d / 2, w - 0.12, 0.42, 0.03, '#3b3d42'),
           eraBox(0, 0.62, d / 2 + 0.02, w - 0.16, 0.04, 0.04, brass),
-          eraCyl(-w * 0.22, 0.88, 0.04, 0.24, 0.2, copper, 0.82),
-          eraCyl(w * 0.22, 0.88, 0.04, 0.22, 0.16, iron),
+          ...bit('pot.1', eraCyl(-w * 0.22, 0.88, 0.04, 0.24, 0.2, copper, 0.82)),
+          ...bit('pot.2', eraCyl(w * 0.22, 0.88, 0.04, 0.22, 0.16, iron)),
           eraCyl(0, 0.88, -d * 0.32, 0.2, 1.45, '#2f3136'),
         ];
       }
@@ -356,7 +356,7 @@ export function eraPropOverride(kind: PropKind, w: number, d: number, colors: Pr
           eraBox(0, 0, 0, w, 0.68, d, stone),
           eraCyl(0, 0.68, 0, Math.min(w, d) * 0.78, 0.18, '#7a746c'),
           eraCyl(0, 0.8, 0, Math.min(w, d) * 0.58, 0.04, '#5a8fa8'),
-          eraCyl(w * 0.28, 0.68, -d * 0.2, 0.18, 0.28, clay, 0.75),
+          ...bit('jar.1', eraCyl(w * 0.28, 0.68, -d * 0.2, 0.18, 0.28, clay, 0.75)),
         ];
       }
       if (era === 'medieval') {
@@ -472,7 +472,10 @@ export function eraPropOverride(kind: PropKind, w: number, d: number, colors: Pr
 
     case 'vanity': {
       if (era === 'primitive' || era === 'medieval') {
-        return [eraBox(0, 0, 0, w, 0.74, d, woodDark), eraCyl(0, 0.74, 0, Math.min(w, d) * 0.58, 0.12, era === 'primitive' ? clay : copper, 1.25)];
+        return [
+          eraBox(0, 0, 0, w, 0.74, d, woodDark),
+          ...bit('bowl.1', eraCyl(0, 0.74, 0, Math.min(w, d) * 0.58, 0.12, era === 'primitive' ? clay : copper, 1.25)),
+        ];
       }
       if (era === 'industrial') {
         return [
@@ -570,9 +573,9 @@ export function eraPropOverride(kind: PropKind, w: number, d: number, colors: Pr
       if (era === 'medieval' || era === 'industrial') {
         return [
           eraBox(0, 0, 0, w, 0.6, d, woodDark),
-          eraBall(-w * 0.25, 0.6, 0, 0.22, iron),
-          eraBall(0, 0.6, 0, 0.26, iron),
-          eraBall(w * 0.25, 0.6, 0, 0.22, iron),
+          ...bit('dumbbell.1', eraBall(-w * 0.25, 0.6, 0, 0.22, iron)),
+          ...bit('dumbbell.2', eraBall(0, 0.6, 0, 0.26, iron)),
+          ...bit('dumbbell.3', eraBall(w * 0.25, 0.6, 0, 0.22, iron)),
         ];
       }
       if (era === 'arcane') {
@@ -627,20 +630,18 @@ export function eraPropOverride(kind: PropKind, w: number, d: number, colors: Pr
 
     case 'nightstand': {
       if (era === 'primitive') {
-        return [eraBox(0, 0, 0, w, 0.46, d, '#6b472a'), eraBall(0.08, 0.46, -0.04, 0.16, '#f97316', 1.1, true)];
+        return [eraBox(0, 0, 0, w, 0.46, d, '#6b472a'), ...bit('lamp.1', eraBall(0.08, 0.46, -0.04, 0.16, '#f97316', 1.1, true))];
       }
       if (era === 'medieval') {
         return [
           eraBox(0, 0, 0, w, 0.5, d, woodDark),
-          eraCyl(0.1, 0.5, -0.05, 0.08, 0.16, '#efe6d0'),
-          eraBall(0.1, 0.69, -0.05, 0.055, '#f6b84c', 1.2, true),
+          ...bit('candle.1', eraCyl(0.1, 0.5, -0.05, 0.08, 0.16, '#efe6d0'), eraBall(0.1, 0.69, -0.05, 0.055, '#f6b84c', 1.2, true)),
         ];
       }
       if (era === 'industrial') {
         return [
           eraBox(0, 0, 0, w, 0.5, d, '#6f4b2f'),
-          eraCyl(0.1, 0.5, -0.05, 0.16, 0.2, brass),
-          eraBall(0.1, 0.72, -0.05, 0.14, '#fde68a', 1, true),
+          ...bit('lamp.1', eraCyl(0.1, 0.5, -0.05, 0.16, 0.2, brass), eraBall(0.1, 0.72, -0.05, 0.14, '#fde68a', 1, true)),
         ];
       }
       if (era === 'arcane') {
@@ -656,11 +657,11 @@ export function eraPropOverride(kind: PropKind, w: number, d: number, colors: Pr
       const top = era === 'scifi' ? alloy : era === 'primitive' ? stone : '#dfd6c7';
       const parts: PropPart[] = [eraBox(0, 0, 0, w, 0.94, d - 0.04, base), eraBox(0, 0.94, 0.02, w + 0.06, 0.06, d + 0.06, top)];
       if (era === 'primitive') {
-        parts.push(eraCyl(-w * 0.26, 1.0, 0, 0.24, 0.28, clay), eraCyl(w * 0.24, 1.0, 0, 0.2, 0.22, '#9c7852'));
+        parts.push(...bit('jar.1', eraCyl(-w * 0.26, 1.0, 0, 0.24, 0.28, clay)), ...bit('jar.2', eraCyl(w * 0.24, 1.0, 0, 0.2, 0.22, '#9c7852')));
       } else if (era === 'medieval') {
         parts.push(
-          eraCyl(-w * 0.28, 1.0, 0, 0.28, 0.26, '#6b472a'),
-          eraBox(w * 0.24, 1.0, 0, 0.36, 0.04, 0.26, '#f0e2be'),
+          ...bit('jar.1', eraCyl(-w * 0.28, 1.0, 0, 0.28, 0.26, '#6b472a')),
+          ...bit('papers.1', eraBox(w * 0.24, 1.0, 0, 0.36, 0.04, 0.26, '#f0e2be')),
           eraCyl(w * 0.02, 1.0, -0.06, 0.06, 0.26, brass),
           eraBox(w * 0.02, 1.24, -0.06, 0.28, 0.03, 0.03, brass),
         );
@@ -672,7 +673,7 @@ export function eraPropOverride(kind: PropKind, w: number, d: number, colors: Pr
           eraBox(w * 0.22, 1.28, -0.06, 0.24, 0.12, 0.04, '#ece6dc'),
         );
       } else if (era === 'arcane') {
-        parts.push(eraBall(-w * 0.26, 1.08, 0, 0.22, '#38bdf8', 1.1, true), eraBox(w * 0.22, 1.0, 0, 0.36, 0.06, 0.26, '#6d28d9'));
+        parts.push(eraBall(-w * 0.26, 1.08, 0, 0.22, '#38bdf8', 1.1, true), ...bit('book.1', eraBox(w * 0.22, 1.0, 0, 0.36, 0.06, 0.26, '#6d28d9')));
       } else {
         // scifi
         parts.push(eraBox(w * 0.22, 1.0, 0, 0.34, 0.26, 0.04, holo, true), eraCyl(-w * 0.28, 1.0, 0, 0.26, 0.38, alloy));
@@ -693,7 +694,7 @@ export function eraPropOverride(kind: PropKind, w: number, d: number, colors: Pr
         eraBox(0, 0.06, d * 0.44, w * 0.96, 0.14, 0.1, frame),
         eraBox(0, 0.08, 0, w * 0.86, 0.14, d * 0.86, reed),
         eraBox(0, 0.22, d * 0.12, w * 0.82, 0.1, d * 0.56, hide),
-        eraBox(0, 0.22, -d * 0.3, w * 0.68, 0.13, d * 0.2, fur),
+        ...bit('pillow.1', eraBox(0, 0.22, -d * 0.3, w * 0.68, 0.13, d * 0.2, fur)),
       ];
     }
 
@@ -737,7 +738,7 @@ export function eraPropOverride(kind: PropKind, w: number, d: number, colors: Pr
         eraBox(0, 1.54, 0, w * 0.92, 0.09, 0.09, pole),
         eraBox(-w * 0.18, 0.62, 0, w * 0.32, 0.9, d * 0.34, '#a67c52'),
         eraBox(w * 0.18, 0.72, 0, w * 0.3, 0.8, d * 0.32, '#8c583a'),
-        eraCyl(-w * 0.22, 0.06, 0.04, 0.28, 0.38, clay, 0.78),
+        ...bit('jar.1', eraCyl(-w * 0.22, 0.06, 0.04, 0.28, 0.38, clay, 0.78)),
       ];
     }
 
@@ -750,11 +751,11 @@ export function eraPropOverride(kind: PropKind, w: number, d: number, colors: Pr
         eraBox(0, 0.08, 0, w * 0.94, 0.06, d * 0.86, timber),
         eraBox(0, 0.56, 0, w * 0.94, 0.06, d * 0.86, timber),
         eraBox(0, 1.04, 0, w * 0.94, 0.06, d * 0.86, timber),
-        eraCyl(-w * 0.22, 0.14, 0, 0.26, 0.34, clay, 0.8),
-        eraCyl(w * 0.2, 0.14, 0, 0.28, 0.28, '#c4a878', 1.08),
-        eraCyl(-w * 0.18, 0.62, 0, 0.22, 0.32, '#9c7852', 0.76),
-        eraBox(w * 0.2, 0.62, 0, 0.32, 0.14, 0.22, '#d9cdb8'),
-        eraCyl(0, 1.1, 0, 0.2, 0.26, clay, 0.82),
+        ...bit('jar.1', eraCyl(-w * 0.22, 0.14, 0, 0.26, 0.34, clay, 0.8)),
+        ...bit('basket.1', eraCyl(w * 0.2, 0.14, 0, 0.28, 0.28, '#c4a878', 1.08)),
+        ...bit('jar.2', eraCyl(-w * 0.18, 0.62, 0, 0.22, 0.32, '#9c7852', 0.76)),
+        ...bit('box.1', eraBox(w * 0.2, 0.62, 0, 0.32, 0.14, 0.22, '#d9cdb8')),
+        ...bit('jar.3', eraCyl(0, 1.1, 0, 0.2, 0.26, clay, 0.82)),
       ];
     }
 
@@ -764,7 +765,7 @@ export function eraPropOverride(kind: PropKind, w: number, d: number, colors: Pr
         eraCyl(-w * 0.28, 0, 0, 0.22, 0.28, '#736d64', 0.92),
         eraCyl(w * 0.28, 0, 0, 0.22, 0.28, '#736d64', 0.92),
         eraBox(0, 0.28, 0, w * 0.94, 0.09, d * 0.9, '#8a8378'),
-        eraCyl(w * 0.16, 0.37, -0.02, 0.2, 0.1, clay, 1.2),
+        ...bit('bowl.1', eraCyl(w * 0.16, 0.37, -0.02, 0.2, 0.1, clay, 1.2)),
       ];
     }
 

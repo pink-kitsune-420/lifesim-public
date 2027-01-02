@@ -1,7 +1,7 @@
 // Procedural 2D/2.5D/3D prop geometry for era-themed extraction, refining, sawmill, manufacturing,
 // and warehouse facilities plus interior backroom pallet racks. Pure TS, rune-free.
 import type { FacilityKind, IndustryEra } from '@lifesim/bundled';
-import { box, cyl, type PropPart } from './prop-parts';
+import { bit, box, cyl, type PropPart } from './prop-parts';
 
 export const INDUSTRY_PALETTE: Readonly<Record<IndustryEra, { wall: string; trim: string; roof: string; glow: string; metal: string }>> = {
   medieval: { wall: '#8f7d64', trim: '#6b4226', roof: '#7c4f2b', glow: '#f59e0b', metal: '#57534e' },
@@ -155,7 +155,7 @@ export function palletRackParts(w: number, d: number, stockRatio: number): PropP
   const showCount = Math.round(slots.length * ratio);
   for (let i = 0; i < showCount; i++) {
     const [sx, sy, col] = slots[i]!;
-    parts.push(box(sx, sy, 0, rw * 0.36, 0.48, rd * 0.78, col));
+    parts.push(...bit(`box.${i + 1}`, box(sx, sy, 0, rw * 0.36, 0.48, rd * 0.78, col)));
   }
   return parts;
 }

@@ -57,6 +57,7 @@ import { buildingHazardOverlays, brigadeRigParts } from './hazard-props';
 import { launchAnim } from './launch-anim.svelte';
 import { padRocketSpecFor, rocketPadAssemblyParts, type RocketPadSpec } from './rocket-props';
 import { box, buildProp, DEFAULT_PROP_COLORS, turnParts, type PropPart } from './prop-parts';
+import { cleared, goneNow } from './small-parts';
 import type { WorldAABB } from './world-interfaces';
 
 // Houses people build, where they stand in the open world: the house itself out of its standing 1.5 m pieces, and the site around it.
@@ -218,7 +219,16 @@ export function houseObjects(
   const y = lieOfHouse(world, h).low;
   const rawParts = frameParts(h.frame, h.draft, look);
   const furnished = showInterior
-    ? furnishHouse(world, h, look, y, h.place ? book.belongings?.(h.place, (districtKitOf(world, h.district) ?? worldKitOf(world))?.id) : undefined)
+    ? cleared(
+        furnishHouse(
+          world,
+          h,
+          look,
+          y,
+          h.place ? book.belongings?.(h.place, (districtKitOf(world, h.district) ?? worldKitOf(world))?.id) : undefined,
+        ),
+        h.place ? goneNow(world, h.place) : undefined,
+      )
     : NOTHING_IN;
   const plinth = plinthOf(look.fall);
   const storeyH = houseStorey(look);

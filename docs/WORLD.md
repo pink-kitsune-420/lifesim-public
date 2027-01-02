@@ -361,6 +361,15 @@ heavy. What stands on furniture goes along when you move it gently, and may slid
 - Somebody who is hit says so, but nobody gets hurt.
 - In the Text and Visual Novel views there are buttons for holding, setting down and throwing.
 
+**The small things on furniture are real too**: mugs, plates, books, pillows, cushions, lamps, bottles behind a bar, goods on a shelf, chess pieces. Take one with
+**Z** when nothing else lies within reach, press on it, or sweep it off. It looks as it did where it stood, and the furniture is without it from then on.
+
+- At home they stay where you leave them, and you can take them with you.
+- Anywhere else you can use them, but you put them back before you leave. By the next morning the place is tidy again.
+- Nobody pays for them. They have no price.
+- Taps, tills, built-in seats and plants are part of their furniture and stay on it. So does everything on furniture you designed yourself.
+- In the Text and Visual Novel views you can only pick up those that have been moved already.
+
 **How things behave** depends on the world. Realistic ones are like real life. In Glimmerfell and Highspire things are lighter and you are stronger. On a
 moon everything weighs less, so you can drag a full wardrobe. You can choose for yourself under **Settings → World → How things behave**.
 

@@ -4,6 +4,7 @@ import {
   inHandOf,
   itemPhysical,
   layDown,
+  lookCarried,
   physicsRulesOf,
   takeInHand,
   takeUp,
@@ -16,7 +17,7 @@ import type { HandsAt } from './hand-body';
 import { itemLook } from './item-parts';
 import type { PropPart } from './prop-parts';
 import { atHeight, type Ray } from './room-arrange';
-import type { LooseThing } from './street-things';
+import { smallLook, type LooseThing } from './street-things';
 import type { Around, ThingPhysics } from './thing-physics';
 import { over, pileWeight, solidityOf } from './thing-solids';
 
@@ -131,6 +132,20 @@ export function thingOnRay(things: readonly LooseThing[], ray: Ray, me: Holder, 
   return best?.t ?? null;
 }
 
+/** The one they would reach for: close by, and rather before them than behind them. Null when none is within reach. */
+export function inFront(things: readonly LooseThing[], me: Holder): LooseThing | null {
+  let best: { t: LooseThing; far: number } | null = null;
+  for (const t of things) {
+    const [dx, dz] = [t.x - me.x, t.z - me.z];
+    const off = Math.hypot(dx, dz);
+    if (off > REACH_M || Math.abs(t.y - me.y) > HIGHEST_M) continue;
+    const ahead = off < 0.05 ? 1 : (dx * Math.sin(me.yawRad) + dz * Math.cos(me.yawRad)) / off;
+    const far = (off + 0.2) * (1.5 - ahead);
+    if (!best || far < best.far) best = { t, far };
+  }
+  return best?.t ?? null;
+}
+
 /** What is in the hands has this id among the loose things. */
 export const IN_HAND = 'in-hand';
 
@@ -205,7 +220,8 @@ export class Hands {
 
   private ofItem(item: Id, qty = 1): Held {
     const def = this.game.content.items.get(item);
-    const { parts } = itemLook(def, item, qty);
+    const own = lookCarried(this.game.world, this.game.player.id, item);
+    const { parts } = own ? smallLook(own) : itemLook(def, item, qty);
     const size = sizeOf(parts);
     return { item, qty, pile: null, label: def?.label ?? item, parts, ...size, kg: def ? itemPhysical(def).weightKg * qty : 0.5 };
   }

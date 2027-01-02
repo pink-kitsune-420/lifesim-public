@@ -31,6 +31,7 @@ import {
   type FloorBox,
   type Unplaced,
 } from './furniture-parts';
+import { boardsOf, goneNow, smallIn, smallStamp, type Board, type Small } from './small-parts';
 import { hashText, turnParts, type PropKind, type PropPart } from './prop-parts';
 import type { FurnShape } from './room-sets';
 import type { PlacedProp } from './scene-plan';
@@ -47,6 +48,9 @@ export interface StandingPiece extends RoomPiece {
   label: string;
   /** How tall it is. */
   h: number;
+  /** The small things on it that can be taken away, and what it is made of round them if they stand in it. */
+  small?: readonly Small[];
+  boards?: readonly Board[];
   /** No room was found for it: where one would have to put it oneself. */
   lost?: true;
 }
@@ -236,6 +240,8 @@ export interface Belongings {
   things: readonly OwnThing[];
   thing(id: string): OwnThing | undefined;
   layout(room: string): RoomLayoutNow | null;
+  /** The small things that are no longer on the furniture of a room, by piece. */
+  gone?(room: string): Readonly<Record<string, readonly string[]>> | undefined;
 }
 export function belongings(
   world: World,
@@ -259,6 +265,7 @@ export function belongings(
       return made.get(id);
     },
     layout: (room) => layoutNow(world, place, room),
+    gone: (room) => goneNow(world, place)?.[room],
   };
 }
 
@@ -387,7 +394,8 @@ export function pairsOf<P extends PlacedProp>(
     const of = p.piece?.of ?? own ?? familyOf(p.kind);
     const label = (own && labelOf?.(own)) || p.design?.name || shapeLabel(hearthFor(p.kind, kit) ? 'fireplace' : own ? familyOf(p.kind) : of);
     const at = { x: round(p.x - mid.x), z: round(p.z - mid.z) };
-    if (p.piece) return [{ it: p, piece: { ...p.piece, ...at, h: p.h, label } }];
+    const holds = holdsOf(p);
+    if (p.piece) return [{ it: p, piece: { ...p.piece, ...at, h: p.h, label, ...holds } }];
     const key = freeKey(of, keys);
     keys.add(key);
     return [
@@ -406,10 +414,24 @@ export function pairsOf<P extends PlacedProp>(
           ...(can === 'fixed' ? { fixed: true as const } : {}),
           h: p.h,
           label,
+          ...holds,
         },
       },
     ];
   });
+}
+/** The small things on a piece, as it was made. Most have none, and that costs nothing. */
+function holdsOf(p: PlacedProp): Pick<StandingPiece, 'small' | 'boards'> {
+  if (p.small) return p.small;
+  if (!p.gone && !p.parts.some((q) => q.bit)) return {};
+  const made = p.turns || p.spin ? turnParts(spinParts(p.parts, -(p.spin ?? 0)), -p.turns) : p.parts;
+  return smallOf(made, !!p.gone);
+}
+/** `held`: something stood in it that somebody has taken, so it is boards and not a block, whatever is left. */
+export function smallOf(made: readonly PropPart[], held = false): Pick<StandingPiece, 'small' | 'boards'> {
+  const small = smallIn(made);
+  const boards = boardsOf(made, held);
+  return { ...(small.length ? { small } : {}), ...(boards ? { boards } : {}) };
 }
 const round = (v: number) => Math.round(v * 1000) / 1000 || 0;
 const roundSize = ({ w, d }: { w: number; d: number }) => ({ w: round(w), d: round(d) });
@@ -419,7 +441,7 @@ export const awayPieces = (away: readonly RoomPiece[], labelOf?: (own: string) =
   away.map((p) => ({ ...p, hidden: true, h: 0, label: (p.own && labelOf?.(p.of)) || shapeLabel(p.of) }));
 
 /** Without what only the view needs to know. */
-export const plainPiece = ({ label: _l, h: _h, lost: _o, ...p }: StandingPiece): RoomPiece => p;
+export const plainPiece = ({ label: _l, h: _h, lost: _o, small: _s, boards: _b, ...p }: StandingPiece): RoomPiece => p;
 
 /** What stands on a piece and goes where it goes: the till on a counter. */
 export const ridersOf = <T extends RoomPiece>(p: RoomPiece, all: readonly T[]): T[] =>
@@ -694,11 +716,11 @@ export function layoutStamp(world: World, place: string, room?: string): string 
   const saved = (world.flags.roomLayouts as unknown as Record<string, Record<string, RoomArrangement>> | undefined)?.[place];
   const own = room === undefined ? saved : saved?.[room];
   const mine = draft && draft.place === place && (room === undefined || draft.room === room) ? draft : undefined;
-  return `${own ? markOf(own) : ''}${mine ? `~${markOf(mine.arrangement)}:${[...mine.lifted.keys()].join()}` : ''}`;
+  return `${own ? markOf(own) : ''}${mine ? `~${markOf(mine.arrangement)}:${[...mine.lifted.keys()].join()}` : ''}${smallStamp(world, place)}`;
 }
 
 /** The same for all places together. */
 export function allLayoutsStamp(world: World): string {
   const [saved, draft] = [world.flags.roomLayouts as unknown as object | undefined, drafts.get(world)];
-  return `${saved ? markOf(saved) : ''}${draft ? `~${layoutStamp(world, draft.place, draft.room)}` : ''}`;
+  return `${saved ? markOf(saved) : ''}${draft ? `~${layoutStamp(world, draft.place, draft.room)}` : ''}${smallStamp(world)}`;
 }

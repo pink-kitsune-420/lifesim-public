@@ -1,5 +1,5 @@
 import { blades, bloom, leaves } from './plants';
-import { ball, box, cyl, mix, shade, type PropColors, type PropKind, type PropPart } from './prop-parts';
+import { ball, bit, box, cyl, mix, shade, type PropColors, type PropKind, type PropPart } from './prop-parts';
 
 // What is left of an ordinary town after everybody stopped looking after it, and what people make do with since.
 
@@ -221,25 +221,32 @@ export function ruinedVersion(kind: PropKind, w: number, d: number, colors: Prop
         box(-w * 0.18, 0.52, 0.11, 0.2, 0.18, 0.01, '#c7b48c'),
         box(-w * 0.02, 0.62, 0.11, 0.12, 0.05, 0.01, FLAME, true),
         cyl(w * 0.02, 0.76, -0.04, 0.015, 0.6, TIN),
-        box(w * 0.28, 0.46, 0, 0.26, 0.2, 0.18, DARK),
+        ...bit('box.1', box(w * 0.28, 0.46, 0, 0.26, 0.2, 0.18, DARK)),
       ];
-    case 'fridge':
-      // No power: shelves with a curtain.
+    case 'fridge': {
+      // No power: a cupboard without doors, and what there is in tins along the front.
+      const deep = 0.17;
+      const at = d / 2 - deep / 2;
       return [
-        box(0, 0, 0, w, 1.8, d, shade(wood, -0.1)),
-        box(0, 0.08, d / 2, w - 0.12, 1.6, 0.02, DARK),
-        ...[0.5, 0.95, 1.4].flatMap((y) => [
-          box(0, y, d / 2 + 0.01, w - 0.1, 0.04, 0.05, wood),
-          ...[-0.24, 0, 0.24].map((f) => cyl(f * w, y + 0.04, d / 2, 0.13, 0.17, [TIN, '#b5674a', '#c9b48a'][Math.floor(rnd() * 3)]!)),
+        box(0, 0, -deep / 2, w, 1.8, d - deep, shade(wood, -0.1)),
+        box(0, 0.08, d / 2 - deep, w - 0.12, 1.6, 0.02, DARK),
+        ...[-1, 1].map((s) => box(s * (w / 2 - 0.025), 0, at, 0.05, 1.8, deep, shade(wood, -0.1))),
+        box(0, 1.76, at, w - 0.1, 0.04, deep, shade(wood, -0.1)),
+        ...[0.5, 0.95, 1.4].flatMap((y, row) => [
+          box(0, y, at, w - 0.1, 0.04, deep, wood),
+          ...[-0.24, 0, 0.24].flatMap((f, i) =>
+            bit(`jar.${row * 3 + i + 1}`, cyl(f * w, y + 0.04, at + 0.01, 0.13, 0.17, [TIN, '#b5674a', '#c9b48a'][Math.floor(rnd() * 3)]!)),
+          ),
         ]),
       ];
+    }
     case 'stove':
       return [
         box(0, 0, 0, w, 0.86, d, '#5d5f60'),
         box(0, 0.18, d / 2, w - 0.24, 0.42, 0.02, '#2b2522'),
         box(0, 0.24, d / 2 + 0.01, w - 0.32, 0.26, 0.02, '#ff9a3c', true),
         box(0, 0.86, 0, w + 0.04, 0.05, d + 0.02, DARK),
-        cyl(-w * 0.18, 0.91, 0, 0.3, 0.22, TIN),
+        ...bit('pot.1', cyl(-w * 0.18, 0.91, 0, 0.3, 0.22, TIN)),
         cyl(w * 0.3, 0.91, -d * 0.3, 0.14, 1.84, '#4a4d4f'),
       ];
     case 'desk':
@@ -247,19 +254,16 @@ export function ruinedVersion(kind: PropKind, w: number, d: number, colors: Prop
       return [
         ...[-1, 1].flatMap((a) => [-1, 1].map((b) => box(a * (w / 2 - 0.06), 0, b * (d / 2 - 0.06), 0.07, 0.7, 0.07, woodDark))),
         box(0, 0.7, 0, w, 0.05, d, wood),
-        box(-0.16, 0.75, 0.02, 0.3, 0.02, 0.22, '#e3dcc8'),
-        box(-0.12, 0.77, 0.04, 0.3, 0.015, 0.22, '#d3c9b0'),
-        box(w * 0.26, 0.75, -d * 0.12, 0.3, 0.12, 0.22, '#7a4f45'),
-        box(w * 0.25, 0.87, -d * 0.12, 0.27, 0.07, 0.2, '#4f6a6d'),
-        cyl(-w * 0.38, 0.75, -d * 0.18, 0.13, 0.03, TIN),
-        cyl(-w * 0.38, 0.78, -d * 0.18, 0.06, 0.13, '#ece4d0'),
+        ...bit('papers.1', box(-0.16, 0.75, 0.02, 0.3, 0.02, 0.22, '#e3dcc8')),
+        ...bit('papers.2', box(-0.12, 0.77, 0.04, 0.3, 0.015, 0.22, '#d3c9b0')),
+        ...bit('book.1', box(w * 0.26, 0.75, -d * 0.12, 0.3, 0.12, 0.22, '#7a4f45')),
+        ...bit('book.2', box(w * 0.25, 0.87, -d * 0.12, 0.27, 0.07, 0.2, '#4f6a6d')),
+        ...bit('candle.1', cyl(-w * 0.38, 0.75, -d * 0.18, 0.13, 0.03, TIN), cyl(-w * 0.38, 0.78, -d * 0.18, 0.06, 0.13, '#ece4d0')),
       ];
     case 'floor-lamp':
       return [
         box(0, 0, 0, 0.36, 0.4, 0.36, PLANK),
-        cyl(0, 0.4, 0, 0.16, 0.05, DARK),
-        cyl(0, 0.45, 0, 0.15, 0.24, FLAME, 0.9, true),
-        cyl(0, 0.69, 0, 0.17, 0.07, DARK, 0.4),
+        ...bit('lamp.1', cyl(0, 0.4, 0, 0.16, 0.05, DARK), cyl(0, 0.45, 0, 0.15, 0.24, FLAME, 0.9, true), cyl(0, 0.69, 0, 0.17, 0.07, DARK, 0.4)),
       ];
     case 'sofa': {
       return [
@@ -276,7 +280,7 @@ export function ruinedVersion(kind: PropKind, w: number, d: number, colors: Prop
         box(0, 0.16, 0, w - 0.06, 0.18, d - 0.06, '#d8d0bd'),
         box(0, 0.33, d * 0.13, w - 0.03, 0.07, d * 0.66, fabric),
         box(0, 0.34, d * 0.2, w * 0.5, 0.07, d * 0.3, shade(fabric, 0.22)),
-        box(0, 0.33, -d / 2 + 0.3, w * 0.6, 0.12, 0.34, '#ece5d6'),
+        ...bit('pillow.1', box(0, 0.33, -d / 2 + 0.3, w * 0.6, 0.12, 0.34, '#ece5d6')),
       ];
     case 'bin':
       return [cyl(0, 0, 0, 0.44, 0.7, TIN, 1.1), cyl(0.05, 0.7, 0, 0.5, 0.05, shade(TIN, -0.2)), ball(-0.05, 0.68, 0.02, 0.36, DARK, 0.5)];

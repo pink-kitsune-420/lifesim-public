@@ -1,6 +1,6 @@
 import { physicsRulesOf, remark } from '@lifesim/bundled';
 import { session } from '../session.svelte';
-import { IN_HAND, thingOnRay, type HandsNow } from './hands-on';
+import { inFront, IN_HAND, thingOnRay, type HandsNow } from './hands-on';
 import { atHeight, type Ray } from './room-arrange';
 import type { LooseThing } from './street-things';
 import type { WorldController } from './world-controller';
@@ -43,14 +43,17 @@ export class HandsState {
   /** Take something that lies there in the hands. */
   take(pile: string): void {
     const { ctrl } = this;
-    const thing = ctrl?.getLooseThings().find((t) => t.kind === 'item' && t.id === pile);
+    const thing = ctrl && ctrl.getThingsAbout().find((t) => t.kind === 'item' && t.id === pile);
     if (!ctrl || !thing) return this.say("You can't reach that from here.");
-    this.doing((hands) => hands.pickUp(thing, ctrl.getHandsEnv()));
+    this.doing((hands) => {
+      const own = ctrl.loosen(thing);
+      return own ? hands.pickUp(own, ctrl.getHandsEnv()) : "You can't reach that from here.";
+    });
   }
   /** With an open hand, away from them: it slides, or falls over. */
   push(pile: string): void {
     const { ctrl } = this;
-    const thing = ctrl?.getLooseThings().find((t) => t.kind === 'item' && t.id === pile);
+    const thing = ctrl && ctrl.getThingsAbout().find((t) => t.kind === 'item' && t.id === pile);
     if (!ctrl || !thing) return this.say("You can't reach that from here.");
     const said = ctrl.getHands().shove(thing, ctrl.getHandsEnv());
     if (said) this.say(said);
@@ -93,10 +96,12 @@ export class HandsState {
   }
 
   /** `near` is what lies within reach, for taking it by key. True when the key was about hands. */
-  press(e: KeyboardEvent, k: string, near: string | undefined): boolean {
+  press(e: KeyboardEvent, k: string, lies: string | undefined): boolean {
     const { now } = this;
     if (!now) {
-      if (k !== 'z' || !near) return false;
+      if (k !== 'z') return false;
+      const near = lies ?? (this.ctrl && inFront(this.ctrl.getSmallThings(), this.ctrl.getPlayer())?.id);
+      if (!near) return false;
       e.preventDefault();
       if (!e.repeat) e.shiftKey ? this.push(near) : this.take(near);
       return true;
@@ -134,7 +139,7 @@ export class HandsState {
     if (!ctrl || !session.game || physicsRulesOf(session.game).still) return false;
     const me = ctrl.getPlayer();
     if (me.posture !== 'stand' || me.motion || me.stance) return false;
-    const thing = thingOnRay(ctrl.getLooseThings(), ray, me, finger ? 0.07 : 0.03);
+    const thing = thingOnRay(ctrl.getThingsAbout(), ray, me, finger ? 0.07 : 0.03);
     // One thing at a time: with something in hand, that is what the pointer moves.
     if (!thing || (this.now && thing.id !== IN_HAND)) return false;
     this.pressed = { thing, ray, x, y };
@@ -145,7 +150,7 @@ export class HandsState {
     const { ctrl } = this;
     this.swept = null;
     if (!ctrl || this.now || !session.game || physicsRulesOf(session.game).still) return false;
-    const thing = thingOnRay(ctrl.getLooseThings(), ray, ctrl.getPlayer(), 0.04);
+    const thing = thingOnRay(ctrl.getThingsAbout(), ray, ctrl.getPlayer(), 0.04);
     if (!thing) return false;
     this.swept = { y: thing.y + thing.h / 2, at: atHeight(ray, thing.y + thing.h / 2), t: performance.now() };
     return true;
@@ -159,7 +164,7 @@ export class HandsState {
     if (!at || dt < 0.008) return true;
     if (swept.at) {
       const way = { x: (at.x - swept.at.x) / dt, z: (at.z - swept.at.z) / dt };
-      const thing = Math.hypot(way.x, way.z) > 0.15 && thingOnRay(ctrl.getLooseThings(), ray, ctrl.getPlayer(), 0.04);
+      const thing = Math.hypot(way.x, way.z) > 0.15 && thingOnRay(ctrl.getThingsAbout(), ray, ctrl.getPlayer(), 0.04);
       if (thing) ctrl.getHands().shove(thing, ctrl.getHandsEnv(), way);
     }
     Object.assign(swept, { at, t: now });
@@ -180,9 +185,12 @@ export class HandsState {
     if (!hands.byHand) {
       if (Math.hypot(x - pressed.x, y - pressed.y) < DRAG_PX) return false;
       let took = false;
-      const start = () => (took = hands.grab(pressed.thing, ctrl.getHandsEnv(), pressed.ray));
-      // Only what is theirs has to be put on the ground first.
-      if (pressed.thing.id === IN_HAND) session.mutate(start);
+      const start = () => {
+        const own = ctrl.loosen(pressed.thing);
+        took = !!own && hands.grab(own, ctrl.getHandsEnv(), pressed.ray);
+      };
+      // What is theirs has to be put on the ground first, and what stands on furniture has to come off it.
+      if (pressed.thing.id === IN_HAND || pressed.thing.small) session.mutate(start);
       else start();
       if (!took) {
         this.pressed = null;

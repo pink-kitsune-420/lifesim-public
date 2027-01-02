@@ -1169,6 +1169,8 @@ type ShapeId = keyof typeof SHAPES;
 
 /** Read from the top: the first whose words are all in the name. `|` is either word; endings like "s" are allowed for. */
 const NAMES: readonly (readonly [words: string, shape: ShapeId, color?: string])[] = [
+  // What stands about on furniture
+  ['small mug', 'mug'], ['small glass', 'tumbler', '#a9d6e6'], ['small bowl', 'bowl', CREAM], ['small bottle', 'bottle', GREEN], ['small jar', 'jar', GOLD], ['small vase', 'jar', BLUE], ['small pot', 'pan', DARK], ['small book', 'book'], ['small papers', 'letter', CREAM], ['small cushion', 'mat'], ['small pillow', 'mat', CREAM], ['small linen', 'cloth', CREAM], ['small screen', 'laptop', DARK], ['small keyboard', 'laptop', GREY], ['small box', 'parcel', '#c49a66'], ['small goods', 'packet'], ['small candle', 'wax', CREAM], ['small chips', 'chips', RED], ['small tool', 'hammer', STEEL], ['small basket', 'basket', WOOD], ['small ornament', 'bird', WOOD], ['small thing', 'parcel', WOOD],
   // To get about in
   ['motorbike|motorcycle', 'motorbike', RED], ['bike|bicycle|cycle|ebike', 'bike'], ['scooter|moped', 'scooter'], ['pickup', 'pickup'], ['van|truck|lorry|camper', 'van'], ['car|sedan|hatchback|roadster|taxi|coupe|suv|ev', 'car'], ['rowing boat', 'rowboat', WOOD], ['canoe|kayak|punt|rowboat|skiff', 'rowboat', WOOD], ['cabin|motor boat', 'launch'], ['boat|sailboat|dinghy', 'boat'], ['skateboard|longboard', 'skate'], ['helicopter', 'heli'], ['plane|airplane|aeroplane', 'plane', '#dfe5ec'], ['steam wagon', 'van'], ['cart|wagon|handcart|carriage', 'cart', WOOD], ['horse|pony|mule|donkey|steed', 'horse', BROWN], ['glider|broom', 'glider'], ['shuttle|rocket|spaceship|hopper', 'ship', '#dfe5ec'],
   // Seeds, and things that are named after something else

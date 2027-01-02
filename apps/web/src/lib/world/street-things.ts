@@ -31,6 +31,8 @@ import {
   type Surface,
   type SurfaceRover,
   type GroundPile,
+  type SmallHome,
+  type SmallLook,
 } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
 import { aircraftDeck } from './aircraft-parts';
@@ -38,7 +40,7 @@ import { boatDeck, buildBoat } from './boat-parts';
 import { carDeck, mopedParts, type CarBody, type CarBuild } from './car-parts';
 import { deckParts, deckTop, type Deck } from './decks';
 import type { HouseRoomZone } from './house-furnish';
-import { itemLook, stacks } from './item-parts';
+import { itemLook, stacks, type ItemLook } from './item-parts';
 import { brokenParts } from './broken-things';
 import { stagecoachDeck } from './land-decks';
 import { workDeck } from './work-decks';
@@ -76,6 +78,8 @@ export interface LooseThing {
   h: number;
   /** Facing +z, unturned. */
   parts: PropPart[];
+  /** Still part of its furniture as far as the game knows: which of the small things on it. */
+  small?: SmallHome;
   /** Leaves overhead, and how wide a shade they throw. */
   crown?: { x: number; z: number; wide: number };
   spec?: RideSpec;
@@ -529,6 +533,18 @@ export function roofHatch(at: { x: number; y: number; z: number }): LooseThing {
   };
 }
 
+const sizes = new WeakMap<object, ItemLook>();
+/** A thing that was part of some furniture looks as it did there. */
+export function smallLook(look: SmallLook): ItemLook {
+  let it = sizes.get(look);
+  if (!it) {
+    const parts = look as unknown as PropPart[];
+    const reach = (p: PropPart) => Math.max(Math.abs(p.x) + p.w / 2, Math.abs(p.z) + p.d / 2);
+    sizes.set(look, (it = { parts, size: 2 * Math.max(...parts.map(reach)), h: Math.max(...parts.map((p) => p.y + p.h)) }));
+  }
+  return it;
+}
+
 const labelOfPile = (p: GroundPile) => p.items.map((i) => (i.qty > 1 ? `${i.label} ×${i.qty}` : i.label)).join(', ') || 'Something';
 
 export function thingsOnGround(
@@ -564,7 +580,7 @@ export function thingsOnGround(
     const [first] = p.items;
     // One thing by itself, or a stack of what is stacked.
     const only = p.items.length === 1 && (first!.qty === 1 || stacks(game.content.items.get(first!.id))) ? first!.id : null;
-    const look = only ? itemLook(game.content.items.get(only), only, first!.qty) : null;
+    const look = p.look ? smallLook(p.look) : only ? itemLook(game.content.items.get(only), only, first!.qty) : null;
     const parts = look?.parts ?? buildProp('parcel', 0.42, 0.3, DEFAULT_PROP_COLORS, h);
     const ground = outdoors && p.room === null ? open.groundAt(at.x, at.z) : (modRoom?.floorY ?? 0);
     // A height is counted from the ground. Without one it lies on the floor of the house it is in.

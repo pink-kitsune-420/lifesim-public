@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CUSHION, without } from './small-parts';
 import { facingOf, madeSize, rotated, spinParts } from './facing';
 import { dress } from './world-style';
 import type { Game, Place } from '@lifesim/engine';
@@ -532,7 +533,12 @@ export function buildArchitecturalRoom(opts: {
     if (p.kind === 'sofa' || p.kind === 'armchair') {
       const colors = propColorsFor(templateKind, kit);
       const made = madeSize(p);
-      const baseParts = spinParts(turnParts(buildProp(p.kind, made.w, made.d, colors, 1, { omitPillow: true }), p.turns), p.spin ?? 0);
+      const whole = without(buildProp(p.kind, made.w, made.d, colors, 1, { omitPillow: true }), p.gone);
+      const baseParts = spinParts(turnParts(whole, p.turns), p.spin ?? 0);
+      if (p.gone?.includes(CUSHION)) {
+        soft.push({ kind: p.kind, x: p.x, y: p.y, z: p.z, parts: baseParts });
+        continue;
+      }
       const inner = made.w - 0.36;
       const lpx = p.kind === 'sofa' ? -inner / 2 + 0.18 : -inner / 2 + 0.16;
       const lpz = p.kind === 'sofa' ? -made.d / 2 + 0.36 : -made.d / 2 + 0.34;
@@ -573,7 +579,7 @@ export function buildArchitecturalRoom(opts: {
     const appKind: 'fridge' | 'oven' = p.kind === 'fridge' ? 'fridge' : 'oven';
     const made = madeSize(p);
     const baseParts = spinParts(
-      turnParts(buildProp(p.kind, made.w, made.d, propColorsFor(templateKind, kit), 1, { omitDoor: true }), p.turns),
+      turnParts(without(buildProp(p.kind, made.w, made.d, propColorsFor(templateKind, kit), 1, { omitDoor: true }), p.gone), p.turns),
       p.spin ?? 0,
     );
     const lhx = appKind === 'fridge' ? -made.w / 2 + 0.015 : 0;

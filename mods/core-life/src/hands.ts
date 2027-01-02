@@ -5,6 +5,7 @@ import type { ActionCtx, Game, Id, ModApi } from '@lifesim/engine';
 import { itemPhysical, syncEncumbrance, transferStorageItem } from './carry';
 import { physicsRulesOf } from './physics-rules';
 import { droppable, footing, nextPileId, pilesHere, worldPositionOf, type GroundItem } from './street';
+import { bringLook, carryLook } from './small-things';
 import { forceOf } from './strength';
 import { cleanResting, inHandOf, takeInHand, type Tilt } from './things';
 
@@ -33,6 +34,7 @@ export function takeUp(game: Game, pile: string, all = false, who: Id = game.pla
   const qty = all ? first.qty : 1;
   const moved = transferStorageItem(game, who, `ground:${pile}`, 'person', first.id, qty);
   if (!moved.ok) return moved.message;
+  carryLook(game, who, found, first.id);
   if (qty === first.qty) game.emit('world.ground.remove', { id: pile });
   takeInHand(game, first.id, who);
   return { item: first.id, qty };
@@ -45,7 +47,7 @@ export function layDown(game: Game, item: Id, at: LaidDown | null, qty = 1, who:
   if (!(n > 0) || !spot || !droppable(game, item)) return null;
   const { id: _id, ...clean } = spot;
   const { place, room } = footing(game);
-  const pile: GroundItem = { id: nextPileId(game), place, room: at?.room === undefined ? room : at.room, ...clean };
+  const pile: GroundItem = { id: nextPileId(game), place, room: at?.room === undefined ? room : at.room, ...clean, ...bringLook(game, who, item) };
   // First, for with the last one gone there would be nothing left to let go of.
   if (inHandOf(game, who) === item) takeInHand(game, null, who);
   game.emit('world.ground.add', pile);

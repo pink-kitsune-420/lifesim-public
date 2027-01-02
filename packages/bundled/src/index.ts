@@ -1123,6 +1123,22 @@ export { indoorPainting, painting } from '@lifesim/mod-scenes';
 export { moment as sceneMoment } from '@lifesim/mod-scenes';
 
 export {
+  cleanLook,
+  loosen,
+  mayKeep,
+  lookCarried,
+  SMALL_KINDS,
+  SMALL_THING,
+  smallGone,
+  smallGoneMark,
+  smallItemOf,
+  smallKindOf,
+  type Loosened,
+  type LookPart,
+  type SmallHome,
+  type SmallLook,
+} from '@lifesim/mod-core-life';
+export {
   APPLIANCE_LABELS,
   BULKY_DELIVERY_FEE,
   CLUTTERED_SINK_AT,

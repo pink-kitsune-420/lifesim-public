@@ -27,8 +27,8 @@ import {
   collidersOf,
   givesWay,
   pairsOf,
-  piecesOf,
   plainShape,
+  smallOf,
   standArrangement,
   standOwn,
   standProp,
@@ -76,6 +76,7 @@ import {
 import { palletRackParts } from './industry-props';
 import { castleMerlonRing, chapelBelltowerAccents, smithyForgeAccents, windmillSailParts } from './medieval-buildings';
 import {
+  bit,
   ball,
   box,
   buildProp,
@@ -99,6 +100,7 @@ import {
   type PropEra,
   type PropKind,
   type PropPart,
+  type PieceOf,
 } from './prop-parts';
 import { benchAmong, cellsAmong, type Bench, type Cell } from './cells';
 import { createRoomOccupancy, overlaps2D, type RoomAABB2D } from './room-slot-solver';
@@ -2231,9 +2233,16 @@ function writingTableParts(w: number, d: number, era: PropEra): PropPart[] {
   const [wood, dark] = WOODS[era] ?? ['#8d6238', '#5f4128'];
   const out: PropPart[] = [box(0, 0.72, 0, w, 0.05, d, wood), box(0, 0.16, -d / 2 + 0.06, w - 0.12, 0.54, 0.04, shade(wood, -0.1))];
   for (const x of [-1, 1]) for (const z of [-1, 1]) out.push(box(x * (w / 2 - 0.06), 0, z * (d / 2 - 0.06), 0.08, 0.72, 0.08, dark));
-  out.push(box(-w * 0.2, 0.77, 0.03, 0.3, 0.012, 0.22, '#f6f1e2'), box(-w * 0.2 + 0.09, 0.782, 0.06, 0.28, 0.01, 0.2, '#fdfaf0'));
-  if (w > 1) out.push(box(w * 0.24, 0.77, -0.02, 0.24, 0.07, 0.18, '#7a2f35'), box(w * 0.24, 0.84, -0.02, 0.22, 0.05, 0.17, '#2f5568'));
-  out.push(cyl(w * 0.4, 0.77, -d * 0.24, 0.07, 0.1, dark));
+  out.push(
+    ...bit('papers.1', box(-w * 0.2, 0.77, 0.03, 0.3, 0.012, 0.22, '#f6f1e2')),
+    ...bit('papers.2', box(-w * 0.2 + 0.09, 0.782, 0.06, 0.28, 0.01, 0.2, '#fdfaf0')),
+  );
+  if (w > 1)
+    out.push(
+      ...bit('book.1', box(w * 0.24, 0.77, -0.02, 0.24, 0.07, 0.18, '#7a2f35')),
+      ...bit('book.2', box(w * 0.24, 0.84, -0.02, 0.22, 0.05, 0.17, '#2f5568')),
+    );
+  out.push(...bit('jar.1', cyl(w * 0.4, 0.77, -d * 0.24, 0.07, 0.1, dark)));
   return out;
 }
 /** Bottles, jars and mugs on shelves, behind whoever serves. */
@@ -2254,7 +2263,8 @@ function bottleShelfParts(w: number, d: number, era: PropEra): PropPart[] {
     if (row) out.push(box(0, y - 0.04, -0.06, w, 0.04, d - 0.12, dark));
     for (let i = 0; i < n; i++) {
       const h = 0.18 + (((i * 7 + row * 5) % 5) / 5) * 0.16;
-      out.push(cyl(-w / 2 + ((i + 0.5) * w) / n, y, -0.04, 0.09 + ((i + row) % 3) * 0.02, h, glass[(i * 3 + row) % glass.length]!, 0.7));
+      const made = cyl(-w / 2 + ((i + 0.5) * w) / n, y, -0.04, 0.09 + ((i + row) % 3) * 0.02, h, glass[(i * 3 + row) % glass.length]!, 0.7);
+      out.push(...bit(`bottle.${row * 100 + i + 1}`, made));
     }
   }
   return out;
@@ -2268,7 +2278,8 @@ const waresOn = (w: number, y: number, z: number, d: number, seed: number): Prop
     const c = WARES[(i * 5 + seed) % WARES.length]!;
     const k = (i * 3 + seed) % 3;
     const h = 0.12 + ((i * 7 + seed) % 4) * 0.045;
-    return k === 0 ? cyl(x, y, z, 0.18, h + 0.05, c, 0.8) : box(x, y, z, (w / n) * (k === 1 ? 0.8 : 0.6), h, Math.min(d, 0.3), c);
+    const made = k === 0 ? cyl(x, y, z, 0.18, h + 0.05, c, 0.8) : box(x, y, z, (w / n) * (k === 1 ? 0.8 : 0.6), h, Math.min(d, 0.3), c);
+    return { ...made, bit: `goods.${seed * 100 + i + 1}` };
   });
 };
 /** Boards on uprights with a shop's wares on them. */
@@ -2362,11 +2373,11 @@ function buildCustomWorkProp(
       box(0, 0.54, 0, w - 0.04, 0.05, d, shelfC),
       box(0, 1.02, 0, w - 0.04, 0.05, d, shelfC),
       // Detergent bottles resting visibly on shelves
-      box(-w * 0.25, 0.59, 0.02, 0.2, 0.26, 0.18, jarA),
-      box(0.05, 0.59, 0.02, 0.2, 0.22, 0.18, jarB),
-      box(w * 0.28, 0.59, 0.02, 0.18, 0.28, 0.18, '#10b981'),
-      box(-w * 0.2, 1.07, 0.02, 0.22, 0.24, 0.18, '#e5e7eb'),
-      box(w * 0.18, 1.07, 0.02, 0.22, 0.24, 0.18, jarA),
+      ...bit('bottle.1', box(-w * 0.25, 0.59, 0.02, 0.2, 0.26, 0.18, jarA)),
+      ...bit('bottle.2', box(0.05, 0.59, 0.02, 0.2, 0.22, 0.18, jarB)),
+      ...bit('bottle.3', box(w * 0.28, 0.59, 0.02, 0.18, 0.28, 0.18, '#10b981')),
+      ...bit('bottle.4', box(-w * 0.2, 1.07, 0.02, 0.22, 0.24, 0.18, '#e5e7eb')),
+      ...bit('bottle.5', box(w * 0.18, 1.07, 0.02, 0.22, 0.24, 0.18, jarA)),
     ];
   }
   if (shape === 'folding-table') {
@@ -2379,9 +2390,9 @@ function buildCustomWorkProp(
       box(w / 2 - 0.08, 0, d / 2 - 0.08, 0.07, 0.78, 0.07, legC),
       box(0, 0.78, 0, w, 0.06, d, topC),
       // Neatly folded linen stacks
-      box(-w * 0.22, 0.84, 0, 0.34, 0.12, 0.28, '#93c5fd'),
-      box(w * 0.18, 0.84, 0.04, 0.36, 0.14, 0.26, '#f8fafc'),
-      box(w * 0.18, 0.98, 0.04, 0.3, 0.09, 0.22, '#fca5a5'),
+      ...bit('linen.1', box(-w * 0.22, 0.84, 0, 0.34, 0.12, 0.28, '#93c5fd')),
+      ...bit('linen.2', box(w * 0.18, 0.84, 0.04, 0.36, 0.14, 0.26, '#f8fafc')),
+      ...bit('linen.3', box(w * 0.18, 0.98, 0.04, 0.3, 0.09, 0.22, '#fca5a5')),
     ];
   }
   if (shape === 'tool-cabinet') {
@@ -2406,8 +2417,8 @@ function buildCustomWorkProp(
     ];
     for (let i = 0; i < 3; i++) {
       const tx = -w * 0.28 + i * w * 0.28;
-      out.push(cyl(tx, 0.42, 0, 0.36, 0.34, tireC));
-      out.push(cyl(tx, 0.98, 0, 0.34, 0.32, tireC));
+      out.push(...bit(`goods.${i + 1}`, cyl(tx, 0.42, 0, 0.36, 0.34, tireC)));
+      out.push(...bit(`goods.${i + 4}`, cyl(tx, 0.98, 0, 0.34, 0.32, tireC)));
     }
     return out;
   }
@@ -2456,8 +2467,8 @@ function buildCustomWorkProp(
         box(w / 2 - 0.08, 0, 0, 0.14, 1.8, d, '#5a3d24'),
         box(0, 0.45, 0, w, 0.08, d, '#7a5433'),
         box(0, 1.15, 0, w, 0.08, d, '#7a5433'),
-        box(-w * 0.22, 0.53, 0, w * 0.36, 0.42, d * 0.72, '#9c7852'),
-        box(w * 0.2, 1.23, 0, w * 0.34, 0.38, d * 0.7, '#b0895f'),
+        ...bit('box.1', box(-w * 0.22, 0.53, 0, w * 0.36, 0.42, d * 0.72, '#9c7852')),
+        ...bit('box.2', box(w * 0.2, 1.23, 0, w * 0.34, 0.38, d * 0.7, '#b0895f')),
       ];
     }
     return palletRackParts(w, d, 0.8);
@@ -2497,7 +2508,7 @@ function buildCustomWorkProp(
       ),
       box(0, 1.18, 0, w, 0.08, d + 0.06, dark),
       cyl(w * 0.32, 1.26, 0, 0.14, 0.05, dark),
-      box(w * 0.32, 1.31, 0, 0.22, 0.08, 0.08, shade(wood, 0.15)),
+      ...bit('tool.1', box(w * 0.32, 1.31, 0, 0.22, 0.08, 0.08, shade(wood, 0.15))),
     ];
   }
   if (shape === 'judge-seat') {
@@ -3207,6 +3218,8 @@ export function buildModularInterior(
     const swings = (shape: string) => (shape === 'fridge' || shape === 'stove') && (bp.kit === 'modern' || bp.kit === 'solarpunk');
     const tallOf = (made: readonly PropPart[]) => made.reduce((m, p) => Math.max(m, p.y + p.h), 0);
     /** Puts one thing down: what is drawn, what is walked into, what is put on it and what is done at it. */
+    /** What the parts of each piece say they are a part of: it gets its name once everything stands. */
+    const pieceOf = new Map<PlacedProp, PieceOf>();
     const put = (at: SetDown) => {
       const { sp, w: sw, d: sd, seated } = at;
       const isWallMount = HANGS.has(sp.shape);
@@ -3221,11 +3234,13 @@ export function buildModularInterior(
       const hollowAppliance = swings(sp.shape);
       const hasThrowPillow = sp.shape === 'sofa' || sp.shape === 'armchair';
       const raw = at.raw ?? madeOf(sp.shape, sw, sd);
-      const piece = { name: sp.shape, room: rm.id, turns: (turns + flip) % 4, ...(spin ? { spin } : {}) };
+      const piece: PieceOf = { name: sp.shape, room: rm.id, turns: (turns + flip) % 4, ...(spin ? { spin } : {}) };
       const topH = tallOf(raw);
       for (const p of turnedTo(raw, at.turn)) parts.push({ ...p, of: piece, x: p.x + slot.x, y: p.y + mountY, z: p.z + slot.z, houseLayer: layer });
       const solid = !isWallMount && sp.shape !== 'chair' && sp.shape !== 'stool' && !flat(sp.shape);
       const stands = note(sp.shape, { ...at, y: up }, topH, solid);
+      pieceOf.set(stands, piece);
+      stands.small = smallOf(hasThrowPillow ? madeOf(sp.shape, sw, sd, true) : raw);
       if (hasThrowPillow) {
         const inner = sw - 0.36;
         const lpx = sp.shape === 'sofa' ? -inner / 2 + 0.18 : -inner / 2 + 0.16;
@@ -3251,6 +3266,7 @@ export function buildModularInterior(
           propW: sw,
           propD: sd,
           storey: rm.storey,
+          at: piece as { room: string; key?: string },
         });
       }
       if (hollowAppliance) {
@@ -3299,7 +3315,16 @@ export function buildModularInterior(
             d: stands.d,
             ...(spin ? { turn: (spin * 180) / Math.PI } : {}),
             y: groundY + yOff + top[1] * vScale,
-            fixed: [],
+            // What is drawn on it is in the way of what is put on it, until somebody takes it.
+            fixed: turnedTo(raw, at.turn)
+              .filter((p) => p.y >= top[1] * vScale - 0.012)
+              .map((p) => ({
+                x: wx + (flip ? -p.x : p.x),
+                z: wz + (flip ? -p.z : p.z),
+                w: p.w,
+                d: p.d,
+                ...(p.bit ? { bit: p.bit, of: piece } : {}),
+              })),
             ...(top[2] && !isKitchenTable ? { round: true } : {}),
           });
         }
@@ -3644,7 +3669,11 @@ export function buildModularInterior(
       standing.push(...awayPieces(made.away, labelOf).map((p) => ({ ...p, roomId: rm.id })));
     }
     const up = held.filter((p) => p.roomId === rm.id);
-    standing.push(...piecesOf([...here, ...up], mid, labelOf, bp.kit).map((p) => ({ ...p, roomId: rm.id })));
+    for (const { it, piece } of pairsOf([...here, ...up], mid, labelOf, bp.kit)) {
+      standing.push({ ...piece, roomId: rm.id });
+      const drawn = pieceOf.get(it);
+      if (drawn) drawn.key = piece.key;
+    }
 
     /** Just off the wall that is at the back in the world. */
     function worldBack(off: number) {

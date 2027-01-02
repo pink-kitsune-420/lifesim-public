@@ -64,6 +64,7 @@ import {
   type RoomLayoutNow,
   type StandingPiece,
 } from './arranged-room';
+import { without } from './small-parts';
 import { boundsOf, onPiece, splitTurn } from './facing';
 import { approachOf, guardsOf, openingOf, stairPieces, type Flight } from './stairs';
 import type { WorldAABB, WorldPortal } from './world-interfaces';
@@ -101,6 +102,10 @@ export interface PlacedProp {
   own?: string;
   /** Which of its variations it is. */
   look?: number;
+  /** Small things somebody has taken from it, for whoever draws it in a way of their own. */
+  gone?: readonly string[];
+  /** The small things on it, where its own parts aren't at hand to look them up in. */
+  small?: Pick<StandingPiece, 'small' | 'boards'>;
 }
 
 /** A step or a railing. `tread`: how high whoever stands on it is. `sunk`: below the floor, so only seen through the opening. */
@@ -1267,6 +1272,17 @@ export function standingIn(plan: ScenePlan, labelOf?: (own: string) => string | 
     list.push({ ...piece, h: 0.02, label: (own && labelOf?.(own)) || 'Rug' });
   }
   return [...list, ...awayPieces(plan.away ?? [], labelOf)];
+}
+
+/** The room without what somebody has taken from its furniture. */
+export function planWithout(plan: ScenePlan, gone: Readonly<Record<string, readonly string[]>> | undefined): ScenePlan {
+  if (!gone) return plan;
+  const key = new Map(pairsOf([...plan.props, ...(plan.lifted ?? [])], plan.floor, undefined, plan.kit).map(({ piece, it }) => [it, piece.key]));
+  const clear = (p: PlacedProp): PlacedProp => {
+    const bits = gone[key.get(p) ?? ''];
+    return bits?.length ? { ...p, parts: [...without(p.parts, bits)], gone: bits } : p;
+  };
+  return { ...plan, props: plan.props.map(clear), ...(plan.lifted ? { lifted: plan.lifted.map(clear) } : {}) };
 }
 
 const clampTo = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));

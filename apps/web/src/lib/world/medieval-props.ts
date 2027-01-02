@@ -1,6 +1,6 @@
 import { pottedPlant } from './plants';
 import { wagonWheel } from './wheels';
-import { ball, box, cyl, rock, shade, type PropColors, type PropKind, type PropPart } from './prop-parts';
+import { ball, bit, box, cyl, rock, shade, type PropColors, type PropKind, type PropPart } from './prop-parts';
 
 // What a medieval world puts where a modern one has a stove, a fridge or a street lamp. A room still asks for
 // "somewhere to cook"; this answers with a hearth, on the same footprint, so every view gets it without knowing.
@@ -26,14 +26,17 @@ export const barrel = (x: number, z: number, dia: number, h: number, y = 0): Pro
   cyl(x, y + h * 0.2, z, dia * 0.96, 0.05, IRON),
   cyl(x, y + h * 0.74, z, dia * 0.96, 0.05, IRON),
 ];
-const candle = (x: number, y: number, z: number, h = 0.12): PropPart[] =>
-  [cyl(x, y, z, 0.045, h, '#f3e7c8'), ball(x, y + h, z, 0.06, FLAME, 1.5)].map((p, i) => (i ? { ...p, glow: true } : p));
-const jars = (w: number, y: number, z: number, rnd: () => number): PropPart[] => {
+/** `n`: which of the candles of this piece it is, where one could take it away. */
+const candle = (x: number, y: number, z: number, h = 0.12, n = 0): PropPart[] => {
+  const parts = [cyl(x, y, z, 0.045, h, '#f3e7c8'), { ...ball(x, y + h, z, 0.06, FLAME, 1.5), glow: true as const }];
+  return n ? bit(`candle.${n}`, ...parts) : parts;
+};
+const jars = (w: number, y: number, z: number, rnd: () => number, row = 0): PropPart[] => {
   const n = Math.max(2, Math.floor(w / 0.2));
   return Array.from({ length: n }, (_, i) => {
     const x = ((i + 0.5) / n - 0.5) * w;
     const c = [CLAY, '#8d9a72', '#c9b48a', '#7c5a48', '#a7a49a'][Math.floor(rnd() * 5)]!;
-    return cyl(x, y, z, 0.11 + rnd() * 0.05, 0.13 + rnd() * 0.15, c, 0.72);
+    return { ...cyl(x, y, z, 0.11 + rnd() * 0.05, 0.13 + rnd() * 0.15, c, 0.72), bit: `jar.${row * 100 + i + 1}` };
   });
 };
 /** A fireplace against the wall: stone jambs, a lintel, the chimney breast and a fire. */
@@ -56,7 +59,7 @@ function fireplace(w: number, d: number, pot: boolean, rnd: () => number): PropP
     parts.push(box(s * (w / 2 - t / 2), 0.12 + i * 0.22, d / 2, t * 0.8, 0.12, 0.014, shade(FIELDSTONE, rnd() * 0.24 - 0.16)));
   }
   if (pot) parts.push(cyl(0, 0.62, 0.02, 0.02, 0.44, IRON), cyl(0, 0.4, 0.02, w * 0.4, 0.24, IRON, 1.12));
-  else parts.push(...candle(-w * 0.34, 1.23, d * 0.2), ...jars(w * 0.3, 1.23, d * 0.2, rnd).map((p) => ({ ...p, x: p.x + w * 0.2 })));
+  else parts.push(...candle(-w * 0.34, 1.23, d * 0.2, 0.12, 1), ...jars(w * 0.3, 1.23, d * 0.2, rnd).map((p) => ({ ...p, x: p.x + w * 0.2 })));
   return parts;
 }
 
@@ -269,8 +272,8 @@ export function buildMedieval(kind: MedievalKind, w: number, d: number, colors: 
         box(0, 0.44, d / 2 + 0.03, w * 0.32, 0.54, 0.02, '#8c2f35'),
         box(0, 1.02, -d * 0.16, 0.07, 0.6, 0.06, '#d9a441'),
         box(0, 1.34, -d * 0.16, 0.34, 0.07, 0.06, '#d9a441'),
-        ...candle(-w * 0.36, 1.02, 0, 0.26),
-        ...candle(w * 0.36, 1.02, 0, 0.26),
+        ...candle(-w * 0.36, 1.02, 0, 0.26, 1),
+        ...candle(w * 0.36, 1.02, 0, 0.26, 2),
       ];
     case 'pew':
       return [
@@ -352,9 +355,9 @@ export function medievalVersion(kind: PropKind, w: number, d: number, colors: Pr
         box(0, 0.22, 0, w - 0.08, 0.05, d - 0.1, OAK),
         box(0, 0.82, 0, w, 0.08, d, PALE),
         ...jars(w * 0.7, 0.27, 0.02, rnd),
-        box(w * 0.18, 0.9, 0.04, Math.min(0.42, w * 0.5), 0.03, 0.26, OAK),
-        ball(w * 0.18, 0.92, 0.04, 0.2, '#c99355', 0.7),
-        cyl(-w * 0.28, 0.9, -d * 0.1, 0.16, 0.22, CLAY, 0.75),
+        ...bit('plate.1', box(w * 0.18, 0.9, 0.04, Math.min(0.42, w * 0.5), 0.03, 0.26, OAK)),
+        ...bit('pastry.1', ball(w * 0.18, 0.92, 0.04, 0.2, '#c99355', 0.7)),
+        ...bit('jar.90', cyl(-w * 0.28, 0.9, -d * 0.1, 0.16, 0.22, CLAY, 0.75)),
       ];
     case 'sink':
       return [
@@ -363,17 +366,16 @@ export function medievalVersion(kind: PropKind, w: number, d: number, colors: Pr
         cyl(0, 0.56, 0, Math.min(w, d) * 0.94, 0.3, OAK, 1.08),
         cyl(0, 0.82, 0, Math.min(w, d) * 0.9, 0.03, WATER),
         cyl(0, 0.64, 0, Math.min(w, d) * 1.01, 0.04, IRON),
-        cyl(w * 0.34, 0, d * 0.42, 0.28, 0.3, OAK, 1.15),
+        ...bit('basket.1', cyl(w * 0.1, 0, d * 0.42, 0.28, 0.3, OAK, 1.15)),
       ];
     case 'vanity':
       return [
         ...legsOf(w, d, 0.76, OAK, 0.07),
         box(0, 0.76, 0, w, 0.06, d, PALE),
         box(0, 0.24, 0, w - 0.08, 0.04, d - 0.08, OAK),
-        cyl(0, 0.82, 0, 0.42, 0.13, '#d9cfb8', 1.25),
-        cyl(0, 0.92, 0, 0.46, 0.02, WATER),
-        cyl(w * 0.34, 0.82, 0, 0.18, 0.26, CLAY, 0.7),
-        box(-w * 0.34, 0.82, 0.02, 0.26, 0.06, 0.2, LINEN),
+        ...bit('bowl.1', cyl(0, 0.82, 0, 0.42, 0.13, '#d9cfb8', 1.25), cyl(0, 0.92, 0, 0.46, 0.02, WATER)),
+        ...bit('jar.1', cyl(w * 0.34, 0.82, 0, 0.18, 0.26, CLAY, 0.7)),
+        ...bit('linen.1', box(-w * 0.34, 0.82, 0.02, 0.26, 0.06, 0.2, LINEN)),
       ];
     case 'toilet':
       return [
@@ -407,7 +409,7 @@ export function medievalVersion(kind: PropKind, w: number, d: number, colors: Pr
         box(0, 0.24, -d / 2 + 0.06, w - 0.14, 1.62, 0.03, LINEN),
         cyl(0, 0, 0.1, w * 0.72, 0.26, OAK, 1.06),
         cyl(0, 0.2, 0.1, w * 0.66, 0.03, WATER),
-        cyl(w * 0.4, 0, 0.3, 0.26, 0.32, OAK, 1.15),
+        ...bit('basket.1', cyl(w * 0.4, 0, 0.3, 0.26, 0.32, OAK, 1.15)),
       ];
     case 'mirror':
       return [
@@ -459,15 +461,17 @@ export function medievalVersion(kind: PropKind, w: number, d: number, colors: Pr
       return [
         box(-w / 2 + 0.04, 0, 0, 0.07, 1.8, d, OAK),
         box(w / 2 - 0.04, 0, 0, 0.07, 1.8, d, OAK),
-        ...[0.3, 0.8, 1.3, 1.76].flatMap((y, i) => [box(0, y, 0, w, 0.05, d, PALE), ...(i < 3 ? jars(w - 0.2, y + 0.05, 0, rnd) : [])]),
+        ...[0.3, 0.8, 1.3, 1.76].flatMap((y, i) => [box(0, y, 0, w, 0.05, d, PALE), ...(i < 3 ? jars(w - 0.2, y + 0.05, 0, rnd, i) : [])]),
       ];
     case 'goods-shelf':
       return [
         box(-w / 2 + 0.04, 0, 0, 0.07, 1.56, d, OAK),
         box(w / 2 - 0.04, 0, 0, 0.07, 1.56, d, OAK),
         ...[0.1, 0.56, 1.02].map((y) => box(0, y, 0, w, 0.05, d, PALE)),
-        ...[-0.3, 0, 0.3].map((k) => cyl(k * w, 0.15, 0, 0.34, 0.36, '#cbb68c', 0.75)),
-        ...[-0.34, -0.12, 0.12, 0.34].map((k) => ball(k * w, 0.6, 0.04, 0.27, ['#c99355', '#dcb271'][Math.floor(rnd() * 2)]!, 0.72)),
+        ...[-0.3, 0, 0.3].flatMap((k, i) => bit(`basket.${i + 1}`, cyl(k * w, 0.15, 0, 0.34, 0.36, '#cbb68c', 0.75))),
+        ...[-0.34, -0.12, 0.12, 0.34].flatMap((k, i) =>
+          bit(`pastry.${i + 1}`, ball(k * w, 0.6, 0.04, 0.27, ['#c99355', '#dcb271'][Math.floor(rnd() * 2)]!, 0.72)),
+        ),
         ...jars(w - 0.2, 1.07, 0, rnd),
       ];
     case 'desk':
@@ -475,10 +479,9 @@ export function medievalVersion(kind: PropKind, w: number, d: number, colors: Pr
         ...legsOf(w, d, 0.7, OAK, 0.08),
         box(0, 0.7, 0, w, 0.06, d, PALE),
         box(0, 0.76, -0.04, w * 0.46, 0.07, d * 0.62, OAK),
-        box(0, 0.83, -0.02, w * 0.38, 0.015, d * 0.46, '#f0e4c6'),
-        cyl(w * 0.34, 0.76, 0, 0.08, 0.08, IRON),
-        box(w * 0.34, 0.82, 0, 0.015, 0.24, 0.05, '#f7f3e8'),
-        ...candle(-w * 0.38, 0.76, -d * 0.1, 0.18),
+        ...bit('papers.1', box(0, 0.83, -0.02, w * 0.38, 0.015, d * 0.46, '#f0e4c6')),
+        ...bit('jar.1', cyl(w * 0.34, 0.76, 0, 0.08, 0.08, IRON), box(w * 0.34, 0.82, 0, 0.015, 0.24, 0.05, '#f7f3e8')),
+        ...candle(-w * 0.38, 0.76, -d * 0.1, 0.18, 1),
       ];
     case 'chair':
       return [
@@ -499,18 +502,18 @@ export function medievalVersion(kind: PropKind, w: number, d: number, colors: Pr
         cyl(0, 0, 0, w * 0.6, 0.06, OAK_DARK),
         cyl(0, 0.06, 0, 0.18, 0.62, OAK),
         cyl(0, 0.68, 0, Math.min(w, d) * 1.04, 0.07, PALE),
-        cyl(-0.27, 0.75, 0.06, 0.1, 0.13, CLAY, 0.9),
-        cyl(0.27, 0.75, -0.05, 0.16, 0.03, OAK),
+        ...bit('mug.1', cyl(-0.27, 0.75, 0.06, 0.1, 0.13, CLAY, 0.9)),
+        ...bit('plate.1', cyl(0.27, 0.75, -0.05, 0.16, 0.03, OAK)),
       ];
     case 'card-table':
       return [
         ...legsOf(w, d, 0.68, OAK),
         box(0, 0.68, 0, w, 0.07, d, PALE),
-        box(-0.12, 0.752, 0.05, 0.08, 0.008, 0.12, '#f4ecd6'),
-        box(-0.02, 0.752, 0.05, 0.08, 0.008, 0.12, '#f4ecd6'),
-        box(0.14, 0.752, -0.06, 0.08, 0.03, 0.12, '#9c3f38'),
-        cyl(0.3, 0.75, 0.14, 0.1, 0.13, CLAY, 0.9),
-        cyl(-0.3, 0.75, -0.14, 0.1, 0.13, CLAY, 0.9),
+        ...bit('cards.1', box(-0.12, 0.752, 0.05, 0.08, 0.008, 0.12, '#f4ecd6')),
+        ...bit('cards.2', box(-0.02, 0.752, 0.05, 0.08, 0.008, 0.12, '#f4ecd6')),
+        ...bit('cards.3', box(0.14, 0.752, -0.06, 0.08, 0.03, 0.12, '#9c3f38')),
+        ...bit('mug.1', cyl(0.3, 0.75, 0.14, 0.1, 0.13, CLAY, 0.9)),
+        ...bit('mug.2', cyl(-0.3, 0.75, -0.14, 0.1, 0.13, CLAY, 0.9)),
       ];
     case 'cafe-counter':
     case 'shop-counter':
@@ -528,17 +531,19 @@ export function medievalVersion(kind: PropKind, w: number, d: number, colors: Pr
         cyl(w * 0.26 - 0.2, 1.08, 0, 0.16, 0.03, '#c9a24a', 1.2),
         cyl(w * 0.26 + 0.2, 1.12, 0, 0.16, 0.03, '#c9a24a', 1.2),
         box(-w * 0.24, 0.95, 0, 0.62, 0.05, 0.34, OAK),
-        ...[-0.2, 0, 0.2].map((k) =>
-          room === 'smithy' ? box(-w * 0.24 + k, 1, 0.02, 0.07, 0.05, 0.28, '#767d86') : ball(-w * 0.24 + k, 0.98, 0.02, 0.2, '#c99355', 0.7),
+        ...[-0.2, 0, 0.2].flatMap((k, i) =>
+          room === 'smithy'
+            ? bit(`tool.${i + 1}`, box(-w * 0.24 + k, 1, 0.02, 0.07, 0.05, 0.28, '#767d86'))
+            : bit(`pastry.${i + 1}`, ball(-w * 0.24 + k, 0.98, 0.02, 0.2, '#c99355', 0.7)),
         ),
       ];
     case 'bar-counter':
       return [
         ...[-0.36, 0, 0.36].flatMap((k) => barrel(k * w, 0, Math.min(d, 0.62), 0.9)),
         box(0, 0.9, 0, w + 0.06, 0.1, d + 0.06, PALE),
-        ...[-0.34, -0.22, -0.1].map((k) => cyl(k * w, 1, 0.04, 0.11, 0.15, CLAY, 0.9)),
-        cyl(w * 0.16, 1, 0, 0.2, 0.32, CLAY, 0.6),
-        ...candle(w * 0.36, 1, 0, 0.16),
+        ...[-0.34, -0.22, -0.1].flatMap((k, i) => bit(`mug.${i + 1}`, cyl(k * w, 1, 0.04, 0.11, 0.15, CLAY, 0.9))),
+        ...bit('jar.1', cyl(w * 0.16, 1, 0, 0.2, 0.32, CLAY, 0.6)),
+        ...candle(w * 0.36, 1, 0, 0.16, 1),
       ];
     case 'exam-bed':
       return [
@@ -546,7 +551,7 @@ export function medievalVersion(kind: PropKind, w: number, d: number, colors: Pr
         box(0, 0.46, 0, w, 0.08, d, PALE),
         box(0, 0.54, 0.02, w - 0.06, 0.1, d - 0.08, LINEN),
         box(0, 0.62, d * 0.18, w - 0.04, 0.05, d * 0.56, '#7d8f6a'),
-        box(0, 0.62, -d / 2 + 0.22, w - 0.2, 0.1, 0.28, '#d9cdb4'),
+        ...bit('pillow.1', box(0, 0.62, -d / 2 + 0.22, w - 0.2, 0.1, 0.28, '#d9cdb4')),
       ];
     case 'cabinet':
       return [
@@ -562,7 +567,7 @@ export function medievalVersion(kind: PropKind, w: number, d: number, colors: Pr
         box(0, 0, 0, w, 0.46, d, OAK),
         box(0, 0.46, 0, w + 0.03, 0.05, d + 0.03, PALE),
         box(0, 0.28, d / 2 + 0.01, 0.1, 0.12, 0.02, IRON),
-        ...candle(0, 0.51, 0, 0.16),
+        ...candle(0, 0.51, 0, 0.16, 1),
       ];
     case 'weights':
       return buildMedieval('tool-wall', w, d, colors, rnd);

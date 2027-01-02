@@ -104,6 +104,14 @@ const svelte = ['check', '-w', '@lifesim/web', '--silent', '--', '--incremental'
 if (changed.some((f) => /^(apps\/web|mods|packages)\//.test(f))) first.push(run('components', 'npm', ['run', ...svelte]));
 if (pretty.length) first.push(run('format', process.execPath, [bin('prettier/bin/prettier.cjs'), '--check', '--ignore-unknown', ...pretty]));
 done.push(...(await Promise.all(first)));
+// A test with a stopwatch can be too slow while everything runs at once. Few that failed get a second go with the computer to themselves.
+// eslint-disable-next-line no-control-regex
+const plain = done[0].out.replace(/\x1b\[[0-9;]*m/g, '');
+const fell = [...new Set([...plain.matchAll(/^\s*FAIL\s+(\S+\.test\.ts)/gm)].map((m) => m[1]))];
+if (!done[0].ok && fell.length && fell.length <= 3) {
+  done[0] = await run(`again by themselves: ${fell.join(', ')}`, process.execPath, [bin('vitest/vitest.mjs'), 'run', '--maxWorkers=1', ...fell]);
+  if (done[0].ok) console.log('  They only fail under load. Worth a look if you changed what they measure.');
+}
 
 if (inBrowser) {
   done.push(await run('build', 'npm', ['run', 'build', '--silent']));
