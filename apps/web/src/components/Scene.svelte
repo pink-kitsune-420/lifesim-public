@@ -1063,6 +1063,9 @@
     overflow-x: auto;
     scrollbar-width: none;
   }
+  .visual-mode-utilities[hidden] {
+    display: none;
+  }
   .visual-mode-utilities::-webkit-scrollbar {
     display: none;
   }

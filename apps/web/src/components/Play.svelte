@@ -411,6 +411,9 @@
     display: flex;
     flex-direction: column;
   }
+  .chrome-wrap[hidden] {
+    display: none;
+  }
   .stage {
     flex: 1;
     min-width: 0;
