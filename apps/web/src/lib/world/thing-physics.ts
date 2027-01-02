@@ -1,5 +1,6 @@
 import {
   cleanTurn,
+  evaluateImpact,
   gravityAt,
   groundPiles,
   loosen,
@@ -7,9 +8,11 @@ import {
   pushingRule,
   restThings,
   settlePushed,
+  smallItemOf,
   type Loosened,
   type RestingThing,
   type RoomPieceMove,
+  type SmallHome,
   type Surface,
 } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
@@ -72,6 +75,24 @@ export interface Hit {
   speed: number;
   /** A piece of furniture, when it was that: what it is called, what it weighs, which way it went, and how high up it got them. */
   piece?: { label: string; kg: number; way: Way; high: number };
+}
+/** A thing shattered or spilled on impact; queued for the session to emit once per frame. */
+export interface BrokenImpact {
+  kind: 'break' | 'spill';
+  pileId?: string;
+  itemId?: string;
+  smallHome?: SmallHome;
+  place: string;
+  room: string | null;
+  x: number;
+  z: number;
+  y: number;
+  material?: string;
+  color?: string;
+  accent?: string;
+  label: string;
+  liquid?: string | null;
+  speed: number;
 }
 type Flying = { x: number; y: number; z: number; yawRad: number; v?: { x: number; y: number; z: number }; spin?: number };
 export interface Walker {
@@ -172,6 +193,8 @@ export class ThingPhysics {
   private readonly fresh = new Map<string, Flying>();
   private hits: Hit[] = [];
   private blows: Hit[] = [];
+  private breaks: BrokenImpact[] = [];
+  private readonly spilled = new Set<string>();
   private readonly shoves = new Map<string, { v: { x: number; z: number }; most: number; left: number }>();
 
   private readonly pieces = new Map<string, LoosePiece>();
@@ -298,6 +321,13 @@ export class ThingPhysics {
     return blows;
   }
 
+  /** Things that shattered or spilled on impact since last check. */
+  takeBreaks(): BrokenImpact[] {
+    const { breaks } = this;
+    if (breaks.length) this.breaks = [];
+    return breaks;
+  }
+
   /** On by `dt` seconds. `list` is what lies about, as the game has it. */
   step(dt: number, list: readonly LooseThing[], around: () => Around, me: Walker | null, moving: readonly MovingPiece[] = [], where = ''): void {
     const own = list.filter((t) => t.kind === 'item');
@@ -372,6 +402,8 @@ export class ThingPhysics {
       moves = physics.step(dt / parts) || moves;
       for (const { id, other, speed, force, x, y, z } of physics.impacts) {
         this.knockOn(id, other, force, { x, y, z });
+        this.checkBreak(id, other, speed, { x, y, z });
+        if (other) this.checkBreak(other, id, speed, { x, y, z });
         const who = id.startsWith(WHO) ? id : other?.startsWith(WHO) ? other : null;
         const thing = who === id ? other : id;
         if (who && thing && speed > NOTICED) this.hits.push({ who: who.slice(WHO.length), id: thing, speed });
@@ -1032,6 +1064,100 @@ export class ThingPhysics {
     return this.joined.out;
   }
 
+  private checkBreak(id: string, other: string | null, speed: number, at: { x: number; y: number; z: number }): void {
+    if (physicsRulesOf(this.game).breaks === 'none' || speed < 1.8) return;
+    if (
+      id === ME ||
+      id.startsWith(PIECE) ||
+      id.startsWith(BODY) ||
+      id.startsWith(WHO) ||
+      id.startsWith('wall:') ||
+      id.startsWith('built:') ||
+      id.startsWith('box:')
+    )
+      return;
+    if (this.grip?.id === id && speed < 4.5) return;
+    const t = this.looks.get(id);
+    const b = this.physics?.bodies.get(id);
+    if (!t || !b) return;
+    const pile = t.small ? undefined : groundPiles(this.game).find((p) => p.id === id);
+    const itemId = t.small ? smallItemOf(this.game, t.small.bit) : pile?.items[0]?.id;
+    const itemDef = itemId ? this.game.content.items.get(itemId) : undefined;
+    const alreadySpilled = this.spilled.has(id) || Boolean(pile?.spilled);
+    const soft = other === null && Boolean(this.around?.room?.standing.some((p) => p.h < 0.03 && over(p, b.x, b.z)));
+    const outcome = evaluateImpact(this.game, itemDef, speed, { soft, alreadySpilled });
+    if (!outcome.shatters && !outcome.spills) return;
+    const room = this.around?.room;
+    let [lx, lz] = [at.x, at.z];
+    if (room) {
+      const halfW = Math.max(0, room.w / 2 - room.inset - 0.28);
+      const halfD = Math.max(0, room.d / 2 - room.inset - 0.28);
+      lx = Math.max(-halfW, Math.min(halfW, lx));
+      lz = Math.max(-halfD, Math.min(halfD, lz));
+    }
+    const wx = this.from.x + lx;
+    const wz = this.from.z + lz;
+    // Shards fall onto the tabletop directly below impact, or all the way to the floor (never floating on a wall).
+    const top = this.around?.surfaces.find(
+      (s) => over(s, wx, wz) && !this.offFeet(s) && b.y + this.from.y >= s.y - 0.05 && b.y + this.from.y <= s.y + 0.35,
+    );
+    const wy = top ? Math.max(0, top.y - this.from.y) : 0;
+    const color = t.parts[0]?.c;
+    const accent = t.parts.find((p) => p.c !== color)?.c;
+    if (outcome.shatters) {
+      this.physics!.remove(id);
+      this.looks.delete(id);
+      this.moved.delete(id);
+      this.spilled.delete(id);
+      if (this.grip?.id === id) this.grip = null;
+      if (t.small) {
+        const rest = this.bare.get(t.small.piece);
+        if (rest) {
+          this.bare.set(
+            t.small.piece,
+            rest.filter((q) => q.id !== id),
+          );
+          this.joined = null;
+          this.tell();
+        }
+      }
+      this.breaks.push({
+        kind: 'break',
+        ...(t.small ? {} : { pileId: id }),
+        ...(itemId ? { itemId } : {}),
+        ...(t.small ? { smallHome: t.small } : {}),
+        place: this.from.place,
+        room: this.from.room,
+        x: wx,
+        z: wz,
+        y: wy,
+        material: outcome.material ?? 'glass',
+        ...(color ? { color } : {}),
+        ...(accent ? { accent } : {}),
+        label: t.label,
+        liquid: outcome.spills,
+        speed,
+      });
+      this.version++;
+    } else if (outcome.spills) {
+      this.spilled.add(id);
+      this.breaks.push({
+        kind: 'spill',
+        ...(t.small ? {} : { pileId: id }),
+        ...(itemId ? { itemId } : {}),
+        ...(t.small ? { smallHome: t.small } : {}),
+        place: this.from.place,
+        room: this.from.room,
+        x: wx,
+        z: wz,
+        y: wy,
+        label: t.label,
+        liquid: outcome.spills,
+        speed,
+      });
+    }
+  }
+
   /** Tell the game where everything has come to rest. What is still moving gets there at once. */
   settle(): void {
     const { physics, from, around } = this;
@@ -1042,6 +1168,7 @@ export class ThingPhysics {
     for (let i = 0; i < 240 && physics.awake; i++) physics.step(1 / 60);
     const rests: RestingThing[] = [];
     const off: Loosened[] = [];
+    const offSpilled: boolean[] = [];
     const piles = new Map(groundPiles(this.game).map((p) => [p.id, p]));
     const settled = this.settledPieces();
     for (const id of this.moved) {
@@ -1058,8 +1185,10 @@ export class ThingPhysics {
       // Counted from the floor of its room, or from the ground if the game doesn't know it is in one.
       const y = piles.get(id)?.room === null ? pose.y + from.y - (around?.ground(x, z) ?? 0) : pose.y;
       const rest = { x, z, y, tilt: pose.q, ...(up ? { up: true as const } : {}) };
-      if (look?.small) off.push({ ...rest, home: look.small, look: lookOf(look.parts) });
-      else rests.push({ id, ...rest });
+      if (look?.small) {
+        off.push({ ...rest, home: look.small, look: lookOf(look.parts) });
+        offSpilled.push(this.spilled.has(id));
+      } else rests.push({ id, ...rest });
     }
     const { room } = around ?? {};
     if (settled.length && room) {
@@ -1068,7 +1197,12 @@ export class ThingPhysics {
     }
     this.stop();
     restThings(this.game, rests);
-    if (off.length) loosen(this.game, off);
+    if (off.length) {
+      const ids = loosen(this.game, off);
+      ids.forEach((pileId, idx) => {
+        if (pileId && offSpilled[idx]) this.game.emit('world.ground.spilled', { id: pileId });
+      });
+    }
     // None of this has just left anybody's hands.
     this.seen = this.game.world.flags.groundItems ?? null;
   }
@@ -1111,6 +1245,7 @@ export class ThingPhysics {
     this.clear = 0;
     this.looks.clear();
     this.moved.clear();
+    this.spilled.clear();
     this.steered.clear();
     this.falls = [];
     this.dolls.clear();

@@ -67,6 +67,9 @@ import {
   drip,
   slipped,
   knocked,
+  shatterThing,
+  markSpilled,
+  splashOn,
   bringBack,
   dronesWith,
   isStormy,
@@ -564,6 +567,46 @@ export class StreetState {
     if (pushing.ripe) session.mutate(() => pushing.settle());
     const tumbling = ctrl.getTumbling();
     if (tumbling.ripe && !pushing.active) session.mutate(() => tumbling.settle());
+    const breaks = tumbling.takeBreaks();
+    if (breaks.length) {
+      const meAt = ctrl.getPlayer();
+      session.mutate((g) => {
+        for (const imp of breaks) {
+          if (imp.kind === 'break') {
+            shatterThing(g, {
+              ...(imp.pileId ? { pileId: imp.pileId } : {}),
+              ...(imp.itemId ? { itemId: imp.itemId } : {}),
+              ...(imp.smallHome ? { smallHome: imp.smallHome } : {}),
+              place: imp.place,
+              room: imp.room,
+              x: imp.x,
+              z: imp.z,
+              y: imp.y,
+              material: imp.material ?? 'glass',
+              ...(imp.color ? { color: imp.color } : {}),
+              ...(imp.accent ? { accent: imp.accent } : {}),
+              label: imp.label,
+              liquid: imp.liquid,
+              speed: imp.speed,
+            });
+          } else if (imp.liquid) {
+            markSpilled(g, {
+              ...(imp.pileId ? { pileId: imp.pileId } : {}),
+              place: imp.place,
+              room: imp.room,
+              x: imp.x,
+              z: imp.z,
+              liquid: imp.liquid,
+              label: imp.label,
+            });
+          }
+          if (imp.liquid && Math.hypot(meAt.x - imp.x, meAt.z - imp.z) < 0.7) {
+            splashOn(g, g.player.id, imp.liquid, 0.2);
+          }
+        }
+      });
+      ctrl.syncFromGame(false);
+    }
     this.lookAtHold(ctrl);
     this.hands.update(ctrl);
     this.claimKeys();
@@ -867,6 +910,7 @@ export class StreetState {
       const thing = this.ctrl?.getLooseThings().find((t) => t.kind === 'vehicle' && t.id === i.target);
       if (thing && i.spec) this.ride({ spec: i.spec, thing, ...(i.spec.animal ? {} : { uid: thing.id }), reason: null });
     } else if (i.kind === 'item') void this.pickUp(i.target!);
+    else if (i.kind === 'shards') void this.sweepShards();
     else if (i.kind === 'animal') void this.tendAnimal(`animals.pet||${i.target}`, i.target!);
     else if (i.kind === 'bed') this.atBed(i.target!);
     else if (i.kind === 'tree') this.atTree(i);
@@ -1910,6 +1954,20 @@ export class StreetState {
       const o = session.game.options(session.game.player.id, { action: i.target! })[0];
       const res = o?.enabled ? await session.perform(o.key) : { ok: false, reason: o?.reason };
       if (!res.ok) this.notice = res.reason ?? 'That did not work.';
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  async sweepShards(): Promise<void> {
+    const game = session.game;
+    if (!game || this.busy) return;
+    this.busy = true;
+    try {
+      this.record();
+      const res = await session.perform('core-life.sweep-shards||');
+      if (!res.ok) this.notice = res.reason ?? 'That did not work.';
+      this.ctrl?.syncFromGame(false);
     } finally {
       this.busy = false;
     }

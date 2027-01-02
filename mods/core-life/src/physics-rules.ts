@@ -91,6 +91,7 @@ export const PHYSICS_RULES: readonly PhysicsRulesDef[] = [
 
 const OPTION = 'core-life.physics';
 const BODY = 'core-life.body';
+const BREAKS = 'core-life.breaks';
 const AS_THE_WORLD = 'world';
 /** What players can choose for people, whatever the world does with things. */
 const BODIES: Record<string, Pick<PhysicsRulesDef, 'body' | 'hurts'> & { label: string }> = {
@@ -98,6 +99,12 @@ const BODIES: Record<string, Pick<PhysicsRulesDef, 'body' | 'hurts'> & { label: 
   soft: { body: 'falls', hurts: false, label: 'They stumble and fall, and nobody is hurt' },
   stumbles: { body: 'stumbles', hurts: false, label: 'They only stumble' },
   off: { body: 'none', hurts: false, label: 'Off: nothing knocks anybody about' },
+};
+/** What players can choose for breaking and spilling, whatever the world does with things. */
+const BREAKING: Record<string, { breaks: PhysicsRulesDef['breaks']; label: string }> = {
+  all: { breaks: 'all', label: 'Like real life: glass and china break, drinks spill' },
+  spills: { breaks: 'spills', label: 'Only spills: drinks spill, nothing breaks' },
+  none: { breaks: 'none', label: 'Nothing breaks or spills' },
 };
 
 const within = (v: unknown, lo: number, hi: number, or: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : or);
@@ -128,7 +135,13 @@ export function physicsRulesOf(game: Game): PhysicsRules {
     chosen === AS_THE_WORLD ? (game.content.customRegistry<WorldPhysicsDef>('world-physics')?.get(game.world.scenario)?.rules ?? 'real') : chosen;
   const rules = cleanPhysicsRules(all?.get(id) ?? PHYSICS_RULES[0]!);
   const people = game.content.worldOptions.has(BODY) ? BODIES[String(game.option(BODY))] : undefined;
-  return people && !rules.still ? { ...rules, body: people.body, hurts: people.hurts } : rules;
+  const breaking = game.content.worldOptions.has(BREAKS) ? BREAKING[String(game.option(BREAKS))] : undefined;
+  if (rules.still) return rules;
+  return {
+    ...rules,
+    ...(people ? { body: people.body, hurts: people.hurts } : {}),
+    ...(breaking ? { breaks: breaking.breaks } : {}),
+  };
 }
 
 /** How hard things are pulled down at a place, as a share of Earth: the rules, times the ground it is on. */
@@ -157,5 +170,14 @@ export function registerPhysicsRules(api: ModApi): void {
     default: AS_THE_WORLD,
     description: 'What happens to you and others when you run into furniture, or it falls on somebody. Bruises heal by themselves.',
     options: [{ value: AS_THE_WORLD, label: 'As suits the world' }, ...Object.entries(BODIES).map(([value, { label }]) => ({ value, label }))],
+  });
+  api.worldOption({
+    id: BREAKS,
+    anytime: true,
+    label: 'Breaking and spilling',
+    type: 'select',
+    default: AS_THE_WORLD,
+    description: 'Whether glass and china shatter when they fall hard, and whether drinks spill. Broken pieces can be swept up.',
+    options: [{ value: AS_THE_WORLD, label: 'As suits the world' }, ...Object.entries(BREAKING).map(([value, { label }]) => ({ value, label }))],
   });
 }

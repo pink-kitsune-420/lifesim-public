@@ -58,7 +58,7 @@ import type { InteriorZone } from './world-controller';
 export interface LooseThing {
   /** Changes whenever it has to be redrawn. */
   key: string;
-  kind: 'vehicle' | 'item' | 'hatch' | 'bed' | 'adrift' | 'tree' | 'fixture' | 'piece';
+  kind: 'vehicle' | 'item' | 'shards' | 'hatch' | 'bed' | 'adrift' | 'tree' | 'fixture' | 'piece';
   /** Vehicle uid, pile id or bed id. */
   id: string;
   label: string;

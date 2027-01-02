@@ -2,9 +2,10 @@
 // where; the others use the actions, which find a spot themselves. What is held stays among somebody's things.
 
 import type { ActionCtx, Game, Id, ModApi } from '@lifesim/engine';
+import { evaluateImpact, markSpilled, shatterThing } from './breakables';
 import { itemPhysical, syncEncumbrance, transferStorageItem } from './carry';
 import { physicsRulesOf } from './physics-rules';
-import { droppable, footing, nextPileId, pilesHere, worldPositionOf, type GroundItem } from './street';
+import { droppable, footing, groundPiles, nextPileId, pilesHere, worldPositionOf, type GroundItem } from './street';
 import { bringLook, carryLook } from './small-things';
 import { forceOf } from './strength';
 import { cleanResting, inHandOf, takeInHand, type Tilt } from './things';
@@ -116,7 +117,49 @@ export function registerHands(api: ModApi): void {
       const far = Math.min(room === null ? 12 : 1.6, throwSpeed(game, def ? itemPhysical(def).weightKg : 0.5, ctx.actor.id) * 0.8);
       const yaw = pos?.yaw ?? 0;
       const near = physicsRulesOf(game).still ? 0.6 : far;
-      layDown(game, item, x === undefined || z === undefined ? null : { x: x + Math.sin(yaw) * near, z: z + Math.cos(yaw) * near }, 1, ctx.actor.id);
+      const pileId = layDown(
+        game,
+        item,
+        x === undefined || z === undefined ? null : { x: x + Math.sin(yaw) * near, z: z + Math.cos(yaw) * near },
+        1,
+        ctx.actor.id,
+      );
+      if (pileId && !physicsRulesOf(game).still) {
+        const speed = throwSpeed(game, def ? itemPhysical(def).weightKg : 0.5, ctx.actor.id);
+        const outcome = evaluateImpact(game, def, speed);
+        const landed = groundPiles(game).find((p) => p.id === pileId);
+        const lx = landed?.x ?? x ?? 0;
+        const lz = landed?.z ?? z ?? 0;
+        const place = landed?.place ?? ctx.place.id;
+        const landedRoom = landed?.room ?? room;
+        if (outcome.shatters) {
+          shatterThing(game, {
+            pileId,
+            itemId: item,
+            place,
+            room: landedRoom,
+            x: lx,
+            z: lz,
+            material: outcome.material ?? 'glass',
+            label: def?.label ?? item,
+            liquid: outcome.spills,
+            speed,
+          });
+          return;
+        }
+        if (outcome.spills) {
+          markSpilled(game, {
+            pileId,
+            place,
+            room: landedRoom,
+            x: lx,
+            z: lz,
+            liquid: outcome.spills,
+            label: def?.label ?? item,
+          });
+          return;
+        }
+      }
       game.narrate(`You throw the ${labelOf(game, item)}.`, 'info');
     },
   });

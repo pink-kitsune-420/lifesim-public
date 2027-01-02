@@ -61,6 +61,7 @@ import { SeenDrawings } from './seen-drawings';
 import { TownWalls } from './town-walls';
 import type { ShownDrawing } from './drawn-walls';
 import { SeenStains } from './leave-marks';
+import { shardsOnGround } from './shard-parts';
 import type { ShownStain } from './stain-shapes';
 import { FightFx, type Blob } from './fight-fx';
 import type { Stance } from './fight-body';
@@ -2225,6 +2226,7 @@ export class WorldController {
       this.zone.zoneId,
       this.zone.plan,
       flags.groundItems,
+      flags.shards,
       flags.containers,
       flags.furniture,
       flags.furnitureRooms,
@@ -2282,6 +2284,7 @@ export class WorldController {
           ...cut.things,
           ...adrift,
           ...thingsOnGround(this.game, open, this.zone, modRoom, modSurfaces),
+          ...shardsOnGround(this.game, open, this.zone, modRoom),
           ...this.hatchOutside(),
           ...heldThings(this.game, open, this.zone.plan, this.outside.active, this.player),
         ],

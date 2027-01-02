@@ -6,7 +6,7 @@ export const AREAS = {
   world: {
     code: /^apps\/web\/src\/(lib\/(world|physics|presentation|scene2d|sky)|components\/(world\/|WorldStage|InteriorMap|ExteriorMap))|^mods\/(core-life|home|building|jail|transport|animals|weather|water|timber|eras|spacecraft|combat|magic|town|city)\//,
     specs:
-      /^(world|open-world|hands|things|small-things|falling-furniture|rooms|tabletop|jail|countryside|interior-rooms|animal-look|pictures|visual-assets-wizard)/,
+      /^(world|open-world|hands|things|small-things|falling-furniture|breaking|rooms|tabletop|jail|countryside|interior-rooms|animal-look|pictures|visual-assets-wizard)/,
   },
   figures: {
     code: /^apps\/web\/src\/lib\/(rig2d|rig3d|species|body-shape|character-effects|garment)|^packages\/bundled\/src\/character|^mods\/style\//,

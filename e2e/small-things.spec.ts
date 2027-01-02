@@ -25,6 +25,7 @@ for (const view of ['top-down', 'side-2d', '3d'] as const)
     const game = Game.create(loadMods(BUNDLED_MODS, DEFAULT_MODS).content, 'city.new-in-town', {
       seed: 9,
       player: { name: 'Kai', age: 26, pronouns: 'they' },
+      options: { 'core-life.breaks': 'none' },
     });
     const pieces = [
       { key: 'table', of: 'table', x: 0, z: 1, turn: 0, w: 0.9, d: 0.9 },

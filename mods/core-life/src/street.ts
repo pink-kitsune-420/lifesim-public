@@ -156,6 +156,8 @@ export interface GroundItem {
   /** It was part of some furniture: how it looks, and where it belongs. */
   look?: SmallLook;
   home?: SmallHome;
+  /** Whatever was inside has already spilled out. */
+  spilled?: true;
 }
 export interface GroundPile extends GroundItem {
   items: { id: Id; label: string; qty: number }[];

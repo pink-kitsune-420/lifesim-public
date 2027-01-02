@@ -137,6 +137,7 @@ export interface Interactable {
     | 'person'
     | 'vehicle'
     | 'item'
+    | 'shards'
     | 'seat'
     | 'surface'
     | 'animal'
@@ -1901,6 +1902,18 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
         target: t.id,
         ...(game.options(game.player.id, { action: 'timber.split' }).length && /\blog\b/i.test(t.label) ? { more: 'Cut up…' } : {}),
       });
+    if (t.kind === 'shards' && far(t) <= reach(REACH.item))
+      out.push({
+        id: `shards:${t.id}`,
+        kind: 'shards',
+        label: t.label,
+        detail: 'Sweep up the broken pieces',
+        verb: 'Sweep up',
+        x: t.x,
+        z: t.z,
+        blocked: null,
+        target: t.id,
+      });
     // Riding needs a view that moves.
     const open = t.id.startsWith(PUBLIC_BOAT);
     const isCargo = t.id.startsWith('cargo:');
@@ -2116,6 +2129,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     'door-toggle': 1,
     animal: 0,
     surface: 100,
+    shards: 150,
     item: 200,
   } as const;
   // The water is all along the bank: anything else in reach there is what you came for.

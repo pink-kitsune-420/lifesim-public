@@ -58,6 +58,10 @@ export interface ItemDef {
   size?: ItemSize;
   /** What it looks like when put down: a shape the views know, e.g. 'board-game', 'cards', 'book', 'mug', 'bottle', 'box'. Guessed from tags when absent. */
   shape?: string;
+  /** What it is made of for breaking and handling (e.g. 'glass', 'china', 'pottery', 'wood', 'metal', 'cloth'). Guessed when absent. */
+  material?: string;
+  /** Liquid inside, if any (id in the `liquids` registry, e.g. 'coffee', 'wine', 'water'): spills when dropped or tipped hard. */
+  liquid?: string;
   /** Approximate physical weight in kilograms (used for carry fatigue). */
   weightKg?: number;
   /** Time to use or eat it. */

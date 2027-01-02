@@ -41,6 +41,10 @@ export const LIQUIDS: LiquidDef[] = [
   { id: 'oil', label: 'oil', color: '#23211f', dried: '#34302b', dries: 2880, oily: true, holds: 0.75, slick: 0.86, alarming: 0.15 },
   { id: 'paint', label: 'paint', color: '#3f74b5', dried: '#4a78b0', dries: 120, oily: true, holds: 0.85, slick: 0.4 },
   { id: 'coffee', label: 'coffee', color: '#5a3a22', dried: '#7d5a3a', dries: 45, holds: 0.4, slick: 0.3 },
+  { id: 'tea', label: 'tea', color: '#9a6328', dried: '#7d5b37', dries: 45, holds: 0.35, slick: 0.3 },
+  { id: 'milk', label: 'milk', color: '#efeae0', dried: '#dfd9cc', dries: 50, holds: 0.25, slick: 0.35 },
+  { id: 'juice', label: 'juice', color: '#d9902b', dried: '#a87634', dries: 50, holds: 0.35, slick: 0.35 },
+  { id: 'beer', label: 'beer', color: '#c88d2c', dried: '#9a7a42', dries: 45, holds: 0.3, slick: 0.35 },
   { id: 'wine', label: 'red wine', color: '#7c1f3c', dried: '#6f3346', dries: 45, holds: 0.6, slick: 0.3 },
   { id: 'sauce', label: 'sauce', color: '#b8432a', dried: '#92442f', dries: 60, holds: 0.35, slick: 0.4 },
 ];

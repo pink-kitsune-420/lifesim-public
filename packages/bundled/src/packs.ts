@@ -31,7 +31,9 @@ import {
   BUILTIN_SCALE_TRADITIONS,
   CAST_STYLE_OPTION_ID,
   CHARACTER_STYLE_FLAG,
+  cleanFragility,
   currentSpeciesId,
+  FRAGILITY_REGISTRY,
   GROUNDS,
   hasSpeciesEntry,
   MONEY,
@@ -51,6 +53,7 @@ import {
   type CharacterStyleOverride,
   type CivicLawExtension,
   type ExternalScreenChannel,
+  type FragilityDef,
   type Ground,
   type JobEmploymentMode,
   type JobRoleDef,
@@ -216,6 +219,8 @@ export interface Pack {
     shared?: { places: string[]; companions: string[]; price: number; icon: string };
   }[];
   items: ItemDef[];
+  /** Optional custom material fragility definitions (`fragility` registry). */
+  fragility?: FragilityDef[];
   texts: Record<string, string[]>;
   layout?: { panels: { id: string; label: string; text: string }[]; presets: LayoutPreset[] };
   districts: District[];
@@ -371,6 +376,8 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
         ? (item.size = raw.size as ItemDef['size'])
         : err(`${where}.size`, 'must be tiny, small, medium, large or bulky');
     if (raw.shape !== undefined) str(raw.shape) ? (item.shape = str(raw.shape)) : err(`${where}.shape`, 'must be text');
+    if (raw.material !== undefined) str(raw.material) ? (item.material = str(raw.material)) : err(`${where}.material`, 'must be text');
+    if (raw.liquid !== undefined) str(raw.liquid) ? (item.liquid = str(raw.liquid)) : err(`${where}.liquid`, 'must be text');
     if (raw.effects !== undefined) {
       if (!isObj(raw.effects)) err(`${where}.effects`, 'must be an object');
       else {
@@ -390,6 +397,24 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
       }
     }
     return item;
+  });
+
+  const fragility: FragilityDef[] = list(json.fragility, 'fragility', err).flatMap((raw, i) => {
+    const where = `fragility[${i}]`;
+    const id = str(raw.id);
+    if (!id) {
+      err(where, 'needs an id');
+      return [];
+    }
+    return [
+      cleanFragility({
+        id,
+        label: typeof raw.label === 'string' ? raw.label : undefined,
+        breaksAt: typeof raw.breaksAt === 'number' ? raw.breaksAt : undefined,
+        shardColor: typeof raw.shardColor === 'string' ? raw.shardColor : undefined,
+        noun: typeof raw.noun === 'string' ? raw.noun : undefined,
+      }),
+    ];
   });
 
   const texts: Record<string, string[]> = {};
@@ -1385,6 +1410,7 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
     actions,
     ...(layout ? { layout } : {}),
     items,
+    ...(fragility.length ? { fragility } : {}),
     texts,
     districts,
     lore,
@@ -1497,6 +1523,12 @@ function modOf(pack: Pack): ModDefinition {
         });
       }
       for (const item of pack.items) api.item(item);
+      if (pack.fragility?.length) {
+        const reg = api.registry<FragilityDef>(FRAGILITY_REGISTRY);
+        for (const f of pack.fragility) {
+          if (!reg.get(f.id)) reg.add(f);
+        }
+      }
       registerPackCatalog(api, pack.catalog);
       registerPackMaking(api, pack.making);
       registerPackLooks(api, pack.looks);
