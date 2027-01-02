@@ -31,6 +31,7 @@ test('3D camera presets including Over-Shoulder and HUD-less Photo Mode capture 
   await page.getByTestId('world-photo-mode-toggle').click();
   await expect(page.getByTestId('world-stage-3d')).toHaveAttribute('data-photo-mode', 'true');
   await expect(page.getByTestId('world-photo-bar')).toBeVisible();
+  await expect(page.getByTestId('visual-mode-utilities')).toBeHidden();
 
   await page.getByTestId('world-photo-capture').click();
   await expect
@@ -41,6 +42,7 @@ test('3D camera presets including Over-Shoulder and HUD-less Photo Mode capture 
 
   await page.getByTestId('world-photo-exit').click();
   await expect(page.getByTestId('world-stage-3d')).toHaveAttribute('data-photo-mode', 'false');
+  await expect(page.getByTestId('visual-mode-utilities')).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -52,6 +54,7 @@ test('2D Side Photo Mode and outdoor street navigation render with zero errors',
   await page.getByTestId('world-photo-mode-toggle').click();
   await expect(page.getByTestId('world-stage-side-2d')).toHaveAttribute('data-photo-mode', 'true');
   await expect(page.getByTestId('world-photo-bar')).toBeVisible();
+  await expect(page.getByTestId('visual-mode-utilities')).toBeHidden();
 
   await page.getByTestId('world-photo-capture').click();
   await expect
@@ -62,5 +65,6 @@ test('2D Side Photo Mode and outdoor street navigation render with zero errors',
 
   await page.getByTestId('world-photo-exit').click();
   await expect(page.getByTestId('world-stage-side-2d')).toHaveAttribute('data-photo-mode', 'false');
+  await expect(page.getByTestId('visual-mode-utilities')).toBeVisible();
   expect(errors).toEqual([]);
 });

@@ -599,6 +599,7 @@
     if (photoMode || vrActive) return;
     photoPrevMode = cameraMode;
     photoMode = true;
+    ui.photoMode = true;
     photoStatus = null;
     viewControlsOpen = false;
     cameraMode = 'photo';
@@ -609,6 +610,7 @@
   function exitPhotoMode(): void {
     if (!photoMode) return;
     photoMode = false;
+    ui.photoMode = false;
     photoStatus = null;
     const prev = photoPrevMode ?? 'third-person';
     photoPrevMode = null;
@@ -3536,6 +3538,7 @@
 
   let forgetUnplaced = () => {};
   onDestroy(() => {
+    ui.photoMode = false;
     unsubVrSession();
     vrFrameLoopFn = null;
     vrDesktopRafFn = null;
@@ -3803,7 +3806,7 @@
       {/if}
     {/if}
 
-    <div class="hud-top-bar" hidden={ui.stageInWorld || !!talkingWith}>
+    <div class="hud-top-bar" hidden={photoMode || ui.stageInWorld || !!talkingWith}>
       <div class="hud-top-left">
         <div class="hud-top-row">
           <h1 class="stage-place-heading">
@@ -3910,7 +3913,20 @@
           <span class="wcm-label">Camera &amp; Perspective</span>
           <div class="wcm-row" role="group" aria-label="Camera perspective">
             {#each [['third-person', '3rd Person'], ['over-shoulder', 'Over-Shoulder'], ['first-person', '1st Person (POV)'], ['top-down', 'Top'], ['side', 'Side'], ['isometric-25d', '2.5D Iso'], ['free-orbit', 'Free Orbit']] as [id, label] (id)}
-              <button type="button" class="wcm-chip" class:active={cameraMode === id} onclick={() => (cameraMode = id as WorldCameraMode)}>
+              <button
+                type="button"
+                class="wcm-chip"
+                class:active={cameraMode === id}
+                onclick={() => {
+                  const next = id as WorldCameraMode;
+                  cameraMode = next;
+                  if (next === 'over-shoulder' && worldCtrl) {
+                    camCtrl.setOptions({ mode: 'over-shoulder', yawRad: worldCtrl.getPlayer().yawRad + Math.PI });
+                  } else {
+                    camCtrl.setMode(next);
+                  }
+                }}
+              >
                 {label}
               </button>
             {/each}
@@ -4233,16 +4249,16 @@
     {/if}
 
     <SpeechBubbles bind:this={bubbles} />
-    {#if !ui.stageInWorld && !talkingWith && !ui.chatOpen}<WorldStreetHud {street} notice={statusNotice} onUse={use} />{/if}
+    {#if !photoMode && !ui.stageInWorld && !talkingWith && !ui.chatOpen}<WorldStreetHud {street} notice={statusNotice} onUse={use} />{/if}
 
-    <ModHudOverlay surface="world" actorId={session.game?.player.id} age={session.game?.player.age ?? ADULT_AGE} />
+    {#if !photoMode}<ModHudOverlay surface="world" actorId={session.game?.player.id} age={session.game?.player.age ?? ADULT_AGE} />{/if}
 
     <!-- Mobile virtual joystick -->
     <div
       class="joystick"
       role="application"
       aria-label="Movement joystick"
-      hidden={!!talkingWith}
+      hidden={photoMode || !!talkingWith}
       onpointerdown={onJoyPointerDown}
       onpointermove={onJoyPointerMove}
       onpointerup={onJoyPointerUp}
@@ -4251,15 +4267,17 @@
       <div class="joy-knob" style:transform={`translate(${joystickVec.x * 24}px, ${joystickVec.y * 24}px)`}></div>
     </div>
 
-    <WorldStageOverlays
-      {hairStationModal}
-      pendingPrompt={mp.pendingPrompt}
-      mpConnected={mp.connected}
-      clothedFallbackActive={mp.clothedFallbackActive}
-      {peersInRoom}
-      onCloseHair={() => (hairStationModal = null)}
-      onNotice={(msg) => (statusNotice = msg)}
-    />
+    {#if !photoMode}
+      <WorldStageOverlays
+        {hairStationModal}
+        pendingPrompt={mp.pendingPrompt}
+        mpConnected={mp.connected}
+        clothedFallbackActive={mp.clothedFallbackActive}
+        {peersInRoom}
+        onCloseHair={() => (hairStationModal = null)}
+        onNotice={(msg) => (statusNotice = msg)}
+      />
+    {/if}
   </div>
 </section>
 
@@ -4524,11 +4542,9 @@
     width: 100%;
     margin-top: 0.15rem;
   }
-  .world-stage.photo-mode-active :global(.hud-top),
-  .world-stage.photo-mode-active :global(.world-hud),
-  .world-stage.photo-mode-active :global(.joystick),
-  .world-stage.photo-mode-active :global(.director-drawer) {
-    opacity: 0;
-    pointer-events: none;
+  .world-stage.photo-mode-active .hud-top-bar,
+  .world-stage.photo-mode-active .joystick,
+  .world-stage.photo-mode-active .director-drawer {
+    display: none;
   }
 </style>

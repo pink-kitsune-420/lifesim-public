@@ -890,6 +890,7 @@
           class="visual-mode-utilities"
           data-over-stage
           class:vn-pos={ui.worldViewMode === 'vn'}
+          hidden={ui.photoMode}
           role="toolbar"
           aria-label="World utilities"
           data-testid="visual-mode-utilities"
@@ -933,7 +934,7 @@
           {/if}
         </div>
 
-        {#if isWalkableWorldMode(ui.worldViewMode) && !ui.stageInWorld}
+        {#if isWalkableWorldMode(ui.worldViewMode) && !ui.stageInWorld && !ui.photoMode}
           <WorldChat people={v.peopleInRoom} talk={talkPanel} {modalOpen} onApproach={stepToNpc} />
         {/if}
 

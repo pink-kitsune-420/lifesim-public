@@ -13,6 +13,7 @@
   let photoStatus = $state<string | null>(null);
   function togglePhotoMode(): void {
     photoMode = !photoMode;
+    ui.photoMode = photoMode;
     photoStatus = null;
     if (photoMode) cameraMenuOpen = false;
   }
@@ -898,6 +899,7 @@
     if (e.key === 'Escape' && photoMode) {
       e.preventDefault();
       photoMode = false;
+      ui.photoMode = false;
       photoStatus = null;
       return;
     }
@@ -4063,6 +4065,7 @@
 
   let forgetUnplaced = () => {};
   onDestroy(() => {
+    ui.photoMode = false;
     forgetUnplaced();
     street.arrange.leave(worldCtrl);
     unsubPerfPresets2D?.();
@@ -4147,7 +4150,7 @@
     }}
   ></canvas>
 
-  <div class="hud-bar" hidden={ui.stageInWorld || !!talkingWith}>
+  <div class="hud-bar" hidden={photoMode || ui.stageInWorld || !!talkingWith}>
     <div class="hud-left">
       <h1 class="stage-title">
         <button type="button" class="title-btn" onclick={(e) => ui.open('place', e.currentTarget)}>{placeName}</button>
@@ -4362,6 +4365,7 @@
       onCapture={capturePhotoPng}
       onExit={() => {
         photoMode = false;
+        ui.photoMode = false;
         photoStatus = null;
       }}
     />
@@ -4373,7 +4377,7 @@
     class="joystick"
     role="application"
     aria-label="Movement joystick"
-    hidden={!!talkingWith}
+    hidden={photoMode || !!talkingWith}
     onpointerdown={onJoyPointerDown}
     onpointermove={onJoyPointerMove}
     onpointerup={onJoyPointerUp}
@@ -4549,9 +4553,8 @@
       flex: none;
     }
   }
-  .topdown-stage.photo-mode-active .hud-top,
+  .topdown-stage.photo-mode-active .hud-bar,
   .topdown-stage.photo-mode-active .joystick {
-    opacity: 0;
-    pointer-events: none;
+    display: none;
   }
 </style>
