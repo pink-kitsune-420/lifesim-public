@@ -941,6 +941,21 @@
     opacity: 0.45;
     cursor: not-allowed;
   }
+  @media (max-width: 680px) {
+    .tabs {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+    }
+    .tabs::-webkit-scrollbar {
+      display: none;
+    }
+    .tabs button {
+      flex: 0 0 auto;
+      white-space: nowrap;
+    }
+  }
   @media (max-width: 560px) {
     .studio-backdrop {
       padding: 0.4rem;

@@ -23,10 +23,17 @@
       activeTab = 'packs';
     }
   });
+  function handleWcsTabKeydown(e: KeyboardEvent) {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const next: 'live' | 'packs' = activeTab === 'live' ? 'packs' : 'live';
+    activeTab = next;
+    (e.currentTarget as HTMLElement | null)?.querySelector<HTMLButtonElement>(`[data-testid="wcs-tab-${next}"]`)?.focus();
+  }
 </script>
 
 {#snippet studioContent()}
-  <div class="wcs-tabs" role="tablist" aria-label="World & Content Studio mode" data-testid="wcs-tabs">
+  <div class="wcs-tabs" role="tablist" tabindex="-1" aria-label="World & Content Studio mode" data-testid="wcs-tabs" onkeydown={handleWcsTabKeydown}>
     <button
       type="button"
       role="tab"
@@ -251,6 +258,19 @@
     .wcs-tabs,
     .wcs-body {
       padding-inline: 0.85rem;
+    }
+    .wcs-tabs {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+    }
+    .wcs-tabs::-webkit-scrollbar {
+      display: none;
+    }
+    .wcs-tabs button {
+      flex: 0 0 auto;
+      white-space: nowrap;
     }
   }
 </style>
