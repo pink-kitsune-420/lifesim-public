@@ -412,32 +412,32 @@ writes these for you: **Export… → LifeSim pack** gives a file you can share 
 - **Grip**: a design stands on its lowest part. Castors roll; anything else goes by its material, which can say so itself with
   `"feet": "rubber"`. Code mods add to two registries of core-life: `thing-feet` (`{ id, label, starts, slides, rolls? }`, the share of its weight it
   takes to start it and to keep it going on wood) and `floor-grips` (`{ id, label, holds, sinks }`: times as good as wood, and what feet sink in).
-- **Physics of a world**: the registry `physics-rules` holds ways for things to behave (`{ id, label, gravity, strength, bounce, grip, tips, breaks, body, hurts, still }`, all
-  relative to real life), and `world-physics` says which one a world goes by (`{ id: <scenario id>, rules }`; left out, it is like real life). The player
-  can choose another with the option `core-life.physics`. A ground's `pull` comes on top, so things weigh less on a moon. `physicsRulesOf(game)` and
-  `gravityAt(game, place?)` read them. `tips` says which furniture goes over: `all`, `light` (up to 25 kg) or `none`.
-  `body` says what happens to people who run into things or are hit by them: `falls`, `stumbles` or `none`, and `hurts` whether a hard knock can leave a
-  bruise. The player can choose that on its own with the option `core-life.body`. `knocked(game, who, { how, by, fell, jolt, where })` tells the game
-  about a knock.
-  `still: true` means that nothing falls or rolls at all. Your items need no physics of their own: shape and roundness come from how an item is drawn
-  (its `shape`), and weight from `weightKg`. Shapes: `bottle`, `tall-bottle`, `carton`, `jar`, `tin`, `pills`, `packet`, `sack`, `loaf`, `eggs`, `produce`,
-  `fruit`, `ball`, `pearl`, `fish`, `rock`, `phone`, `laptop`, `gadget`, `umbrella`, `roller`, `kettlebell`, `toolbox`, `book`, `mug`, `plate`, `bag`,
-  `plant`, `lamp`, `crate`, `box`.
-- **Things in hand**: `takeInHand(game, item | null)` and `inHandOf(game)` say what somebody holds, which stays in their inventory. `takeUp(game, pile)`
-  and `layDown(game, item, at)` go between the ground and the hands, and `throwSpeed(game, kg)` is how hard somebody can throw. The actions
-  `core-life.hold`, `core-life.stow` and `core-life.throw` do the same in words.
-- **Fallen furniture** has `fallen: { q, y }` on its piece in the room's layout: all of its turning as a quaternion, and how high the middle of its foot is.
-  `fallenIn(game, place)` lists such pieces, `standUp(game, place, room, key)` puts one on its feet where there is room, and the action `home.stand-up`
-  does that in words. Furniture needs nothing of its own for this: how it falls comes from how it is drawn and what it weighs.
-- **Small things on furniture** are parts of its drawing with a name: in `apps/web`, wrap them in `bit('mug.1', …)` (`prop-parts.ts`), each one once per
-  piece. The word before the dot is the kind, and the item `small.<kind>` is what it becomes when somebody takes it, so a new kind needs an item
-  (`SMALL_KINDS` lists those there are; an unknown one becomes `small.thing`). Draw it standing on something and clear of its neighbours, or it jumps when it is
-  touched: `small-things.test.ts` checks that, and lists small parts nobody has named. In the game, `loosen(game, things)` takes them off and
-  `smallGone(world, place, room)` says what is missing, by piece. Nothing is saved for what nobody has moved.
 - **Materials** change with the world for a design with `"matchWorld": true`: `worlds` says what each becomes, by world kit.
 - `furnitureStarters[]` adds starting points to the builder: `id`, `label`, `words` (what people might call it) and `design`.
 - A piece stands at its real size. Where there is no floor for it, the furnish screen says how much it needs.
 - A piece somebody puts in their home is copied into that life's save, so it stays when the pack or library entry is gone.
+
+### Physics, hands and breakables
+
+Each world has its own physics rules, while loose props, small drawn parts, fallen furniture, ragdoll knocks, and breakable items share one set of registries and helpers:
+
+- **`physics-rules` and `world-physics` registries**: `physics-rules` holds ways for things to behave:
+  `{ id, label, description?, gravity, strength, bounce, grip, tips, breaks, body, hurts, still? }` (all multipliers relative to real life; `tips`: `'all' | 'light' | 'none'`, where `'light'` is up to 25 kg; `breaks`: `'all' | 'spills' | 'none'`; `body`: `'falls' | 'stumbles' | 'none'`; `hurts`: whether a hard knock can leave a bruise; `still: true`: nothing falls or rolls at all). Built-ins are `real`, `storybook`, `easy`, and `still`.
+  `world-physics` assigns default rules per scenario: `{ id: <scenario id>, rules }` (omitted defaults to `'real'`). A ground's `pull` multiplies `gravity`, so moons weigh less either way. Helpers: `physicsRulesOf(game)` and `gravityAt(game, place?)`.
+- **World options**: `core-life.physics` (*How things behave*), `core-life.body` (*Tripping and being knocked over*: `world`, `real`, `soft`, `stumbles`, `off`), and `core-life.breaks` (*Breaking and spilling*: `world`, `all`, `spills`, `none`).
+- **Loose item shapes**: items need no physics definition of their own; shape and roundness come from `ItemDef.shape` and mass from `weightKg`. Shapes: `bottle`, `tall-bottle`, `carton`, `jar`, `tin`, `pills`, `packet`, `sack`, `loaf`, `eggs`, `produce`, `fruit`, `ball`, `pearl`, `fish`, `rock`, `phone`, `laptop`, `gadget`, `umbrella`, `roller`, `kettlebell`, `toolbox`, `book`, `mug`, `plate`, `bag`, `plant`, `lamp`, `crate`, `box`.
+- **Things in hand**: `takeInHand(game, item | null)` and `inHandOf(game)` track what someone holds (kept in their inventory). `takeUp(game, pile)` and `layDown(game, item, at)` move between ground and hands, and `throwSpeed(game, kg)` computes throw velocity. Actions `core-life.hold`, `core-life.stow`, and `core-life.throw` expose the same verbs in Text and VN views.
+- **Fallen furniture**: `RoomPiece.fallen` stores `{ q, y }` (full orientation quaternion and height of the foot's middle). `fallenIn(game, place)` lists fallen pieces, `standUp(game, place, room, key)` puts one upright where there is room, and action `home.stand-up` does that in words.
+- **Body knocks and bruises**: `knocked(game, who, { how: 'ran' | 'hit', by?, fell, jolt, where: 'low' | 'middle' | 'high', behind? })` reports a knock to the game, emits `body.knocked`, narrates it, and applies localized bruise injuries when `physicsRulesOf(game).hurts` is true.
+- **Small drawn prop parts**: in `apps/web`, wrap removable parts of furniture drawings with `bit('<kind>.<n>', …)` (`prop-parts.ts`), unique per piece. The word before the dot is the kind, and taking or shattering it turns it into item `small.<kind>` (tagged `small-thing` / `SMALL_THING`, unpriced; built-in kinds are listed in `SMALL_KINDS`, unknown kinds fall back to `small.thing`). Draw each part standing on a surface and clear of neighbours so it doesn't jump when loosened; `apps/web/test/small-things.test.ts` checks stability and lists unnamed small parts. Helpers: `loosen(game, things)` and `smallGone(world, place, room)`. Nothing is saved for parts nobody has moved.
+- **`fragility` registry**: `{ id, label, breaksAt?, shardColor, noun }` (`FRAGILITY_REGISTRY = 'fragility'`). Omit `breaksAt` (m/s on a hard floor) for unbreakable materials. Built-in fragile materials: `glass` (`2.6`), `china` (`3.1`), `pottery` (`3.4`), `crystal` (`2.4`), `eggshell` (`1.8`). Built-in unbreakable materials: `wood`, `metal`, `plastic`, `cloth`, `paper`, `stone`, `organic`. Aliases: `ceramic`/`porcelain` → `china`, `terracotta`/`clay`/`earthenware` → `pottery`.
+- **JSON packs & item metadata**: `lifesim-pack` JSON files can declare `fragility[]` (sanitized by `cleanFragility`, `breaksAt` clamped to `0.5–30` m/s). Individual items can set `ItemDef.material` / `ItemDef.liquid`, or use tags `material:<id>`, `liquid:<id>`, `fragile`, and `unbreakable`; otherwise material and liquid are inferred from `shape` and label.
+- **Breaking, spilling, and sweeping helpers/events**:
+  - `fragilityOf(game, id)`, `materialOfItem(game, item)`, `liquidOfItem(game, item)`, `evaluateImpact(game, item, speed, opts?)`
+  - `shatterThing(game, opts)` (emits `world.thing.break`, removes pile/small part, records shards, and calls `spill` if liquid is present)
+  - `markSpilled(game, opts)` (calls `spill` and emits `world.ground.spilled`)
+  - `sweepShards(game, ids?)` (emits `world.shards.gone`), `shardsOf(world)`, `shardsHere(game)`
+  - Action `core-life.sweep-shards` sweeps shards in reach (public indoor rooms auto-tidy overnight; outdoor shards clear over time or in rain).
 
 ### Room templates
 

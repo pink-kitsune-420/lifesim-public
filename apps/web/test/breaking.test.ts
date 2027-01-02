@@ -117,4 +117,39 @@ describe('ThingPhysics breaking and spilling', () => {
     expect(imp).toMatchObject({ kind: 'break', liquid: 'coffee', pileId: '5', y: 0 });
     expect(imp!.x).toBeLessThanOrEqual(8 / 2 - 0.2 - 0.27);
   });
+
+  it('spares eggs gently put down via notice(), but shatters them when dropped hard', () => {
+    const g = makeGame();
+    const home = g.player.homeId!;
+    const around = () => roomAround(home);
+    const me = { x: 0, y: 0, z: 0, vx: 0, vz: 0 };
+    const physics = new ThingPhysics(g);
+    // Prime `this.seen` like walking into the room before putting eggs down.
+    physics.step(1 / 60, [], around, me, [], 'living');
+    g.emit('world.ground.add', { id: 'egg1', place: home, room: 'living', x: 0.3, z: 0 });
+    g.emit('item.add', { who: g.player.id, item: 'ing.eggs', qty: 1 });
+    g.emit('storage.transfer', { who: g.player.id, from: 'person', to: 'ground:egg1', item: 'ing.eggs', qty: 1 });
+    const look = itemLook(g.content.items.get('ing.eggs'), 'ing.eggs', 1);
+    const egg: LooseThing = {
+      key: 'item:egg1',
+      kind: 'item',
+      id: 'egg1',
+      label: 'Free-Range Eggs',
+      x: 0.3,
+      y: 0,
+      z: 0,
+      yawRad: 0,
+      w: look.size,
+      d: look.size,
+      h: look.h,
+      parts: look.parts,
+    };
+    for (let i = 0; i < 90; i++) physics.step(1 / 60, [egg], around, me, [], 'living');
+    expect(physics.takeBreaks()).toEqual([]);
+
+    // Now throw/drop them hard via launch() — must shatter as eggshell.
+    physics.launch('egg1', { x: 0.3, y: 1.4, z: 0, yawRad: 0, v: { x: 0, y: -3, z: 0 } });
+    for (let i = 0; i < 60; i++) physics.step(1 / 60, [egg], around, me, [], 'living');
+    expect(physics.takeBreaks().some((b) => b.kind === 'break' && b.material === 'eggshell' && b.pileId === 'egg1')).toBe(true);
+  });
 });

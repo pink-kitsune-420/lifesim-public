@@ -198,6 +198,29 @@ describe('pushing furniture about', () => {
     expect(t.h).toBeGreaterThan(0.2);
     expect(Math.hypot(t.x - m.x - now.x, t.z - m.z - now.z)).toBeLessThan(0.3);
   });
+  it('wakes a loose item resting at table height without up when the table is dragged away', () => {
+    const l = life();
+    const { mid, place, room, w, d } = l.room();
+    l.game.emit('home.arrange', {
+      place,
+      room,
+      layout: { w, d, pieces: [{ key: 'little', of: 'side-table', x: 0, z: 0, turn: 0, w: 0.5, d: 0.5 }] },
+    });
+    l.ctrl.syncFromGame(true);
+    const top = l.ctrl.getSurfaces()[0]!;
+    l.game.emit('world.ground.add', { id: 'loose1', place, room, x: mid.x, z: mid.z });
+    l.game.emit('item.add', { who: l.game.player.id, item: 'ing.butter', qty: 1 });
+    l.game.emit('storage.transfer', { who: l.game.player.id, from: 'person', to: 'ground:loose1', item: 'ing.butter', qty: 1 });
+    l.game.emit('world.ground.rest', { things: [{ id: 'loose1', x: mid.x, z: mid.z, y: top.y, room }] });
+    l.ctrl.syncFromGame(false);
+    shove(l, behind(l, standing(l, 'little'), { x: 1, z: 0 }), 1.2);
+    l.ctrl.getPushing().letGo();
+    walk(l, null, 3.5);
+    settlePushing(l.game);
+    l.ctrl.syncFromGame(false);
+    expect(far(standing(l, 'little'), { x: 0, z: 0 })).toBeGreaterThan(0.5);
+    expect(groundPiles(l.game).find((p) => p.id === 'loose1')!.y!).toBeLessThan(0.15);
+  });
   it('stops when they stop, instead of gliding on', () => {
     const l = life();
     const p = light(l);

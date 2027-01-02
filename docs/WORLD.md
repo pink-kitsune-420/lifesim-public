@@ -373,6 +373,19 @@ heavy. What stands on furniture goes along when you move it gently, and may slid
 - Somebody who is hit says so, but nobody gets hurt.
 - In the Text and Visual Novel views there are buttons for holding, setting down and throwing.
 
+**Your body in the world.** Running into furniture costs your balance, and tripping over something heavy and low at full speed knocks you down into a full ragdoll tumble before you get back up (press a direction to get up faster). Hard landings and falling out of trees use the same ragdoll recovery.
+
+- Running closely past a table can brush light cups or small objects off the edge; standing beside a table or counter rests and braces your hands on it.
+- Residents and animals step out of the way of falling furniture when they see it coming; anyone caught by it is knocked over.
+- In realistic worlds, a hard knock can leave a bruise (which heals on its own).
+- **Settings → World → Tripping and being knocked over** controls this (*As suits the world*, *They stumble and fall, and it can leave a bruise*, *They stumble and fall, and nobody is hurt*, *They only stumble*, or *Off: nothing knocks anybody about*).
+
+**Breaking and spilling.** Glass, china, pottery, crystal, and eggs shatter on hard drops or throws (rugs soften impacts). Drinks and liquid containers spill across the floor when thrown or dropped hard — and whenever they break.
+
+- Broken shards stay where they fell across reloads until you sweep them up with **`[E]`** beside them or **Actions → Sweep up the broken pieces** (which also works in Text and Visual Novel views).
+- Public places are tidied overnight, and outdoor shards clear over time or in rain.
+- **Settings → World → Breaking and spilling** controls this (*As suits the world*, *Like real life: glass and china break, drinks spill*, *Only spills: drinks spill, nothing breaks*, or *Nothing breaks or spills*).
+
 **The small things on furniture are real too**: mugs, plates, books, pillows, cushions, lamps, bottles behind a bar, goods on a shelf, chess pieces. Take one with
 **Z** when nothing else lies within reach, press on it, or sweep it off. It looks as it did where it stood, and the furniture is without it from then on.
 

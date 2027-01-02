@@ -884,10 +884,12 @@ export class RoomPushing {
         ...room.built
           .filter((b) => !b.way && !floor.some((p) => depthBetween(p, { ...b, turn: 0 }) > 0.03))
           .map((b, i) => ({ id: `built:${i}`, x: b.x, z: b.z, yaw: 0, w: b.w, d: b.d, mass: Infinity, grip: 1 })),
-        // What has fallen over lies in the way.
+        // What has fallen over lies in the way, unless it rests on top of a standing piece.
         ...this.first.flatMap((p) => {
           const foot = p.fallen && !this.falls.has(p.key) && footOf(p);
-          return foot ? [{ id: `fallen:${p.key}`, x: foot.x, z: foot.z, yaw: foot.turn / DEG, w: foot.w, d: foot.d, mass: Infinity, grip: 1 }] : [];
+          return foot && !floor.some((f) => f.h > 0.12 && depthBetween(f, foot) > 0.03)
+            ? [{ id: `fallen:${p.key}`, x: foot.x, z: foot.z, yaw: foot.turn / DEG, w: foot.w, d: foot.d, mass: Infinity, grip: 1 }]
+            : [];
         }),
         // Nobody is run over: people stand like posts.
         { id: ME, x: input.me.x - room.mid.x, z: input.me.z - room.mid.z, yaw: 0, w: me, d: me, mass: Infinity, grip: 1 },

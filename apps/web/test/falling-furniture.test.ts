@@ -254,6 +254,41 @@ describe('a room that was arranged at another size', () => {
     expect(l.piece('sofa')).toMatchObject({ x: sofa.x, z: sofa.z });
     replays(l);
   });
+  it('drops a fallen piece that rested on a table when the table is dragged away', () => {
+    const s = Math.SQRT1_2;
+    const l = life(
+      [
+        { of: 'table', key: 'table', x: 0, z: 0, w: 1.2, d: 0.8 },
+        { of: 'chair', key: 'chair', x: 0, z: 0, w: 0.48, d: 0.5, fallen: { q: [-s, 0, 0, s], y: 1.0 } },
+      ],
+      {},
+      true,
+    );
+    const tableH = l.piece('table').h;
+    const place = l.room().place;
+    const room = l.room().room;
+    l.game.emit('home.arrange', {
+      place,
+      room,
+      layout: {
+        w: l.room().w,
+        d: l.room().d,
+        pieces: [
+          { key: 'table', of: 'table', x: 0, z: 0, turn: 0, w: 1.2, d: 0.8 },
+          { key: 'chair', of: 'chair', x: 0, z: 0, turn: 0, w: 0.48, d: 0.5, fallen: { q: [-s, 0, 0, s], y: tableH + 0.25 } },
+        ],
+      },
+    });
+    l.ctrl.syncFromGame(true);
+    l.face('table', { x: -1, z: 0 }, 0.34);
+    expect(l.ctrl.grabPiece()).toBe(true);
+    l.steps(1.6, { x: 1, z: 0 });
+    l.ctrl.getPushing().letGo();
+    l.calm();
+    expect(l.piece('table').x).toBeGreaterThan(0.8);
+    expect(l.piece('chair').fallen?.y ?? 0).toBeLessThan(0.35);
+    replays(l);
+  });
 });
 
 describe('fallen furniture in files', () => {

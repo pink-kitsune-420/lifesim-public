@@ -305,3 +305,37 @@ describe('a draft', () => {
     expect(layoutStamp(world, PLACE)).toBe('');
   });
 });
+
+describe('newly bought furniture around fallen pieces', () => {
+  it('skips or offsets past a fallen bookcase lying across a prime floor spot', () => {
+    const draw = ROOMS['a town home']!;
+    const plain = draw();
+    const { w, d } = plain.size;
+    const s = Math.SQRT1_2;
+    const caseX = 0;
+    const caseZ = -d / 2 + 0.9;
+    const caseW = 1.0;
+    const caseD = 0.35;
+    const arr: RoomArrangement = {
+      w,
+      d,
+      pieces: [{ key: 'fallen-case', of: 'bookcase', x: caseX, z: caseZ, turn: 0, w: caseW, d: caseD, fallen: { q: [-s, 0, 0, s], y: 0.18 } }],
+    };
+    const seen = draw(arr, [row('cabinet-x', 'Dresser', 'storage')]);
+    const bought = seen.standing.find((p) => p.own && p.of === 'cabinet-x');
+    expect(seen.lifted).toContain('fallen-case');
+    expect(bought).toBeDefined();
+    if (!bought) return;
+    // Bookcase height is ~1.8 m; turned -90 deg on X, its footprint spans Z from caseZ - h to caseZ and X ± caseW/2.
+    const fMinX = caseX - caseW / 2;
+    const fMaxX = caseX + caseW / 2;
+    const fMinZ = caseZ - 1.8;
+    const fMaxZ = caseZ;
+    const bMinX = bought.x - bought.w / 2;
+    const bMaxX = bought.x + bought.w / 2;
+    const bMinZ = bought.z - bought.d / 2;
+    const bMaxZ = bought.z + bought.d / 2;
+    const overlaps = bMinX < fMaxX && bMaxX > fMinX && bMinZ < fMaxZ && bMaxZ > fMinZ;
+    expect(overlaps).toBe(false);
+  });
+});

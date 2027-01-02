@@ -39,7 +39,7 @@ import { boxesFor } from './shove';
 import type { WorldAABB } from './world-interfaces';
 import type { Quat } from '../physics/solid';
 import { madeParts } from './fallen-pieces';
-import type { Lie } from './tilted';
+import { turnedBy, type Lie } from './tilted';
 
 // What the three ways a room is furnished have in common once somebody arranges it: single rooms (`scene-plan.ts`),
 // houses people built (`house-furnish.ts`) and buildings in town (`modular-building.ts`). Each says what stands in its
@@ -553,7 +553,18 @@ export function standArrangement<T>(room: RoomToArrange<T>): { stood: Stood<T>[]
     away.push({ ...p, x: clampTo(p.x, w / 2), z: clampTo(p.z, d / 2) });
   }
   const keys = new Set([...arrangement.pieces, ...left].map((p) => p.key));
-  const boxOf = ({ piece }: Stood<T>): FloorBox => {
+  const boxOf = ({ piece, h }: Stood<T>): FloorBox => {
+    if (piece.fallen) {
+      const q: Quat = [...piece.fallen.q];
+      const c = turnedBy(q, 0, h / 2, 0);
+      const ex = turnedBy(q, piece.w / 2, 0, 0);
+      const ey = turnedBy(q, 0, h / 2, 0);
+      const ez = turnedBy(q, 0, 0, piece.d / 2);
+      const rx = Math.abs(ex[0]) + Math.abs(ey[0]) + Math.abs(ez[0]);
+      const rz = Math.abs(ex[2]) + Math.abs(ey[2]) + Math.abs(ez[2]);
+      const [x, z] = [mid.x + piece.x + c[0], mid.z + piece.z + c[2]];
+      return { minX: x - rx, maxX: x + rx, minZ: z - rz, maxZ: z + rz };
+    }
     const r = pieceReach(piece);
     const [x, z] = [mid.x + piece.x, mid.z + piece.z];
     return { minX: x - r.x, maxX: x + r.x, minZ: z - r.z, maxZ: z + r.z };
@@ -586,7 +597,7 @@ export function standArrangement<T>(room: RoomToArrange<T>): { stood: Stood<T>[]
       else put({ x: spot * w, z: -d / 2, y: 1.55, wall: 'back' });
       continue;
     }
-    if (was && !t.drawn) {
+    if (was && !t.drawn && !was.piece.fallen) {
       put({ x: was.piece.x, z: was.piece.z, turn: was.piece.turn });
       continue;
     }
@@ -598,7 +609,12 @@ export function standArrangement<T>(room: RoomToArrange<T>): { stood: Stood<T>[]
       t,
       h,
       room,
-      stood.filter((s) => takesFloor(s.piece) && !LYING.has(s.piece.of) && s.thing?.shape !== 'rug'),
+      stood.filter(
+        (s) =>
+          (takesFloor(s.piece) || (!!s.piece.fallen && !s.piece.hidden && s.piece.fallen.y <= 0.9)) &&
+          !LYING.has(s.piece.of) &&
+          s.thing?.shape !== 'rug',
+      ),
       was && boxMid(boxOf(was)),
     );
     if (spot) put({ x: spot.x - mid.x, z: spot.z - mid.z, turn: spot.turns * 90 });

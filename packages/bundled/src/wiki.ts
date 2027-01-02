@@ -16,7 +16,7 @@ import {
   type ScenarioDef,
 } from '@lifesim/engine';
 import type { CraftingRecipe, Need, SalvageDef } from '@lifesim/mod-crafting';
-import { APPLIANCE_LABELS, ofThisAge } from '@lifesim/mod-core-life';
+import { APPLIANCE_LABELS, fragilityOf, liquidOf, liquidOfItem, materialOfItem, ofThisAge, SMALL_THING } from '@lifesim/mod-core-life';
 import type { CropKind } from '@lifesim/mod-farming';
 import type { Habitat, WildPlant } from '@lifesim/mod-foraging';
 import type { JobDef } from '@lifesim/mod-work';
@@ -137,7 +137,7 @@ export function wikiOf(worlds: readonly WikiWorld[]): WikiEntry[] {
     const currency = resolveCurrency(content);
     const cash = (n: number) => formatMoney(n, currency);
     const statName = (id: Id) => content.stats.get(id)?.label ?? id;
-    const items = content.items.all().filter((it) => ofThisAge(game, it));
+    const items = content.items.all().filter((it) => ofThisAge(game, it) && !it.tags.includes(SMALL_THING));
     const known = new Set(items.map((it) => it.id));
     const link = (kind: WikiKind, id: Id, text: string): WikiText => ({ to: key(kind, id), text });
     const thing = (id: Id, n = 1): WikiText[] => {
@@ -171,6 +171,12 @@ export function wikiOf(worlds: readonly WikiWorld[]): WikiEntry[] {
       if (state) does.push(`${state.label} for ${fmtDuration(it.effects!.condition!.hours * 60)}`);
       if (does.length) d.say('What it does', does.join(', '));
       if (it.minutes) d.say('Takes', fmtDuration(it.minutes));
+      const mat = materialOfItem(game, it);
+      const frag = mat ? fragilityOf(game, mat) : undefined;
+      if (frag?.breaksAt !== undefined) d.say('Fragile', `${frag.label} (breaks if dropped hard)`);
+      const liqId = liquidOfItem(game, it);
+      const liq = liqId ? liquidOf(game, liqId) : undefined;
+      if (liq) d.say('Spills', upper(liq.label));
     }
 
     // ---- where things are

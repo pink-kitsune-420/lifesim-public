@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { BUNDLED_MODS, DEFAULT_MODS, settingsIn, WIKI_KINDS, wikiOf, wikiWorlds, type WikiEntry } from '../src';
+import { BUNDLED_MODS, DEFAULT_MODS, settingsIn, storeCatalogForPlace, WIKI_KINDS, wikiOf, wikiWorlds, type WikiEntry } from '../src';
 
-const wiki = wikiOf(wikiWorlds(BUNDLED_MODS, [...DEFAULT_MODS]));
+const worlds = wikiWorlds(BUNDLED_MODS, [...DEFAULT_MODS]);
+const wiki = wikiOf(worlds);
 const entry = (id: string): WikiEntry => wiki.find((e) => e.id === id)!;
 const words = (e: WikiEntry, label: string) =>
   e.facts.find((f) => f.label === label)?.lines.map((l) => l.map((t) => (typeof t === 'string' ? t : t.text)).join('')) ?? [];
@@ -38,5 +39,23 @@ describe('the wiki', () => {
     expect(entry('items/laptop').worlds.sort()).toEqual(['city', 'sunreach', 'town']);
     expect(entry('items/budget-smartphone').worlds).not.toContain('glimmerfell');
     expect(entry('items/longsword').worlds).not.toContain('stone-hearth');
+  });
+
+  it('surfaces fragility and liquid info on items and hides small.* prop items', () => {
+    expect(words(entry('items/ing.eggs'), 'Fragile')).toEqual(['Eggshell (breaks if dropped hard)']);
+    expect(words(entry('items/ing.eggs'), 'Spills')).toEqual([]);
+    expect(words(entry('items/wine'), 'Fragile')).toEqual(['Glass (breaks if dropped hard)']);
+    expect(words(entry('items/wine'), 'Spills')).toEqual(['Red wine']);
+    expect(words(entry('items/ing.olive-oil'), 'Spills')).toEqual(['Oil']);
+    expect(words(entry('items/ing.milk'), 'Spills')).toEqual(['Milk']);
+    expect(words(entry('items/ing.butter'), 'Fragile')).toEqual([]);
+    expect(words(entry('items/ing.butter'), 'Spills')).toEqual([]);
+    expect(wiki.filter((e) => e.id.startsWith('items/small.'))).toEqual([]);
+    for (const { game } of worlds) {
+      for (const placeId of Object.keys(game.world.places)) {
+        const soldSmall = storeCatalogForPlace(game, placeId).filter((s) => s.item.id.startsWith('small.'));
+        expect(soldSmall, `${game.world.scenario}/${placeId}`).toEqual([]);
+      }
+    }
   });
 });

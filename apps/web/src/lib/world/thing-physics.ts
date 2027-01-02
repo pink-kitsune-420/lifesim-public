@@ -195,6 +195,8 @@ export class ThingPhysics {
   private blows: Hit[] = [];
   private breaks: BrokenImpact[] = [];
   private readonly spilled = new Set<string>();
+  /** Placed via menu "Put down" tumble: spared from smashing on its own initial drop. */
+  private readonly placed = new Set<string>();
   private readonly shoves = new Map<string, { v: { x: number; z: number }; most: number; left: number }>();
 
   private readonly pieces = new Map<string, LoosePiece>();
@@ -249,6 +251,7 @@ export class ThingPhysics {
   /** An open hand that goes this way at this speed, against the upper part of something: what is tall falls over, what is
    *  flat slides, and what is heavy hardly moves. `most` is how hard they can push, in newtons. */
   shove(id: string, v: { x: number; z: number }, most: number): void {
+    this.placed.delete(id);
     this.shoves.set(id, { v, most, left: SHOVE_S });
   }
   /** A piece of furniture goes over, flies, or is stood up again. It happens with the next step. */
@@ -450,6 +453,7 @@ export class ThingPhysics {
     const at = this.fresh.get(t.id);
     if (!at) return;
     this.fresh.delete(t.id);
+    this.placed.delete(t.id);
     this.begin(items, around, t, 6 + Math.hypot(at.v?.x ?? 0, at.v?.z ?? 0) * 1.5);
     const b = this.physics!.bodies.get(t.id);
     if (!b) return;
@@ -538,17 +542,34 @@ export class ThingPhysics {
       const was = this.speeds.get(key) ?? { vx: 0, vz: 0 };
       this.speeds.set(key, { vx: m.vx, vz: m.vz });
       const jolt = Math.hypot(m.vx - was.vx, m.vz - was.vz) > (m.steady ? JOLT_HELD : JOLT);
+      const movedNow = Math.hypot(m.vx, m.vz) >= 0.05 || Math.abs(m.spin) >= 0.05 || Math.hypot(m.x - m.piece.x, m.z - m.piece.z) > 0.02;
       const near = { x: m.x, z: m.z, turn: m.turn, w: w + 0.1, d: d + 0.1 };
+      const wasNear = { ...m.piece, w: w + 0.1, d: d + 0.1 };
       for (const t of items) {
         if (t.small && t.small.piece !== key) continue;
-        if (this.moved.has(t.id) || !over(near, t.x - room.mid.x, t.z - room.mid.z)) continue;
-        if (t.on ? !jolt : Math.hypot(m.vx, m.vz) < 0.05) continue;
+        const onNow = over(near, t.x - room.mid.x, t.z - room.mid.z);
+        const onWas = over(wasNear, t.x - room.mid.x, t.z - room.mid.z);
+        if (this.moved.has(t.id) || (!onNow && !onWas)) continue;
+        if (t.on ? !jolt || !onNow : !movedNow) continue;
         this.begin(items, around, t);
         const b = this.physics!.bodies.get(t.id);
         if (!b) continue;
         this.physics!.wake(t.id);
         // It goes on as fast as it went until now.
         if (t.on) [b.vx, b.vz] = [was.vx, was.vz];
+        this.moved.add(t.id);
+      }
+      if (movedNow) {
+        for (const q of room.standing) {
+          if (!q.fallen || q.hidden || q.key === key || this.moved.has(PIECE + q.key) || q.fallen.y <= 0.04) continue;
+          if (!over(wasNear, q.x, q.z) && !over(near, q.x, q.z)) continue;
+          this.begin(items, around, { x: room.mid.x + q.x, y: room.mid.y + q.fallen.y, z: room.mid.z + q.z });
+          const qb = this.physics!.bodies.get(PIECE + q.key);
+          if (qb?.im) {
+            this.physics!.wake(qb.id);
+            this.moved.add(qb.id);
+          }
+        }
       }
     }
   }
@@ -561,9 +582,22 @@ export class ThingPhysics {
       this.physics!.wake(id);
       b.put({ x: m.x, y: (m.piece.y ?? 0) + m.up, z: m.z, q: yawed((m.turn * Math.PI) / 180) });
       [b.vx, b.vz, b.wy] = [m.vx, m.vz, m.spin];
+      const nowBox = { ...m.piece, x: m.x, z: m.z, turn: m.turn };
       for (const t of this.looks.values()) {
         const q = this.physics!.bodies.get(t.id);
-        if (q && !q.awake && over({ ...m.piece, x: m.x, z: m.z, turn: m.turn }, q.x, q.z)) this.physics!.wake(t.id);
+        if (q && !q.awake && (over(nowBox, q.x, q.z) || over(m.piece, q.x, q.z))) {
+          this.physics!.wake(t.id);
+          this.moved.add(t.id);
+        }
+      }
+      for (const [pk] of this.pieces) {
+        if (pk === m.piece.key) continue;
+        const pid = PIECE + pk;
+        const q = this.physics!.bodies.get(pid);
+        if (q?.im && !q.awake && (over(nowBox, q.x, q.z) || over(m.piece, q.x, q.z))) {
+          this.physics!.wake(pid);
+          this.moved.add(pid);
+        }
       }
     }
     // Put down again: it stands still from now on.
@@ -614,6 +648,7 @@ export class ThingPhysics {
       b.wx = ((t.id.length * 7) % 5) * 0.12 - 0.24;
       b.wz = 0.3;
       this.moved.add(t.id);
+      this.placed.add(t.id);
     }
   }
 
@@ -1077,6 +1112,7 @@ export class ThingPhysics {
     )
       return;
     if (this.grip?.id === id && speed < 4.5) return;
+    if (this.placed.has(id)) return;
     const t = this.looks.get(id);
     const b = this.physics?.bodies.get(id);
     if (!t || !b) return;
@@ -1246,6 +1282,7 @@ export class ThingPhysics {
     this.looks.clear();
     this.moved.clear();
     this.spilled.clear();
+    this.placed.clear();
     this.steered.clear();
     this.falls = [];
     this.dolls.clear();
