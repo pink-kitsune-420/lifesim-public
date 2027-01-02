@@ -177,9 +177,9 @@ export class VRHud3D {
     const hand = settings.hudHand === 'left' ? left : settings.hudHand === 'right' ? right : null;
     if (hand && hand.connected) {
       this.mesh.position.set(
-        hand.pose.position.x + hand.pose.up.x * 0.14,
-        hand.pose.position.y + hand.pose.up.y * 0.14 + 0.04,
-        hand.pose.position.z + hand.pose.up.z * 0.14,
+        hand.pose.position.x + hand.pose.up.x * 0.09,
+        hand.pose.position.y + hand.pose.up.y * 0.09,
+        hand.pose.position.z + hand.pose.up.z * 0.09,
       );
       if (head) {
         this.mesh.lookAt(head.position.x, head.position.y, head.position.z);

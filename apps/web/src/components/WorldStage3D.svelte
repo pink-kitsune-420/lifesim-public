@@ -651,6 +651,7 @@
     }
     cancelAnimationFrame(rafId);
     rafId = 0;
+    viewControlsOpen = false;
     vrPerfApplied = applyVRPerfPreset(renderer, vrSettings.current, perfPresets.profile, (prof) => {
       vrProfileOverride = prof === perfPresets.profile ? null : prof;
       applyShadowQuality(prof.shadowQuality);
