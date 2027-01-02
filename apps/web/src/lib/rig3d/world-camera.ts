@@ -74,14 +74,26 @@ function clamp(n: number, lo: number, hi: number): number {
   return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : lo;
 }
 
+const _lookAt = new THREE.Vector3();
+const _target = new THREE.Vector3();
+const _desired = new THREE.Vector3();
+const _probe = new THREE.Vector3();
+const _bounded = new THREE.Vector3();
+const _rayNdc = new THREE.Vector2();
+const _floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const _floorHit = new THREE.Vector3();
+const _floorRaycaster = new THREE.Raycaster();
+
 /** Pull a camera position inward along the target->camera ray so it stays inside the instanced room walls. */
 export function pullCameraInsideBounds(
   target: THREE.Vector3,
   desiredCam: THREE.Vector3,
   bounds: WorldRoomBounds | null | undefined,
   marginM = 0.18,
+  out?: THREE.Vector3,
 ): THREE.Vector3 {
-  if (!bounds) return desiredCam.clone();
+  const dest = out ?? new THREE.Vector3();
+  if (!bounds) return dest.copy(desiredCam);
   const minX = Math.min(bounds.minX, bounds.maxX) + marginM;
   const maxX = Math.max(bounds.minX, bounds.maxX) - marginM;
   const minZ = Math.min(bounds.minZ, bounds.maxZ) + marginM;
@@ -101,20 +113,19 @@ export function pullCameraInsideBounds(
   if (dy < -1e-6 && desiredCam.y < minY) tMax = Math.min(tMax, (minY - target.y) / dy);
 
   tMax = clamp(tMax, 0.15, 1.0);
-  return new THREE.Vector3(target.x + dx * tMax, Math.max(minY, target.y + dy * tMax), target.z + dz * tMax);
+  return dest.set(target.x + dx * tMax, Math.max(minY, target.y + dy * tMax), target.z + dz * tMax);
 }
 
 export { computeWalkMoveVector } from '../world/walk-input';
 
 /** Intersect screen NDC coordinates with the horizontal floor plane for click/tap-to-walk. */
 export function raycastFloorTarget(ndcX: number, ndcY: number, camera: THREE.Camera, floorY = 0): { x: number; z: number } | null {
-  const raycaster = new THREE.Raycaster();
-  raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
-  const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -floorY);
-  const hit = new THREE.Vector3();
-  const ok = raycaster.ray.intersectPlane(plane, hit);
-  if (!ok || !Number.isFinite(hit.x) || !Number.isFinite(hit.z)) return null;
-  return { x: hit.x, z: hit.z };
+  _rayNdc.set(ndcX, ndcY);
+  _floorRaycaster.setFromCamera(_rayNdc, camera);
+  _floorPlane.constant = -floorY;
+  const ok = _floorRaycaster.ray.intersectPlane(_floorPlane, _floorHit);
+  if (!ok || !Number.isFinite(_floorHit.x) || !Number.isFinite(_floorHit.z)) return null;
+  return { x: _floorHit.x, z: _floorHit.z };
 }
 
 export function createWorldCameraController(initial?: Partial<WorldCameraOptions>): WorldCameraController {
@@ -251,7 +262,7 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
         camera.position.set(eyeX, eyeY, eyeZ);
         const lookDist = 1.5;
         const cosP = Math.cos(options.pitchRad);
-        const lookAtPos = new THREE.Vector3(
+        _lookAt.set(
           eyeX - Math.sin(options.yawRad) * cosP * lookDist,
           eyeY + Math.sin(options.pitchRad) * lookDist,
           eyeZ - Math.cos(options.yawRad) * cosP * lookDist,
@@ -260,7 +271,7 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
         camera.far = outdoors ? 420 : 45;
         camera.fov = options.fovDeg;
         camera.aspect = safeAspect;
-        camera.lookAt(lookAtPos);
+        camera.lookAt(_lookAt);
         camera.updateProjectionMatrix();
         camera.updateMatrixWorld();
         hasSmooth = false;
@@ -275,12 +286,12 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
       const shoulderSpec = SHARED_CAMERA_PRESETS['over-shoulder'];
       const target =
         options.mode === 'free-orbit' || isPhoto
-          ? new THREE.Vector3(playerPos.x + options.panX, playerPos.y + (isPhoto ? 1.2 : 1.05), playerPos.z + options.panZ)
+          ? _target.set(playerPos.x + options.panX, playerPos.y + (isPhoto ? 1.2 : 1.05), playerPos.z + options.panZ)
           : isShoulder
-            ? new THREE.Vector3(playerPos.x, playerPos.y + shoulderSpec.lookHeightM, playerPos.z)
+            ? _target.set(playerPos.x, playerPos.y + shoulderSpec.lookHeightM, playerPos.z)
             : isIso && roomBounds && !outdoors
-              ? new THREE.Vector3(playerPos.x * 0.55 + middle.x * 0.45, playerPos.y + 0.9, playerPos.z * 0.55 + middle.z * 0.45)
-              : new THREE.Vector3(playerPos.x, playerPos.y + (framing?.lookY ?? (allowFrontCutaway ? 1.04 : 1.24)), playerPos.z);
+              ? _target.set(playerPos.x * 0.55 + middle.x * 0.45, playerPos.y + 0.9, playerPos.z * 0.55 + middle.z * 0.45)
+              : _target.set(playerPos.x, playerPos.y + (framing?.lookY ?? (allowFrontCutaway ? 1.04 : 1.24)), playerPos.z);
 
       if (framing && roomBounds && !outdoors) {
         // Drift toward the middle of the room so less of the view falls outside its walls.
@@ -297,7 +308,7 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
       // Streets need more surroundings in frame than a room does.
       const distance = options.distanceM * (framing && outdoors ? 1.15 : 1) * (options.mode === 'free-orbit' || isPhoto ? 1 : wide);
       const orb = orbitPositionFromSpherical(target, options.yawRad, pitch, distance, isShoulder ? shoulderSpec.shoulderOffsetM : 0);
-      const desired = new THREE.Vector3(orb.x, orb.y, orb.z);
+      const desired = _desired.set(orb.x, orb.y, orb.z);
 
       const effectiveBounds =
         (options.mode === 'third-person' || isShoulder) && allowFrontCutaway && roomBounds
@@ -307,16 +318,16 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
       if (options.mode === 'third-person' || isShoulder) {
         if (outdoors) {
           desired.y = Math.max(0.25, desired.y);
-          bounded = desired.clone();
+          bounded = _bounded.copy(desired);
           // Stop just short of the first wall between the player and the camera, without shoving into the player's face.
           const minT = Math.min(1, Math.max(0.42, 1.35 / Math.max(1.35, distance)));
           for (let i = 1; i <= 24; i++) {
-            const p = target.clone().lerp(desired, i / 24);
-            if (!solidAt?.(p.x, p.y, p.z)) continue;
-            bounded = target.clone().lerp(desired, Math.max(minT, (i - 1.5) / 24));
+            _probe.lerpVectors(target, desired, i / 24);
+            if (!solidAt?.(_probe.x, _probe.y, _probe.z)) continue;
+            bounded = _bounded.lerpVectors(target, desired, Math.max(minT, (i - 1.5) / 24));
             break;
           }
-        } else bounded = pullCameraInsideBounds(target, desired, effectiveBounds);
+        } else bounded = pullCameraInsideBounds(target, desired, effectiveBounds, 0.18, _bounded);
       }
       if (!hasSmooth || (options.mode !== 'third-person' && !isShoulder)) {
         smoothCamPos.copy(bounded);

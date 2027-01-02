@@ -130,7 +130,7 @@ interface CarCell {
   far: THREE.Group | null;
 }
 /** How large a patch is, and up to how far off its cars are worth an inside, a rim to each wheel and a number plate (m). */
-const CAR_CELL_M = 32;
+const CAR_CELL_M = 48;
 const CARS_NEAR_M = 34;
 
 /** Lamps, poles, wires and meters of one 64 m cell, drawn as one mesh; without those that would hang over an opened house. */
@@ -737,6 +737,7 @@ export class StreetScene {
     const loose = new Map<string, PlantCell>();
     const signs: SignEntry[] = [];
     const cars = new Map<string, CarCell>();
+    const unshadowedCells = new Map<string, OutdoorObject[]>();
     for (const o of c.objects) {
       if (canHidePeople(o)) continue;
       if (o.kind === 'car') {
@@ -749,17 +750,23 @@ export class StreetScene {
       const plates = this.acquirePlates(o);
       if (plates) signs.push(plates);
       if (o.kind === 'gas-meter' || o.kind === 'power-pole' || o.kind === 'telegraph-pole' || o.kind === 'street-lamp' || !!o.strung) {
-        const at = `${Math.floor(o.x / 64)}:${Math.floor(o.z / 64)}`;
+        const at = `${Math.floor(o.x / 128)}:${Math.floor(o.z / 128)}`;
         const list = cutItems.get(at);
         if (list) list.push(o);
         else cutItems.set(at, [o]);
         continue;
       }
+      if (NO_SHADOW_KINDS.has(o.kind)) {
+        const uk = `${Math.floor(o.x / 128)}:${Math.floor(o.z / 128)}`;
+        let ulist = unshadowedCells.get(uk);
+        if (!ulist) unshadowedCells.set(uk, (ulist = []));
+        ulist.push(o);
+        continue;
+      }
       const ck = `${Math.floor(o.x / 64)}:${Math.floor(o.z / 64)}`;
       let cell = looseCells.get(ck);
       if (!cell) looseCells.set(ck, (cell = { shadowed: [], unshadowed: [] }));
-      if (NO_SHADOW_KINDS.has(o.kind)) cell.unshadowed.push(o);
-      else cell.shadowed.push(o);
+      cell.shadowed.push(o);
     }
     const cutCells = [...cutItems.values()].map((items): CutCell => {
       const mesh = buildPartsMesh(items, this.mats, { shadows: false, detail: this.meshDetail });
@@ -774,7 +781,9 @@ export class StreetScene {
         loose.set(at, kept);
         if (cell.shadowed.some(isForegroundPlant)) plantCells.push(kept);
       }
-      if (cell.unshadowed.length) group.add(buildPartsMesh(cell.unshadowed, this.mats, { shadows: false, detail: this.meshDetail }));
+    }
+    for (const ulist of unshadowedCells.values()) {
+      group.add(buildPartsMesh(ulist, this.mats, { shadows: false, detail: this.meshDetail }));
     }
     const lights = this.lamps.over(c.objects.filter((o) => o.kind === 'street-lamp' && !o.unlit));
     if (lights.length) group.add(...lights);
@@ -794,8 +803,8 @@ export class StreetScene {
         modular.push({ o, mesh });
         group.add(mesh);
       } else {
-        const qx = Math.floor(o.x / 96);
-        const qz = Math.floor(o.z / 96);
+        const qx = Math.floor(o.x / 128);
+        const qz = Math.floor(o.z / 128);
         const qk = `${qx}:${qz}`;
         let list = quadBuckets.get(qk);
         if (!list) quadBuckets.set(qk, (list = []));

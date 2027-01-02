@@ -1708,9 +1708,12 @@
         targetPlaceId?: string;
       };
 
+  const _ndcVec = new THREE.Vector2();
+  const _projVec = new THREE.Vector3();
+
   function pickWorldTarget(px: number, py: number, rect: DOMRect, activeCam: THREE.Camera): PickedTarget | null {
     if (!worldCtrl) return null;
-    const proj = new THREE.Vector3();
+    const proj = _projVec;
     let best: PickedTarget | null = null;
     const consider = (cand: PickedTarget, maxR: number) => {
       if (cand.dist <= maxR && (!best || cand.dist < best.dist)) best = cand;
@@ -1781,11 +1784,8 @@
   function rayAt(e: { clientX: number; clientY: number }): Ray | null {
     if (!canvasEl || !perspCam || !orthoCam) return null;
     const rect = canvasEl.getBoundingClientRect();
-    const at = new THREE.Vector2(
-      ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
-      1 - ((e.clientY - rect.top) / Math.max(1, rect.height)) * 2,
-    );
-    sight.setFromCamera(at, cameraMode === 'isometric-25d' ? orthoCam : perspCam);
+    _ndcVec.set(((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1, 1 - ((e.clientY - rect.top) / Math.max(1, rect.height)) * 2);
+    sight.setFromCamera(_ndcVec, cameraMode === 'isometric-25d' ? orthoCam : perspCam);
     return { from: { ...sight.ray.origin }, to: { ...sight.ray.direction } };
   }
 
@@ -1805,9 +1805,8 @@
       return;
     }
     if (liveStation3D.active && session.game) {
-      const ndcX = (clickX / Math.max(1, rect.width)) * 2 - 1;
-      const ndcY = -(clickY / Math.max(1, rect.height)) * 2 + 1;
-      sight.setFromCamera(new THREE.Vector2(ndcX, ndcY), activeCam);
+      _ndcVec.set((clickX / Math.max(1, rect.width)) * 2 - 1, -(clickY / Math.max(1, rect.height)) * 2 + 1);
+      sight.setFromCamera(_ndcVec, activeCam);
       const liveHit = liveStation3D.pick(sight);
       if (liveHit) {
         session.mutate((g) => {
@@ -1873,7 +1872,8 @@
     const ndcY = -(clickY / Math.max(1, rect.height)) * 2 + 1;
     let hit = raycastFloorTarget(ndcX, ndcY, activeCam, 0);
     if (worldCtrl.isOutside) {
-      sight.setFromCamera(new THREE.Vector2(ndcX, ndcY), activeCam);
+      _ndcVec.set(ndcX, ndcY);
+      sight.setFromCamera(_ndcVec, activeCam);
       hit = worldCtrl.getOpenWorld().sightedGround(sight.ray.origin, sight.ray.direction);
     }
     if (hit) worldCtrl.setWalkTarget(hit.x, hit.z);
@@ -3598,9 +3598,8 @@
               return;
             }
             if (liveStation3D.active) {
-              const ndcX = (px / Math.max(1, rect.width)) * 2 - 1;
-              const ndcY = -(py / Math.max(1, rect.height)) * 2 + 1;
-              sight.setFromCamera(new THREE.Vector2(ndcX, ndcY), activeCam);
+              _ndcVec.set((px / Math.max(1, rect.width)) * 2 - 1, -(py / Math.max(1, rect.height)) * 2 + 1);
+              sight.setFromCamera(_ndcVec, activeCam);
               const liveHover = liveStation3D.pick(sight);
               if (liveHover) {
                 hoveredTarget = { label: liveHover.label, x: px, y: py };
