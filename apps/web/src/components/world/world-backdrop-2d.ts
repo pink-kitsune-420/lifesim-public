@@ -183,7 +183,7 @@ export function paintVnBackdrop(
       ),
       ...things.map((t) => ({ z: t.z, draw: () => paintThing(ctx, t, t, proj, look) })),
     ];
-    for (const o of standing.filter((q) => q.z < at.z).sort((a, b) => a.z - b.z)) o.draw();
+    for (const o of standing.filter((q) => q.z < at.z - 0.15).sort((a, b) => a.z - b.z)) o.draw();
   }
   const dark = !!zone.plan?.theme.dark;
   if (dark) lamps.push({ x: width / 2, y: height * 0.55, r: height * 0.85 });

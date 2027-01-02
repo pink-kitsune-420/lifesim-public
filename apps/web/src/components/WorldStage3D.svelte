@@ -152,6 +152,7 @@
   import { atmosphereAudio } from '../lib/world/atmosphere-audio';
   import { computeLiveFocusTarget } from '../lib/world/live-focus-camera';
   import { LiveStation3DProps } from '../lib/world/live-station-raycast';
+  import PhotoModeBar from './world/PhotoModeBar.svelte';
   import { VRComfortVisuals } from '../lib/vr/vr-comfort-visuals';
   import { VRHandsBridge } from '../lib/vr/vr-hands';
   import { formatVRHudSnapshot, VRHud3D, type VRHudButtonId } from '../lib/vr/vr-hud';
@@ -588,6 +589,46 @@
   const vrHud = new VRHud3D();
   let vrSupported = $state(false);
   let vrActive = $state(false);
+  let photoMode = $state(false);
+  let photoPrevMode: WorldCameraMode | null = null;
+  let photoZoom = $state(2.8);
+  let photoTiltDeg = $state(10);
+  let photoStatus = $state<string | null>(null);
+  function enterPhotoMode(): void {
+    if (photoMode || vrActive) return;
+    photoPrevMode = cameraMode;
+    photoMode = true;
+    photoStatus = null;
+    viewControlsOpen = false;
+    cameraMode = 'photo';
+    camCtrl.setMode('photo');
+    photoZoom = camCtrl.getOptions().distanceM;
+    photoTiltDeg = Math.round((camCtrl.getOptions().pitchRad * 180) / Math.PI);
+  }
+  function exitPhotoMode(): void {
+    if (!photoMode) return;
+    photoMode = false;
+    photoStatus = null;
+    const prev = photoPrevMode ?? 'third-person';
+    photoPrevMode = null;
+    cameraMode = prev;
+    camCtrl.setMode(prev);
+  }
+  function togglePhotoMode(): void {
+    if (photoMode) exitPhotoMode();
+    else enterPhotoMode();
+  }
+  function capturePhotoPng(): void {
+    if (!canvasEl) return;
+    canvasEl.toBlob((blob) => {
+      if (!blob) return;
+      const file = `lifesim-photo-3d-${Date.now()}.png`;
+      triggerBlobDownload(blob, file);
+      const host = ((globalThis as { lifesim?: Record<string, unknown> }).lifesim ??= {});
+      host.lastPhoto = { capturedAt: Date.now(), width: canvasEl!.width, height: canvasEl!.height, view: '3d', file };
+      photoStatus = 'Saved PNG';
+    }, 'image/png');
+  }
   let vrStatus = $state<VRStatus>('idle');
   let vrError = $state<string | null>(null);
   let vrPerfApplied: AppliedVRPerf | null = null;
@@ -2062,6 +2103,11 @@
 
   function onKeyDown(e: KeyboardEvent) {
     if (e.key === 'Escape') {
+      if (photoMode) {
+        e.preventDefault();
+        exitPhotoMode();
+        return;
+      }
       // What they hold is put down first.
       if (ui.handKeys.includes('escape') && !modalOpen && !e.defaultPrevented && !document.querySelector('dialog:modal') && street.press(e)) return;
       if (hairStationModal) {
@@ -2096,6 +2142,11 @@
       typingIn(e.target) ||
       document.querySelector('dialog:modal')
     ) {
+      return;
+    }
+    if (e.key.toLowerCase() === 'p' && !e.repeat && !vrActive) {
+      e.preventDefault();
+      togglePhotoMode();
       return;
     }
     if (street.fight.press(e) || street.press(e)) return;
@@ -3604,11 +3655,13 @@
 
 <section
   class="world-stage"
+  class:photo-mode-active={photoMode}
   aria-label="Interactive 3D/2.5D World"
   data-testid="world-stage-3d"
   data-world-mode={mode}
   data-rig-style={activeRenderStyle.id}
   data-rig-cadence={effectiveCadence}
+  data-photo-mode={photoMode ? 'true' : 'false'}
 >
   <div class="world-viewport">
     {#if webglFailed}
@@ -3850,11 +3903,21 @@
         <div class="wcm-section">
           <span class="wcm-label">Camera &amp; Perspective</span>
           <div class="wcm-row" role="group" aria-label="Camera perspective">
-            {#each [['third-person', '3rd Person'], ['first-person', '1st Person (POV)'], ['top-down', 'Top'], ['side', 'Side'], ['isometric-25d', '2.5D Iso'], ['free-orbit', 'Free Orbit']] as [id, label] (id)}
+            {#each [['third-person', '3rd Person'], ['over-shoulder', 'Over-Shoulder'], ['first-person', '1st Person (POV)'], ['top-down', 'Top'], ['side', 'Side'], ['isometric-25d', '2.5D Iso'], ['free-orbit', 'Free Orbit']] as [id, label] (id)}
               <button type="button" class="wcm-chip" class:active={cameraMode === id} onclick={() => (cameraMode = id as WorldCameraMode)}>
                 {label}
               </button>
             {/each}
+            <button
+              type="button"
+              class="wcm-chip"
+              class:active={photoMode}
+              data-testid="world-photo-mode-toggle"
+              title="Enter HUD-less Photo Mode (P)"
+              onclick={() => togglePhotoMode()}
+            >
+              Photo Mode
+            </button>
             <select
               class="wcm-select"
               aria-label="Camera help"
@@ -4007,6 +4070,33 @@
         </div>
       </WorldCameraMenu>
     </div>
+
+    {#if photoMode}
+      <PhotoModeBar
+        viewLabel="3D"
+        zoomLabel="Dist"
+        zoomValue={photoZoom}
+        zoomMin={0.9}
+        zoomMax={14}
+        zoomStep={0.1}
+        tiltLabel="Tilt"
+        tiltValue={photoTiltDeg}
+        tiltMin={-18}
+        tiltMax={70}
+        tiltStep={1}
+        status={photoStatus}
+        onZoom={(v) => {
+          photoZoom = v;
+          camCtrl.setOptions({ distanceM: v });
+        }}
+        onTilt={(deg) => {
+          photoTiltDeg = deg;
+          camCtrl.setOptions({ pitchRad: (deg * Math.PI) / 180 });
+        }}
+        onCapture={capturePhotoPng}
+        onExit={exitPhotoMode}
+      />
+    {/if}
 
     {#if tvStudioOpen}
       <ScreenTheaterModal onClose={() => (tvStudioOpen = false)} />
@@ -4427,5 +4517,12 @@
   .director-drawer input[type='range'] {
     width: 100%;
     margin-top: 0.15rem;
+  }
+  .world-stage.photo-mode-active :global(.hud-top),
+  .world-stage.photo-mode-active :global(.world-hud),
+  .world-stage.photo-mode-active :global(.joystick),
+  .world-stage.photo-mode-active :global(.director-drawer) {
+    opacity: 0;
+    pointer-events: none;
   }
 </style>

@@ -1,8 +1,9 @@
 import * as THREE from 'three';
+import { orbitPositionFromSpherical, SHARED_CAMERA_PRESETS } from '../camera/camera-rig';
 import { syncOrthoCameraDirect } from '../rig2d/flat-anime-camera';
 import type { Rig3DInstance } from './rig3d-types';
 
-export type WorldCameraMode = 'third-person' | 'first-person' | 'isometric-25d' | 'free-orbit' | 'top-down' | 'side';
+export type WorldCameraMode = 'third-person' | 'over-shoulder' | 'first-person' | 'isometric-25d' | 'free-orbit' | 'photo' | 'top-down' | 'side';
 
 export interface WorldCameraOptions {
   mode: WorldCameraMode;
@@ -145,6 +146,17 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
         if (to) options.yawRad = 0;
         hasSmooth = false;
       }
+      if (mode === 'over-shoulder' && prevMode !== mode) {
+        const spec = SHARED_CAMERA_PRESETS['over-shoulder'];
+        options.pitchRad = spec.pitchRad;
+        options.distanceM = spec.distanceM;
+        hasSmooth = false;
+      } else if (mode === 'photo' && prevMode !== mode) {
+        const spec = SHARED_CAMERA_PRESETS.photo;
+        options.pitchRad = spec.pitchRad;
+        options.distanceM = spec.distanceM;
+        hasSmooth = false;
+      }
       // Isometric reads best on the diagonal, where two sides of everything show.
       if (mode === 'isometric-25d' && prevMode !== mode)
         options.yawRad = Math.round((options.yawRad - ISO_YAW) / (Math.PI / 2)) * (Math.PI / 2) + ISO_YAW;
@@ -258,12 +270,17 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
       const middle =
         roomBounds?.middle ??
         (roomBounds ? { x: (roomBounds.minX + roomBounds.maxX) / 2, z: (roomBounds.minZ + roomBounds.maxZ) / 2 } : { x: 0, z: 0 });
+      const isShoulder = options.mode === 'over-shoulder';
+      const isPhoto = options.mode === 'photo';
+      const shoulderSpec = SHARED_CAMERA_PRESETS['over-shoulder'];
       const target =
-        options.mode === 'free-orbit'
-          ? new THREE.Vector3(playerPos.x + options.panX, playerPos.y + 1.05, playerPos.z + options.panZ)
-          : isIso && roomBounds && !outdoors
-            ? new THREE.Vector3(playerPos.x * 0.55 + middle.x * 0.45, playerPos.y + 0.9, playerPos.z * 0.55 + middle.z * 0.45)
-            : new THREE.Vector3(playerPos.x, playerPos.y + (framing?.lookY ?? (allowFrontCutaway ? 1.04 : 1.24)), playerPos.z);
+        options.mode === 'free-orbit' || isPhoto
+          ? new THREE.Vector3(playerPos.x + options.panX, playerPos.y + (isPhoto ? 1.2 : 1.05), playerPos.z + options.panZ)
+          : isShoulder
+            ? new THREE.Vector3(playerPos.x, playerPos.y + shoulderSpec.lookHeightM, playerPos.z)
+            : isIso && roomBounds && !outdoors
+              ? new THREE.Vector3(playerPos.x * 0.55 + middle.x * 0.45, playerPos.y + 0.9, playerPos.z * 0.55 + middle.z * 0.45)
+              : new THREE.Vector3(playerPos.x, playerPos.y + (framing?.lookY ?? (allowFrontCutaway ? 1.04 : 1.24)), playerPos.z);
 
       if (framing && roomBounds && !outdoors) {
         // Drift toward the middle of the room so less of the view falls outside its walls.
@@ -272,24 +289,22 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
       }
 
       // The follow camera already looks the way you go, so it needs less.
-      const ahead = options.mode === 'third-person' ? 0.3 : options.mode === 'free-orbit' ? 0 : 1;
+      const ahead = options.mode === 'third-person' || isShoulder ? 0.3 : options.mode === 'free-orbit' || isPhoto ? 0 : 1;
       target.x += lead.x * ahead;
       target.z += lead.z * ahead;
 
-      const pitch = isIso ? 0.59 : clamp(options.pitchRad, 0.04, 1.35);
+      const pitch = isIso ? 0.59 : clamp(options.pitchRad, isPhoto ? -0.35 : 0.04, 1.35);
       // Streets need more surroundings in frame than a room does.
-      const distance = options.distanceM * (framing && outdoors ? 1.15 : 1) * (options.mode === 'free-orbit' ? 1 : wide);
-      const cosP = Math.cos(pitch);
-      const desired = new THREE.Vector3(
-        target.x + Math.sin(options.yawRad) * cosP * distance,
-        target.y + Math.sin(pitch) * distance,
-        target.z + Math.cos(options.yawRad) * cosP * distance,
-      );
+      const distance = options.distanceM * (framing && outdoors ? 1.15 : 1) * (options.mode === 'free-orbit' || isPhoto ? 1 : wide);
+      const orb = orbitPositionFromSpherical(target, options.yawRad, pitch, distance, isShoulder ? shoulderSpec.shoulderOffsetM : 0);
+      const desired = new THREE.Vector3(orb.x, orb.y, orb.z);
 
       const effectiveBounds =
-        options.mode === 'third-person' && allowFrontCutaway && roomBounds ? { ...roomBounds, maxZ: roomBounds.maxZ + 1.55 } : roomBounds;
+        (options.mode === 'third-person' || isShoulder) && allowFrontCutaway && roomBounds
+          ? { ...roomBounds, maxZ: roomBounds.maxZ + 1.55 }
+          : roomBounds;
       let bounded = desired;
-      if (options.mode === 'third-person') {
+      if (options.mode === 'third-person' || isShoulder) {
         if (outdoors) {
           desired.y = Math.max(0.25, desired.y);
           bounded = desired.clone();
@@ -303,7 +318,7 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
           }
         } else bounded = pullCameraInsideBounds(target, desired, effectiveBounds);
       }
-      if (!hasSmooth || options.mode !== 'third-person') {
+      if (!hasSmooth || (options.mode !== 'third-person' && !isShoulder)) {
         smoothCamPos.copy(bounded);
         hasSmooth = true;
       } else {
@@ -319,7 +334,7 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
       if (options.mode === 'side') camera.position.y = Math.max(playerPos.y + 0.45, camera.position.y);
       camera.near = framing ? 0.5 : outdoors ? 0.15 : 0.05;
       camera.far = outdoors ? 420 : 45;
-      camera.fov = framing?.fov ?? options.fovDeg;
+      camera.fov = framing?.fov ?? (isShoulder ? shoulderSpec.fovDeg : isPhoto ? SHARED_CAMERA_PRESETS.photo.fovDeg : options.fovDeg);
       camera.aspect = safeAspect;
       camera.lookAt(target);
       camera.updateProjectionMatrix();

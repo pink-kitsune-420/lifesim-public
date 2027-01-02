@@ -5,8 +5,33 @@
   import { skylineAt } from '../../lib/world/skyline';
   import { talkPartnerOf } from '../../lib/world/world-talk';
   import WorldCameraMenu from './WorldCameraMenu.svelte';
+  import PhotoModeBar from './PhotoModeBar.svelte';
   import { stageCurrentWorldLocation2D } from '../../lib/scene3d/scene3d-bridge';
+  import { foregroundHidesSubject, subjectClearanceRect } from '../../lib/world/foreground-clearance-2d';
   let cameraMenuOpen = $state(false);
+  let photoMode = $state(false);
+  let photoStatus = $state<string | null>(null);
+  function togglePhotoMode(): void {
+    photoMode = !photoMode;
+    photoStatus = null;
+    if (photoMode) cameraMenuOpen = false;
+  }
+  function capturePhotoPng(): void {
+    if (!canvasEl) return;
+    canvasEl.toBlob((blob) => {
+      if (!blob) return;
+      const file = `lifesim-photo-2d-${Date.now()}.png`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = file;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const host = ((globalThis as { lifesim?: Record<string, unknown> }).lifesim ??= {});
+      host.lastPhoto = { capturedAt: Date.now(), width: canvasEl!.width, height: canvasEl!.height, view: view, file };
+      photoStatus = 'Saved PNG';
+    }, 'image/png');
+  }
   import { onDestroy, onMount, untrack } from 'svelte';
   import { isTree, type OutdoorObject } from '../../lib/world/open-world';
   import { pickIndividual2D, regularFigure, regularPalette, regularPose } from '../../lib/rig2d/regular-figure';
@@ -124,7 +149,7 @@
   import { buildDoorLeafParts } from '../../lib/world/prop-parts';
   import { Illustrated2DRenderer } from '../../lib/world/illustrated-2d-renderer';
   import type { ActorBillboardEntry } from '../../lib/world/actor-billboard-2d';
-  import { decomposeCutawayLayers } from './cutaway-sort';
+  import { decomposeCutawayLayers, smoothCutawayAlpha } from './cutaway-sort';
   import { detailDistance } from '../../lib/world/street-scene';
   import { paintTilted } from './paint-tilt-2d';
   import { onFloor, orderFrom, paintPartsAt, paintRoomSpun, shadowAt, spinAbout, spun, spunBox, type Spin } from './paint-spin-2d';
@@ -870,6 +895,17 @@
       return;
     if (street.fight.press(e) || street.press(e)) return;
     const k = e.key.toLowerCase();
+    if (e.key === 'Escape' && photoMode) {
+      e.preventDefault();
+      photoMode = false;
+      photoStatus = null;
+      return;
+    }
+    if (k === 'p' && !e.repeat) {
+      e.preventDefault();
+      togglePhotoMode();
+      return;
+    }
     const isMove = k === 'w' || k === 's' || k === 'a' || k === 'd' || e.key.startsWith('Arrow');
     const live = session.game ? liveInteractionOf(session.game.world, session.game.player.id) : null;
     const homeNow2d = session.game ? homeLiveOf(session.game.world, session.game.player.id) : null;
@@ -1588,7 +1624,7 @@
       const makeWay = (id: string, wanted: boolean) => {
         const was = cleared.get(id);
         const to = wanted ? 1 : 0;
-        const now = was === undefined || reducedMotionNow() ? to : was + Math.max(-drawDt * 6, Math.min(drawDt * 6, to - was));
+        const now = smoothCutawayAlpha(was, to, drawDt, reducedMotionNow());
         cleared.set(id, now);
         if (now !== to) settling = true;
         return now;
@@ -2247,6 +2283,22 @@
       const nextStationHits: typeof stationHits = [];
       const nextPortalHits: typeof portalHits = [];
       const cover = { x: me.x, y: me.y, z: me.z };
+      const activeRide = worldCtrl.getRide();
+      const playerClearBox = propScreenBox({ x: me.x, y: me.y, z: me.z, w: 0.72, h: 1.72, d: 0.72 }, proj);
+      const vehicleClearBox = activeRide
+        ? propScreenBox(
+            {
+              x: activeRide.state.x,
+              y: activeRide.state.y ?? me.y,
+              z: activeRide.state.z,
+              w: activeRide.spec.w + 0.3,
+              h: activeRide.spec.h,
+              d: activeRide.spec.d + 0.3,
+            },
+            proj,
+          )
+        : null;
+      const subjectClearance = subjectClearanceRect(playerClearBox, vehicleClearBox);
       /** In a fight you need to see the other one too, and clearly. */
       const facing = worldCtrl.duel && partner && other ? { x: other.x, y: worldCtrl.groundAt(partner.x, partner.z), z: other.z } : null;
       /** Walls doors can be in: whether the nearest one to a spot runs away from the viewer when standing still. */
@@ -2606,10 +2658,12 @@
             o.kind !== 'flowers' &&
             overlapsCutScreen &&
             activeCutWorldBoxes.some((cb) => b.z + b.d / 2 > cb.z + cb.d * 0.15);
+          const blocksSubject2D = !o.strung && foregroundHidesSubject(objSB, b.z + b.d / 2, o.h, subjectClearance, cover.z, o.kind === 'building');
           const gone = makeWay(
             o.id,
             blocksCutaway ||
               ghostsCutaway ||
+              blocksSubject2D ||
               (!o.strung &&
                 (inTheWay(o, cover, proj, spin) ||
                   (!!facing && Math.hypot(o.x - facing.x, o.z - facing.z) > 0.3 && inTheWay(o, facing, proj, spin)))),
@@ -2732,7 +2786,7 @@
                   const [leaves, wood] = [true, false].map((l) => ({ ...seenAs, parts: seenAs.parts.filter((p) => (p.s === 'leaves') === l) }));
                   paintOutdoorObject(ctx, leaves!, proj, look, 1, spin, IN_LEAVES);
                   paintOutdoorObject(ctx, wood!, proj, look, 0, spin);
-                } else paintOutdoorObject(ctx, seenAs, proj, look, gone, spin, facing ? 0.12 : ghostsCutaway ? 0.14 : undefined);
+                } else paintOutdoorObject(ctx, seenAs, proj, look, gone, spin, facing || blocksSubject2D ? 0.12 : ghostsCutaway ? 0.14 : undefined);
               });
               if (cutAt) ctx.restore();
             },
@@ -4030,6 +4084,7 @@
 
 <section
   class="topdown-stage"
+  class:photo-mode-active={photoMode}
   aria-label={preset.label}
   data-testid={`world-stage-${view}`}
   data-world-mode={view}
@@ -4038,6 +4093,7 @@
   data-heading={headingDeg}
   data-rig-style={activeRenderStyle.id}
   data-rig-cadence={effectiveCadence}
+  data-photo-mode={photoMode ? 'true' : 'false'}
 >
   <div class="picture" bind:this={picture} aria-hidden="true"></div>
   <canvas
@@ -4231,6 +4287,16 @@
       <div class="wcm-section">
         <span class="wcm-label">Display &amp; Style</span>
         <div class="wcm-row">
+          <button
+            type="button"
+            class="wcm-chip"
+            class:active={photoMode}
+            data-testid="world-photo-mode-toggle"
+            title="Enter HUD-less Photo Mode (P)"
+            onclick={() => togglePhotoMode()}
+          >
+            Photo Mode
+          </button>
           <select
             class="wcm-select"
             aria-label="Camera help"
@@ -4274,7 +4340,34 @@
     </WorldCameraMenu>
   </div>
 
-  {#if !ui.stageInWorld && !talkingWith && !ui.chatOpen}<WorldStreetHud {street} notice={statusNotice} onUse={use} />{/if}
+  {#if photoMode}
+    <PhotoModeBar
+      viewLabel={view}
+      zoomLabel="Zoom"
+      zoomValue={zoom}
+      zoomMin={0.6}
+      zoomMax={2.4}
+      zoomStep={0.05}
+      tiltLabel="Tilt"
+      tiltValue={tilt}
+      tiltMin={0}
+      tiltMax={1}
+      tiltStep={0.02}
+      status={photoStatus}
+      onZoom={(v) => {
+        zoom = v;
+        dirty = true;
+      }}
+      onTilt={(v) => setTilt(v)}
+      onCapture={capturePhotoPng}
+      onExit={() => {
+        photoMode = false;
+        photoStatus = null;
+      }}
+    />
+  {/if}
+
+  {#if !photoMode && !ui.stageInWorld && !talkingWith && !ui.chatOpen}<WorldStreetHud {street} notice={statusNotice} onUse={use} />{/if}
 
   <div
     class="joystick"
@@ -4455,5 +4548,10 @@
     .pill-row button {
       flex: none;
     }
+  }
+  .topdown-stage.photo-mode-active .hud-top,
+  .topdown-stage.photo-mode-active .joystick {
+    opacity: 0;
+    pointer-events: none;
   }
 </style>
