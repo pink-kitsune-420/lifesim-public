@@ -159,6 +159,13 @@ export function paintRain(
   ctx.restore();
 }
 
+/** Surface wetness intensity [0..1] derived deterministically from weather and daylight. */
+export function rainWetnessOf(weatherId: string | undefined, daylight01: number): number {
+  if (weatherId !== 'rain' && weatherId !== 'storm') return 0;
+  const base = weatherId === 'storm' ? 0.9 : 0.65;
+  return Math.max(0.25, Math.min(1, base + (1 - Math.max(0, Math.min(1, daylight01))) * 0.15));
+}
+
 export function paintRings(
   ctx: CanvasRenderingContext2D,
   rings: Shower['rings'],
@@ -170,7 +177,7 @@ export function paintRings(
   ctx.lineWidth = Math.max(0.7, ppm * 0.012);
   for (const { x, z, r, a } of rings) {
     const p = place({ x, y: 0.01, z });
-    ctx.strokeStyle = `rgba(232, 242, 250, ${(a * 0.45).toFixed(3)})`;
+    ctx.strokeStyle = `rgba(232, 242, 250, ${(a * 0.56).toFixed(3)})`;
     ctx.beginPath();
     ctx.ellipse(p.x, p.y, r * ppm, r * ppm * tall, 0, 0, Math.PI * 2);
     ctx.stroke();
@@ -219,7 +226,7 @@ export class Rain3D {
     }
     this.lines.geometry.setDrawRange(0, n / 3);
     this.lines.geometry.getAttribute('position').needsUpdate = true;
-    (this.lines.material as THREE.LineBasicMaterial).opacity = 0.22 + 0.34 * Math.min(1, daylight);
+    (this.lines.material as THREE.LineBasicMaterial).opacity = 0.26 + 0.36 * Math.min(1, daylight);
   }
 
   dispose(): void {

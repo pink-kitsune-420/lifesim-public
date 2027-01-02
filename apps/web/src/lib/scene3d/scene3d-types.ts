@@ -9,6 +9,7 @@ import {
   type RigPalette,
 } from '@lifesim/bundled';
 import { hipsOn } from '../world/furniture-parts';
+import { computeSharedDirectorShot } from '../camera/camera-rig';
 
 export const SCENE3D_FORMAT = 'lifesim-scene3d' as const;
 export const SCENE3D_VERSION = 1 as const;
@@ -317,60 +318,7 @@ export function computeShotPreset(
   preset: Scene3DShotPreset,
   actors: readonly { x: number; y: number; z: number; yawDeg: number }[],
 ): SampledCameraState {
-  const primary = actors[0] ?? { x: 0, y: 0, z: 0, yawDeg: 0 };
-  const second = actors[1] ?? primary;
-  const rad = (primary.yawDeg * Math.PI) / 180;
-  const fwdX = Math.sin(rad);
-  const fwdZ = Math.cos(rad);
-  const rightX = Math.cos(rad);
-  const rightZ = -Math.sin(rad);
-
-  switch (preset) {
-    case 'closeup':
-      return {
-        pos: [primary.x + fwdX * 1.15 + rightX * 0.28, primary.y + 1.56, primary.z + fwdZ * 1.15 + rightZ * 0.28],
-        target: [primary.x, primary.y + 1.48, primary.z],
-        fov: 32,
-      };
-    case 'medium':
-      return {
-        pos: [primary.x + fwdX * 2.25 + rightX * 0.55, primary.y + 1.45, primary.z + fwdZ * 2.25 + rightZ * 0.55],
-        target: [primary.x, primary.y + 1.18, primary.z],
-        fov: 38,
-      };
-    case 'ots':
-      return {
-        pos: [primary.x - fwdX * 1.15 + rightX * 0.52, primary.y + 1.58, primary.z - fwdZ * 1.15 + rightZ * 0.52],
-        target: [
-          actors.length > 1 ? second.x : primary.x + fwdX * 2.0,
-          (actors.length > 1 ? second.y : primary.y) + 1.38,
-          actors.length > 1 ? second.z : primary.z + fwdZ * 2.0,
-        ],
-        fov: 38,
-      };
-    case 'two-shot': {
-      const mx = (primary.x + second.x) * 0.5;
-      const my = (primary.y + second.y) * 0.5;
-      const mz = (primary.z + second.z) * 0.5;
-      const dist = Math.max(2.6, Math.hypot(second.x - primary.x, second.z - primary.z) * 1.45 + 1.6);
-      return {
-        pos: [mx + fwdX * dist * 0.72 + rightX * dist * 0.45, my + 1.55, mz + fwdZ * dist * 0.72 + rightZ * dist * 0.45],
-        target: [mx, my + 1.12, mz],
-        fov: 42,
-      };
-    }
-    case 'wide':
-    default: {
-      const cx = actors.length ? actors.reduce((s, a) => s + a.x, 0) / actors.length : 0;
-      const cy = actors.length ? actors.reduce((s, a) => s + a.y, 0) / actors.length : 0;
-      const cz = actors.length ? actors.reduce((s, a) => s + a.z, 0) / actors.length : 0;
-      return {
-        pos: [cx + 3.6, cy + 2.55, cz + 4.4],
-        target: [cx, cy + 1.0, cz],
-        fov: 46,
-      };
-    }
-  }
+  return computeSharedDirectorShot(preset, actors);
 }
 
 export function serializeScene3DProject(project: Scene3DProject): string {

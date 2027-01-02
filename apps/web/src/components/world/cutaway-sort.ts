@@ -14,6 +14,13 @@ export interface SolidBox {
   d: number;
 }
 
+/** Smooth exponential cutaway alpha damping with instant snap under reduced motion. */
+export function smoothCutawayAlpha(current: number | undefined, target: number, dtSeconds: number, reducedMotion: boolean, rate = 9): number {
+  if (current === undefined || reducedMotion) return target;
+  const next = current + (target - current) * (1 - Math.exp(-Math.max(0.001, dtSeconds) * rate));
+  return Math.abs(next - target) < 0.004 ? target : next;
+}
+
 export interface CutawayPartGroup {
   parts: PropPart[];
   solid: SolidBox;

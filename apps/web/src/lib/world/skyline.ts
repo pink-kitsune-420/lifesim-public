@@ -68,6 +68,34 @@ export function skylineAt(world: World, x: number, z: number): (way: number) => 
 /** The snow begins this far up the tallest of them. */
 export const SNOW_FROM = 0.125;
 
+export interface FogMood {
+  tintHex: string;
+  tintStrength: number;
+  nearFactor: number;
+  farFactor: number;
+}
+
+/** Atmospheric fog mood across sunrise/sunset, night, and rain/fog weather (zero extra passes). */
+export function atmosphereFogMood(daylight01: number, minute: number, weatherId?: string): FogMood {
+  const m = ((minute % 1440) + 1440) % 1440;
+  const duskBand = Math.max(0, 1 - Math.min(Math.abs(m - 345), Math.abs(m - 1155)) / 95);
+  if (weatherId === 'fog' || weatherId === 'rain' || weatherId === 'storm') {
+    return {
+      tintHex: daylight01 > 0.35 ? '#98a6b5' : '#263042',
+      tintStrength: weatherId === 'fog' ? 0.55 : 0.35,
+      nearFactor: weatherId === 'fog' ? 0.5 : 0.72,
+      farFactor: weatherId === 'fog' ? 0.58 : 0.78,
+    };
+  }
+  if (duskBand > 0.05) {
+    return { tintHex: '#f09a64', tintStrength: duskBand * 0.38, nearFactor: 0.9, farFactor: 0.95 };
+  }
+  if (daylight01 < 0.25) {
+    return { tintHex: '#1b2640', tintStrength: 0.32, nearFactor: 0.82, farFactor: 0.9 };
+  }
+  return { tintHex: '#cfe0f5', tintStrength: 0.06, nearFactor: 1, farFactor: 1 };
+}
+
 /** Past any land that is drawn, and still in sight of the camera. */
 const BEHIND_M = 400;
 

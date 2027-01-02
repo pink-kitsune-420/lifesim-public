@@ -273,6 +273,12 @@ export class StreetScene {
   private version = 0;
   private chunksVersion = 0;
   private lastSignAt: { x: number; z: number } | null = null;
+  private pendingChunks = false;
+
+  /** True when outer nearby street chunks are still queued to build incrementally on subsequent frames. */
+  hasPendingChunks(): boolean {
+    return this.pendingChunks;
+  }
   private lastReveal: {
     cx: number;
     cy: number;
@@ -604,20 +610,38 @@ export class StreetScene {
       this.chunks.clear();
     }
     const near = world.near(x, z, this.drawRangeM);
-    for (const c of near) {
+    const missing = near.filter((c) => this.chunks.get(c.key)?.of !== c);
+    if (missing.length > 1) {
+      const dist2 = (c: OutdoorChunk) => {
+        const cx = (c.cx + 0.5) * CHUNK_METRES - x;
+        const cz = (c.cy + 0.5) * CHUNK_METRES - z;
+        return cx * cx + cz * cz;
+      };
+      missing.sort((a, b) => dist2(a) - dist2(b));
+    }
+    const buildStart = typeof performance !== 'undefined' ? performance.now() : 0;
+    let builtThisFrame = 0;
+    let remaining = 0;
+    for (let i = 0; i < missing.length; i++) {
+      const c = missing[i]!;
       const was = this.chunks.get(c.key);
-      if (was?.of === c) continue;
       if (was?.of.still && was.of.still === c.still) {
         this.lessCars(was, c);
         changed = true;
+        builtThisFrame++;
+        remaining = missing.length - i - 1;
+        break;
+      }
+      if (builtThisFrame >= 1 && (builtThisFrame >= 2 || performance.now() - buildStart >= 8)) {
+        remaining = missing.length - i;
         break;
       }
       if (was) this.drop(was);
       this.build(c);
       changed = true;
-      // One chunk per frame once there is something to stand on, so driving stays smooth.
-      break;
+      builtThisFrame++;
     }
+    this.pendingChunks = remaining > 0;
     const keep = new Set(world.near(x, z, this.drawRangeM + 32).map((c) => c.key));
     for (const [key, built] of this.chunks) {
       if (keep.has(key)) continue;

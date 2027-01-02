@@ -10,7 +10,24 @@ import { buildRangeProp, isRangeProp, type RangeKind } from './range-props';
 import { buildStoreyProp, isStoreyProp, type StoreyKind } from './storey-props';
 import { futureVersion } from './future-props';
 import { buildRuined, isRuined, ruinedVersion, type RuinedKind } from './ruined-props';
-import { birchTree, bush, deadTree, fallenLog, fern, plantPatch, grassTuft, oakTree, pineTree, pottedPlant, reeds, streetTree } from './plants';
+import {
+  birchTree,
+  bush,
+  cypressTree,
+  deadTree,
+  domeFloraTree,
+  fallenLog,
+  fern,
+  plantPatch,
+  grassTuft,
+  oakTree,
+  palmTree,
+  pineTree,
+  pottedPlant,
+  reeds,
+  streetTree,
+  willowTree,
+} from './plants';
 import type { LeafCut } from './plants';
 import { barrenVersion, buildSpaceProp, feyVersion, isSpaceKind, otherworldVersion, type SpaceKind } from './space-props';
 import { buildMedieval, isMedieval, medievalVersion, type MedievalKind } from './medieval-props';
@@ -223,6 +240,10 @@ export type PropKind =
   | 'pine'
   | 'oak'
   | 'birch'
+  | 'palm'
+  | 'cypress'
+  | 'willow'
+  | 'dome-flora'
   | 'rock'
   | 'dead-tree'
   | 'log'
@@ -1221,6 +1242,14 @@ export function buildProp(
       return oakTree(rnd);
     case 'birch':
       return birchTree(rnd);
+    case 'palm':
+      return palmTree(rnd);
+    case 'cypress':
+      return cypressTree(rnd);
+    case 'willow':
+      return willowTree(rnd);
+    case 'dome-flora':
+      return domeFloraTree(rnd);
     case 'rock':
       return [
         rock(0, 0, 0, w, h0(w) * (0.5 + rnd() * 0.3), d, shade(STONE_GREY, rnd() * 0.16 - 0.08), rnd, { taper: 0.62 }),

@@ -184,7 +184,9 @@
 <svelte:window onkeydown={onKey} />
 
 <div class="play">
-  <div class="chrome-wrap" inert={modalOpen} aria-hidden={modalOpen ? 'true' : undefined}><TopBar {view} /></div>
+  <div class="chrome-wrap" hidden={ui.photoMode} inert={modalOpen || ui.photoMode} aria-hidden={modalOpen || ui.photoMode ? 'true' : undefined}>
+    <TopBar {view} />
+  </div>
   {#if session.timedActivity || session.taskQueue.items.length > 0 || session.taskQueue.pausedReason || (mpSkip.connected && (mpSkip.fastForwardActive || mpSkip.skipStatus.skippableCount > 0))}
     <div class="clock-banner" data-testid="world-clock-banner">
       {#if session.timedActivity}
@@ -309,8 +311,8 @@
       </div>
     </div>
   {/if}
-  <div class="chrome-wrap" inert={modalOpen} aria-hidden={modalOpen ? 'true' : undefined}>
-    {#if !arranger.active}
+  <div class="chrome-wrap" hidden={ui.photoMode} inert={modalOpen || ui.photoMode} aria-hidden={modalOpen || ui.photoMode ? 'true' : undefined}>
+    {#if !arranger.active && !ui.photoMode}
       <PlayGuideBar />
       <MorningSummaryBanner />
     {/if}
@@ -408,6 +410,9 @@
     max-width: 100%;
     display: flex;
     flex-direction: column;
+  }
+  .chrome-wrap[hidden] {
+    display: none;
   }
   .stage {
     flex: 1;

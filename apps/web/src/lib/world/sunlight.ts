@@ -59,11 +59,11 @@ export const sunlightOver = (world: World): Sunlight => sunlightAt(minuteOfDay(w
 /** How dark the shadows are: under cloud the light comes from everywhere. */
 export const shadowDepth = (clouds = 0): number => 1 - clamp01((clouds - 0.5) / 0.5) * 0.7;
 
-const LOW_SUN = new THREE.Color('#ffa860');
-/** A low sun is orange, and it is the strongest light there is at that hour. */
+const LOW_SUN = new THREE.Color('#ffb168');
+/** A low sun is orange-gold, and it is the strongest light there is at that hour. */
 export function colourSun(light: THREE.DirectionalLight, sun: Sunlight): void {
-  light.color.lerp(LOW_SUN, sun.warm * 0.8);
-  light.intensity *= sun.strength * (1 + sun.warm * 2.4);
+  light.color.lerp(LOW_SUN, sun.warm * 0.84);
+  light.intensity *= sun.strength * (1 + sun.warm * 2.55);
 }
 
 const [right, over, towards, spot] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];

@@ -158,6 +158,8 @@ class Ui {
   stageDrawer = $state<'story' | 'map' | null>(null);
   /** The chat box in the world. */
   chatOpen = $state(false);
+  /** HUD-less Photo Mode active on a world stage (hides global chrome). */
+  photoMode = $state(false);
   /** Multiplayer join/host modal open state. */
   multiplayerOpen = $state(false);
   /** Whether the user dismissed the first-play orientation guide strip. */
@@ -239,6 +241,7 @@ class Ui {
       this.planningOpener = null;
       this.depth = 0;
       this.returning = false;
+      this.photoMode = false;
     };
   }
 

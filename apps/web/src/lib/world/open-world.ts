@@ -22,7 +22,7 @@ import { asPiped, streetWater, waterLook, waterObject, waterStands, type Plumbin
 import { layAirfieldPaving } from './airfield-props';
 import { trueSizes, type BigBuilding, type TrueSize } from './true-sizes';
 import { findPuddles, type Puddle } from './puddles';
-import { fruited, plantPatch, speck, type Left } from './plants';
+import { biomeTreeKind, fruited, plantPatch, speck, type Left } from './plants';
 import { growing, hashed, shedsAt, lookKey, lookOf, seasonalGround, seasonalParts, type Look } from './seasonal';
 import { AFLOAT, depthOf, stopsIn, type GoingBy } from './in-water';
 import { cleared, goneNow } from './small-parts';
@@ -189,7 +189,7 @@ export { CHUNK_METRES, METRES_PER_UNIT, RIVER_HALF_WIDTH, samplePath };
 
 /** Small things that a tree flattens or takes down with it. */
 const THINGS = new Set<string>(['street-lamp', 'signpost', 'bench', 'fence', 'hydrant']);
-const TREES = new Set<string>(['tree', 'pine', 'oak', 'birch', 'dead-tree']);
+const TREES = new Set<string>(['tree', 'pine', 'oak', 'birch', 'dead-tree', 'palm', 'cypress', 'willow', 'dome-flora']);
 export const isTree = (o: { kind: string }): boolean => TREES.has(o.kind);
 
 export interface SignPlate {
@@ -1105,12 +1105,12 @@ function dressOldStreets(
     const inside = wall && gx < 214 && gz < 214;
     const k = rnd();
     if (inside) {
-      if (k < 0.12) put(k < 0.08 ? 'tree' : 'birch', x, z, 0.7, 0.7);
+      if (k < 0.12) put(biomeTreeKind(chunk.kit === 'primitive' ? 'primitive' : 'medieval', chunk.seed + i, 'street'), x, z, 0.7, 0.7);
       else if (k < 0.2) put('bush', x, z, 1.2, 0.8, { solid: false });
       else if (k < 0.26) put('wood-pile', x, z, 1.8, 0.6);
       else if (k < 0.3) put('barrels', x, z, 1.1, 0.7);
       else if (k < 0.5) put('grass', x, z, 0.9, 0.5, { solid: false });
-    } else if (k < 0.2) put(k < 0.08 ? 'oak' : k < 0.15 ? 'birch' : 'tree', x, z, 0.7, 0.7);
+    } else if (k < 0.2) put(biomeTreeKind(chunk.kit === 'primitive' ? 'primitive' : 'medieval', chunk.seed + i, 'wild'), x, z, 0.7, 0.7);
     else if (k < 0.3) put('bush', x, z, 1.2, 0.8, { solid: false });
     else if (k < 0.55) put('flowers', x, z, 0.8, 0.7, { solid: false });
     else if (k < 0.95) put('grass', x, z, 0.9, 0.5, { solid: false });
@@ -2571,7 +2571,16 @@ export function buildOutdoorChunk(
                 });
               } else if (rnd() < (r.kind.main || solarpunk ? 0.8 : 0.5) && freeTree(x, z)) {
                 ground.push(slab(x, z, 1, 1, 0.014, solarpunk ? '#4b8d4d' : '#8a7d63'));
-                put('tree', x, z, 0.7, 0.7);
+                const streetKit = solarpunk
+                  ? 'solarpunk'
+                  : arcaneKit
+                    ? 'arcane'
+                    : steampunk
+                      ? 'steampunk'
+                      : industrial
+                        ? 'industrial'
+                        : chunk.biome || 'modern';
+                put(biomeTreeKind(streetKit, chunk.seed + i * 31 + side * 7, 'street'), x, z, 0.7, 0.7);
               } else if (rnd() > 0.5) put('bin', x, z, 0.5, 0.5);
               else put('bench', x, z, 1.6, 0.5, { turns: r.axis === 'x' ? (side > 0 ? 2 : 0) : side > 0 ? 1 : 3 });
             }

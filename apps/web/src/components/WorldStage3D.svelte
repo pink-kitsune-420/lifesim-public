@@ -145,6 +145,7 @@
   import { getPrivacyMosaic, reducedMotionNow } from '../lib/display';
   import { PrivacyMosaic3D } from '../lib/world/privacy-mosaic-3d';
   import { Rain3D, Snow3D } from '../lib/world/rain';
+  import { atmosphereFogMood } from '../lib/world/skyline';
   import { CAMERA_HELP, CameraSense, saveCameraHelp, savedCameraHelp, type CameraHelp } from '../lib/world/camera-sense';
   import ModHudOverlay from './ModHudOverlay.svelte';
   import { applyPixelPostPassIfNeeded, clearOverlay2DSurface } from './stage/stage-render-loop';
@@ -152,6 +153,7 @@
   import { atmosphereAudio } from '../lib/world/atmosphere-audio';
   import { computeLiveFocusTarget } from '../lib/world/live-focus-camera';
   import { LiveStation3DProps } from '../lib/world/live-station-raycast';
+  import PhotoModeBar from './world/PhotoModeBar.svelte';
   import { VRComfortVisuals } from '../lib/vr/vr-comfort-visuals';
   import { VRHandsBridge } from '../lib/vr/vr-hands';
   import { formatVRHudSnapshot, VRHud3D, type VRHudButtonId } from '../lib/vr/vr-hud';
@@ -588,6 +590,48 @@
   const vrHud = new VRHud3D();
   let vrSupported = $state(false);
   let vrActive = $state(false);
+  let photoMode = $state(false);
+  let photoPrevMode: WorldCameraMode | null = null;
+  let photoZoom = $state(2.8);
+  let photoTiltDeg = $state(10);
+  let photoStatus = $state<string | null>(null);
+  function enterPhotoMode(): void {
+    if (photoMode || vrActive) return;
+    photoPrevMode = cameraMode;
+    photoMode = true;
+    ui.photoMode = true;
+    photoStatus = null;
+    viewControlsOpen = false;
+    cameraMode = 'photo';
+    camCtrl.setMode('photo');
+    photoZoom = camCtrl.getOptions().distanceM;
+    photoTiltDeg = Math.round((camCtrl.getOptions().pitchRad * 180) / Math.PI);
+  }
+  function exitPhotoMode(): void {
+    if (!photoMode) return;
+    photoMode = false;
+    ui.photoMode = false;
+    photoStatus = null;
+    const prev = photoPrevMode ?? 'third-person';
+    photoPrevMode = null;
+    cameraMode = prev;
+    camCtrl.setMode(prev);
+  }
+  function togglePhotoMode(): void {
+    if (photoMode) exitPhotoMode();
+    else enterPhotoMode();
+  }
+  function capturePhotoPng(): void {
+    if (!canvasEl) return;
+    canvasEl.toBlob((blob) => {
+      if (!blob) return;
+      const file = `lifesim-photo-3d-${Date.now()}.png`;
+      triggerBlobDownload(blob, file);
+      const host = ((globalThis as { lifesim?: Record<string, unknown> }).lifesim ??= {});
+      host.lastPhoto = { capturedAt: Date.now(), width: canvasEl!.width, height: canvasEl!.height, view: '3d', file };
+      photoStatus = 'Saved PNG';
+    }, 'image/png');
+  }
   let vrStatus = $state<VRStatus>('idle');
   let vrError = $state<string | null>(null);
   let vrPerfApplied: AppliedVRPerf | null = null;
@@ -2062,6 +2106,11 @@
 
   function onKeyDown(e: KeyboardEvent) {
     if (e.key === 'Escape') {
+      if (photoMode) {
+        e.preventDefault();
+        exitPhotoMode();
+        return;
+      }
       // What they hold is put down first.
       if (ui.handKeys.includes('escape') && !modalOpen && !e.defaultPrevented && !document.querySelector('dialog:modal') && street.press(e)) return;
       if (hairStationModal) {
@@ -2096,6 +2145,11 @@
       typingIn(e.target) ||
       document.querySelector('dialog:modal')
     ) {
+      return;
+    }
+    if (e.key.toLowerCase() === 'p' && !e.repeat && !vrActive) {
+      e.preventDefault();
+      togglePhotoMode();
       return;
     }
     if (street.fight.press(e) || street.press(e)) return;
@@ -2413,8 +2467,12 @@
       if (scene.fog instanceof THREE.Fog) {
         // Where there is no air there is no haze.
         const clear = !!worldCtrl.space;
-        scene.fog.far = outdoors && !clear ? 105 : 400;
-        scene.fog.near = outdoors && !clear ? 45 : 399;
+        const mood =
+          outdoors && !clear && session.game
+            ? atmosphereFogMood(daylightNow, minuteOfDay(session.game.world.time), weatherOver(session.game.world)?.id)
+            : null;
+        scene.fog.far = outdoors && !clear ? 105 * (mood?.farFactor ?? 1) : 400;
+        scene.fog.near = outdoors && !clear ? 45 * (mood?.nearFactor ?? 1) : 399;
         if (scene.background instanceof THREE.Color) {
           if (submerged > 0 && hemiLight && keyLight) {
             // Under the water it is what you look through that you see: blue, and darker the deeper you go.
@@ -2427,6 +2485,7 @@
             keyLight.intensity *= 1 - 0.45 * submerged * Math.min(1, -y / 14);
           }
           scene.fog.color.copy(scene.background);
+          if (mood && submerged <= 0) scene.fog.color.lerp(tmpColorA.set(mood.tintHex), mood.tintStrength);
         }
       }
       stations = zone.stations;
@@ -3022,7 +3081,7 @@
       const flown = [...(ride ? [ride] : []), ...worldCtrl.getOthersRides()].flatMap(({ spec, state: { x, y, z } }) =>
         spec.air && y !== undefined ? [{ x, y, z, floorY: worldCtrl!.getOpenWorld().groundAt(x, z), r: spec.d * 0.42 }] : [],
       );
-      below.update([...flown, player, ...secondary]);
+      below.update([...flown, player, ...secondary], daylightNow);
       if (below.mesh.parent !== scene) scene.add(below.mesh);
       if (worldMats && looseThings.update(worldCtrl.getLooseThings(), worldMats, hasLand)) styleDirty = true;
       if (looseThings.group.parent !== scene) scene.add(looseThings.group);
@@ -3479,6 +3538,7 @@
 
   let forgetUnplaced = () => {};
   onDestroy(() => {
+    ui.photoMode = false;
     unsubVrSession();
     vrFrameLoopFn = null;
     vrDesktopRafFn = null;
@@ -3604,11 +3664,13 @@
 
 <section
   class="world-stage"
+  class:photo-mode-active={photoMode}
   aria-label="Interactive 3D/2.5D World"
   data-testid="world-stage-3d"
   data-world-mode={mode}
   data-rig-style={activeRenderStyle.id}
   data-rig-cadence={effectiveCadence}
+  data-photo-mode={photoMode ? 'true' : 'false'}
 >
   <div class="world-viewport">
     {#if webglFailed}
@@ -3744,7 +3806,7 @@
       {/if}
     {/if}
 
-    <div class="hud-top-bar" hidden={ui.stageInWorld || !!talkingWith}>
+    <div class="hud-top-bar" hidden={photoMode || ui.stageInWorld || !!talkingWith}>
       <div class="hud-top-left">
         <div class="hud-top-row">
           <h1 class="stage-place-heading">
@@ -3850,11 +3912,34 @@
         <div class="wcm-section">
           <span class="wcm-label">Camera &amp; Perspective</span>
           <div class="wcm-row" role="group" aria-label="Camera perspective">
-            {#each [['third-person', '3rd Person'], ['first-person', '1st Person (POV)'], ['top-down', 'Top'], ['side', 'Side'], ['isometric-25d', '2.5D Iso'], ['free-orbit', 'Free Orbit']] as [id, label] (id)}
-              <button type="button" class="wcm-chip" class:active={cameraMode === id} onclick={() => (cameraMode = id as WorldCameraMode)}>
+            {#each [['third-person', '3rd Person'], ['over-shoulder', 'Over-Shoulder'], ['first-person', '1st Person (POV)'], ['top-down', 'Top'], ['side', 'Side'], ['isometric-25d', '2.5D Iso'], ['free-orbit', 'Free Orbit']] as [id, label] (id)}
+              <button
+                type="button"
+                class="wcm-chip"
+                class:active={cameraMode === id}
+                onclick={() => {
+                  const next = id as WorldCameraMode;
+                  cameraMode = next;
+                  if (next === 'over-shoulder' && worldCtrl) {
+                    camCtrl.setOptions({ mode: 'over-shoulder', yawRad: worldCtrl.getPlayer().yawRad + Math.PI });
+                  } else {
+                    camCtrl.setMode(next);
+                  }
+                }}
+              >
                 {label}
               </button>
             {/each}
+            <button
+              type="button"
+              class="wcm-chip"
+              class:active={photoMode}
+              data-testid="world-photo-mode-toggle"
+              title="Enter HUD-less Photo Mode (P)"
+              onclick={() => togglePhotoMode()}
+            >
+              Photo Mode
+            </button>
             <select
               class="wcm-select"
               aria-label="Camera help"
@@ -4008,6 +4093,33 @@
       </WorldCameraMenu>
     </div>
 
+    {#if photoMode}
+      <PhotoModeBar
+        viewLabel="3D"
+        zoomLabel="Dist"
+        zoomValue={photoZoom}
+        zoomMin={0.9}
+        zoomMax={14}
+        zoomStep={0.1}
+        tiltLabel="Tilt"
+        tiltValue={photoTiltDeg}
+        tiltMin={-18}
+        tiltMax={70}
+        tiltStep={1}
+        status={photoStatus}
+        onZoom={(v) => {
+          photoZoom = v;
+          camCtrl.setOptions({ distanceM: v });
+        }}
+        onTilt={(deg) => {
+          photoTiltDeg = deg;
+          camCtrl.setOptions({ pitchRad: (deg * Math.PI) / 180 });
+        }}
+        onCapture={capturePhotoPng}
+        onExit={exitPhotoMode}
+      />
+    {/if}
+
     {#if tvStudioOpen}
       <ScreenTheaterModal onClose={() => (tvStudioOpen = false)} />
     {/if}
@@ -4137,16 +4249,16 @@
     {/if}
 
     <SpeechBubbles bind:this={bubbles} />
-    {#if !ui.stageInWorld && !talkingWith && !ui.chatOpen}<WorldStreetHud {street} notice={statusNotice} onUse={use} />{/if}
+    {#if !photoMode && !ui.stageInWorld && !talkingWith && !ui.chatOpen}<WorldStreetHud {street} notice={statusNotice} onUse={use} />{/if}
 
-    <ModHudOverlay surface="world" actorId={session.game?.player.id} age={session.game?.player.age ?? ADULT_AGE} />
+    {#if !photoMode}<ModHudOverlay surface="world" actorId={session.game?.player.id} age={session.game?.player.age ?? ADULT_AGE} />{/if}
 
     <!-- Mobile virtual joystick -->
     <div
       class="joystick"
       role="application"
       aria-label="Movement joystick"
-      hidden={!!talkingWith}
+      hidden={photoMode || !!talkingWith}
       onpointerdown={onJoyPointerDown}
       onpointermove={onJoyPointerMove}
       onpointerup={onJoyPointerUp}
@@ -4155,15 +4267,17 @@
       <div class="joy-knob" style:transform={`translate(${joystickVec.x * 24}px, ${joystickVec.y * 24}px)`}></div>
     </div>
 
-    <WorldStageOverlays
-      {hairStationModal}
-      pendingPrompt={mp.pendingPrompt}
-      mpConnected={mp.connected}
-      clothedFallbackActive={mp.clothedFallbackActive}
-      {peersInRoom}
-      onCloseHair={() => (hairStationModal = null)}
-      onNotice={(msg) => (statusNotice = msg)}
-    />
+    {#if !photoMode}
+      <WorldStageOverlays
+        {hairStationModal}
+        pendingPrompt={mp.pendingPrompt}
+        mpConnected={mp.connected}
+        clothedFallbackActive={mp.clothedFallbackActive}
+        {peersInRoom}
+        onCloseHair={() => (hairStationModal = null)}
+        onNotice={(msg) => (statusNotice = msg)}
+      />
+    {/if}
   </div>
 </section>
 
@@ -4427,5 +4541,10 @@
   .director-drawer input[type='range'] {
     width: 100%;
     margin-top: 0.15rem;
+  }
+  .world-stage.photo-mode-active .hud-top-bar,
+  .world-stage.photo-mode-active .joystick,
+  .world-stage.photo-mode-active .director-drawer {
+    display: none;
   }
 </style>
