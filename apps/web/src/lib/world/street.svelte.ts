@@ -66,6 +66,7 @@ import {
   whyNoWayOut,
   drip,
   slipped,
+  knocked,
   bringBack,
   dronesWith,
   isStormy,
@@ -80,6 +81,7 @@ import {
   leftBehind,
   landToken,
 } from '@lifesim/bundled';
+import type { Ray } from './room-arrange';
 import { AnglingState } from './angling.svelte';
 import { WallState } from './wall-drawing.svelte';
 import { heldNow, type HeldNow } from './held-here';
@@ -153,6 +155,8 @@ export interface Care {
 
 /** How far away your own vehicle can be and still be offered. */
 const FETCH_M = 6;
+/** The pointer has to move this far before a throw goes by it. */
+const AIMS_PX = 14;
 /** Standing on open-air ground this long means you're visiting, not passing. */
 const SETTLE_MS = 1500;
 /** How long it takes to square up to someone. */
@@ -415,6 +419,13 @@ export class StreetState {
     if (slip)
       session.mutate((g) => {
         slipped(g, g.player.id, slip);
+        recordWorldPosition(g);
+      });
+    // A light bump is nothing to speak of.
+    const knocks = ctrl.takeKnocks().filter((k) => k.fell || k.jolt >= 0.5);
+    if (knocks.length)
+      session.mutate((g) => {
+        for (const { who, ...k } of knocks) knocked(g, who === me.id ? g.player.id : who, k);
         recordWorldPosition(g);
       });
     const leaves = this.trail.due(game, ctrl);
@@ -2133,6 +2144,22 @@ export class StreetState {
   pushOverPiece(): void {
     this.notice = this.ctrl?.pushOverPiece() ?? null;
     this.heldAt = 0;
+  }
+  /** Of the stage that is showing: the line of sight through a spot on the screen. */
+  sight: ((at: { clientX: number; clientY: number }) => Ray | null) | null = null;
+  private aimedFrom: { x: number; y: number } | null = null;
+  /** While they wind up for a throw, it goes where the pointer is, as soon as that has moved a little. On a phone the
+   *  finger on the button is that pointer: pull it to where the thing should land. */
+  pointAt(e: PointerEvent): void {
+    const { ctrl } = this;
+    if (!ctrl?.aiming) {
+      this.aimedFrom = null;
+      return;
+    }
+    const from = (this.aimedFrom ??= { x: e.clientX, y: e.clientY });
+    if (Math.hypot(e.clientX - from.x, e.clientY - from.y) < AIMS_PX) return;
+    const ray = this.sight?.(e);
+    if (ray) ctrl.aimAt(ray);
   }
   windUpPiece(): void {
     this.notice = this.ctrl?.windUpPiece() ?? null;

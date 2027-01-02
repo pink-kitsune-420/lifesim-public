@@ -17,7 +17,9 @@ import { SolidPhysics, STEP, type Pose, type Solid, type SolidSpec } from '../ph
 import { plainPiece, ridersOf, setTumbling, type Pose as PieceAt, type StandingPiece } from './arranged-room';
 import { rotated } from './facing';
 import { handHeight, liesAt, lyingBox, roundLying, solidShapes } from './fallen-pieces';
+import type { Joints } from './fallen-pose';
 import { heftOf } from './piece-weight';
+import type { BodyPart, Ragdoll } from './ragdoll';
 import type { LooseThing } from './street-things';
 import type { MovingPiece } from './room-pushing';
 import { lookOf, setStirred, SMALL, smallWeight } from './small-parts';
@@ -68,6 +70,8 @@ export interface Hit {
   who: string;
   id: string;
   speed: number;
+  /** A piece of furniture, when it was that: what it is called, what it weighs, which way it went, and how high up it got them. */
+  piece?: { label: string; kg: number; way: Way; high: number };
 }
 type Flying = { x: number; y: number; z: number; yawRad: number; v?: { x: number; y: number; z: number }; spin?: number };
 export interface Walker {
@@ -129,6 +133,7 @@ const JOLT = 0.35;
 const JOLT_HELD = 1.4;
 const ME = 'me';
 const PIECE = 'piece:';
+const BODY = 'body:';
 const WHO = 'who:';
 /** A hand moves no faster than this, and is this eager to get there. */
 const HAND_MPS = 5;
@@ -138,6 +143,10 @@ const NOTICED = 1.6;
 /** So long after letting go of something their own body isn't in its way. */
 const CLEAR_S = 0.5;
 const FEET = 0.16;
+/** An arm or a hip takes along what stands this near, if it is light, when they go at least this fast. */
+const BRUSHES_M = 0.42;
+const BRUSHES_KG = 1.2;
+const BRUSHES_FROM = 2.3;
 
 export class ThingPhysics {
   private physics: SolidPhysics | null = null;
@@ -162,6 +171,7 @@ export class ThingPhysics {
   /** Just laid down by the game, and where it really starts from. */
   private readonly fresh = new Map<string, Flying>();
   private hits: Hit[] = [];
+  private blows: Hit[] = [];
   private readonly shoves = new Map<string, { v: { x: number; z: number }; most: number; left: number }>();
 
   private readonly pieces = new Map<string, LoosePiece>();
@@ -169,6 +179,9 @@ export class ThingPhysics {
   private readonly poses = new Map<string, PieceAt>();
   private falls: Fall[] = [];
   private readonly told = new Set<string>();
+  /** Bodies that fall, and those that are about to. */
+  private readonly dolls = new Map<string, Ragdoll>();
+  private drops: { doll: Ragdoll; at: Flying }[] = [];
   /** Something worth saying, once. */
   said: string | null = null;
 
@@ -219,14 +232,55 @@ export class ThingPhysics {
   fall(f: Fall): void {
     this.falls.push(f);
   }
+  /** Somebody falls: from the next step on their body is one of the things. */
+  drop(doll: Ragdoll, at: { x: number; y: number; z: number; yawRad: number }): void {
+    this.drops.push({ doll, at });
+  }
+  /** Where a body is by now, in the world, and how fast it still goes. Null when it isn't among the things any more. */
+  bodyOf(doll: Ragdoll): { joints: Joints; speed: number } | null {
+    if (this.drops.some((d) => d.doll === doll)) return { joints: doll.start, speed: Infinity };
+    const { physics, from } = this;
+    if (!physics || !this.dolls.has(doll.id)) return null;
+    const local = doll.joints((id) => physics.bodies.get(id)?.pose() ?? null);
+    if (!local) return null;
+    const joints = Object.fromEntries(Object.entries(local).map(([k, p]) => [k, { x: p.x + from.x, y: p.y + from.y, z: p.z + from.z }]));
+    const speed = Math.max(...(['hips', 'chest', 'head'] as BodyPart[]).map((p) => this.speedOf(doll.of(p))));
+    return { joints: joints as unknown as Joints, speed };
+  }
+  private speedOf(id: string): number {
+    const b = this.physics!.bodies.get(id);
+    return b?.awake ? Math.hypot(b.vx, b.vy, b.vz) : 0;
+  }
+  /** They get up: what lay on them comes down. */
+  lift(doll: Ragdoll): void {
+    this.drops = this.drops.filter((d) => d.doll !== doll);
+    const { physics } = this;
+    if (!this.dolls.delete(doll.id) || !physics) return;
+    const mid = physics.bodies.get(doll.of('hips'));
+    for (const { id } of doll.solids) {
+      physics.remove(id);
+      this.moved.delete(id);
+    }
+    if (mid) for (const [id, b] of physics.bodies) if (b.im && Math.hypot(b.x - mid.x, b.z - mid.z) < b.reach + 1.2) physics.wake(id);
+    this.time = 0;
+  }
+  private startDrop(items: readonly LooseThing[], around: () => Around, d: { doll: Ragdoll; at: Flying }): void {
+    this.begin(items, around, d.at);
+    const { from } = this;
+    const physics = this.physics!;
+    this.dolls.set(d.doll.id, d.doll);
+    for (const s of d.doll.solids) physics.add({ ...s, x: s.x! - from.x, y: s.y! - from.y, z: s.z! - from.z });
+    for (const l of d.doll.links) physics.link(l);
+  }
   /** Whether a piece is among what moves: nobody can take hold of it meanwhile. */
   has(piece: string): boolean {
     return this.poses.has(piece) || this.falls.some((f) => f.key === piece);
   }
-  /** What falling furniture takes up just now, for whoever walks there. */
-  obstacles(): WorldAABB[] {
+  /** What falling furniture takes up just now, for whoever walks there. With `lying` only what hardly moves any more. */
+  obstacles(lying = false): WorldAABB[] {
     if (!this.poses.size) return [];
     return [...this.poses].flatMap(([key, p]) => {
+      if (lying && this.speedOf(PIECE + key) > 0.4) return [];
       const box = lyingBox(this.pieces.get(key)!.piece.made!(), { x: p.x + this.from.x, y: p.up!, z: p.z + this.from.z, q: p.q! });
       return roundLying(box, this.from.y);
     });
@@ -237,6 +291,13 @@ export class ThingPhysics {
     return hits;
   }
 
+  /** Whom furniture has come down on, once. The player is called `me`. */
+  takeBlows(): Hit[] {
+    const { blows } = this;
+    if (blows.length) this.blows = [];
+    return blows;
+  }
+
   /** On by `dt` seconds. `list` is what lies about, as the game has it. */
   step(dt: number, list: readonly LooseThing[], around: () => Around, me: Walker | null, moving: readonly MovingPiece[] = [], where = ''): void {
     const own = list.filter((t) => t.kind === 'item');
@@ -245,6 +306,7 @@ export class ThingPhysics {
       this.stop();
       this.fresh.clear();
       this.falls = [];
+      this.drops = [];
       this.seen = ground;
       return;
     }
@@ -256,10 +318,11 @@ export class ThingPhysics {
     }
     this.where = where;
     // What is on the furniture counts only once something is going on.
-    const wanted = this.physics || this.grip || this.shoves.size || this.fresh.size || this.falls.length || moving.length;
+    const wanted = this.physics || this.grip || this.shoves.size || this.fresh.size || this.falls.length || this.drops.length || moving.length;
     const items = wanted ? [...own, ...this.onFurniture(around)] : own;
     for (const t of items) this.takeOff(items, around, t);
     for (const f of this.falls.splice(0)) this.startFall(items, around, f);
+    for (const d of this.drops.splice(0)) this.startDrop(items, around, d);
     for (const id of this.shoves.keys()) {
       const t = items.find((q) => q.id === id);
       if (t) this.begin(items, around, t);
@@ -272,6 +335,9 @@ export class ThingPhysics {
     }
     this.notice(items, around, me);
     if (me && Math.hypot(me.vx, me.vz) > KICKS_FROM) this.kick(items, around, me);
+    // Only who runs is careless enough, where things fall at all.
+    if (me && Math.hypot(me.vx, me.vz) > BRUSHES_FROM && physicsRulesOf(this.game).body === 'falls')
+      this.brush([...own, ...(wanted ? items.filter((t) => t.small) : this.onFurniture(around))], around, me);
     this.shake(items, around, moving);
     const { physics } = this;
     if (!physics) return;
@@ -285,7 +351,7 @@ export class ThingPhysics {
       }
     this.clear = Math.max(0, this.clear - dt);
     const body = physics.bodies.get(ME)!;
-    if (!me || this.grip || this.clear || this.poses.size || this.heavyAt(me)) body.put({ x: 1e4, y: 0, z: 0, q: [0, 0, 0, 1] });
+    if (!me || this.grip || this.clear || this.poses.size || this.heavyAt(me) || this.dolls.size) body.put({ x: 1e4, y: 0, z: 0, q: [0, 0, 0, 1] });
     else {
       const at = { x: me.x - this.from.x, y: me.y - this.from.y, z: me.z - this.from.z };
       body.put({ ...at, q: [0, 0, 0, 1] });
@@ -293,6 +359,8 @@ export class ThingPhysics {
     }
     this.carry(moving);
     this.meet();
+    // Just out of their own hands it can't hit them.
+    if (me && !this.clear) this.clearOf([{ id: ME, x: me.x, y: me.y, z: me.z }]);
     this.time = moving.length || this.grip ? 0 : this.time + dt;
     // A hand looks where it is at every step, however long the picture took.
     const parts = this.grip || this.shoves.size || this.steered.size ? Math.max(1, Math.min(4, Math.round(dt / STEP))) : 1;
@@ -315,7 +383,8 @@ export class ThingPhysics {
     if (moves) this.version++;
     this.comeAcross(items, around);
     // While furniture is on its way, so is what stands on it.
-    this.ripe = !moving.length && !this.grip && !this.steered.size && !this.falls.length && (!physics.awake || this.time > LONGEST_S);
+    this.ripe =
+      !moving.length && !this.grip && !this.dolls.size && !this.steered.size && !this.falls.length && (!physics.awake || this.time > LONGEST_S);
   }
 
   /** The small things about: as they stand, or as they stood before something stirred them. */
@@ -718,15 +787,79 @@ export class ThingPhysics {
         if (!b) continue;
         const far = Math.hypot(b.x + this.from.x - p.x, b.z + this.from.z - p.z);
         if (far > b.reach + 0.3 || Math.abs(b.y + this.from.y - p.y) > 2.5) continue;
-        const speed = Math.hypot(b.vx, b.vy, b.vz);
-        if (speed > NOTICED && far < b.reach * 0.8 + 0.25 && !this.told.has(p.id)) {
+        const hit = this.told.has(p.id) ? null : this.touches(b, this.pieces.get(key)!, p);
+        if (hit) {
           this.told.add(p.id);
-          this.hits.push({ who: p.id, id: PIECE + key, speed });
+          const all = { who: p.id, id: PIECE + key, ...hit };
+          this.blows.push(all);
+          if (p.id !== ME) this.hits.push(all);
         }
         return false;
       }
       return true;
     });
+  }
+  /** Whether a falling piece has got to somebody who stands there, and how hard. */
+  private touches(b: Solid, { piece, kg }: LoosePiece, p: { x: number; y: number; z: number }): Omit<Hit, 'who' | 'id'> | null {
+    const at = b.pose();
+    const back: Pose['q'] = [-at.q[0], -at.q[1], -at.q[2], at.q[3]];
+    let worst: Omit<Hit, 'who' | 'id'> | null = null;
+    for (const high of [0.25, 0.6, 0.95, 1.3, 1.6]) {
+      const [x, y, z] = [p.x - this.from.x, p.y - this.from.y + high, p.z - this.from.z];
+      const [lx, ly, lz] = turnedBy(back, x - at.x, y - at.y, z - at.z);
+      if (Math.abs(lx) > piece.w / 2 + FEET || Math.abs(lz) > piece.d / 2 + FEET || ly < -0.05 || ly > piece.h + 0.08) continue;
+      // As fast as it goes just there.
+      const [rx, ry, rz] = [x - b.x, y - b.y, z - b.z];
+      const v = { x: b.vx + b.wy * rz - b.wz * ry, y: b.vy + b.wz * rx - b.wx * rz, z: b.vz + b.wx * ry - b.wy * rx };
+      const speed = Math.hypot(v.x, v.y, v.z);
+      if (speed < 0.5 || (worst && worst.speed >= speed)) continue;
+      const flat = Math.hypot(v.x, v.z);
+      const way = flat > 0.15 ? { x: v.x / flat, z: v.z / flat } : { x: x - b.x, z: z - b.z };
+      worst = { speed, piece: { label: piece.label, kg, way, high } };
+    }
+    return worst;
+  }
+  /** Who stands where a piece is coming down, and where they would be out of its way: most see it coming. */
+  threats(people: readonly { id: string; x: number; y: number; z: number }[]): { id: string; x: number; z: number }[] {
+    if (!this.poses.size) return [];
+    return people.flatMap((p) => {
+      for (const key of this.poses.keys()) {
+        const b = this.physics!.bodies.get(PIECE + key);
+        const it = this.pieces.get(key)!.piece;
+        if (!b?.awake || !b.im) continue;
+        // The way its top goes, and as far as it reaches once it lies there.
+        const top = turnedBy(b.q, 0, 1, 0);
+        const goes = { x: top[0] + b.wz * -0.35 + b.vx * 0.4, z: top[2] + b.wx * 0.35 + b.vz * 0.4 };
+        const l = Math.hypot(goes.x, goes.z);
+        if (l < 0.06 || top[1] < 0.25) continue;
+        const [nx, nz] = [goes.x / l, goes.z / l];
+        const [dx, dz] = [p.x - this.from.x - b.x, p.z - this.from.z - b.z];
+        const along = dx * nx + dz * nz;
+        const aside = dx * nz - dz * nx;
+        const wide = Math.max(it.w, it.d) / 2 + 0.3;
+        if (along < -0.1 || along > it.h + 0.35 || Math.abs(aside) > wide) continue;
+        // To whichever side is nearer.
+        const go = (aside < 0 ? -1 : 1) * (wide + 0.35) - aside;
+        return [{ id: p.id, x: p.x + nz * go, z: p.z - nx * go }];
+      }
+      return [];
+    });
+  }
+  /** Small things near the edge that somebody brushes off as they run past, on the furniture or not. */
+  private brush(items: readonly LooseThing[], around: () => Around, me: Walker): void {
+    const speed = Math.hypot(me.vx, me.vz);
+    for (const t of items) {
+      if (!(t.on || t.small) || this.moved.has(t.id) || this.weight(t.id) > BRUSHES_KG) continue;
+      const [dx, dz] = [t.x - me.x, t.z - me.z];
+      const up = t.y - me.y;
+      if (up < 0.4 || up > 1.3 || Math.hypot(dx, dz) > BRUSHES_M || (dx * me.vx + dz * me.vz) / speed < -0.12) continue;
+      this.begin(items, around, t);
+      const b = this.physics!.bodies.get(t.id);
+      if (!b) continue;
+      this.physics!.wake(t.id);
+      [b.vx, b.vy, b.vz] = [me.vx * 0.55, 0.35, me.vz * 0.55];
+      this.moved.add(t.id);
+    }
   }
   /** Where the furniture that moved has come to rest, and how. */
   private settledPieces(): RoomPieceMove[] {
@@ -903,6 +1036,7 @@ export class ThingPhysics {
   settle(): void {
     const { physics, from, around } = this;
     if (!physics) return;
+    for (const doll of [...this.dolls.values()]) this.lift(doll);
     const me = physics.bodies.get(ME);
     me?.put({ x: 1e4, y: 0, z: 0, q: [0, 0, 0, 1] });
     for (let i = 0; i < 240 && physics.awake; i++) physics.step(1 / 60);
@@ -912,7 +1046,7 @@ export class ThingPhysics {
     const settled = this.settledPieces();
     for (const id of this.moved) {
       const b = physics.bodies.get(id);
-      if (!b || id.startsWith(PIECE)) continue;
+      if (!b || id.startsWith(PIECE) || id.startsWith(BODY)) continue;
       const pose = b.pose();
       const look = this.looks.get(id);
       // Nudged, and still where it belongs: it is part of the furniture again.
@@ -979,6 +1113,7 @@ export class ThingPhysics {
     this.moved.clear();
     this.steered.clear();
     this.falls = [];
+    this.dolls.clear();
     this.told.clear();
     this.pieces.clear();
     if (this.poses.size) {

@@ -113,6 +113,8 @@ describe('how things behave in a world', () => {
       grip: 1,
       tips: 'all',
       breaks: 'all',
+      body: 'falls',
+      hurts: true,
     });
   });
 });

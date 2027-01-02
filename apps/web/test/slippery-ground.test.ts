@@ -126,7 +126,7 @@ describe('on foot', () => {
     expect(slip).toEqual({ on: 'oil' });
     expect(c.getPlayer()).toMatchObject({ posture: 'lie', motion: 'fallen' });
     expect(c.takeSlip()).toBeNull();
-    for (let i = 0; i < 100; i++) c.step(0.02, { moveX: 0, moveZ: 0 });
+    for (let i = 0; i < 250; i++) c.step(0.02, { moveX: 0, moveZ: 0 });
     expect(c.getPlayer().posture).toBe('stand');
     expect(c.getPlayer().motion).toBeUndefined();
   });

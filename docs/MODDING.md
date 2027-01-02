@@ -412,10 +412,13 @@ writes these for you: **Export… → LifeSim pack** gives a file you can share 
 - **Grip**: a design stands on its lowest part. Castors roll; anything else goes by its material, which can say so itself with
   `"feet": "rubber"`. Code mods add to two registries of core-life: `thing-feet` (`{ id, label, starts, slides, rolls? }`, the share of its weight it
   takes to start it and to keep it going on wood) and `floor-grips` (`{ id, label, holds, sinks }`: times as good as wood, and what feet sink in).
-- **Physics of a world**: the registry `physics-rules` holds ways for things to behave (`{ id, label, gravity, strength, bounce, grip, tips, breaks, still }`, all
+- **Physics of a world**: the registry `physics-rules` holds ways for things to behave (`{ id, label, gravity, strength, bounce, grip, tips, breaks, body, hurts, still }`, all
   relative to real life), and `world-physics` says which one a world goes by (`{ id: <scenario id>, rules }`; left out, it is like real life). The player
   can choose another with the option `core-life.physics`. A ground's `pull` comes on top, so things weigh less on a moon. `physicsRulesOf(game)` and
   `gravityAt(game, place?)` read them. `tips` says which furniture goes over: `all`, `light` (up to 25 kg) or `none`.
+  `body` says what happens to people who run into things or are hit by them: `falls`, `stumbles` or `none`, and `hurts` whether a hard knock can leave a
+  bruise. The player can choose that on its own with the option `core-life.body`. `knocked(game, who, { how, by, fell, jolt, where })` tells the game
+  about a knock.
   `still: true` means that nothing falls or rolls at all. Your items need no physics of their own: shape and roundness come from how an item is drawn
   (its `shape`), and weight from `weightKg`. Shapes: `bottle`, `tall-bottle`, `carton`, `jar`, `tin`, `pills`, `packet`, `sack`, `loaf`, `eggs`, `produce`,
   `fruit`, `ball`, `pearl`, `fish`, `rock`, `phone`, `laptop`, `gadget`, `umbrella`, `roller`, `kettlebell`, `toolbox`, `book`, `mug`, `plate`, `bag`,

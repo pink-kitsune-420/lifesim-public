@@ -9,6 +9,10 @@ import { freshGait, gaitBody } from './gait-body';
 export interface HandsAt {
   left?: V3;
   right?: V3;
+  /** With their weight in it: 1 leaning all they have into a push, -1 hanging back from what they pull along. */
+  strain?: number;
+  /** 0 to 1: how heavy what they carry is for them. They lean back from it, and sink a little. */
+  load?: number;
 }
 
 const HIP = 0.88;
@@ -31,9 +35,12 @@ export function reaching(joints: JointWorldMap, h: HandsAt): JointWorldMap {
   const wants = given(h);
   if (!wants.length) return joints;
   const was = joints as unknown as Record<string, V3>;
-  const k = bentFor(h);
+  const { strain = 0, load = 0 } = h;
+  // Down by the knees for what is low, and a little under any weight.
+  const k = clamp(bentFor(h) + 0.16 * Math.abs(strain) + 0.07 * load, 0, 1);
   const mid = { x: (was.lHip!.x + was.rHip!.x) / 2, y: (was.lHip!.y + was.rHip!.y) / 2, z: (was.lHip!.z + was.rHip!.z) / 2 };
-  const down = { y: -0.5 * k * (mid.y / HIP), z: -0.17 * k };
+  // Whoever pushes has their feet behind them, and whoever pulls or carries has them out in front.
+  const down = { y: -0.5 * k * (mid.y / HIP), z: -0.17 * k + 0.13 * strain - 0.05 * load };
   const tipped = (lean: number) => {
     const [c, s] = [Math.cos(lean), Math.sin(lean)];
     return (p: V3): V3 => {
@@ -42,7 +49,7 @@ export function reaching(joints: JointWorldMap, h: HandsAt): JointWorldMap {
     };
   };
   // Bent from the knees and the hips, and a little further for what is out of arm's reach.
-  let lean = 1.1 * k;
+  let lean = 1.1 * bentFor(h) + (strain > 0 ? 0.42 : 0.3) * strain - 0.12 * load;
   const short = (at: (p: V3) => V3) =>
     Math.max(
       ...(['left', 'right'] as const).map((side) => {
@@ -58,7 +65,7 @@ export function reaching(joints: JointWorldMap, h: HandsAt): JointWorldMap {
   for (const [key, p] of Object.entries(was)) if (p) out[key] = LEGS.has(key) ? { ...p } : upper(p);
   for (const side of ['l', 'r'] as const) {
     const sign = side === 'l' ? 1 : -1;
-    if (k > 0) {
+    if (k > 0 || strain) {
       const hip = was[`${side}Hip`]!;
       const at = { x: hip.x, y: hip.y + down.y, z: hip.z + down.z };
       const leg = bend(at, was[`${side}Ankle`]!, THIGH, SHIN, { x: 0.35 * sign * k, y: 0, z: 1 });
@@ -77,3 +84,6 @@ export function reaching(joints: JointWorldMap, h: HandsAt): JointWorldMap {
 
 /** The same for a body that stands still, breathing. */
 export const reachingStill = (h: HandsAt, seconds: number): JointWorldMap => reaching(gaitBody({ ...freshGait(), t: seconds }), h);
+
+/** With both hands on something big the whole body has to do with it, and not only the arms. */
+export const wholeBody = (h: HandsAt | undefined): boolean => !!h && (bentFor(h) > 0.04 || h.strain !== undefined || !!h.load);

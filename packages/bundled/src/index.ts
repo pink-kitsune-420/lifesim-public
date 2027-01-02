@@ -2020,6 +2020,8 @@ export {
   inHandOf,
   layDown,
   physicsRulesOf,
+  knocked,
+  type Knock,
   restThings,
   takeInHand,
   takeUp,

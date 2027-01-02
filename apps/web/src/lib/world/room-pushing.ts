@@ -17,8 +17,8 @@ import type { Game } from '@lifesim/engine';
 import { FloorPhysics, type Push } from '../physics/floor';
 import { draftIn, plainPiece, setDraft, type PileOn, type Pose, type RoomDraft, type StandingPiece } from './arranged-room';
 import { rotated } from './facing';
-import { footOf, runsInto, standsAt, tipForce, tipStrength, topples } from './fallen-pieces';
-import { flungAt, powerOf } from './hands-on';
+import { footOf, highAt, runsInto, standsAt, tipForce, tipStrength, topples } from './fallen-pieces';
+import { flungAt, lobbed, powerOf } from './hands-on';
 import type { Fall } from './thing-physics';
 import { heftOf, HOLLOW, TUCKS, type Heft } from './piece-weight';
 import { movedWith } from './room-arrange';
@@ -90,11 +90,17 @@ const AT_HAND = 0.32;
 const SLIPS_AT = 0.7;
 /** Longer than this nobody carries by themselves, whatever it weighs: it takes one at each end. */
 const ALONE_M = 1.35;
+/** All they can manage is just clear of the floor. What is light comes up until its middle is before the chest. */
 const LIFT_M = 0.16;
+const HIGHEST_LIFT_M = 0.75;
+const CHEST_M = 1.02;
 /** And for what has fallen away from them, a step further. */
 const STEP_M = 0.7;
-/** And for a throw, this much higher still. */
+/** And for a throw, this much higher still, though never out of their reach. */
 const SWUNG_M = 0.55;
+const OVERHEAD_M = 1.55;
+/** So far off to the side of where they face it can be thrown. Further round, they turn first. */
+const ASIDE = 0.9;
 /** What one person could carry, where only such things fall over. */
 const LIGHT_KG = 25;
 /** So far away somebody still comes to help a piece up. */
@@ -145,6 +151,23 @@ const NOWHERE: Falls = { fall: () => {}, has: () => false };
 /** So long after a push their hands are still on it, and stop it with this much of their strength. */
 const STOPS_S = 0.6;
 const STOPS_WITH = 0.6;
+/** Somebody who runs into furniture: how hard it was for them, and what was in the way. */
+export interface Struck {
+  label: string;
+  /** Which way they were going. */
+  way: { x: number; z: number };
+  /** By how much it changed their speed, in m/s. */
+  jolt: number;
+  /** Knee high: they go over it, and not back from it. */
+  low: boolean;
+  kg: number;
+  /** How fast they were. */
+  pace: number;
+}
+/** Lower than this it takes the legs away. */
+const KNEE_M = 0.62;
+/** This much of what they hit it with moves it. The rest goes into them: knees and elbows give, and so does their balance. */
+const PASSES_ON = 0.45;
 
 const weightOf = (input: PushInput) => Math.max(0.05, input.gravity ?? 1);
 
@@ -197,6 +220,13 @@ export class RoomPushing {
   private wind: number | null = null;
   /** It has just left their hands, with a push. */
   sent = false;
+  /** They have just run into something, once. */
+  struck: Struck | null = null;
+  /** How hard it is for them: 1 is all they have. More than 0 leaning into it, less than 0 pulling it along. */
+  strain = 0;
+  /** Where a throw should come down, in the world, when somebody points there; and turning by key to take aim. */
+  private target: { x: number; y: number; z: number } | null = null;
+  aimTurn = 0;
 
   get active(): boolean {
     return !!this.physics;
@@ -251,6 +281,7 @@ export class RoomPushing {
     const other = draftIn(this.game.world);
     // Somebody is arranging this room: then nobody pushes.
     const elsewhere = this.room && room && (room.place !== this.room.place || room.room !== this.room.room || room.mid.x !== this.room.mid.x);
+    this.strain = 0;
     if (!room || elsewhere || (other && other !== this.draft)) {
       this.hold = null;
       this.ripe = this.active;
@@ -260,13 +291,17 @@ export class RoomPushing {
 
     const at = { x: input.me.x - room.mid.x, z: input.me.z - room.mid.z };
     const { hold } = this;
-    const on = hold ? this.pieceNow(hold.key) : go && this.ahead(at, input.me.r, go, room);
+    // Who runs is at it before the next picture: with few of them a second it would stop them without a bump.
+    const stride = input.pace > RUNS ? input.pace * dt : 0;
+    const on = hold ? this.pieceNow(hold.key) : go && this.ahead(at, input.me.r + stride, go, room);
     // Walking up to something stops them, and no more. Whoever wants it moved takes hold of it.
     this.facing = !hold && on ? on.key : null;
     const runs = !hold && !!on && !!go && input.pace > RUNS && this.clock - this.bumped > AGAIN_S;
     if (hold && !on) this.hold = null;
     if (hold && on) this.gathered(hold, on, input, room);
-    const turn = hold && on ? this.turning : 0;
+    if (hold?.lift && on)
+      this.share = Math.min(1, ((this.heft.get(on.key)?.kg ?? 0) * (hold.lift === 'all' ? 1 : 0.5)) / Math.max(1, this.carries(on, input, room)));
+    const turn = hold && on ? this.turning || this.toTarget(input, on) : 0;
     const means = !!hold && !!on && (!!go || !!turn || !!hold.lift);
     if (means || runs) this.ripe = false;
     if ((means || runs) && !this.physics && !this.begin(room, input)) return null;
@@ -283,10 +318,11 @@ export class RoomPushing {
       const way = rotated(go!.x, go!.z, -on!.turn / DEG);
       const deep = Math.abs(way.x) * on!.w + Math.abs(way.z) * on!.d;
       const j = runsInto(kg, pace) * (this.easy ? 2 : 1);
+      this.struck = { label: on!.label, way: go!, jolt: j / PERSON_KG, low: this.highBy(on!, spot) < KNEE_M, kg, pace };
       // What is light and tall goes over, and the rest is knocked aside.
       if (!this.staysUp(on!, input, room) && topples(kg, on!.h, deep, j, weightOf(input)))
-        this.falls.fall({ key: on!.key, how: 'hit', at: spot, way: go!, j, poses: this.handOver(on!.key) });
-      else physics.bump(on!.key, spot, go!, pace, PERSON_KG * (this.easy ? 3 : 1));
+        this.falls.fall({ key: on!.key, how: 'hit', at: spot, way: go!, j: j * 0.7, poses: this.handOver(on!.key) });
+      else physics.bump(on!.key, spot, go!, pace * PASSES_ON, PERSON_KG * (this.easy ? 3 : 1));
     }
     let push: Push | null = null;
     if (means) {
@@ -303,6 +339,8 @@ export class RoomPushing {
       if (turn) Object.assign(push, { turn: turn * TURNS * (speed / PACE) });
       if (!go) Object.assign(push, turn ? { speed: 0, held: false } : { stops: true });
       this.pushed = { key: push.body, x: push.nx, z: push.nz, at: this.clock };
+      const needs = kg * 9.81 * weightOf(input) * (physics.get(on!.key)?.grip ?? 0.4);
+      if (hold.lift !== 'all' && go) this.strain = Math.max(0.18, Math.min(1, needs / Math.max(1, force))) * (toward < 0 ? -1 : 1);
     }
     // Nobody lets a chair shoot off: who stops, stops it too.
     const last = this.pushed;
@@ -355,6 +393,18 @@ export class RoomPushing {
     const spot = this.touch(p, at);
     return { key: p.key, label: p.label, x: room.mid.x + spot.x, z: room.mid.z + spot.z };
   }
+  /** Where hands come to rest on top of what they stand at, when it is about as high as a table. */
+  restSpot(me: { x: number; z: number; yawRad: number }, r: number, room: RoomNow | null): { x: number; y: number; z: number } | null {
+    if (!room || this.hold) return null;
+    const at = { x: me.x - room.mid.x, z: me.z - room.mid.z };
+    const p = this.ahead(at, r + 0.12, { x: Math.sin(me.yawRad), z: Math.cos(me.yawRad) }, room);
+    if (!p || p.fallen) return null;
+    const spot = this.touch(p, at);
+    const top = this.highBy(p, spot) + (p.y ?? 0);
+    if (top < 0.66 || top > 1.15) return null;
+    const l = Math.hypot(spot.x - at.x, spot.z - at.z) || 1;
+    return { x: spot.x + ((spot.x - at.x) / l) * 0.07, y: top + 0.03, z: spot.z + ((spot.z - at.z) / l) * 0.07 };
+  }
   /** Take hold of it, where their hands find the best grip. */
   grab(me: { x: number; z: number; yawRad: number }, r: number, room: RoomNow | null): boolean {
     const found = this.inReach(me, r, room);
@@ -367,7 +417,7 @@ export class RoomPushing {
   }
   letGo(): void {
     this.hold = null;
-    this.wind = null;
+    this.calmDown();
   }
 
   // ------------------------------------------------------------------------------------------- over, and up again
@@ -448,7 +498,27 @@ export class RoomPushing {
     return why;
   }
   calmDown(): void {
-    this.wind = null;
+    this.wind = this.target = null;
+    this.aimTurn = 0;
+  }
+  /** Where it should come down. Null goes back to straight ahead, the further the longer they wind up. */
+  aimAt(p: { x: number; y: number; z: number } | null): void {
+    if (this.wind !== null || !p) this.target = p;
+  }
+  /** Which way they have to turn to have the spot they aim at before them. */
+  private toTarget(input: PushInput, p: StandingPiece): number {
+    if (this.wind === null || !input.room) return 0;
+    if (!this.target) return this.aimTurn;
+    const off = this.offTarget(input, p, input.room);
+    return Math.abs(off) > ASIDE * 0.5 ? Math.sign(off) : 0;
+  }
+  private yawTo(input: PushInput, p: StandingPiece, room: RoomNow): number {
+    const at = this.handOn(p);
+    return Math.atan2(at.x - (input.me.x - room.mid.x), at.z - (input.me.z - room.mid.z));
+  }
+  private offTarget(input: PushInput, p: StandingPiece, room: RoomNow): number {
+    const a = Math.atan2(this.target!.x - input.me.x, this.target!.z - input.me.z) - this.yawTo(input, p, room);
+    return Math.atan2(Math.sin(a), Math.cos(a));
   }
   get aiming(): boolean {
     return this.wind !== null;
@@ -460,11 +530,16 @@ export class RoomPushing {
     const p = hold && this.pieceNow(hold.key);
     if (wind === null || !p || !room) return null;
     const { kg } = this.heft.get(p.key) ?? heftOf(this.game, room.place, p);
-    const at = this.handOn(p);
-    const yaw = Math.atan2(at.x - (input.me.x - room.mid.x), at.z - (input.me.z - room.mid.z));
+    const yaw = this.yawTo(input, p, room);
+    const most = throwSpeedWith(this.lifting(p, input) * (this.ruleAt(room.place) === 'easy' ? 3 : 1), kg);
+    const from = { x: room.mid.x + p.x, y: room.mid.y + this.up + p.h / 2, z: room.mid.z + p.z };
+    const { target } = this;
+    if (target && Math.abs(this.offTarget(input, p, room)) < ASIDE) {
+      const v = lobbed(from, { ...target, y: target.y + p.h / 2 }, 9.81 * weightOf(input), most);
+      return { from, v, h: p.h, power: Math.min(1, Math.hypot(v.x, v.y, v.z) / most) };
+    }
     const power = powerOf(wind);
-    const speed = throwSpeedWith(this.lifting(p, input) * (this.ruleAt(room.place) === 'easy' ? 3 : 1), kg) * power;
-    return { from: { x: room.mid.x + p.x, y: room.mid.y + this.up + p.h / 2, z: room.mid.z + p.z }, v: flungAt(yaw, speed, power), h: p.h, power };
+    return { from, v: flungAt(yaw, most * power, power), h: p.h, power };
   }
   /** Let it fly. */
   throwIt(input: PushInput): void {
@@ -522,15 +597,28 @@ export class RoomPushing {
     if (by.length) this.notice = `${by.join(' and ')} ${by.length > 1 ? 'help' : 'helps'} you get it up.`;
     return null;
   }
-  /** Where their hands are on it: from the middle of the floor, and how high. */
-  gripNow(): { x: number; z: number; y: number } | null {
+  /** Where their hands are on it: from the middle of the floor, how high, how far apart, and how much of it weighs on them. */
+  gripNow(): { x: number; z: number; y: number; wide: number; load: number } | null {
     const p = this.hold && this.pieceNow(this.hold.key);
     if (!p || !this.hold) return null;
     const { x, z, lift } = this.hold;
-    const at = rotated(x, z, p.turn / DEG);
-    const low = (p.y ?? 0) + Math.min(p.h * 0.8, 0.95);
-    return { x: p.x + at.x, z: p.z + at.z, y: lift ? Math.max(0.55, Math.min(low, 0.8)) + Math.max(0, this.up - LIFT_M) : Math.max(0.35, low) };
+    const foot = p.y ?? 0;
+    const load = lift ? this.share : 0;
+    if (lift !== 'all') {
+      const at = rotated(x, z, p.turn / DEG);
+      const low = foot + Math.min(p.h * 0.8, 0.95);
+      return { x: p.x + at.x, z: p.z + at.z, y: lift ? Math.max(0.55, Math.min(low, 0.8)) : Math.max(0.35, low), wide: 0.19, load };
+    }
+    // Carried, it is between their hands, which have gone in along its sides.
+    const side = Math.abs(x) / p.w > Math.abs(z) / p.d;
+    const [across, deep] = side ? [p.d, p.w] : [p.w, p.d];
+    const into = Math.min(0.16, deep * 0.3);
+    const at = rotated(side ? x - Math.sign(x) * into : x, side ? z : z - Math.sign(z) * into, p.turn / DEG);
+    const y = foot + this.up + Math.min(p.h * 0.42, 0.5);
+    return { x: p.x + at.x, z: p.z + at.z, y: Math.max(0.3, Math.min(y, 1.8)), wide: Math.max(0.15, Math.min(across / 2, 0.34)), load };
   }
+  /** What they carry, as a share of all they could. */
+  private share = 0;
   /** Lift what they hold, all of it or one end, or put it down again. Returns why not. */
   lift(input: PushInput): string | null {
     const { hold } = this;
@@ -698,10 +786,13 @@ export class RoomPushing {
   }
   /** Up off the floor, or down again, with everything on it. */
   private raise(dt: number): void {
-    const swung = this.wind === null ? 0 : SWUNG_M * Math.min(1, this.wind / 0.5);
-    const to = this.hold?.lift === 'all' ? LIFT_M + swung : 0;
+    const all = this.hold?.lift === 'all' ? this.pieceNow(this.hold.key) : null;
+    const light = 1 - Math.min(1, this.share / 0.85);
+    const high = all ? Math.max(LIFT_M, Math.min(HIGHEST_LIFT_M, LIFT_M + (CHEST_M - all.h / 2 - LIFT_M) * Math.sqrt(light))) : 0;
+    const swung = this.wind === null || !all ? 0 : Math.max(0, Math.min(SWUNG_M, OVERHEAD_M - all.h / 2 - high)) * Math.min(1, this.wind / 0.5);
+    const to = high + swung;
     if (this.up === to && !to) return;
-    const most = dt * (swung ? 1.6 : 0.7);
+    const most = dt * (swung ? 1.6 : 0.6 + light * 1.1);
     this.up += Math.max(-most, Math.min(most, to - this.up));
     const key = this.hold?.key ?? this.pushed?.key;
     const p = key && this.first.find((q) => q.key === key);
@@ -738,8 +829,7 @@ export class RoomPushing {
   }
   /** Let everything come to rest where it is. */
   settle(): void {
-    this.hold = null;
-    this.wind = null;
+    this.letGo();
     this.trying = 0;
     this.up = 0;
     this.ripe = false;
@@ -908,6 +998,11 @@ export class RoomPushing {
     const spot = inside ? l : { x: held(l.x, p.w / 2), z: held(l.z, p.d / 2) };
     const out = rotated(spot.x, spot.z, p.turn / DEG);
     return { x: p.x + out.x, z: p.z + out.z };
+  }
+  /** How high it is just there. */
+  private highBy(p: StandingPiece, at: { x: number; z: number }): number {
+    const own = rotated(at.x - p.x, at.z - p.z, -p.turn / DEG);
+    return (p.made && highAt(p.made(), own.x, own.z)) || p.h;
   }
   /** What is right in front of somebody who keeps walking that way. */
   private ahead(at: { x: number; z: number }, r: number, go: { x: number; z: number }, room: RoomNow): StandingPiece | null {

@@ -105,6 +105,7 @@
   import type { Blob } from '../../lib/world/fight-fx';
   import { freshGait, gaitBody, stepGait, type Gait } from '../../lib/world/gait-body';
   import { reaching, type HandsAt } from '../../lib/world/hand-body';
+  import { unsteady } from '../../lib/world/ragdoll';
   import { NORMALS, paintStain } from '../../lib/world/stain-shapes';
   import { fightFx2D, fightGear2D, paintRods } from './paint-fight-2d';
   import { hasTool, toolRods } from '../../lib/world/hand-tools';
@@ -276,6 +277,7 @@
   let builtZoneId = '';
   let stations: readonly ActivityStation[] = [];
   const street = new StreetState();
+  street.sight = rayAt;
   const nearestStation = $derived(street.station);
   interface BoxHit<T> {
     x: number;
@@ -438,7 +440,8 @@
     stepGait(g.gait, dt, (dx * sin + dz * cos) / legs, (dx * cos - dz * sin) / legs, Math.abs(turned) > 1.2 ? 0 : turned);
     Object.assign(g, { x: a.x, z: a.z, yaw: a.yawRad });
     const body = gaitBody(g.gait);
-    return actor.hands ? reaching(body, asDrawn(actor, actor.hands)) : body;
+    const held = actor.hands ? reaching(body, asDrawn(actor, actor.hands)) : body;
+    return actor.sway ? unsteady(held, actor.sway, actor.hands) : held;
   }
   /** What lies before an upright figure is drawn lower down, so that is where its hands go for what the pointer has hold of. */
   function asDrawn(actor: WorldStageActor, at: HandsAt): HandsAt {
@@ -628,7 +631,7 @@
   }
 
   /** The line of sight through a point on the picture, out of where it is at two heights. */
-  function rayAt(e: PointerEvent): Ray | null {
+  function rayAt(e: { clientX: number; clientY: number }): Ray | null {
     if (!canvasEl) return null;
     const rect = canvasEl.getBoundingClientRect();
     const [px, py] = [e.clientX - rect.left, e.clientY - rect.top];
@@ -1863,10 +1866,10 @@
           const above = Math.max(0, actor.y - actor.floorY);
           const selected = actor.id === selectedNpcId;
           const facesDeg = figureYawDeg(tilted, actor.yawRad + (spin?.a ?? 0), !lean);
-          const wantDeg = actor.fallen ? lyingYawDeg(facesDeg) : facesDeg;
+          const wantDeg = actor.fallen && !actor.limp ? lyingYawDeg(facesDeg) : facesDeg;
           const hadDeg = facings.get(actor.id);
           let yawDeg = wantDeg;
-          if (hadDeg !== undefined && !reducedMotionNow()) {
+          if (hadDeg !== undefined && !actor.limp && !reducedMotionNow()) {
             const offDeg = ((((wantDeg - hadDeg) % 360) + 540) % 360) - 180;
             if (Math.abs(offDeg) > 0.5) {
               yawDeg = hadDeg + offDeg * (1 - Math.exp(-drawDt * 13));
@@ -1957,7 +1960,7 @@
                 : gait
                   ? shaped(gait)
                   : actor.fallen
-                    ? shaped(fallenJoints(fallsForward(actor.id)) as unknown as JointWorldMap)
+                    ? shaped(actor.limp ?? (fallenJoints(fallsForward(actor.id)) as unknown as JointWorldMap))
                     : couchLie2dTop
                       ? shaped(couchLieJoints(homeRest2dTop?.lieStyle ?? 'supine-sprawl') as unknown as JointWorldMap)
                       : bedLie2dTop
@@ -3430,10 +3433,10 @@
         if (ax < -figureH || ax > cw + figureH || feet < -20 || feet > ch + figureH || (outside && landEnds && at.z < zEnd)) continue;
         const selected = actor.id === selectedNpcId;
         const facesDeg = figureYawDeg(tilted, actor.yawRad + (spin?.a ?? 0), !lean);
-        const wantDeg = actor.fallen ? lyingYawDeg(facesDeg) : facesDeg;
+        const wantDeg = actor.fallen && !actor.limp ? lyingYawDeg(facesDeg) : facesDeg;
         const hadDeg = facings.get(actor.id);
         let yawDeg = wantDeg;
-        if (hadDeg !== undefined && !reducedMotionNow()) {
+        if (hadDeg !== undefined && !actor.limp && !reducedMotionNow()) {
           const off = ((((wantDeg - hadDeg) % 360) + 540) % 360) - 180;
           if (Math.abs(off) > 0.5) {
             yawDeg = hadDeg + off * (1 - Math.exp(-drawDt * 13));
@@ -3521,7 +3524,7 @@
                 : gait
                   ? shaped(gait)
                   : actor.fallen
-                    ? shaped(fallenJoints(fallsForward(actor.id)) as unknown as JointWorldMap)
+                    ? shaped(actor.limp ?? (fallenJoints(fallsForward(actor.id)) as unknown as JointWorldMap))
                     : couchLie2d
                       ? shaped(couchLieJoints(homeRest2d?.lieStyle ?? 'supine-sprawl') as unknown as JointWorldMap)
                       : bedLie2d
@@ -4023,7 +4026,7 @@
   });
 </script>
 
-<svelte:window onkeydown={onKeyDown} onkeyup={onKeyUp} onblur={clearHeldKeys} />
+<svelte:window onkeydown={onKeyDown} onkeyup={onKeyUp} onblur={clearHeldKeys} onpointermove={(e) => street.pointAt(e)} />
 
 <section
   class="topdown-stage"

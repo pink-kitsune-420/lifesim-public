@@ -20,11 +20,12 @@ import {
 import { ADULT_AGE, minuteOfDay, type Game } from '@lifesim/engine';
 import { resolveEffectiveCadencePolicy, type CadenceOverride, type MotionCadencePolicy } from '../../lib/presentation/motion-cadence';
 import { resolveRenderStyleFromRender, type RenderStyle } from '../../lib/rig3d/render-styles';
-import type { BodyAnimationId } from '../../lib/rig3d/rig3d-types';
+import type { BodyAnimationId, JointWorldMap } from '../../lib/rig3d/rig3d-types';
 import { daylightOver, skyOver, type Sky } from '../../lib/sky';
 import { actingFor, type Acting } from '../../lib/world/acting';
 import { fightBody, type FightBody, type Stance } from '../../lib/world/fight-body';
 import type { HandsAt } from '../../lib/world/hand-body';
+import type { OffBalance } from '../../lib/world/ragdoll';
 import type { ActivityStation } from '../../lib/world/activity-stations';
 import { hashText } from '../../lib/world/prop-parts';
 import { resolveRoomTemplateKind, resolveRoomThemePalette, type RoomTemplateKind, type RoomThemePalette } from '../../lib/world/room-themes';
@@ -66,6 +67,10 @@ export interface WorldStageActor {
   hands?: HandsAt;
   /** Lying where they fell. */
   fallen?: boolean;
+  /** On their way down or up again: every joint of them. */
+  limp?: JointWorldMap;
+  /** Off balance, and which way. */
+  sway?: OffBalance;
   /** Not themselves, and swaying where they stand. */
   adrift?: boolean;
   palette: RigPalette;
@@ -581,6 +586,8 @@ export function projectWorldStageSnapshot(params: {
       ...(fight ? { fight } : {}),
       ...(a.hands ? { hands: a.hands } : {}),
       ...(a.motion === 'fallen' ? { fallen: true } : {}),
+      ...(a.limp ? { limp: a.limp } : {}),
+      ...(a.sway ? { sway: a.sway } : {}),
       ...(a.motion === 'adrift' && a.locomotion === 'idle' ? { adrift: true } : {}),
     };
   });

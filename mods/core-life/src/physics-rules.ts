@@ -20,6 +20,10 @@ export interface PhysicsRulesDef {
   tips: 'all' | 'light' | 'none';
   /** What happens to what falls hard: it breaks and spills, it only spills, or nothing. */
   breaks: 'all' | 'spills' | 'none';
+  /** What happens to people who trip, run into something or are hit by it: they may go down, only lose their balance, or nothing. */
+  body: 'falls' | 'stumbles' | 'none';
+  /** A hard knock can leave a bruise. */
+  hurts: boolean;
   /** Nothing falls or rolls at all: things stay where they are put. */
   still?: true;
 }
@@ -41,6 +45,8 @@ export const PHYSICS_RULES: readonly PhysicsRulesDef[] = [
     grip: 1,
     tips: 'all',
     breaks: 'all',
+    body: 'falls',
+    hurts: true,
   },
   {
     id: 'storybook',
@@ -52,6 +58,8 @@ export const PHYSICS_RULES: readonly PhysicsRulesDef[] = [
     grip: 1,
     tips: 'all',
     breaks: 'none',
+    body: 'falls',
+    hurts: false,
   },
   {
     id: 'easy',
@@ -63,6 +71,8 @@ export const PHYSICS_RULES: readonly PhysicsRulesDef[] = [
     grip: 1,
     tips: 'light',
     breaks: 'none',
+    body: 'stumbles',
+    hurts: false,
   },
   {
     id: 'still',
@@ -73,12 +83,22 @@ export const PHYSICS_RULES: readonly PhysicsRulesDef[] = [
     grip: 1,
     tips: 'none',
     breaks: 'none',
+    body: 'none',
+    hurts: false,
     still: true,
   },
 ];
 
 const OPTION = 'core-life.physics';
+const BODY = 'core-life.body';
 const AS_THE_WORLD = 'world';
+/** What players can choose for people, whatever the world does with things. */
+const BODIES: Record<string, Pick<PhysicsRulesDef, 'body' | 'hurts'> & { label: string }> = {
+  real: { body: 'falls', hurts: true, label: 'They stumble and fall, and it can leave a bruise' },
+  soft: { body: 'falls', hurts: false, label: 'They stumble and fall, and nobody is hurt' },
+  stumbles: { body: 'stumbles', hurts: false, label: 'They only stumble' },
+  off: { body: 'none', hurts: false, label: 'Off: nothing knocks anybody about' },
+};
 
 const within = (v: unknown, lo: number, hi: number, or: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : or);
 const oneOf = <T extends string>(v: unknown, all: readonly T[], or: T): T => (all.includes(v as T) ? (v as T) : or);
@@ -94,6 +114,8 @@ export function cleanPhysicsRules(def: Partial<PhysicsRulesDef> & { id: Id }): P
     grip: within(def.grip, 0.05, 3, 1),
     tips: oneOf(def.tips, ['all', 'light', 'none'], 'all'),
     breaks: oneOf(def.breaks, ['all', 'spills', 'none'], 'all'),
+    body: oneOf(def.body, ['falls', 'stumbles', 'none'], 'falls'),
+    hurts: def.hurts !== false,
     ...(def.still === true ? { still: true as const } : {}),
   };
 }
@@ -104,7 +126,9 @@ export function physicsRulesOf(game: Game): PhysicsRules {
   const chosen = game.content.worldOptions.has(OPTION) ? String(game.option(OPTION)) : AS_THE_WORLD;
   const id =
     chosen === AS_THE_WORLD ? (game.content.customRegistry<WorldPhysicsDef>('world-physics')?.get(game.world.scenario)?.rules ?? 'real') : chosen;
-  return cleanPhysicsRules(all?.get(id) ?? PHYSICS_RULES[0]!);
+  const rules = cleanPhysicsRules(all?.get(id) ?? PHYSICS_RULES[0]!);
+  const people = game.content.worldOptions.has(BODY) ? BODIES[String(game.option(BODY))] : undefined;
+  return people && !rules.still ? { ...rules, body: people.body, hurts: people.hurts } : rules;
 }
 
 /** How hard things are pulled down at a place, as a share of Earth: the rules, times the ground it is on. */
@@ -124,5 +148,14 @@ export function registerPhysicsRules(api: ModApi): void {
     description:
       'How heavy things are and how they fall. Realistic worlds are like real life, and magical ones a little kinder. Moons pull less either way.',
     options: [{ value: AS_THE_WORLD, label: 'As suits the world' }, ...PHYSICS_RULES.map((r) => ({ value: r.id, label: r.label }))],
+  });
+  api.worldOption({
+    id: BODY,
+    anytime: true,
+    label: 'Tripping and being knocked over',
+    type: 'select',
+    default: AS_THE_WORLD,
+    description: 'What happens to you and others when you run into furniture, or it falls on somebody. Bruises heal by themselves.',
+    options: [{ value: AS_THE_WORLD, label: 'As suits the world' }, ...Object.entries(BODIES).map(([value, { label }]) => ({ value, label }))],
   });
 }

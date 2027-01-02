@@ -74,7 +74,7 @@
   import { beginFlatAnimeScenePass } from '../lib/rig3d/flat-anime-uniforms';
   import { buildProceduralAnimeRig } from '../lib/rig3d/procedural-anime-rig';
   import { resolveRenderStyleFromRender } from '../lib/rig3d/render-styles';
-  import type { BodyAnimationId, Rig3DInstance } from '../lib/rig3d/rig3d-types';
+  import type { BodyAnimationId, JointWorldMap, Rig3DInstance } from '../lib/rig3d/rig3d-types';
   import { effectiveStagePixelRatio } from '../lib/rig3d/studio-review';
   import { resolveStyleProfile, resolveStudioLighting } from '../lib/rig3d/style-profile';
   import { worldChoreographySession } from '../lib/rig3d/choreography';
@@ -111,7 +111,9 @@
   import type { Rod } from '../lib/world/fight-shoot';
   import { Stains3D } from '../lib/world/stain-shapes';
   import { leanOf, type Lean } from '../lib/world/gait-body';
-  import { bentFor, reachingStill } from '../lib/world/hand-body';
+  import { reaching, wholeBody } from '../lib/world/hand-body';
+  import { offFloor, unsteady } from '../lib/world/ragdoll';
+  import { freshGait, gaitBody, stepGait } from '../lib/world/gait-body';
   import { noLamps, standInLampLight } from '../lib/world/lamp-light';
   import { aimSun, colourSun, shadowDepth, sunlightAt, sunlightOver, type Sunlight } from '../lib/world/sunlight';
   import { roomLampOver, windowLightOver } from '../lib/world/window-light';
@@ -493,6 +495,7 @@
   let worldCtrl = $state.raw<WorldController | null>(null);
   let boundGame: typeof session.game = null;
   const street = new StreetState();
+  street.sight = rayAt;
   const CHIBI_KEY = 'lifesim.world.chibi3d';
   /** How people are drawn. Until you choose, they're regular, and small and big-headed from above. */
   const FIGURES = [
@@ -744,6 +747,8 @@
     z: number;
     yawRad: number;
     fighting?: boolean;
+    /** Posed joint by joint the last time it was drawn. */
+    posed?: boolean;
     body: DistantFigure | null;
     chibi: boolean;
     owed?: [number, number];
@@ -1172,13 +1177,17 @@
       rig.setHandIkTarget?.(side, v.set(w.x, w.y, w.z));
     }
   }
+  const busyGait = freshGait();
   function letGo(rig: Rig3DInstance) {
     for (const side of ['left', 'right'] as const) rig.setHandIkTarget?.(side, null);
     rig.setAnimationState?.({ leftHandPose: 'relaxed', rightHandPose: 'relaxed' });
   }
   /** Someone out cold, exactly as they fell. */
+  const offBalance = (who: WorldActorState, joints: JointWorldMap) => (who.sway ? unsteady(joints, who.sway, who.hands) : joints);
   const layDown = (rig: Rig3DInstance, who: WorldActorState) =>
-    who.motion === 'fallen' && who.posture === 'lie' && !!rig.applyJoints?.(fallenJoints(fallsForward(who.id)), { quick: true });
+    who.motion === 'fallen' &&
+    who.posture === 'lie' &&
+    !!rig.applyJoints?.(who.limp ?? fallenJoints(fallsForward(who.id)), { quick: true, above: who.limp && offFloor(who.limp) });
   /** Someone who isn't themselves, swaying where they stand. */
   const setAdrift = (rig: Rig3DInstance, who: WorldActorState, elapsed: number) =>
     who.motion === 'adrift' && who.locomotion === 'idle' && !!rig.applyJoints?.(adriftBody(who.id, elapsed).joints, { quick: true });
@@ -1533,6 +1542,7 @@
       const plain =
         (entry.body?.far || actorDist > 10) &&
         !actor.stance &&
+        !actor.sway &&
         !entry.fighting &&
         actor.posture === 'stand' &&
         !actor.motion &&
@@ -1548,7 +1558,16 @@
       const fighting = actor.stance ? takeStance(entry.rig, actor) : null;
       if (!fighting && entry.fighting) letGo(entry.rig);
       entry.fighting = !!fighting;
-      const flat = !fighting && (layDown(entry.rig, actor) || setAdrift(entry.rig, actor, elapsed));
+      // About to lose their balance, they only stand or stumble: the same legs as in the flat views.
+      const reels =
+        !fighting &&
+        !!actor.sway &&
+        actor.posture === 'stand' &&
+        !!entry.rig.applyJoints?.(offBalance(actor, gaitBody(freshGait())), { quick: true });
+      const flat = reels || (!fighting && (layDown(entry.rig, actor) || setAdrift(entry.rig, actor, elapsed)));
+      // Up again: their limbs go back to where a standing body has them.
+      if (entry.posed && !flat && !fighting) entry.rig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
+      entry.posed = flat;
       const act = fighting || flat ? { bodyLoop: 'pose-static' as const, pose: fighting?.pose } : actingOf(actor, elapsed);
       if (act?.pose && !fighting) entry.rig.applyPose(act.pose);
       const bodyLoop = act?.bodyLoop ?? postureToBodyLoop(actor.posture, actor.locomotion);
@@ -1757,7 +1776,7 @@
   }
 
   /** The line of sight through a point on the picture. */
-  function rayAt(e: PointerEvent): Ray | null {
+  function rayAt(e: { clientX: number; clientY: number }): Ray | null {
     if (!canvasEl || !perspCam || !orthoCam) return null;
     const rect = canvasEl.getBoundingClientRect();
     const at = new THREE.Vector2(
@@ -2475,8 +2494,14 @@
         const fighting = !act && !air && player.stance ? takeStance(playerRig, player) : null;
         const flat = !act && !air && !fighting && layDown(playerRig, player);
         const hands = act || air || fighting || !isHandling(player) ? null : actingOf(player, animElapsed);
-        const low = !act && !air && !fighting && !flat && !hands && player.hands && bentFor(player.hands) > 0.04 ? player.hands : null;
-        const bent = !!low && !!playerRig.applyJoints?.(reachingStill(low, animElapsed), { quick: true });
+        // Steps are taken with the whole body in it: legs, back and arms from the same description as in the flat views.
+        const low = !act && !air && !fighting && !flat && !hands && (player.sway || wholeBody(player.hands)) ? (player.hands ?? {}) : null;
+        if (low) {
+          const legs = playerChibi ? CHIBI_HANDS : (player.physicalHeightM ?? 1.7) / 1.7;
+          const [ahead, aside] = [player.forwardSpeedMps ?? 0, -(player.strafeSpeedMps ?? 0)].map((v) => (v * animDt) / legs);
+          stepGait(busyGait, animDt, ahead!, aside!, (player.angularVelRadPerSec ?? 0) * animDt);
+        }
+        const bent = !!low && !!playerRig.applyJoints?.(offBalance(player, reaching(gaitBody(busyGait), low)), { quick: true });
         const homeForRest = session.game ? homeLiveOf(session.game.world, session.game.player.id) : null;
         const isStallRest = Boolean(
           homeForRest?.domain === 'grooming' &&
@@ -3349,7 +3374,7 @@
   const peersInRoom = $derived(mp.peers);
 </script>
 
-<svelte:window onkeydown={onKeyDown} onkeyup={onKeyUp} onblur={onWindowBlur} />
+<svelte:window onkeydown={onKeyDown} onkeyup={onKeyUp} onblur={onWindowBlur} onpointermove={(e) => street.pointAt(e)} />
 
 <section
   class="world-stage"

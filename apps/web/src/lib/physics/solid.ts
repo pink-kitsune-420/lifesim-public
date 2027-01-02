@@ -67,6 +67,22 @@ export interface SolidSpec extends Partial<Pose> {
   wy?: number;
   wz?: number;
   asleep?: boolean;
+  /** Those of one kin go through each other: the limbs of one body. */
+  kin?: string;
+}
+type Vec = readonly [number, number, number];
+/** Two things that hang together at a spot, like bones at a joint. Spots and directions are as each of them is drawn. */
+export interface LinkSpec {
+  a: string;
+  b: string;
+  pa: Vec;
+  pb: Vec;
+  /** It bends every way, as long as each `b` of the second stays this near, in radians, to `a` of the first. */
+  cones?: readonly { a: Vec; b: Vec; most: number }[];
+  /** It bends about one axis, the same in both, from here to there in radians; 0 is when their upright axes are in line. */
+  hinge?: { axis: Vec; least: number; most: number };
+  /** How much it holds against any turning, in newton metres: a living body isn't a rag. */
+  stiff?: number;
 }
 /** The height of the ground at a spot, and which way is up there. */
 export type Ground = (x: number, z: number) => { y: number; nx?: number; ny?: number; nz?: number } | null;
@@ -142,6 +158,7 @@ export class Solid {
   readonly box = new Float64Array(6);
   awake = true;
   still = 0;
+  readonly kin: string | null;
   /** For finding what touches what. */
   group = 0;
   order = 0;
@@ -149,6 +166,7 @@ export class Solid {
   constructor(s: SolidSpec) {
     this.id = s.id;
     this.mass = s.mass;
+    this.kin = s.kin ?? null;
     this.grip = s.grip ?? 0.5;
     this.starts = Math.max(this.grip, s.starts ?? this.grip * STICKS);
     this.bounce = s.bounce ?? 0.1;
@@ -335,6 +353,127 @@ const speedAt = (t: Touch, p: Point, x: number, y: number, z: number): number =>
   if (a) s -= (a.vx + a.wy * p.az - a.wz * p.ay) * x + (a.vy + a.wz * p.ax - a.wx * p.az) * y + (a.vz + a.wx * p.ay - a.wy * p.ax) * z;
   return s;
 };
+const turnedBy = (q: Quat, v: Vec): [number, number, number] => {
+  const [x, y, z, w] = q;
+  const [tx, ty, tz] = [2 * (y * v[2] - z * v[1]), 2 * (z * v[0] - x * v[2]), 2 * (x * v[1] - y * v[0])];
+  return [v[0] + w * tx + y * tz - z * ty, v[1] + w * ty + z * tx - x * tz, v[2] + w * tz + x * ty - y * tx];
+};
+const crossed = (a: Vec, b: Vec): [number, number, number] => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const dotted = (a: Vec, b: Vec): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+/** One way in which two linked things may not turn against each other, or only so fast. */
+interface Twist {
+  n: Vec;
+  e: number;
+  /** As fast as the second should turn against the first about it. */
+  to: number;
+  least: number;
+  most: number;
+  j: number;
+  /** Puts right what is already wrong, and isn't a speed anything should keep. */
+  mends: boolean;
+}
+/** How much of what has come apart is put right in each small step. */
+const MENDS = 0.2 / H;
+const MENDS_MOST = 6;
+class Link {
+  private ra: Vec = [0, 0, 0];
+  private rb: Vec = [0, 0, 0];
+  private off: Vec = [0, 0, 0];
+  private readonly e = [0, 0, 0];
+  private readonly j = [0, 0, 0];
+  private twists: Twist[] = [];
+  constructor(
+    readonly a: Solid,
+    readonly b: Solid,
+    private readonly s: LinkSpec,
+  ) {}
+  /** Before each small step: where the joint is by now, and which ways it has reached its end. */
+  ready(): void {
+    const { a, b, s } = this;
+    const from = (o: Solid, p: Vec) => turnedBy(o.q, [p[0] - o.com[0], p[1] - o.com[1], p[2] - o.com[2]]);
+    this.ra = from(a, s.pa);
+    this.rb = from(b, s.pb);
+    const [ra, rb] = [this.ra, this.rb];
+    this.off = [b.x + rb[0] - a.x - ra[0], b.y + rb[1] - a.y - ra[1], b.z + rb[2] - a.z - ra[2]];
+    for (let k = 0; k < 3; k++) {
+      const n: Vec = [k === 0 ? 1 : 0, k === 1 ? 1 : 0, k === 2 ? 1 : 0];
+      this.e[k] = 1 / (a.im + b.im + turnOf(a, ...crossed(ra, n)) + turnOf(b, ...crossed(rb, n)) || 1);
+      // What it held the last time it will have to hold again.
+      this.pull(k, this.j[k]!);
+    }
+    this.twists = [];
+    const add = (n: Vec, to: number, least: number, most: number, mends = true) => {
+      this.twists.push({ n, e: 1 / (turnOf(a, ...n) + turnOf(b, ...n) || 1), to, least, most, j: 0, mends });
+    };
+    // Up to its end it may still go, and from there on back.
+    const room = (left: number) => (left > 0 ? left / H : Math.max(left * MENDS, -MENDS_MOST));
+    if (s.stiff) for (const n of [[1, 0, 0], [0, 1, 0], [0, 0, 1]] as const) add(n, 0, -s.stiff * H, s.stiff * H, false); // prettier-ignore
+    if (s.hinge) {
+      const { axis, least, most } = s.hinge;
+      const [ha, hb] = [turnedBy(a.q, axis), turnedBy(b.q, axis)];
+      const wrong = crossed(hb, ha);
+      const side: Vec = Math.abs(ha[0]) < 0.6 ? [1, 0, 0] : [0, 1, 0];
+      const u = crossed(ha, side);
+      const l = Math.hypot(...u);
+      const one: Vec = [u[0] / l, u[1] / l, u[2] / l];
+      for (const n of [one, crossed(ha, one)]) add(n, Math.max(-MENDS_MOST, Math.min(MENDS_MOST, dotted(wrong, n) * MENDS)), -Infinity, Infinity);
+      const [ua, ub] = [turnedBy(a.q, [0, 1, 0]), turnedBy(b.q, [0, 1, 0])];
+      const at = Math.atan2(dotted(crossed(ua, ub), ha), dotted(ua, ub));
+      // Bent right back the other way is past its far end, and not its near one.
+      const mid = (least + most) / 2;
+      const now = mid + Math.atan2(Math.sin(at - mid), Math.cos(at - mid));
+      add(ha, room(most - now), -Infinity, 0, most < now);
+      add(ha, -room(now - least), 0, Infinity, now < least);
+    }
+    for (const cone of s.cones ?? []) {
+      const [ua, ub] = [turnedBy(a.q, cone.a), turnedBy(b.q, cone.b)];
+      const n = crossed(ub, ua);
+      const l = Math.hypot(...n);
+      const left = cone.most - Math.atan2(l, dotted(ua, ub));
+      if (l > 1e-4) add([n[0] / l, n[1] / l, n[2] / l], -room(left), 0, Infinity, left < 0);
+    }
+  }
+  private pull(k: number, j: number): void {
+    const n: Vec = [k === 0 ? 1 : 0, k === 1 ? 1 : 0, k === 2 ? 1 : 0];
+    shove(this.a, ...this.ra, ...n, -j);
+    shove(this.b, ...this.rb, ...n, j);
+  }
+  /** `push` also puts right what has come apart. */
+  solve(push: boolean): void {
+    const { a, b } = this;
+    for (const t of this.twists) {
+      const { n } = t;
+      const w = (b.wx - a.wx) * n[0] + (b.wy - a.wy) * n[1] + (b.wz - a.wz) * n[2];
+      const to = !push && t.mends ? 0 : t.to;
+      const now = Math.max(t.least, Math.min(t.most, t.j + (to - w) * t.e));
+      const j = now - t.j;
+      if (!j) continue;
+      t.j = now;
+      spun(a, n, -j);
+      spun(b, n, j);
+    }
+    const [ra, rb] = [this.ra, this.rb];
+    for (let k = 0; k < 3; k++) {
+      const v =
+        k === 0
+          ? b.vx + b.wy * rb[2] - b.wz * rb[1] - a.vx - a.wy * ra[2] + a.wz * ra[1]
+          : k === 1
+            ? b.vy + b.wz * rb[0] - b.wx * rb[2] - a.vy - a.wz * ra[0] + a.wx * ra[2]
+            : b.vz + b.wx * rb[1] - b.wy * rb[0] - a.vz - a.wx * ra[1] + a.wy * ra[0];
+      const mend = push ? Math.max(-MENDS_MOST, Math.min(MENDS_MOST, this.off[k]! * MENDS)) : 0;
+      const j = -(v + mend) * this.e[k]!;
+      this.j[k]! += j;
+      this.pull(k, j);
+    }
+  }
+}
+const spun = (o: Solid, n: Vec, j: number): void => {
+  const i = o.ii;
+  o.wx += (i[0]! * n[0] + i[1]! * n[1] + i[2]! * n[2]) * j;
+  o.wy += (i[1]! * n[0] + i[3]! * n[1] + i[4]! * n[2]) * j;
+  o.wz += (i[2]! * n[0] + i[4]! * n[1] + i[5]! * n[2]) * j;
+};
+
 /** How much of what is too deep comes out in each small step. What that adds in speed is taken away again right after. */
 const OUT = 0.1 / H;
 /**
@@ -342,13 +481,14 @@ const OUT = 0.1 / H;
  * stand still, and a big heap would cost too much of them: so many rounds as fit in this much work.
  */
 const WORK = 360;
-const ROUNDS = { least: 3, most: 16 } as const;
+const ROUNDS = { least: 3, linked: 6, most: 16 } as const;
 
 export class SolidPhysics {
   readonly bodies = new Map<string, Solid>();
   private list: Solid[] = [];
   private touches = new Map<string, Touch>();
   private live: Touch[] = [];
+  private links: Link[] = [];
   private readonly out = meeting();
   private round = 0;
   private owed = 0;
@@ -382,6 +522,12 @@ export class SolidPhysics {
     this.bodies.delete(id);
     this.list = this.list.filter((q) => q !== b);
     for (const [k, t] of this.touches) if (t.a === b || t.b === b) this.touches.delete(k);
+    this.links = this.links.filter((l) => l.a !== b && l.b !== b);
+  }
+  /** Hang two things together that are both there. */
+  link(s: LinkSpec): void {
+    const [a, b] = [this.bodies.get(s.a), this.bodies.get(s.b)];
+    if (a?.im && b?.im) this.links.push(new Link(a, b, s));
   }
   get awake(): number {
     let n = 0;
@@ -401,6 +547,13 @@ export class SolidPhysics {
       for (const t of this.touches.values()) {
         if (t.a !== b && t.b !== b) continue;
         const o = t.a === b ? t.b : t.a;
+        if (o && !met.has(o)) {
+          met.add(o);
+          todo.push(o);
+        }
+      }
+      for (const l of this.links) {
+        const o = l.a === b ? l.b : l.b === b ? l.a : null;
         if (o && !met.has(o)) {
           met.add(o);
           todo.push(o);
@@ -468,7 +621,9 @@ export class SolidPhysics {
     // From the floor up, so that what is carried is known by the time it gets there.
     const low = (t: Touch): number => t.b.y + (t.a ? t.a.y : -1e3);
     this.live.sort((p, q) => low(p) - low(q));
-    const rounds = Math.max(ROUNDS.least, Math.min(ROUNDS.most, Math.round(WORK / (this.live.length || 1))));
+    const links = this.links.filter((l) => l.a.awake && l.b.awake);
+    const least = links.length ? ROUNDS.linked : ROUNDS.least;
+    const rounds = Math.max(least, Math.min(ROUNDS.most, Math.round(WORK / (this.live.length || 1))));
     for (const t of this.live) this.ready(t);
     for (let i = 0; i < small; i++) {
       for (const b of up) {
@@ -477,11 +632,14 @@ export class SolidPhysics {
         this.tame(b);
       }
       for (const t of this.live) this.warm(t);
+      for (const l of links) l.ready();
       for (let r = 0; r < rounds; r++) {
+        for (const l of links) l.solve(true);
         for (const t of this.live) this.solve(t, true);
         for (let k = this.live.length - 1; k >= 0; k--) this.solve(this.live[k]!, true);
       }
       for (const b of up) this.move(b);
+      for (const l of links) l.solve(false);
       for (const t of this.live) this.solve(t, false);
     }
     for (const t of this.live) this.rebound(t, small);
@@ -507,7 +665,7 @@ export class SolidPhysics {
       for (let j = 0; j < list.length; j++) {
         const b = list[j]!;
         // Two that are both awake meet once.
-        if (i === j || (b.awake && j < i)) continue;
+        if (i === j || (b.awake && j < i) || (a.kin && a.kin === b.kin)) continue;
         const margin = NEAR + (fast + (b.awake ? Math.hypot(b.vx, b.vy, b.vz) + Math.hypot(b.wx, b.wy, b.wz) * b.reach : 0)) * span;
         const p = a.box;
         const q = b.box;
@@ -819,6 +977,7 @@ export class SolidPhysics {
       return i;
     };
     for (const t of this.live) if (t.a?.awake && t.b.awake) head[top(t.a.group)] = top(t.b.group);
+    for (const l of this.links) if (l.a.awake && l.b.awake) head[top(l.a.group)] = top(l.b.group);
     const least = new Map<number, number>();
     for (const b of up) {
       const fast = Math.hypot(b.vx, b.vy, b.vz) + Math.hypot(b.wx, b.wy, b.wz) * b.reach;

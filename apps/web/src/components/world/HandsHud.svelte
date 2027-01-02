@@ -24,7 +24,7 @@
           : now.phase === 'by-hand'
             ? 'Let go to put it there, or flick to throw.'
             : now.aiming
-              ? 'Let go to throw.'
+              ? 'Point to where it should land, or hold on to throw further. Let go to throw.'
               : now.two
                 ? 'You carry it in both arms.'
                 : '',
@@ -72,7 +72,7 @@
         <button type="button" class="primary" onclick={() => hands.setDown()}><span class="kbd" aria-hidden="true">[F]</span> Set down</button>
         <button
           type="button"
-          title="Hold for a harder throw"
+          title="Hold, pull to where it should land, and let go"
           onpointerdown={(e) => {
             e.currentTarget.setPointerCapture(e.pointerId);
             wind();

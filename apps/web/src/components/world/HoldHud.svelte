@@ -7,7 +7,7 @@
 
   const how = $derived(
     held.aiming
-      ? 'Let go to throw it.'
+      ? 'Point to where it should land, or hold on to throw further. Let go to throw.'
       : held.coming
         ? 'Help is on the way.'
         : held.lift === 'all'
@@ -48,7 +48,7 @@
       <button
         type="button"
         disabled={!!held.over}
-        title={held.over ?? 'Hold for a harder throw'}
+        title={held.over ?? 'Hold, pull to where it should land, and let go'}
         onpointerdown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId);
           street.windUpPiece();

@@ -59,6 +59,17 @@ export function solidShapes(parts: readonly PropPart[]): Shape[] {
   return made;
 }
 
+/** How high a standing piece is at one spot of it, as it counts itself: a bed is low everywhere but at its head. */
+export function highAt(parts: readonly PropPart[], x: number, z: number, near = 0.1): number {
+  let top = 0;
+  for (const s of solidShapes(parts)) {
+    const [w, d] = s.kind === 'box' ? [s.w / 2, s.d / 2] : [s.r, s.r];
+    if (Math.abs(x - (s.x ?? 0)) > w + near || Math.abs(z - (s.z ?? 0)) > d + near) continue;
+    top = Math.max(top, (s.y ?? 0) + (s.kind === 'ball' ? s.r : s.h));
+  }
+  return top;
+}
+
 function reaches(parts: readonly PropPart[], at: LiesAt, yaw: number): LyingBox {
   const [c, s] = [Math.cos(yaw), Math.sin(yaw)];
   let [x0, x1, y0, y1, z0, z1] = [Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity];
@@ -104,6 +115,25 @@ export function footOf(p: StandingPiece): { x: number; z: number; turn: number; 
   if (!at || !p.made) return null;
   const b = lyingBox(p.made(), at);
   return b.y0 > 0.9 ? null : { x: b.x, z: b.z, turn: (b.yaw * 180) / Math.PI, w: b.w, d: b.d };
+}
+/** The nearest spot beside all of these, for somebody this wide. */
+export function besideBoxes(x: number, z: number, r: number, boxes: readonly WorldAABB[]): { x: number; z: number } {
+  // Out of one may be into the next: what lies askew is several.
+  for (let round = 0; round < 3; round++) {
+    let out = true;
+    for (const b of boxes) {
+      const [left, right, near, far] = [x - b.minX + r, b.maxX + r - x, z - b.minZ + r, b.maxZ + r - z];
+      const least = Math.min(left, right, near, far);
+      if (least <= 1e-6) continue;
+      out = false;
+      if (least === left) x -= left;
+      else if (least === right) x += right;
+      else if (least === near) z -= near;
+      else z += far;
+    }
+    if (out) break;
+  }
+  return { x, z };
 }
 /** Where a fallen piece can be stood up again, or null. */
 export function standsAt(

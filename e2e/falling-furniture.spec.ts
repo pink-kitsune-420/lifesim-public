@@ -41,6 +41,32 @@ async function begin(page: Page, view: string) {
   return { open, shot, hud: page.getByTestId('hold-hud') };
 }
 
+for (const view of ['side-2d', '3d'] as const) {
+  test(`running into a bed trips them, and they get up again: ${view}`, async ({ page }) => {
+    test.slow();
+    const errors = watchErrors(page);
+    const { open, shot } = await begin(page, view);
+    await open(life({ x: 0, z: 2, yaw: Math.PI }, [{ key: 'bed', of: 'bed', x: 0, z: -1.2, turn: 90, w: 1.5, d: 2 }]));
+    const told = () =>
+      page.evaluate(() => (globalThis as unknown as Live).lifesim.session.game.log.filter((e) => e.type === 'body.knocked').map((e) => e.data as { fell: boolean })); // prettier-ignore
+    await page.keyboard.down('Shift');
+    await page.keyboard.down('ArrowUp');
+    await expect.poll(async () => (await told()).length, { timeout: 15_000, intervals: [100] }).toBe(1);
+    await page.keyboard.up('ArrowUp');
+    await page.keyboard.up('Shift');
+    await shot('tripped');
+    expect((await told())[0]).toMatchObject({ fell: true });
+    await page.waitForTimeout(5000);
+    await shot('up');
+    // On their feet again they can walk.
+    await page.keyboard.down('ArrowDown');
+    await page.waitForTimeout(400);
+    await page.keyboard.up('ArrowDown');
+    expect(await told()).toHaveLength(1);
+    expect(errors).toEqual([]);
+  });
+}
+
 for (const view of ['top-down', 'side-2d', '3d'] as const) {
   test(`a bookcase goes over and is stood up again: ${view}`, async ({ page }) => {
     test.slow();
@@ -90,7 +116,8 @@ for (const view of ['top-down', 'side-2d', '3d'] as const) {
     await page.mouse.up();
     await page.waitForTimeout(250);
     await shot('flies');
-    await expect.poll(async () => from.z - (await pieces(page)).chair!.z, { timeout: 20_000 }).toBeGreaterThan(0.8);
+    // It may come back a little from the wall.
+    await expect.poll(async () => from.z - (await pieces(page)).chair!.z, { timeout: 20_000 }).toBeGreaterThan(0.5);
     await shot('landed');
     expect(errors).toEqual([]);
   });

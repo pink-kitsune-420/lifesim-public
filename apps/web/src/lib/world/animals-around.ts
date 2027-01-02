@@ -3,10 +3,12 @@ import type { Game } from '@lifesim/engine';
 import { ANIMAL_SIZE, animalShape, STILL, strideOf, tack, type AnimalBody, type AnimalPose, type AnimalShape } from './animal-body';
 import type { OpenWorld } from './open-world';
 import { onDeckToWorld } from './decks';
+import { besideBoxes } from './fallen-pieces';
 import { hashText } from './prop-parts';
 import { harness, type Team } from './teams';
 import { teamOf, waitsHitched, type RideSpec, type RideState } from './vehicles';
 import type { InteriorZone, WorldActorState } from './world-controller';
+import type { WorldAABB } from './world-interfaces';
 
 type Point = { x: number; z: number };
 
@@ -54,6 +56,8 @@ interface Beast {
   team?: Team | undefined;
   /** Given up on a goal it can't get to. */
   stuck: number;
+  /** Out of the way of something that falls, for so many seconds yet. */
+  flees?: (Point & { left: number }) | undefined;
 }
 
 const PACES: Record<AnimalBody, readonly [walk: number, run: number]> = {
@@ -111,6 +115,8 @@ export interface HerdScene {
   hitched?: (id: string) => { spec?: RideSpec; x: number; z: number; yawRad: number } | null;
   /** Game time to the fraction of a minute. */
   now: number;
+  /** What fallen furniture takes up. */
+  lies?: readonly WorldAABB[];
 }
 
 /**
@@ -358,20 +364,31 @@ export class AnimalsAround {
       }
     }
     b.held = Math.max(0, b.held - dt);
+    const flees = b.flees && (b.flees.left -= dt) > 0 ? b.flees : null;
+    if (!flees) b.flees = undefined;
+    if (flees) goal = flees;
+    else if (s.lies?.length) {
+      // Beside it, and not under it.
+      goal = { ...goal, ...besideBoxes(goal.x, goal.z, 0.25, s.lies) };
+      Object.assign(b, besideBoxes(b.x, b.z, 0.12, s.lies));
+    }
     const gap = Math.hypot(goal.x - b.x, goal.z - b.z);
     // The clock jumped, or they went a long way without it.
     if (gap > (b.with ? 22 : 30)) Object.assign(b, { x: goal.x, z: goal.z, speed: 0 });
     // Close enough is close enough: a dog doesn't stand on a mark.
-    const slack = b.fetch ? 0.2 : b.with ? (b.speed > 0.1 ? 0.35 : dog ? 0.95 : 1.3) : 0.3;
-    const wanted =
-      b.held > 0 || (b.stuck > 1.2 && !b.with) || gap <= slack
+    const slack = flees ? 0.05 : b.fetch ? 0.2 : b.with ? (b.speed > 0.1 ? 0.35 : dog ? 0.95 : 1.3) : 0.3;
+    const wanted = flees
+      ? gap > slack
+        ? run
+        : 0
+      : b.held > 0 || (b.stuck > 1.2 && !b.with) || gap <= slack
         ? 0
         : b.fetch
           ? run * 0.85
           : b.with
             ? Math.min(run, Math.max(walk * 0.7, gap * 1.35))
             : walk * 0.8;
-    b.speed = ease(b.speed, wanted, dt, wanted ? 5 : 9);
+    b.speed = ease(b.speed, wanted, dt, flees ? 14 : wanted ? 5 : 9);
     let moved = 0;
     if (b.speed > 0.06 && gap > 0.02 && gap < 60) {
       const step = Math.min(gap, b.speed * dt);
@@ -434,6 +451,12 @@ export class AnimalsAround {
     b.held = Math.max(b.held, seconds);
     b.fetch = null;
     return { x: b.x, z: b.z };
+  }
+
+  /** Off it goes, out of the way of something that comes down. */
+  startle(id: string, to: Point): void {
+    const b = this.beasts.get(id);
+    if (b) Object.assign(b, { flees: b.flees ?? { ...to, left: 3 }, held: 0, still: 0, stuck: 0 });
   }
 
   /** After the stick. */

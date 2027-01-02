@@ -231,7 +231,7 @@ const BARE: Record<Stroke, { turn: number; step: number }> = {
 };
 
 /** The neck, and a face looking along `look`. */
-function headAt(neck: V3, up: V3, look: V3): Partial<Joints> {
+export function headAt(neck: V3, up: V3, look: V3): Partial<Joints> {
   const left = unit(cross(up, look));
   const f = cross(left, up);
   const head = plus(neck, up, 0.15);

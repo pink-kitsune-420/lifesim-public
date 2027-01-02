@@ -393,6 +393,24 @@ export const BUILTIN_INJURY_DEFS: readonly LocalizedInjuryDef[] = [
     careHint: 'Ice, hydrate, and switch to light upper-body or mobility work until healed.',
     visibleClue: 'massaging a tight thigh',
   },
+  ...(
+    [
+      ['shoulders', 'shoulder', 'rubbing a sore shoulder'],
+      ['forearms', 'arm', 'a blue mark on one arm'],
+      ['lower-back', 'back', 'getting up carefully, a hand on the back'],
+      ['quads', 'thigh', 'rubbing a sore thigh'],
+      ['calves', 'shin', 'a blue mark on one shin'],
+    ] as const
+  ).map(([zoneId, where, visibleClue]) => ({
+    id: `inj.bruise-${zoneId}`,
+    label: `Bruised ${where}`,
+    zoneId,
+    summary: `A knock on the ${where}. Blue for a few days, and nothing worse.`,
+    baseHealHours: 30,
+    painLevel: 14,
+    careHint: 'Something cold on it helps. It goes away by itself.',
+    visibleClue,
+  })),
 ];
 
 export const BUILTIN_SUBSTANCE_DEFS: readonly SubstanceDef[] = [

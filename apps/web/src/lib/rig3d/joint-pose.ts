@@ -9,6 +9,8 @@ export type BodyJoints = Partial<Record<HumanoidJointKey, Point>>;
 export interface JointPoseOptions {
   /** The way each foot points, from the heel to the toes. Level and straight ahead of the knee if left out. */
   toes?: { l?: Point; r?: Point };
+  /** The body's lowest point is this far off the floor, in the joints' own metres. Left out, something of it touches the floor. */
+  above?: number;
 }
 
 /** How thick a body is around its joints, for lying and kneeling on the floor, in parts of the leg's length. */
@@ -44,7 +46,7 @@ export function createJointPoser(deps: RigPoseRetargetDeps, aimBoneToward: (bone
     frame(axis, dir.clone().negate()).multiply(new THREE.Quaternion().setFromUnitVectors(rest.clone().normalize(), new THREE.Vector3(0, -1, 0)));
   const part = (from: THREE.Quaternion, to: THREE.Quaternion, k: number) => new THREE.Quaternion().slerp(from.clone().invert().multiply(to), k);
 
-  return (joints: BodyJoints, { toes }: JointPoseOptions = {}): boolean => {
+  return (joints: BodyJoints, { toes, above = 0 }: JointPoseOptions = {}): boolean => {
     const need = [
       'neck',
       'lHip',
@@ -150,7 +152,7 @@ export function createJointPoser(deps: RigPoseRetargetDeps, aimBoneToward: (bone
       const ground = /Foot$|Toe$/.test(b.name) ? restWorldPositions[i]!.y : (FLESH[b.name] ?? NaN) * size;
       if (Number.isFinite(ground)) low = Math.min(low, root.worldToLocal(b.getWorldPosition(world)).y - ground);
     });
-    if (Number.isFinite(low)) hips.position.y -= low;
+    if (Number.isFinite(low)) hips.position.y += above * size - low;
     root.updateMatrixWorld(true);
     bodyController.capturePose(0, 0, false);
     clearance.apply(hasHandIkLeft() ? 0 : 1, hasHandIkRight() ? 0 : 1);

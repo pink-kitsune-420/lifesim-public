@@ -127,6 +127,12 @@ export function drawingNow(id: string, elapsed: number, figureH: number): number
 export const handsKey = (hands: HandsAt | undefined): string =>
   hands ? [hands.left, hands.right].map((p) => (p ? `${Math.round(p.x * 50)},${Math.round(p.y * 50)},${Math.round(p.z * 50)}` : '')).join('/') : '';
 
+/** Somebody who falls or sways is drawn again with every step of it. */
+const limbsKey = ({ limp, sway }: Pick<WorldStageActor, 'limp' | 'sway'>): string => {
+  if (limp) return ['neck', 'lWrist', 'rWrist', 'lKnee', 'rKnee', 'lAnkle', 'rAnkle'].map((k) => { const p = limp[k as 'neck']; return p ? `${Math.round(p.x * 50)},${Math.round(p.y * 50)},${Math.round(p.z * 50)}` : ''; }).join('/'); // prettier-ignore
+  return sway ? `${Math.round(sway.ahead * 60)},${Math.round(sway.aside * 60)}` : '';
+};
+
 function buildCacheKey(e: ActorBillboardEntry, dpr: number): string {
   const pal: RigPalette = e.actor.palette;
   const pose: SkeletonPose = e.actor.pose;
@@ -161,6 +167,7 @@ function buildCacheKey(e: ActorBillboardEntry, dpr: number): string {
     e.couchLying ? 'hl' : '',
     e.mosaic ? 'mz' : '',
     handsKey(e.actor.hands),
+    limbsKey(e.actor),
     animKey,
   ].join('|');
 }

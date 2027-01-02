@@ -1,6 +1,6 @@
-import type { BuiltSpot } from './room-arrange';
+import type { BuiltSpot, Ray } from './room-arrange';
 import { belongingsOf, draftIn, layoutStamp, liftedNow, poseOf, type Belongings, type Pose as PieceAt, type StandingPiece } from './arranged-room';
-import { liesAt, madeParts } from './fallen-pieces';
+import { besideBoxes, liesAt, lyingBox, madeParts, roundLying } from './fallen-pieces';
 import type { Quat } from '../physics/solid';
 import { madeSize, spinParts } from './facing';
 import {
@@ -193,9 +193,13 @@ import { clearView, handsFrom, hullAt, lineOf, lockOf, Loose, outThere, REACH_M,
 import { aloftRide, stepDrift, stepFlight, type Sky, type Stick } from './flying';
 import { boxesFor, canShift } from './shove';
 import { lyingAt } from './room-piles';
-import { flight, Hands, topUnder, type HandsEnv, type Holder } from './hands-on';
+import { flight, Hands, pointedAt, topUnder, type HandsEnv, type Holder } from './hands-on';
 import type { HandsAt } from './hand-body';
+import type { JointWorldMap } from '../rig3d/rig3d-types';
+import { hashText } from './prop-parts';
 import { ThingPhysics, type Around } from './thing-physics';
+import { Tumbles, type Knocked } from './tumbles';
+import type { Flung, OffBalance } from './ragdoll';
 import { RoomPushing, type HoldNow, type Pushed, type PushInput, type Someone } from './room-pushing';
 import { shovable, Shoving, shoves } from './shoving';
 import { rideLook, RIDES, stepRide, teamOf, TIPPED, tips, type RideSpec, type RideState } from './vehicles';
@@ -204,6 +208,8 @@ import type { WorldAABB, WorldPortal, ZoneProvider } from './world-interfaces';
 
 /** Metres a second on foot: a brisk walk out of doors, an easy one in a room. */
 const STREET_WALK = 2.05;
+/** Standing at a table this long, people put their hands on it. */
+const LEANS_AFTER_S = 2.5;
 const ROOM_WALK = 1.6;
 
 export type WorldPosture = 'stand' | 'sit' | 'lie' | 'kneel';
@@ -240,6 +246,10 @@ export interface WorldActorState {
   stance?: Stance;
   /** Where their hands are, when those are on something. */
   hands?: HandsAt;
+  /** Falling, or getting up again: where every joint of them is, in their own terms. */
+  limp?: JointWorldMap;
+  /** About to lose their balance, and which way. */
+  sway?: OffBalance;
   /** The height of what is under them, when they are above it. */
   floorY?: number;
   /** What they ride, and where they are if it has a deck. */
@@ -314,6 +324,8 @@ interface OutsideState {
   pushing: RoomPushing;
   /** Loose things that fall, roll and are kicked about. */
   tumbling: ThingPhysics;
+  /** People who stumble, fall and get up. */
+  tumbles: Tumbles;
   /** What they have in their hands. */
   hands: Hands;
   active: boolean;
@@ -442,6 +454,7 @@ function openOutside(game: Game): OutsideState {
     shoving: new Shoving(game, open),
     pushing: new RoomPushing(game, () => out.controller?.syncFromGame(false), tumbling),
     tumbling,
+    tumbles: new Tumbles(game, tumbling),
     hands: new Hands(game, tumbling),
     active: false,
     placeId: '',
@@ -1347,10 +1360,25 @@ export class WorldController {
     return footingAt(this.game, street ? this.outside.open : null, this.player.x, this.player.z, this.player.roomId);
   }
   private goDown(slip: Slip, vx: number, vz: number): void {
-    this.floored = { left: 1.7, vx, vz };
     this.fell = slip;
+    // The feet go on, and the rest of them doesn't.
+    this.layFlat(1.7, vx, vz, (h) => ({ x: vx * (1.5 - h), y: 0, z: vz * (1.5 - h) }));
+  }
+  /** Down on the ground: as a body that falls where the world has that, and otherwise just there for so many seconds. */
+  private layFlat(left: number, vx: number, vz: number, flung: Flung): void {
     this.walkWaypoints = [];
+    if (this.outside.tumbles.fall(this.player, flung)) return;
+    this.floored = { left, vx, vz };
     Object.assign(this.player, { posture: 'lie' as const, motion: 'fallen', locomotion: 'idle' as const });
+  }
+  /** Who was knocked about, for the game to hear of, once. */
+  takeKnocks(): Knocked[] {
+    return this.outside.tumbles.take();
+  }
+  /** Landed on their feet, too fast for their knees. */
+  private crumples(): Flung {
+    const [s, c] = [Math.sin(this.player.yawRad), Math.cos(this.player.yawRad)];
+    return (h) => ({ x: s * 1.6 * h, y: -2.5 * Math.min(1, h), z: c * 1.6 * h });
   }
   /** Sliding to a stop, getting their breath back, getting up. True while they are down. */
   private stepFloored(dt: number): boolean {
@@ -2461,6 +2489,7 @@ export class WorldController {
       ride: active ? ride : null,
       hitched: (id: string) => (active && !ride && this.getLooseThings().find((t) => t.spec?.animal === id)) || null,
       now: this.residents.now,
+      lies: this.fallenHere(),
     };
     this.animalsStir = this.herd.step(dt, scene);
     this.herdNow = this.herd.list((x, z) => this.groundAt(x, z), scene.ride);
@@ -4785,9 +4814,12 @@ export class WorldController {
     const was = { x: this.player.x, z: this.player.z };
     const done = this.stepOnce(dtSeconds, given, onPortal);
     this.keepIn();
+    this.wantsOn = Math.hypot(given.moveX ?? 0, given.moveZ ?? 0) > 0.05 || !!given.jump;
     this.tumble(clamp(dtSeconds, 0, 0.1), was);
     return done;
   }
+  /** They hold down a key that walks. */
+  private wantsOn = false;
   /** What fell, rolls or is kicked aside goes on by itself. */
   private tumble(dt: number, was: { x: number; z: number }): void {
     const { tumbling, pushing } = this.outside;
@@ -4813,7 +4845,110 @@ export class WorldController {
       const clear = this.roundPushed(me.x, me.z, this.playerRadius());
       if (clear.x !== me.x || clear.z !== me.z) Object.assign(me, this.outside.active ? this.outside.open.nearestFree(clear.x, clear.z, this.playerRadius()) : this.zone.clampPosition(clear.x, clear.z, this.playerRadius())); // prettier-ignore
     }
+    this.knockAbout(dt);
     this.handle(dt, walks && !jumped && Math.hypot(vx, vz) > 0.05);
+  }
+  private lies: { of: readonly StandingPiece[] | null; boxes: readonly WorldAABB[] } = { of: null, boxes: [] };
+  /** Where furniture lies that has fallen over in this room, in world metres. */
+  private fallenHere(): readonly WorldAABB[] {
+    if (this.outside.tumbling.active) return this.outside.tumbling.obstacles(true);
+    const room = this.getRoomNow();
+    const standing = room?.standing ?? null;
+    if (standing !== this.lies.of)
+      this.lies = {
+        of: standing,
+        boxes: (standing ?? []).flatMap((p) => {
+          const at = liesAt(p);
+          const on = at && { ...at, x: at.x + room!.mid.x, y: at.y + room!.mid.y, z: at.z + room!.mid.z };
+          return on && p.made ? roundLying(lyingBox(p.made(), on), room!.mid.y) : [];
+        }),
+      };
+    return this.lies.boxes;
+  }
+  /** Who ran into what, and what came down on whom: they stumble, or they fall and get up again. */
+  private knockAbout(dt: number): void {
+    const { tumbles, tumbling, pushing } = this.outside;
+    const me = this.player;
+    const { struck } = pushing;
+    pushing.struck = null;
+    if (struck && !this.duel) {
+      const { way, jolt, low, kg, label, pace } = struck;
+      const did = tumbles.knock(me, { way, jolt, pace, trips: low && kg > 8, how: 'ran', by: label, where: low ? 'low' : 'middle' });
+      if (did === 'falls') this.walkWaypoints = [];
+    }
+    for (const { who, speed, piece } of tumbling.takeBlows()) {
+      const actor = who === 'me' ? me : this.residents.actor(who);
+      if (!actor || !piece || actor.rides) continue;
+      const { kg, way, high, label } = piece;
+      // What falls has the weight of all of it behind it, as far as somebody can give way to it.
+      tumbles.knock(actor, {
+        way,
+        jolt: (speed * kg) / (kg + 70),
+        how: 'hit',
+        by: label,
+        where: high > 1.1 ? 'high' : high > 0.5 ? 'middle' : 'low',
+      });
+    }
+    if (tumbling.active && physicsRulesOf(this.game).body !== 'none')
+      for (const t of tumbling.threats(this.residents.list().filter((a) => a.posture !== 'lie'))) {
+        // Most see it coming; some have their mind on something else.
+        const slow = (hashText(t.id) % 4 === 0 ? 0.7 : 0.12) + (this.residents.actor(t.id)!.posture === 'sit' ? 0.5 : 0);
+        this.residents.dodge(t.id, this.outside.active ? this.outside.open.nearestFree(t.x, t.z, 0.3) : this.zone.clampPosition(t.x, t.z, 0.3), slow);
+      }
+    // Animals hear it before anybody sees it.
+    if (tumbling.active)
+      for (const t of tumbling.threats(this.herdNow.filter((a) => a.h < 1.2)))
+        this.herd.startle(t.id, this.outside.active ? this.outside.open.nearestFree(t.x, t.z, 0.25) : this.zone.clampPosition(t.x, t.z, 0.25));
+    if (!tumbles.active) return;
+    // Also those who are steady again with this step.
+    const all = tumbles.all;
+    tumbles.step(dt, this.wantsOn ? me.id : null);
+    const street = this.outside.active;
+    const ground = (x: number, z: number, from: { x: number; z: number }) => {
+      const r = this.playerRadius();
+      const to = this.roundPushed(x, z, r);
+      const at = street ? this.outside.open.slide(from.x, from.z, to.x, to.z, r) : this.zone.clampPosition(to.x, to.z, r);
+      return { x: at.x, y: this.groundAt(at.x, at.z), z: at.z };
+    };
+    for (const id of all) {
+      const mine = id === me.id;
+      const actor = mine ? me : this.residents.actor(id);
+      if (!actor) {
+        tumbles.forget(id);
+        continue;
+      }
+      const down = tumbles.isDown(id);
+      if (down && !mine) this.residents.hold(id, true);
+      tumbles.show(actor, ground, dt);
+      if (down && !tumbles.isDown(id) && !mine) this.residents.hold(id, false);
+      if (down && mine && street) Object.assign(this.outside, { x: me.x, z: me.z, yawRad: me.yawRad });
+    }
+  }
+  /** Standing about for a while at something as high as a table, their hands come to rest on it; off balance they catch hold of it at once. */
+  private idleFor = 0;
+  private restsOn: { x: number; y: number; z: number } | null = null;
+  private resting(dt: number, still: boolean): HandsAt | null {
+    const reels = this.outside.tumbles.unsteady(this.player.id) > 0.25;
+    if (!still && !reels) {
+      this.idleFor = 0;
+      this.restsOn = null;
+      return null;
+    }
+    const was = this.idleFor;
+    this.idleFor += dt;
+    if ((was <= LEANS_AFTER_S && this.idleFor > LEANS_AFTER_S) || (reels && !this.restsOn)) {
+      const room = this.getRoomNow();
+      const at = this.outside.pushing.restSpot(this.player, this.playerRadius(), room);
+      this.restsOn = at && room && { x: at.x + room.mid.x, y: at.y + room.mid.y, z: at.z + room.mid.z };
+    }
+    const on = this.restsOn;
+    if (!on) return null;
+    const me = this.holder();
+    const [c, s, k] = [Math.cos(me.yawRad), Math.sin(me.yawRad), me.size ?? 1];
+    const [x, z] = [on.x - me.x, on.z - me.z];
+    const at = { x: (x * c - z * s) / k, y: (on.y - me.y) / k, z: (z * c + x * s) / k };
+    if (Math.abs(at.x) > 0.35 || at.z < 0.1 || at.z > 0.75) return null;
+    return { left: { ...at, x: at.x + 0.19 }, right: { ...at, x: at.x - 0.19 }, strain: 0.16 };
   }
   private armsFor = 0;
   /** Where their hands were on furniture, and how long they still follow it after a push or a throw. */
@@ -4836,6 +4971,7 @@ export class WorldController {
       me.yawRad = stepShortestAngleYaw(me.yawRad, face, dt * 7).yawRad;
       if (this.outside.active) this.outside.yawRad = me.yawRad;
     }
+    this.strain += ((pushing.hold ? pushing.strain : 0) - this.strain) * (1 - Math.exp(-dt * 7));
     if (pushing.hold) this.letsGo = { at: this.handsOnPiece(), left: 0 };
     if (pushing.sent) [pushing.sent, this.letsGo.left] = [false, 0.35];
     this.letsGo.left = Math.max(0, this.letsGo.left - dt);
@@ -4849,7 +4985,8 @@ export class WorldController {
             : shoving.hold
               ? HANDS_ON_CART
               : null;
-    if (at) me.hands = at;
+    const leans = this.resting(dt, !at && free && !walking);
+    if (at ?? leans) me.hands = (at ?? leans)!;
     else if (me.hands) delete me.hands;
     this.fx.marks = this.throwMarks();
   }
@@ -4881,7 +5018,8 @@ export class WorldController {
     return { x, y, z, yawRad, size: this.handSize ?? (physicalHeightM ?? 1.7) / 1.7 };
   }
   private handsOnPiece(): HandsAt | null {
-    const on = this.outside.pushing.gripNow();
+    const { pushing } = this.outside;
+    const on = pushing.gripNow();
     const room = on && this.getRoomNow();
     if (!on || !room) return null;
     const me = this.holder();
@@ -4889,8 +5027,11 @@ export class WorldController {
     const [x, z] = [room.mid.x + on.x - me.x, room.mid.z + on.z - me.z];
     const at = { x: (x * c - z * s) / k, z: (z * c + x * s) / k };
     const y = (room.mid.y + on.y - me.y) / k;
-    return { left: { x: at.x + 0.19, y, z: at.z }, right: { x: at.x - 0.19, y, z: at.z } };
+    const wide = on.wide / k;
+    return { left: { x: at.x + wide, y, z: at.z }, right: { x: at.x - wide, y, z: at.z }, strain: this.strain, load: on.load };
   }
+  /** How hard they push or pull, as it shows: nobody throws their weight about in an instant. */
+  private strain = 0;
   private handsEnv(): HandsEnv {
     if (this.might.age === Infinity) this.gather();
     let around: Around | null = null;
@@ -4910,10 +5051,11 @@ export class WorldController {
   }
   /** Changes whenever something in their hands or about them has moved. */
   get handled(): string {
-    const { hands, tumbling } = this.outside;
+    const { hands, tumbling, tumbles } = this.outside;
     const at = this.player.hands;
     const fine = (p?: { x: number; y: number; z: number }) => (p ? `${p.x.toFixed(2)},${p.y.toFixed(2)},${p.z.toFixed(2)}` : '');
-    return `${tumbling.stirred}|${hands.busy}|${fine(at?.left)}|${fine(at?.right)}|${this.fx.marks.length}`;
+    const end = this.fx.marks.at(-1);
+    return `${tumbles.stirred}|${tumbling.stirred}|${hands.busy}|${fine(at?.left)}|${fine(at?.right)}|${(at?.strain ?? 0).toFixed(2)}|${end ? `${end.x.toFixed(2)},${end.z.toFixed(2)}` : ''}`;
   }
   getHands(): Hands {
     return this.outside.hands;
@@ -5073,16 +5215,44 @@ export class WorldController {
   /** Out of furniture that is on the move: the room doesn't know about it until it stands again. */
   private roundPushed(x: number, z: number, r: number): { x: number; z: number } {
     const { pushing, tumbling } = this.outside;
-    for (const b of [...pushing.obstacles(), ...pushing.leanedOn(), ...tumbling.obstacles()]) {
-      const [left, right, near, far] = [x - b.minX + r, b.maxX + r - x, z - b.minZ + r, b.maxZ + r - z];
-      const least = Math.min(left, right, near, far);
-      if (least <= 0) continue;
-      if (least === left) x -= left;
-      else if (least === right) x += right;
-      else if (least === near) z -= near;
-      else z += far;
+    // Where people can be knocked over, what is still falling doesn't politely push them aside.
+    const falls = tumbling.active && physicsRulesOf(this.game).body === 'falls';
+    return besideBoxes(x, z, r, [...pushing.obstacles(), ...pushing.leanedOn(), ...tumbling.obstacles(falls)]);
+  }
+  /** Winding up for a throw they stand still, and the keys that walk turn them: slowly at first, to get it just right. */
+  private takeAim(dt: number, input: WorldMoveInput): WorldMoveInput {
+    const { hands, pushing } = this.outside;
+    pushing.aimTurn = 0;
+    if (!hands.aiming && !pushing.aiming) {
+      this.aimed = 0;
+      return input;
     }
-    return { x, z };
+    this.walkWaypoints = [];
+    const [x, z] = [input.moveX ?? 0, input.moveZ ?? 0];
+    if (Math.hypot(x, z) < 0.05) this.aimed = 0;
+    else {
+      // By key they look for a spot themselves, wherever the pointer was.
+      hands.aimAt(null);
+      pushing.aimAt(null);
+      this.aimed += dt;
+      const turned = stepShortestAngleYaw(this.player.yawRad, Math.atan2(x, z), dt * (0.7 + 2.6 * Math.min(1, this.aimed / 0.7)));
+      if (pushing.aiming) pushing.aimTurn = Math.abs(turned.deltaRad) > 1e-3 ? Math.sign(turned.deltaRad) * Math.min(1, 0.35 + this.aimed) : 0;
+      else this.player.yawRad = turned.yawRad;
+      if (this.outside.active) this.outside.yawRad = this.player.yawRad;
+    }
+    return { ...input, moveX: 0, moveZ: 0, sprint: false, jump: false };
+  }
+  private aimed = 0;
+  /** A throw should come down where somebody points. */
+  aimAt(ray: Ray): void {
+    const { hands, pushing } = this.outside;
+    const room = this.getRoomNow();
+    const at = pointedAt(ray, this.aroundThings(), room ? room.mid.y : this.player.y);
+    if (!at || Math.hypot(at.x - this.player.x, at.z - this.player.z) > 40) return;
+    (pushing.aiming ? pushing : hands).aimAt(at);
+  }
+  get aiming(): boolean {
+    return this.outside.hands.aiming || this.outside.pushing.aiming;
   }
   private stepBody(
     dtSeconds: number,
@@ -5095,10 +5265,10 @@ export class WorldController {
       this.fxAt = this.zone.zoneId;
       this.fx.clear();
     }
-    const input = this.stepDuel(dt, given);
+    const input = this.takeAim(dt, this.stepDuel(dt, given));
     if (this.portalCooldownSec > 0) this.portalCooldownSec = Math.max(0, this.portalCooldownSec - dt);
     this.residents.tick(dt, this.clock.minutesPerSecond, this.clock.running);
-    this.residents.step(dt, this.outside.active, this.player);
+    this.residents.step(dt, this.outside.active, this.player, this.fallenHere());
     this.stepAnimals(dt);
     this.stepTraffic(dt);
     this.settleHeight();
@@ -5106,6 +5276,7 @@ export class WorldController {
     this.stepAngling(dt, Math.hypot(input.moveX ?? 0, input.moveZ ?? 0) > 0.05);
     if (!this.angling && this.player.motion === 'fishing') this.player.motion = undefined;
     this.stepAtWall(dt, Math.hypot(input.moveX ?? 0, input.moveZ ?? 0) > 0.05);
+    if (this.outside.tumbles.isDown(this.player.id)) return { moved: true, portalTriggered: null };
     if (this.stepFloored(dt)) return { moved: true, portalTriggered: null };
     const turning = this.stepTension(dt, Math.hypot(input.moveX ?? 0, input.moveZ ?? 0) > 0.05) || this.faceTalk(dt);
 
@@ -5234,6 +5405,10 @@ export class WorldController {
       }
     }
 
+    // Nobody runs on while they look for their balance.
+    const sure = 1 - 0.8 * this.outside.tumbles.unsteady(this.player.id);
+    desiredVx *= sure;
+    desiredVz *= sure;
     const curVx = this.player.vx ?? 0;
     const curVz = this.player.vz ?? 0;
     // In the air there is nothing to push against, so it takes longer to get going and to stop.
@@ -5361,14 +5536,12 @@ export class WorldController {
     const hardDrop = street ? this.height.takeFall() : null;
     if (hardDrop !== null && !landedFromTree && !this.tumbling && !this.swimming) {
       this.pendingFall = hardDrop;
-      this.floored = { left: 1.8, vx: 0, vz: 0 };
-      Object.assign(this.player, { posture: 'lie' as const, motion: 'fallen', locomotion: 'idle' as const });
+      this.layFlat(1.8, 0, 0, this.crumples());
     }
     if (landedFromTree) {
       this.tumbling = false;
       if (!this.swimming) {
-        this.floored = { left: 2.4, vx: 0, vz: 0 };
-        Object.assign(this.player, { posture: 'lie' as const, motion: 'fallen', locomotion: 'idle' as const });
+        this.layFlat(2.4, 0, 0, this.crumples());
       }
     }
     // Auto-open exterior house doors as the player walks up, auto-close once clear, and load/unload interiors in `medium` mode.

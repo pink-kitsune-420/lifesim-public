@@ -7,7 +7,7 @@ import { regularPose } from '../src/lib/rig2d/regular-figure';
 import { fightBody, type V3 } from '../src/lib/world/fight-body';
 import { handsKey } from '../src/lib/world/actor-billboard-2d';
 import { bentFor, reaching, reachingStill } from '../src/lib/world/hand-body';
-import { IN_HAND, thingOnRay } from '../src/lib/world/hands-on';
+import { IN_HAND, lobbed, thingOnRay } from '../src/lib/world/hands-on';
 import { recordWorldPosition, settlePushing, WorldController, type WorldActorState } from '../src/lib/world/world-controller';
 
 const { content } = loadMods(BUNDLED_MODS, DEFAULT_MODS);
@@ -255,6 +255,30 @@ describe('throwing', () => {
       replays(t.l.game);
     }
   });
+  it('comes down where they point, and nobody walks off while they aim', () => {
+    expect(Math.hypot(...Object.values(lobbed({ x: 0, y: 1, z: 0 }, { x: 3, y: 0, z: 0 }, 9.81, 20)))).toBeLessThan(8);
+    for (const to of [
+      { x: 2, y: 0, z: 0 },
+      { x: 1, y: 0.8, z: 3 },
+      { x: -4, y: 0, z: 1 },
+    ]) {
+      const v = lobbed({ x: 0, y: 1.3, z: 0 }, to, 9.81, 20);
+      const t = Math.hypot(to.x, to.z) / Math.hypot(v.x, v.z);
+      expect(1.3 + v.y * t - (9.81 * t * t) / 2).toBeCloseTo(to.y, 2);
+      expect(v.x * t).toBeCloseTo(to.x, 3);
+    }
+    const l = life();
+    hold(l, 'apple');
+    l.hands.windUp();
+    const was = { x: l.me.x, z: l.me.z, yaw: l.me.yawRad };
+    tick(l, 0.5, { x: 1, z: 0 });
+    expect(Math.hypot(l.me.x - was.x, l.me.z - was.z)).toBeLessThan(0.15);
+    const floor = { x: l.me.x + 0.9, z: l.me.z + 0.5 };
+    l.ctrl.aimAt(onto(floor.x, floor.z));
+    tick(l, 0.6);
+    const end = l.hands.line()!.at(-1)!;
+    expect(Math.hypot(end.x - floor.x, end.z - floor.z)).toBeLessThan(0.45);
+  });
   it('can be thought better of', () => {
     const l = life();
     hold(l, 'apple');
@@ -400,7 +424,8 @@ describe('an empty hand', () => {
     tick(l, 4);
     expect(far() - was).toBeGreaterThan(0.03);
     expect(far() - was).toBeLessThan(0.8);
-    expect(l.me.hands).toBeUndefined();
+    // By now they only lean on the table.
+    expect(l.ctrl.getHands().busy).toBe(false);
     expect(l.game.log.length).toBe(events + 1);
     replays(l.game);
   });

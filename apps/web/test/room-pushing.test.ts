@@ -324,6 +324,16 @@ describe('pushing furniture about', () => {
     expect(far(standing(l, p.key), p)).toBeGreaterThan(0.2);
     expect(Game.replay(content, l.game.log).world).toEqual(l.game.world);
   });
+  it('comes up high when it is light, with their back in it while it is dragged', () => {
+    const l = life();
+    const p = light(l);
+    const go = behind(l, p);
+    shove(l, go, 0.5);
+    expect(Math.abs(l.ctrl.getPlayer().hands!.strain!)).toBeGreaterThan(0.05);
+    expect(l.ctrl.liftPiece()).toBeNull();
+    walk(l, null, 1.2);
+    expect(draftIn(l.game.world)!.lifted.get(p.key)!.up).toBeGreaterThan(0.18);
+  });
   it('is carried by two when it is too much for one', () => {
     const l = life();
     const me = l.game.player.id;

@@ -22,11 +22,12 @@ import { jailIndoors, jailOutdoors, NOWHERE, postsAt } from './jail-posts';
 import type { Character, Game } from '@lifesim/engine';
 import type { OpenWorld } from './open-world';
 import { DRAWS } from './drawn-walls';
+import { besideBoxes } from './fallen-pieces';
 import { perchFor } from './perches';
 import { hashText } from './prop-parts';
 import type { TownWalls } from './town-walls';
 import type { InteriorZone, WorldActorState } from './world-controller';
-import type { WorldPortal } from './world-interfaces';
+import type { WorldAABB, WorldPortal } from './world-interfaces';
 
 type Point = { x: number; z: number };
 
@@ -44,6 +45,8 @@ interface Resident {
 
 /** Indoor walking pace, in metres a second. */
 const STROLL = 1.25;
+/** And out of the way of something that falls. */
+const HURRY = 2.6;
 /** How far along the street people are drawn. */
 const SIGHT = 75;
 
@@ -526,6 +529,33 @@ export class Residents {
     if (r) Object.assign(r.actor, { x: at.x, z: at.z, yawRad: at.yawRad });
   }
 
+  /** The one that is walked about here, and not a copy. */
+  actor(id: string): WorldActorState | null {
+    return this.people.get(id)?.actor ?? null;
+  }
+  /** Knocked about: they go nowhere by themselves until they are let go again, and then back to what they were doing. */
+  private readonly held = new Set<string>();
+  hold(id: string, on: boolean): void {
+    if (on) {
+      this.held.add(id);
+      this.away.delete(id);
+    } else if (this.held.delete(id) && this.people.has(id)) this.goBack(id);
+  }
+  private goBack(id: string): void {
+    this.people.get(id)!.way = [];
+    this.back.add(id);
+    // Their own plans may be different ones by now.
+    this.checked = '';
+  }
+  private readonly away = new Map<string, Point & { wait: number; left: number }>();
+  /** Out of the way of something, after `wait` seconds, and back again a little later. */
+  dodge(id: string, to: Point, wait: number): void {
+    const now = this.away.get(id);
+    if (this.held.has(id) || !this.people.has(id)) return;
+    if (now) Object.assign(now, { left: 2.5 });
+    else this.away.set(id, { x: to.x, z: to.z, wait, left: 2.5 });
+  }
+
   private led: readonly (Point & { id: string; yawRad: number })[] = [];
   /** On their way back to what they were doing. */
   private readonly back = new Set<string>();
@@ -566,12 +596,29 @@ export class Residents {
     this.moving(actor, move > 1e-4 ? move : 0, dt > 0 ? move / dt : 0);
     return gap - move;
   }
+  /** Beside what lies where they would stand, rather than in it. `lies` are the spots that fallen furniture takes up. */
+  private beside(goal: Resident['goal'], lies: readonly WorldAABB[]): Resident['goal'] {
+    if (goal.posture !== 'stand') return goal;
+    const { x, z } = besideBoxes(goal.x, goal.z, 0.3, lies);
+    return x === goal.x && z === goal.z ? goal : { ...goal, x, z };
+  }
   /** Move everyone a little closer to where the game says they are. */
-  step(dt: number, outdoors: boolean, focus?: { x: number; z: number }): void {
+  step(dt: number, outdoors: boolean, focus?: { x: number; z: number }, lies: readonly WorldAABB[] = []): void {
     this.stepTick++;
     for (const [id, r] of this.people) {
-      const { actor, goal } = r;
+      const { actor } = r;
+      const goal = lies.length ? this.beside(r.goal, lies) : r.goal;
       const from = { x: actor.x, z: actor.z };
+      if (this.held.has(id)) continue;
+      const flees = this.away.get(id);
+      if (flees && (flees.wait -= dt) <= 0) {
+        // Looking at what comes down, they go sideways or back.
+        const yawRad = actor.yawRad;
+        if (this.follow(r, { ...flees, yawRad }, HURRY, dt) < 0.02) actor.yawRad = yawRad;
+        if ((flees.left -= dt) > 0) continue;
+        this.away.delete(id);
+        this.goBack(id);
+      }
       const led = this.led.length ? this.led.find((h) => h.id === id) : undefined;
       if (led) {
         this.back.delete(id);

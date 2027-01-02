@@ -156,6 +156,32 @@ export function flungAt(yawRad: number, speed: number, power: number): V3 {
   const up = 0.55 - 0.38 * power;
   return { x: Math.sin(yawRad) * Math.cos(up) * speed, y: Math.sin(up) * speed, z: Math.cos(yawRad) * Math.cos(up) * speed };
 }
+/** Thrown so that it comes down right there, as flat as that goes, or as near to it as they can throw. */
+export function lobbed(from: V3, to: V3, pull: number, most: number): V3 {
+  const [dx, dz] = [to.x - from.x, to.z - from.z];
+  const far = Math.max(0.05, Math.hypot(dx, dz));
+  const at = (up: number, speed: number): V3 => {
+    const flat = (Math.cos(up) * speed) / far;
+    return { x: dx * flat, y: Math.sin(up) * speed, z: dz * flat };
+  };
+  if (pull < 0.3) return at(Math.atan2(to.y - from.y, far), Math.min(most, 2 + far));
+  for (let up = 0.3; up < 1.15; up += 0.05) {
+    const rises = far * Math.tan(up) - (to.y - from.y);
+    const speed = rises > 0 ? Math.sqrt((pull * far * far) / (2 * Math.cos(up) ** 2 * rises)) : Infinity;
+    if (speed <= most) return at(up, speed);
+  }
+  return at(0.7, most);
+}
+/** What somebody means who points into the world: the highest top under the pointer, or the ground. */
+export function pointedAt(ray: Ray, around: Around, floor: number): V3 | null {
+  let best: V3 | null = null;
+  for (const s of around.surfaces) {
+    const p = s.y > floor - 0.1 && atHeight(ray, s.y);
+    if (p && over(s, p.x, p.z) && (!best || s.y > best.y)) best = { ...p, y: s.y };
+  }
+  const p = best ? null : atHeight(ray, floor);
+  return best ?? (p && { ...p, y: around.room ? floor : around.ground(p.x, p.z) });
+}
 /** The way something flies from a spot, ending where it lands. `tall` is how far down it reaches, twice. */
 export function flight(
   from: V3,
@@ -208,6 +234,8 @@ export class Hands {
   /** And this much closer to them, for figures with short arms. */
   shownIn = 1;
   private wind: number | null = null;
+  /** Where a throw should come down, when somebody points there. */
+  private target: V3 | null = null;
   private swing = 0;
   /** Against something, and going along with it for a moment. */
   private openHand: { at: V3; v: { x: number; z: number }; left: number } | null = null;
@@ -366,7 +394,7 @@ export class Hands {
     if (this.held?.pile) this.physics.hold(null);
     this.held = held;
     this.phase = 'carried';
-    this.goal = this.down = this.grabbed = this.pointed = this.wind = null;
+    this.goal = this.down = this.grabbed = this.pointed = this.wind = this.target = null;
     this.lift = this.turning = 0;
     this.due = false;
     this.come = from ? 0 : 1;
@@ -383,7 +411,7 @@ export class Hands {
   private clear(): void {
     this.held = null;
     this.phase = 'carried';
-    this.goal = this.down = this.grabbed = this.pointed = this.wind = null;
+    this.goal = this.down = this.grabbed = this.pointed = this.wind = this.target = null;
     this.turning = this.lift = 0;
     this.due = false;
     this.shown = null;
@@ -510,29 +538,41 @@ export class Hands {
     return this.wind === null ? 0 : powerOf(this.wind);
   }
   windUp(): void {
-    if (this.held && !this.held.pile && this.me && this.wind === null) this.wind = 0;
+    if (this.held && !this.held.pile && this.me && this.wind === null) [this.wind, this.target] = [0, null];
   }
   calmDown(): void {
-    this.wind = null;
+    this.wind = this.target = null;
+  }
+  get aiming(): boolean {
+    return this.wind !== null;
+  }
+  /** Where it should come down. Null goes back to straight ahead, the further the longer they wind up. */
+  aimAt(p: V3 | null): void {
+    if (this.wind !== null || !p) this.target = p;
   }
   /** Where it leaves the hand: in front of them, arm out. */
   private leaves(held: Held, me: Holder, env: HandsEnv): V3 {
     const deep = Math.max(held.w, held.d) / 2;
-    const at = (z: number) => toWorld(me, this.twoHands(held) ? { x: 0, y: 1.1, z } : { x: -0.05, y: 1.38, z });
+    const to = this.target;
+    const facing = to ? { ...me, yawRad: Math.atan2(to.x - me.x, to.z - me.z) } : me;
+    const at = (z: number) => toWorld(facing, this.twoHands(held) ? { x: 0, y: 1.1, z } : { x: -0.05, y: 1.38, z });
     const out = at(0.42 + deep);
     return env.blocked?.(out.x, out.y, out.z) ? at(0.12) : out;
   }
-  private speedOf(): V3 {
-    const { held, me } = this;
-    return flungAt(me!.yawRad, throwSpeed(this.game, held!.kg) * this.power, this.power);
+  private speedOf(from: V3): V3 {
+    const { held, me, target } = this;
+    const most = throwSpeed(this.game, held!.kg);
+    if (target) return lobbed(from, target, 9.81 * gravityAt(this.game), most);
+    return flungAt(me!.yawRad, most * this.power, this.power);
   }
   /** The way it would fly now, ending where it lands. */
   line(): V3[] | null {
     const { held, me, env } = this;
     if (this.wind === null || !held || !me || !env) return null;
     const p = this.leaves(held, me, env);
+    const v = this.speedOf(p);
     p.y += held.h / 2;
-    return flight(p, this.speedOf(), 9.81 * gravityAt(this.game), held.h, (x, z, from) => this.under(x, z, from), env.blocked);
+    return flight(p, v, 9.81 * gravityAt(this.game), held.h, (x, z, from) => this.under(x, z, from), env.blocked);
   }
   /** Throw it, as hard as they have wound up. Changes the game. */
   throwIt(): void {
@@ -541,8 +581,8 @@ export class Hands {
     this.wind ??= 0.2;
     const line = this.line();
     const end = line?.at(-1) ?? this.at;
-    const v = this.speedOf();
     this.at = this.leaves(held, me, env);
+    const v = this.speedOf(this.at);
     const pile = this.leave({ x: end.x, z: end.z }, v, Math.min(9, 1.5 / Math.max(0.15, held.h)));
     if (!pile) return this.calmDown();
     this.swing = SWING_S;
@@ -744,7 +784,8 @@ export class Hands {
   }
   /** Which way they have to look to have it before them, when it is too far to the side. */
   facing(): number | null {
-    const { me, held } = this;
+    const { me, held, target } = this;
+    if (me && held && target && this.wind !== null) return Math.atan2(target.x - me.x, target.z - me.z);
     if (!me || !held?.pile) return null;
     const p = toBody(me, this.goal ?? this.at);
     const a = Math.atan2(p.x, p.z);
