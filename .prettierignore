@@ -6,3 +6,4 @@ test-results
 *.md
 apps/desktop/src-tauri/target
 apps/desktop/src-tauri/gen
+.ruff_cache

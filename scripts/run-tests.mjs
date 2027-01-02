@@ -7,6 +7,8 @@ const TIMING_FILES = [
   'apps/web/test/skin-contacts.test.ts',
   'apps/web/test/saves.test.ts',
   'apps/web/test/species-model.test.ts',
+  // Runs 5×60-day simulations (~13 s solo) that exceed the 30 s timeout under 12-worker parallel load.
+  'packages/bundled/test/drift.test.ts',
 ];
 
 const extraArgs = process.argv.slice(2);

@@ -58,7 +58,7 @@ const units = files.filter(isTest);
 const far = distances(graphOf(root, code), changed);
 const unit = pickUnits({ tests: units, far, changed, words, texts: textOf(units), seconds: 40 * cores, longest: 30, times: unitTimes, broad: BROAD });
 
-const pages = 3;
+const pages = Math.min(4, Math.max(2, Math.floor(availableParallelism() / 4)));
 const minutes = Number(value('minutes', 3));
 const specs = files.filter(isSpec);
 const inBrowser = has('browser');
@@ -114,7 +114,8 @@ if (!done[0].ok && fell.length && fell.length <= 3) {
 }
 
 if (inBrowser) {
-  done.push(await run('build', 'npm', ['run', 'build', '--silent']));
+  const needsWiki = spec.picked.some((t) => t.file === 'e2e/wiki.spec.ts');
+  done.push(await run('build', 'npm', ['run', 'build', '--silent'], needsWiki ? {} : { LIFESIM_SKIP_WIKI: '1' }));
   if (done.at(-1).ok) {
     const sizes = has('phone') ? ['--project=desktop', '--project=mobile'] : ['--project=desktop'];
     // One that fails gets a second go by itself: with others beside it, it may only have been slow.

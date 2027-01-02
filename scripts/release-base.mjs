@@ -22,7 +22,6 @@ if (!skipChecks) {
   run('npm', ['test']);
   run('npm', ['run', 'licenses']);
   run('npm', ['run', 'sim', '--', '7', '1', '--quiet']);
-  run('npm', ['run', 'build']);
   run('npm', ['run', 'build:html']);
 }
 
