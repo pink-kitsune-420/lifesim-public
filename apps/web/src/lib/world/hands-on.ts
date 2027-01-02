@@ -650,6 +650,37 @@ export class Hands {
   get byHand(): boolean {
     return this.phase === 'by-hand';
   }
+  /** The ground pile id currently held directly by hand, if any. */
+  get heldPileId(): string | null {
+    return this.held?.pile ?? null;
+  }
+  /** Clamp a 3D release velocity to what this character can throw given the held item's weight. */
+  clampReleaseVelocity(v: V3): V3 {
+    const { held } = this;
+    if (!held) return { x: 0, y: 0, z: 0 };
+    const fast = Math.hypot(v.x, v.y, v.z);
+    if (fast < 1e-4) return { x: 0, y: 0, z: 0 };
+    const max = throwSpeed(this.game, held.kg);
+    const scale = fast > max ? max / fast : 1;
+    return { x: v.x * scale, y: v.y * scale, z: v.z * scale };
+  }
+  /** Move whatever is held by hand directly to a 3D world pose (used by VR controllers). */
+  moveTo(worldPos: V3, worldYaw?: number): void {
+    const { held, me } = this;
+    if (!held?.pile || !me || this.phase !== 'by-hand') return;
+    const was = this.pointed;
+    const dt = was ? this.clock - was.t : 0;
+    if (was && dt > 0.004) {
+      const k = ease(dt, 22);
+      const v = { ...was.v };
+      for (const a of ['x', 'y', 'z'] as const) v[a] += ((worldPos[a] - was.at[a]) / dt - v[a]) * k;
+      this.pointed = { at: { ...worldPos }, v, t: this.clock };
+    } else if (!was) {
+      this.pointed = { at: { ...worldPos }, v: { x: 0, y: 0, z: 0 }, t: this.clock };
+    }
+    this.goal = { ...worldPos };
+    if (worldYaw !== undefined) this.turn = worldYaw - me.yawRad;
+  }
   /** The pointer is here now. What is in the hand goes over whatever is under the pointer. */
   point(ray: Ray): void {
     const { held, me, env } = this;

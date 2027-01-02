@@ -22,6 +22,18 @@
   } from '../lib/perf-presets';
   import { perfProfiler } from '../lib/perf-profiler';
   import { session } from '../lib/session.svelte';
+  import {
+    vrSettings,
+    type VRHudHand,
+    type VRLocomotionMode,
+    type VRPerfMode,
+    type VRPlayStyle,
+    type VRSettings,
+    type VRSnapAngleDeg,
+    type VRTurnMode,
+    type VRVignetteLevel,
+  } from '../lib/vr/vr-settings';
+  import { VR_EXPERIMENTAL_NOTICE } from '../lib/vr/xr-types';
   import { workspace } from '../lib/workspace.svelte';
   import { applyDisplay, loadDisplay, saveDisplay, type Display } from '../lib/display';
   import MinigameCustomizer from './MinigameCustomizer.svelte';
@@ -51,10 +63,13 @@
   }
   let perfHudOn = $state(perfProfiler.enabled);
   const offPerfProfiler = perfProfiler.subscribe(() => (perfHudOn = perfProfiler.enabled));
+  let vr = $state<VRSettings>({ ...vrSettings.current });
+  const offVr = vrSettings.subscribe((s) => (vr = { ...s }));
   onDestroy(() => {
     offFoley();
     offPerfPreset();
     offPerfProfiler();
+    offVr();
     offEdition();
   });
   const currencies = $derived.by(() => {
@@ -390,6 +405,98 @@
         <option value="2">2</option>
         <option value="6">6</option>
         <option value="10">10</option>
+      </select>
+    </label>
+  </details>
+  <details class="anatomy-advanced" data-testid="vr-settings">
+    <summary>VR ({VR_EXPERIMENTAL_NOTICE})</summary>
+    <label>
+      <span>Locomotion</span>
+      <select
+        value={vr.locomotion}
+        onchange={(e) => vrSettings.set('locomotion', e.currentTarget.value as VRLocomotionMode)}
+        data-testid="vr-setting-locomotion"
+      >
+        <option value="both">Teleport + Smooth Walk</option>
+        <option value="teleport">Teleport Arc only</option>
+        <option value="smooth">Smooth Thumbstick Walk only</option>
+      </select>
+    </label>
+    <label>
+      <span>Turning</span>
+      <select value={vr.turnMode} onchange={(e) => vrSettings.set('turnMode', e.currentTarget.value as VRTurnMode)} data-testid="vr-setting-turn">
+        <option value="snap">Snap Turn (comfort)</option>
+        <option value="smooth">Smooth Turn</option>
+      </select>
+    </label>
+    <label>
+      <span>Snap angle</span>
+      <select
+        value={String(vr.snapAngleDeg)}
+        onchange={(e) => vrSettings.set('snapAngleDeg', Number(e.currentTarget.value) as VRSnapAngleDeg)}
+        data-testid="vr-setting-snap-angle"
+      >
+        <option value="15">15°</option>
+        <option value="30">30°</option>
+        <option value="45">45°</option>
+        <option value="60">60°</option>
+      </select>
+    </label>
+    <label>
+      <span>Comfort vignette</span>
+      <select
+        value={vr.vignette}
+        onchange={(e) => vrSettings.set('vignette', e.currentTarget.value as VRVignetteLevel)}
+        data-testid="vr-setting-vignette"
+      >
+        <option value="light">Light</option>
+        <option value="strong">Strong</option>
+        <option value="off">Off</option>
+      </select>
+    </label>
+    <label>
+      <span>Play style</span>
+      <select
+        value={vr.playStyle}
+        onchange={(e) => vrSettings.set('playStyle', e.currentTarget.value as VRPlayStyle)}
+        data-testid="vr-setting-play-style"
+      >
+        <option value="standing">Standing</option>
+        <option value="seated">Seated (+0.38 m height)</option>
+      </select>
+    </label>
+    <label>
+      <span>Height offset</span>
+      <select
+        value={String(vr.heightOffsetM)}
+        onchange={(e) => vrSettings.set('heightOffsetM', Number(e.currentTarget.value))}
+        data-testid="vr-setting-height-offset"
+      >
+        <option value="-0.4">−0.40 m</option>
+        <option value="-0.2">−0.20 m</option>
+        <option value="0">0.00 m (default)</option>
+        <option value="0.2">+0.20 m</option>
+        <option value="0.4">+0.40 m</option>
+      </select>
+    </label>
+    <label>
+      <span>Stereo performance</span>
+      <select
+        value={vr.perfMode}
+        onchange={(e) => vrSettings.set('perfMode', e.currentTarget.value as VRPerfMode)}
+        data-testid="vr-setting-perf-mode"
+      >
+        <option value="auto-72hz">Auto 72+ Hz (foveated, tuned LOD)</option>
+        <option value="balanced">Balanced</option>
+        <option value="match-desktop">Match desktop quality</option>
+      </select>
+    </label>
+    <label>
+      <span>Wrist / floating HUD</span>
+      <select value={vr.hudHand} onchange={(e) => vrSettings.set('hudHand', e.currentTarget.value as VRHudHand)} data-testid="vr-setting-hud-hand">
+        <option value="left">Left wrist</option>
+        <option value="right">Right wrist</option>
+        <option value="floating">Floating chest-level</option>
       </select>
     </label>
   </details>

@@ -4591,6 +4591,34 @@ export class WorldController {
     this.walkWaypoints = this.pathBetween(this.player, this.zone.clampPosition(targetX, targetZ));
   }
 
+  /** Instant comfort teleport (used by VR locomotion). Clamps to room bounds or walkable open-world ground without mutating RNG/saves. */
+  teleportPlayer(targetX: number, targetZ: number): boolean {
+    if (!Number.isFinite(targetX) || !Number.isFinite(targetZ)) return false;
+    this.toStairs = false;
+    this.walkWaypoints = [];
+    if (this.outside.active) {
+      const open = this.outside.open;
+      const clamped = open.solidAt(targetX, this.player.y + 0.5, targetZ, this.diving)
+        ? open.nearestFree(targetX, targetZ, this.playerRadius())
+        : { x: targetX, z: targetZ };
+      if (open.solidAt(clamped.x, this.player.y + 0.5, clamped.z, this.diving)) return false;
+      const nextY = open.groundAt(clamped.x, clamped.z);
+      const moved = Math.hypot(clamped.x - this.player.x, clamped.z - this.player.z) > 0.01;
+      this.player.x = clamped.x;
+      this.player.z = clamped.z;
+      this.player.y = nextY;
+      this.outside.x = clamped.x;
+      this.outside.z = clamped.z;
+      return moved;
+    }
+    const clamped = this.zone.clampPosition(targetX, targetZ, this.playerRadius());
+    const moved = Math.hypot(clamped.x - this.player.x, clamped.z - this.player.z) > 0.01;
+    this.player.x = clamped.x;
+    this.player.z = clamped.z;
+    this.player.posture = 'stand';
+    return moved;
+  }
+
   /** A way through this room around the furniture. */
   private pathBetween(from: { x: number; z: number }, to: { x: number; z: number }): { x: number; z: number }[] {
     const start = this.zone.clampPosition(from.x, from.z);
