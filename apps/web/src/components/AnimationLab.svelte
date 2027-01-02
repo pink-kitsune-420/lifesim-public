@@ -34,6 +34,7 @@
     type MeasurementUnit,
     type PoseId,
   } from '@lifesim/bundled';
+  import { LAB_BASE_FLUID_PROFILES, resolveLabFluidSpec } from './lab/lab-fluid-helpers';
   import { session } from '../lib/session.svelte';
   import { currentArtStyle } from '../lib/art-style.svelte';
   import {
@@ -436,23 +437,9 @@
   let fluidViscosityOverride = $state('auto');
   let fluidReservoirs = $state<PortFluidReservoirState[]>([]);
   let fluidActiveTexels = $state(0);
-  const baseFluidProfiles: FluidProfileOption[] = [
-    { id: 'clear', label: 'Clear Moisture / Saliva', colorHex: '#edf6fb', opacity: 0.16, viscosity: 0.3 },
-    { id: 'gloss-gel', label: 'Gloss Gel / Lubricant', colorHex: '#e6f3fa', opacity: 0.24, viscosity: 0.56 },
-    { id: 'creamy', label: 'Opaque Emulsion', colorHex: '#f5f2e8', opacity: 0.78, viscosity: 0.62 },
-    { id: 'synth-glow', label: 'Bioluminescent Synth', colorHex: '#38e8ff', opacity: 0.68, viscosity: 0.45 },
-  ];
-  const viscosityPresetMap: Record<string, number> = { watery: 0.22, lubricant: 0.52, thick: 0.78, viscous: 0.92 };
+  const baseFluidProfiles = [...LAB_BASE_FLUID_PROFILES];
   function resolveFluidSpec(id: string): FluidProfileSpec {
-    const opt = baseFluidProfiles.find((o) => o.id === id) ?? baseFluidProfiles[0]!;
-    const viscosity = fluidViscosityOverride !== 'auto' ? (viscosityPresetMap[fluidViscosityOverride] ?? opt.viscosity) : opt.viscosity;
-    return {
-      id: opt.id,
-      colorHex: opt.colorHex,
-      opacity: opt.opacity,
-      viscosity,
-      ...(opt.id === 'synth-glow' ? { emissiveHex: opt.colorHex, emissiveStrength: 0.85, paletteSlot: 3 as const } : {}),
-    };
+    return resolveLabFluidSpec(id, fluidViscosityOverride);
   }
   let oralFluid = $state<import('../lib/rig3d/saliva').SalivaReading>();
   function spitOnce() {
