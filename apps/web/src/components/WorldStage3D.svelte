@@ -2262,8 +2262,10 @@
       stepAndRenderFrame(nowMs, xrFrame);
     };
     void vrSession.checkSupport();
-    Object.assign(((globalThis as { lifesim?: object }).lifesim ??= {}), {
-      get vr() {
+    const lifesimHost = ((globalThis as { lifesim?: Record<string, unknown> }).lifesim ??= {});
+    Object.defineProperty(lifesimHost, 'vr', {
+      configurable: true,
+      get() {
         return {
           supported: vrSession.supported,
           active: vrSession.active,
