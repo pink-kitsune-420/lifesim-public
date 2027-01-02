@@ -19,6 +19,7 @@ LifeSim is a modular, text-based life simulation with a TypeScript engine and a 
 ## Working on a change
 
 - Use a focused branch, test through normal entry points, and include a regression test for fixes. Keep the random-week replay green.
+- While working, run `npm run check` (the tests nearest to your change), with `-- --browser` when players see a difference. The whole suite is for merges, not for every step.
 - Review the staged diff and run `npm run public:check` and `npm run verify` before requesting a merge. Update the public guide or changelog when behavior changes.
 - Keep secrets, saves, private notes and workstation paths out of tracked files. Include license notices for third-party material.
 - Work inside the checkout. Use project dependencies and avoid global installs or `sudo`.

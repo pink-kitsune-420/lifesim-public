@@ -10,9 +10,21 @@ npm run dev
 
 The development game opens at `http://localhost:5178`. To build a mod or content pack, start with the [modding guide](docs/MODDING.md) and the examples in `templates/`.
 
-## Focused checks during development
+## Checks during development
 
-After installing Chromium, run the command for the behavior you changed. Each command runs the relevant unit tests, builds the web client, and exercises the desktop and phone browser flows.
+There are three sizes. Use the smallest one that answers your question.
+
+| When | Command | Takes about |
+| --- | --- | --- |
+| After every step | `npm run check` | 10 to 60 seconds |
+| Before a commit that changes what players see | `npm run check -- --browser` | 2 to 5 minutes |
+| Before asking for a merge | `npm run verify` | an hour; CI runs the same in parallel |
+
+`npm run check` looks at what you changed since the last commit (`--since main` for a whole branch). It checks types and formatting, and runs the unit tests nearest to the change: those that use the changed code most directly and mention the names on the changed lines. `--browser` adds the browser tests for the same part of the game, `--phone` runs those at phone size as well, `--minutes 10` gives them more time, and `--list` only shows what would run. A browser test that fails gets a second try by itself, since it may only have been slow.
+
+It is a quick look, not proof: tried on past commits, it chose about nine in ten of the unit tests that belonged to them, and seven in ten of the browser tests. The whole suite catches the rest. New browser tests need a place in `scripts/check/areas.mjs`; a unit test tells you if one is missing.
+
+To test one part of the game thoroughly after installing Chromium, there are also fixed sets:
 
 | Working on | Command |
 | --- | --- |

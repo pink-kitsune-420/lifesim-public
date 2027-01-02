@@ -6,6 +6,8 @@ saves/
 world-saves/
 # Contact sheets from npm run sheets:views.
 set-view-sheets/
+# What the type check of npm run check remembers.
+.svelte-check/
 # Working documents stay local wherever they are drafted. List public documents explicitly.
 *.[mM][dD]
 *.[mM][aA][rR][kK][dD][oO][wW][nN]

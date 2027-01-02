@@ -26,7 +26,9 @@ if (hasExplicitTarget) {
 }
 
 const excludeArgs = TIMING_FILES.flatMap((file) => ['--exclude', file]);
-const status1 = runVitest([...excludeArgs, ...extraArgs]);
+// With a worker for every core, the long scenarios run out of time though nothing is wrong with them.
+const roomy = extraArgs.some((arg) => arg.startsWith('--maxWorkers')) ? [] : ['--maxWorkers=75%'];
+const status1 = runVitest([...excludeArgs, ...roomy, ...extraArgs]);
 if (status1 !== 0) process.exit(status1);
 
 const status2 = runVitest(['--no-file-parallelism', '--maxWorkers=1', ...TIMING_FILES, ...extraArgs]);
