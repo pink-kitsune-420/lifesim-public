@@ -91,10 +91,14 @@ export class Forerunners {
       [solidGeo, mats.solidLocal, false],
       [solidGeo, mats.solidLocal, true],
       [solidGeo, mats.solid, false],
+      [solidGeo, mats.solid, true],
+      [solidGeo, mats.ground, false],
       [solidGeo, mats.leaf, false],
+      [solidGeo, mats.leaf, true],
       [glassGeo, mats.glass, false],
       [solidGeo, mats.glow, false],
       [smokeGeo, mats.smoke, false],
+      [smokeGeo, mats.smokeShade, true],
     ];
     for (const [geo, mat, castShadow] of entries) {
       const m = new THREE.Mesh(geo, mat);

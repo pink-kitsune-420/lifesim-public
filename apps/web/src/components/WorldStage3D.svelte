@@ -145,6 +145,7 @@
   import { getPrivacyMosaic, reducedMotionNow } from '../lib/display';
   import { PrivacyMosaic3D } from '../lib/world/privacy-mosaic-3d';
   import { Rain3D, Snow3D } from '../lib/world/rain';
+  import { atmosphereFogMood } from '../lib/world/skyline';
   import { CAMERA_HELP, CameraSense, saveCameraHelp, savedCameraHelp, type CameraHelp } from '../lib/world/camera-sense';
   import ModHudOverlay from './ModHudOverlay.svelte';
   import { applyPixelPostPassIfNeeded, clearOverlay2DSurface } from './stage/stage-render-loop';
@@ -2464,8 +2465,12 @@
       if (scene.fog instanceof THREE.Fog) {
         // Where there is no air there is no haze.
         const clear = !!worldCtrl.space;
-        scene.fog.far = outdoors && !clear ? 105 : 400;
-        scene.fog.near = outdoors && !clear ? 45 : 399;
+        const mood =
+          outdoors && !clear && session.game
+            ? atmosphereFogMood(daylightNow, minuteOfDay(session.game.world.time), weatherOver(session.game.world)?.id)
+            : null;
+        scene.fog.far = outdoors && !clear ? 105 * (mood?.farFactor ?? 1) : 400;
+        scene.fog.near = outdoors && !clear ? 45 * (mood?.nearFactor ?? 1) : 399;
         if (scene.background instanceof THREE.Color) {
           if (submerged > 0 && hemiLight && keyLight) {
             // Under the water it is what you look through that you see: blue, and darker the deeper you go.
@@ -2478,6 +2483,7 @@
             keyLight.intensity *= 1 - 0.45 * submerged * Math.min(1, -y / 14);
           }
           scene.fog.color.copy(scene.background);
+          if (mood && submerged <= 0) scene.fog.color.lerp(tmpColorA.set(mood.tintHex), mood.tintStrength);
         }
       }
       stations = zone.stations;
@@ -3073,7 +3079,7 @@
       const flown = [...(ride ? [ride] : []), ...worldCtrl.getOthersRides()].flatMap(({ spec, state: { x, y, z } }) =>
         spec.air && y !== undefined ? [{ x, y, z, floorY: worldCtrl!.getOpenWorld().groundAt(x, z), r: spec.d * 0.42 }] : [],
       );
-      below.update([...flown, player, ...secondary]);
+      below.update([...flown, player, ...secondary], daylightNow);
       if (below.mesh.parent !== scene) scene.add(below.mesh);
       if (worldMats && looseThings.update(worldCtrl.getLooseThings(), worldMats, hasLand)) styleDirty = true;
       if (looseThings.group.parent !== scene) scene.add(looseThings.group);

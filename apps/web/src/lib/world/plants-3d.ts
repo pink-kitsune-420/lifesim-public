@@ -357,7 +357,8 @@ export function leafShader(shader: Shader, uniforms: LeafUniforms): void {
     #endif
     mvPosition = modelMatrix * mvPosition;
     float leafGust = gustAt(mvPosition.xyz);
-    mvPosition.xz += vec2(0.9, 0.35) * leafGust * give;
+    float ripple = sin(uWind.x * 2.1 + mvPosition.x * 1.9 + mvPosition.z * 1.4) * uWind.y * 0.045;
+    mvPosition.xz += vec2(0.9, 0.35) * (leafGust + ripple) * give;
     mvPosition.y -= abs(leafGust) * give * 0.25;
     mvPosition = viewMatrix * mvPosition;
     gl_Position = projectionMatrix * mvPosition;`,

@@ -41,11 +41,11 @@ export const windowLightOver = (world: World): WindowLight =>
 
 /** The lamp in the room of a house you walked into: brighter the darker it is out, a candle's worth with the power gone. */
 export function roomLampOver(world: World, room: { placeId?: string }, daylight01: number): { level: number; colour: string } {
-  const dark = Math.max(0, Math.min(1, (0.75 - daylight01) / 0.45));
+  const dark = Math.max(0.18, Math.min(1, (0.8 - daylight01) / 0.45));
   const flame = ageOrderOf(ageIdOf(world)) < ageOrderOf('electric');
   const works = !room.placeId || lightsWork(world, room.placeId);
-  if (flame) return { level: dark * 0.75, colour: FLAME.colour };
-  return works ? { level: dark, colour: '#ffe2b8' } : { level: dark * 0.3, colour: FLAME.colour };
+  if (flame) return { level: dark * 0.82, colour: FLAME.colour };
+  return works ? { level: dark, colour: '#ffe4bc' } : { level: dark * 0.36, colour: FLAME.colour };
 }
 
 /** A pane's own number: from where it is in its building, so that the plain and the detailed building agree. */

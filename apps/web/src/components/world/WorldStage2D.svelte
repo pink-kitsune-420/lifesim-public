@@ -2292,7 +2292,7 @@
               y: activeRide.state.y ?? me.y,
               z: activeRide.state.z,
               w: activeRide.spec.w + 0.3,
-              h: activeRide.spec.h,
+              h: activeRide.spec.d > 3 ? 1.85 : 1.55,
               d: activeRide.spec.d + 0.3,
             },
             proj,

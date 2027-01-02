@@ -17,7 +17,16 @@ export { fallAngle, FALL_S, justFell, tipped } from './tipping';
 
 const FRESH = '#e2c08f';
 const OLD_CUT = '#a89878';
-const BARKS: Record<string, string> = { oak: '#64482f', birch: '#e3dfd4', pine: '#5d4331', 'dead-tree': '#7d7468' };
+const BARKS: Record<string, string> = {
+  oak: '#64482f',
+  birch: '#e3dfd4',
+  pine: '#5d4331',
+  'dead-tree': '#7d7468',
+  palm: '#85684b',
+  cypress: '#5f4733',
+  willow: '#6a533b',
+  'dome-flora': '#4f6478',
+};
 const barkOf = (kind: string) => BARKS[kind] ?? '#6e4c34';
 const scaled = (parts: readonly PropPart[], k: number): PropPart[] =>
   parts.map((p) => ({

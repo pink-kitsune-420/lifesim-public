@@ -250,6 +250,105 @@ export function deadTree(rnd: Rnd): PropPart[] {
   return out;
 }
 
+export type TreeSpeciesKind = 'tree' | 'oak' | 'birch' | 'pine' | 'dead-tree' | 'palm' | 'cypress' | 'willow' | 'dome-flora';
+
+/** Coastal/arid palm: lean segmented trunk with radiating frond blades. */
+export function palmTree(rnd: Rnd, leaf = '#5a944a'): PropPart[] {
+  const bark = shade('#85684b', rnd() * 0.14 - 0.07);
+  const tone = shade(leaf, rnd() * 0.14 - 0.07);
+  const leanX = (rnd() - 0.5) * 0.65;
+  const leanZ = (rnd() - 0.5) * 0.45;
+  const h = 3.8 + rnd() * 1.4;
+  const seg = h / 4;
+  const out: PropPart[] = [];
+  let cx = 0;
+  let cy = 0;
+  let cz = 0;
+  for (let i = 0; i < 4; i++) {
+    const t = (i + 1) / 4;
+    const dx = (leanX * t) / 2;
+    const dz = (leanZ * t) / 2;
+    out.push(limb(cx, cy, cz, dx, seg, dz, 0.28 - i * 0.035, shade(bark, i % 2 ? 0.06 : -0.05), 0.88));
+    cx += dx;
+    cy += seg;
+    cz += dz;
+  }
+  out.push(blades(cx, cz, 2.3 + rnd() * 0.4, 0.72, tone, shade(tone, 0.16), 5, whole(rnd), true));
+  out.push(leaves(cx, cy - 0.25, cz, 1.35, 0.65, shade(tone, -0.06), whole(rnd), 'broad'));
+  return out;
+}
+
+/** Narrow tall columnar evergreen for Mediterranean, hillside, and medieval streets. */
+export function cypressTree(rnd: Rnd, leaf = '#356045'): PropPart[] {
+  const bark = shade('#5f4733', rnd() * 0.1 - 0.05);
+  const tone = shade(leaf, rnd() * 0.12 - 0.06);
+  const h = 3.6 + rnd() * 1.3;
+  return [
+    cyl(0, 0, 0, 0.26, 0.9, bark, 0.82),
+    leaves(0, 0.72, 0, 0.92, h * 0.42, shade(tone, -0.08), whole(rnd), 'needle'),
+    leaves(0, 0.72 + h * 0.28, 0, 0.76, h * 0.4, tone, whole(rnd), 'needle'),
+    leaves(0, 0.72 + h * 0.56, 0, 0.52, h * 0.34, shade(tone, 0.1), whole(rnd), 'needle'),
+  ];
+}
+
+/** Wide arched willow with softly drooping foliage skirts for riverbanks and old parks. */
+export function willowTree(rnd: Rnd, leaf = '#6c9c57'): PropPart[] {
+  const bark = shade('#6a533b', rnd() * 0.12 - 0.06);
+  const tone = shade(leaf, rnd() * 0.14 - 0.07);
+  const h = 2.1 + rnd() * 0.4;
+  const r = 1.6 + rnd() * 0.4;
+  const turn = rnd() * 6;
+  const out = [cyl(0, 0, 0, 0.44, h, bark, 0.76)];
+  ring(
+    out,
+    rnd,
+    { n: 5, from: h - 0.25, up: 0.45, reach: r * 0.72, size: r * 0.72, tall: 1.15, turn, thick: 0.14 },
+    bark,
+    shade(tone, -0.08),
+    'small',
+  );
+  out.push(leaves(0, h + 0.55, 0, r * 1.15, 0.9, shade(tone, 0.12), whole(rnd), 'small'));
+  return out;
+}
+
+/** Futuristic / solarpunk sculpted canopy in a sleek planter with subtle bioluminescent tip. */
+export function domeFloraTree(rnd: Rnd, leaf = '#4cc4a4', accent = '#82f0d8'): PropPart[] {
+  const metal = '#cbd5e1';
+  const tone = shade(leaf, rnd() * 0.14 - 0.07);
+  const h = 2.3 + rnd() * 0.8;
+  return [
+    cyl(0, 0, 0, 0.76, 0.32, metal, 0.9),
+    cyl(0, 0.3, 0, 0.24, h, shade('#4f6478', 0.08), 0.72),
+    leaves(0, h + 0.15, 0, 1.45, 0.78, tone, whole(rnd), 'broad'),
+    leaves(0, h + 0.58, 0, 0.95, 0.5, accent, whole(rnd), 'small'),
+  ];
+}
+
+/** Deterministic era/biome tree species picker (zero unseeded RNG draws). */
+export function biomeTreeKind(kit: string, seed: number, slot: 'street' | 'park' | 'wild' | 'river' = 'street'): TreeSpeciesKind {
+  const id = kit.toLowerCase();
+  const h = Math.abs(Math.imul(seed ^ 0x9e3779b1, 2654435761)) >>> 0;
+  const pick = <T extends TreeSpeciesKind>(list: readonly T[]): T => list[h % list.length]!;
+  if (id.includes('sunreach') || id.includes('arid') || id.includes('desert') || id.includes('coast') || id.includes('beach')) {
+    return slot === 'river' ? pick(['palm', 'willow']) : pick(['palm', 'palm', 'cypress', 'tree']);
+  }
+  if (id.includes('solarpunk') || id.includes('scifi') || id.includes('orbital') || id.includes('space') || id.includes('arcane')) {
+    return slot === 'park' ? pick(['dome-flora', 'birch', 'cypress']) : pick(['dome-flora', 'dome-flora', 'cypress']);
+  }
+  if (id.includes('ruined')) {
+    return slot === 'wild' ? pick(['dead-tree', 'pine', 'oak']) : pick(['dead-tree', 'pine']);
+  }
+  if (id.includes('medieval') || id.includes('primitive')) {
+    if (slot === 'river') return pick(['willow', 'oak', 'birch']);
+    if (slot === 'wild') return pick(['oak', 'pine', 'cypress']);
+    return pick(['oak', 'cypress', 'willow', 'pine']);
+  }
+  // Modern / industrial / steampunk default mix
+  if (slot === 'river') return pick(['willow', 'birch', 'tree']);
+  if (slot === 'park') return pick(['oak', 'birch', 'cypress', 'tree']);
+  return pick(['tree', 'birch', 'cypress', 'oak']);
+}
+
 export function bush(rnd: Rnd, w: number, leaf = LEAF): PropPart[] {
   const tone = shade(leaf, rnd() * 0.18 - 0.09);
   const out: PropPart[] = [];

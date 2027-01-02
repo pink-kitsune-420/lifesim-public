@@ -45,7 +45,7 @@ export const LAMP_SHINE = /* glsl */ `
       if ( lampFar > ${(SHINE * SHINE).toFixed(1)} ) continue;
       lampFar = sqrt( lampFar );
       float lampNear = max( 0.0, 1.0 - lampFar / ${SHINE.toFixed(1)} );
-      lampSum += uLampAt[ i ].w * lampNear * lampNear * max( 0.0, dot( normal, toLamp / lampFar ) * 0.62 + 0.38 );
+      lampSum += uLampAt[ i ].w * lampNear * lampNear * (0.42 + 0.58 * max( 0.0, dot( normal, toLamp / lampFar ) ));
     }
     lampSum *= 1.0 - smoothstep( 0.8, 0.97, dot( normal, viewMatrix[ 1 ].xyz ) );
     outgoingLight += diffuseColor.rgb * uLampHue * lampSum;

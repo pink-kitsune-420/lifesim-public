@@ -15,7 +15,7 @@ export class ShadowsBelow {
     this.mesh.name = 'shadows-below';
   }
 
-  update(people: readonly { x: number; y: number; z: number; floorY?: number; r?: number }[]): void {
+  update(people: readonly { x: number; y: number; z: number; floorY?: number; r?: number }[], daylight01 = 1): void {
     let n = 0;
     for (const p of people) {
       if (p.floorY === undefined || p.y - p.floorY < 0.05 || n >= 16) continue;
@@ -26,6 +26,7 @@ export class ShadowsBelow {
     if (this.mesh.count || n) this.mesh.instanceMatrix.needsUpdate = true;
     this.mesh.count = n;
     this.mesh.visible = n > 0;
+    (this.mesh.material as THREE.MeshBasicMaterial).opacity = 0.16 + 0.18 * Math.max(0, Math.min(1, daylight01));
   }
 
   dispose(): void {

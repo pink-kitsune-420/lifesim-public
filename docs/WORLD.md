@@ -402,6 +402,14 @@ moon everything weighs less, so you can drag a full wardrobe. You can choose for
 
 In the 3D view, **Camera & Display → VR (Experimental)** exposes WebXR headset support with teleport arc + smooth walk, snap/smooth turning, dynamic comfort vignette, seated/standing height calibration, a minimal wrist/floating HUD, two-hand grabbing/throwing/furniture pushing wired into Step 4 physics, and an automatic 72+ Hz stereo performance preset. Preferences live in **Settings → Display → VR**. See [docs/VR.md](VR.md) for the module map, tuning guide, emulator tests, and real-hardware QA checklist.
 
+### Camera presets, Photo Mode, atmosphere & streaming
+
+- **Shared camera rig (`apps/web/src/lib/camera/camera-rig.ts`):** Gameplay 3D presets (including **Over-Shoulder**), Photo Mode framing, and Scene Studio director shots share one preset and spherical orbit module.
+- **HUD-less Photo Mode (`P` / Camera Menu → Photo Mode):** Hides gameplay HUD overlays in 3D and 2D views with distance/zoom and tilt sliders plus one-click **Capture PNG**. Press `Esc` or **Exit** to return.
+- **Smoother cutaways & 2D Side clearance:** Exponentially damped fades replace abrupt stepping, and foreground houses or tall props strictly in front of the player or active vehicle fade out cleanly in 2D Side and VN street backdrops.
+- **Era/biome foliage, weather & lighting:** Streets and parks now draw distinct palms, cypresses, willows, and futuristic domed flora alongside oaks, pines, birches, and street trees; gentle wind ripples, stronger rain ripples, dawn/dusk/weather fog moods, warmer sunset sunlight, and softer night contact shadows enrich every world without extra render passes.
+- **Smoother street loading:** Nearby chunks load closest-first within a per-frame time budget while `Forerunners.warmWorld` pre-warms shadow-casting solid, ground, double-sided foliage, and smoke depth shaders to prevent mid-walk hitches.
+
 **Settings → World** has **Arrange rooms** (in your own places, or anywhere) and **Moving furniture by hand** (like real life, easy, or off).
 
 ## Things to do outdoors
