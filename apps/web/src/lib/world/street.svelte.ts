@@ -555,8 +555,7 @@ export class StreetState {
     if (tumbling.ripe && !pushing.active) session.mutate(() => tumbling.settle());
     this.lookAtHold(ctrl);
     this.hands.update(ctrl);
-    const keys = this.holding ? ['f', 'escape'] : this.hands.keys;
-    if (keys.join() !== ui.handKeys.join()) ui.handKeys = keys;
+    this.claimKeys();
     const me = ctrl.getPlayer();
     const high = ctrl.flying ? Math.max(0, Math.round(me.y - ctrl.groundAt(me.x, me.z))) : 0;
     if (this.heightM !== high) this.heightM = high;
@@ -2096,6 +2095,11 @@ export class StreetState {
     const next = held && { ...held, ask: held.ask.map((a) => ({ ...a, tag: shortActorLabel(a.name, known(a.id)) })) };
     if (JSON.stringify(next) !== JSON.stringify(this.holding)) this.holding = next;
   }
+  /** Keys that are about what they hold just now, and not about menus. */
+  private claimKeys(): void {
+    const keys = this.holding ? ['f', 'escape'] : this.hands.keys;
+    if (keys.join() !== ui.handKeys.join()) ui.handKeys = keys;
+  }
   private grabPiece(): void {
     const { ctrl } = this;
     if (!ctrl) return;
@@ -2104,6 +2108,8 @@ export class StreetState {
     this.notice = ctrl.grabPiece() ? null : 'It’s out of reach.';
     this.heldAt = 0;
     this.lookAtHold(ctrl);
+    // At once, for the next key may come before the next picture.
+    this.claimKeys();
   }
   letGoPiece(): void {
     const pushing = this.ctrl?.getPushing();
@@ -2143,7 +2149,9 @@ export class StreetState {
 
   private pressHands(e: KeyboardEvent, k: string): boolean {
     if (!this.ctrl || this.tense || this.holding || this.magic || this.angling.view) return false;
-    return this.hands.press(e, k, this.reach.find((i) => i.kind === 'item')?.target);
+    const was = this.hands.press(e, k, this.reach.find((i) => i.kind === 'item')?.target);
+    if (was) this.claimKeys();
+    return was;
   }
 
   /** Hands on a cart or a car, or something hitched up behind one's own. */
