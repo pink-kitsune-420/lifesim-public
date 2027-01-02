@@ -98,8 +98,9 @@ export const without = <P extends PropPart>(parts: readonly P[], gone: readonly 
 
 interface Furnished {
   parts: PropPart[];
-  standing?: readonly { key: string; roomId: string; small?: readonly Small[] }[];
+  standing?: readonly { key: string; roomId: string; small?: readonly Small[]; out?: number }[];
   throwPillows?: readonly { at?: { room: string; key?: string } }[];
+  lifted?: readonly { roomId: string; piece?: { key: string }; parts: PropPart[] }[];
   surfaces?: readonly { fixed: readonly object[] }[];
 }
 type Drawn = Pick<PropPart, 'bit' | 'of'>;
@@ -115,10 +116,14 @@ export function cleared<T extends Furnished>(made: T, gone: Bits | undefined): T
     ...(made.standing
       ? {
           standing: made.standing.map((p) =>
-            p.small?.length && gone[p.roomId]?.[p.key] ? { ...p, small: p.small.filter((s) => !has(p.roomId, p.key, s.bit)) } : p,
+            p.small?.length && gone[p.roomId]?.[p.key]
+              ? { ...p, small: p.small.filter((s) => !has(p.roomId, p.key, s.bit)), out: gone[p.roomId]![p.key]!.length }
+              : p,
           ),
         }
       : {}),
+    // In somebody's hands or fallen over: drawn by itself, and without them too.
+    ...(made.lifted ? { lifted: made.lifted.map((p) => ({ ...p, parts: [...without(p.parts, gone[p.roomId]?.[p.piece?.key ?? ''])] })) } : {}),
     ...(made.throwPillows ? { throwPillows: made.throwPillows.filter((t) => !has(t.at?.room, t.at?.key, CUSHION)) } : {}),
   };
 }

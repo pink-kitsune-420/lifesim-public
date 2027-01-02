@@ -41,6 +41,7 @@ import {
   type BuiltIn,
 } from './arranged-room';
 import { boundsOf, rotated, splitTurn } from './facing';
+import { fallenSolids } from './fallen-pieces';
 import {
   flat,
   lonely,
@@ -3240,7 +3241,9 @@ export function buildModularInterior(
       const solid = !isWallMount && sp.shape !== 'chair' && sp.shape !== 'stool' && !flat(sp.shape);
       const stands = note(sp.shape, { ...at, y: up }, topH, solid);
       pieceOf.set(stands, piece);
-      stands.small = smallOf(hasThrowPillow ? madeOf(sp.shape, sw, sd, true) : raw);
+      const whole = hasThrowPillow ? madeOf(sp.shape, sw, sd, true) : raw;
+      stands.small = smallOf(whole);
+      stands.made = () => whole;
       if (hasThrowPillow) {
         const inner = sw - 0.36;
         const lpx = sp.shape === 'sofa' ? -inner / 2 + 0.18 : -inner / 2 + 0.16;
@@ -3649,6 +3652,7 @@ export function buildModularInterior(
           const raw = shape === 'rug' ? rugParts(p.w, p.d, rugHex) : thing?.drawn ? [] : madeOf(shape, p.w, p.d, true);
           const it = thing?.drawn ? standOwn(thing.drawn, p, world) : standProp(plainShape(shape), raw, p, world);
           held.push({ ...it, h: it.h || h, roomId: rm.id, floorY: groundY + yOff });
+          solids.push(...fallenSolids(it, groundY + yOff));
         } else if (thing?.drawn) putOwn(thing.drawn, at);
         else if (shape === 'rug') spread(at.x, at.z, p.w, p.d, { ...at, ...(thing ? { own: thing.id } : {}) });
         else {

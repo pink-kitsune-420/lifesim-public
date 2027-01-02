@@ -1971,8 +1971,8 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
       id: 'shove:piece',
       kind: 'shove',
       label: piece.label,
-      detail: 'To drag, lift or turn it',
-      verb: 'Take hold',
+      detail: piece.fallen ? 'It has fallen over' : 'To drag, lift or turn it',
+      verb: piece.fallen ? 'Stand it up' : 'Take hold',
       x: piece.x,
       z: piece.z,
       blocked: null,
@@ -2225,7 +2225,8 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
       }
     }
   }
-  const rank = (i: Interactable) => (everything ? order[i.kind] : (walking[i.kind] ?? 0)) + far(i);
+  // What has fallen over comes before whatever fell out of it.
+  const rank = (i: Interactable) => (everything ? order[i.kind] : (walking[i.kind] ?? 0)) + far(i) - (i.target === 'piece' && piece?.fallen ? 2 : 0);
   const inWalkableHouse = outdoors ? ctrl.getOpenWorld().houseAt(me.x, me.z, me.y) : null;
   const outdoorOnlyKinds = new Set<Interactable['kind']>([
     'gas-valve',

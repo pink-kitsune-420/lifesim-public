@@ -129,7 +129,7 @@ const inside = (b: FloorBody, x: number, z: number): boolean => {
 
 export class FloorPhysics {
   private readonly bodies: FloorBody[];
-  private readonly byId: ReadonlyMap<string, FloorBody>;
+  private readonly byId: Map<string, FloorBody>;
   /** Pairs that stood in each other from the start: a chair under a table. They meet once they have been apart. */
   private readonly nested = new Set<string>();
   private left = 0;
@@ -178,6 +178,13 @@ export class FloorPhysics {
     b.spin += Math.max(-2, Math.min(2, (b.mass * v * arm(b, at.x, at.z, n.x, n.z) * 0.5) / turnsBy(b)));
   }
 
+  /** It is no longer something that slides about here. */
+  remove(id: string): void {
+    const b = this.byId.get(id);
+    if (!b) return;
+    this.byId.delete(id);
+    this.bodies.splice(this.bodies.indexOf(b), 1);
+  }
   /** Something that moves by itself, such as a person, is somewhere else now. */
   place(id: string, x: number, z: number): void {
     const b = this.byId.get(id);

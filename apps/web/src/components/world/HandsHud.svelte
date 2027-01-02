@@ -128,11 +128,10 @@
     padding: 0.5rem 0.75rem;
     border: 1px solid var(--glass-border-accent);
     border-radius: var(--r-md);
-    background: var(--glass-bg-strong);
-    backdrop-filter: var(--glass-blur);
+    background: var(--glass-bg-live);
     color: var(--paper);
     font-size: 0.82rem;
-    box-shadow: var(--glass-shadow);
+    box-shadow: var(--glass-live-shadow);
   }
   small {
     display: block;
@@ -194,7 +193,6 @@
     background: transparent;
     border-color: transparent;
     box-shadow: none;
-    backdrop-filter: none;
   }
   .aiming small {
     color: #fff;

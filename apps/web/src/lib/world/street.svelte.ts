@@ -1524,6 +1524,7 @@ export class StreetState {
     const k = e.key.toLowerCase();
     if (k === 'x') this.square(null);
     if (k === 'q' || k === 'r') this.turnPiece(0);
+    if (k === 'z') this.throwPiece();
     this.hands.release(k);
   }
   /** The window has lost the keyboard: nothing is held any more. */
@@ -2105,6 +2106,10 @@ export class StreetState {
     if (!ctrl) return;
     // That takes both hands.
     if (this.hands.now) this.hands.stow();
+    if (ctrl.pieceInReach()?.fallen) {
+      this.notice = ctrl.standUpPiece();
+      return;
+    }
     this.notice = ctrl.grabPiece() ? null : 'It’s out of reach.';
     this.heldAt = 0;
     this.lookAtHold(ctrl);
@@ -2124,6 +2129,23 @@ export class StreetState {
     this.notice = this.ctrl.liftPiece();
     this.heldAt = 0;
   }
+  /** Away from them and over, or up and away when they carry it: held down, the throw gets harder. */
+  pushOverPiece(): void {
+    this.notice = this.ctrl?.pushOverPiece() ?? null;
+    this.heldAt = 0;
+  }
+  windUpPiece(): void {
+    this.notice = this.ctrl?.windUpPiece() ?? null;
+    this.heldAt = 0;
+  }
+  throwPiece(): void {
+    if (this.ctrl?.getPushing().aiming) this.ctrl.throwPiece();
+    this.heldAt = 0;
+  }
+  calmPiece(): void {
+    this.ctrl?.getPushing().calmDown();
+    this.heldAt = 0;
+  }
   turnPiece(way: -1 | 0 | 1): void {
     const pushing = this.ctrl?.getPushing();
     if (pushing) pushing.turning = way;
@@ -2132,16 +2154,18 @@ export class StreetState {
     this.notice = this.ctrl?.askToHelp(id) ? null : 'There is no room for them to take hold of it.';
     this.heldAt = 0;
   }
-  /** G takes hold and lets go. While they hold something: F lifts it, Q and R turn it. */
+  /** G takes hold and lets go. While they hold something: F lifts it, Q and R turn it, Z pushes it over or throws it. */
   private pressHold(e: KeyboardEvent, k: string): boolean {
     if (!this.ctrl || this.tense) return false;
     const held = !!this.ctrl.getPushing().hold;
     if (!held && (k !== 'g' || !this.reach.some((i) => i.id === 'shove:piece'))) return false;
-    if (!['g', 'e', 'f', 'q', 'r', 'escape'].includes(k)) return false;
+    if (!['g', 'e', 'f', 'q', 'r', 'z', 'escape'].includes(k)) return false;
     e.preventDefault();
     if (k === 'q' || k === 'r') this.turnPiece(k === 'q' ? 1 : -1);
     else if (e.repeat) return true;
     else if (k === 'f') this.liftPiece();
+    else if (k === 'z') this.ctrl.getPushing().hold?.lift === 'all' ? this.windUpPiece() : this.pushOverPiece();
+    else if (k === 'escape' && this.ctrl.getPushing().aiming) this.calmPiece();
     else if (held) this.letGoPiece();
     else this.grabPiece();
     return true;

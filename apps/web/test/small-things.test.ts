@@ -261,5 +261,12 @@ describe('in buildings one walks into', () => {
         expect(now.standing!.find((q) => q.key === p.key && q.roomId === p.roomId)!.small).toHaveLength(p.small!.length - 1);
       }
       expect(cleared(made, goneNow(g.world, 'nowhere'))).toBe(made);
+      // Lifted or fallen over, a piece is drawn by itself: what has gone from it is gone there too.
+      const { p, s } = all[0]!;
+      const mine = made.parts.filter((q) => q.of?.room === p.roomId && q.of.key === p.key);
+      const bits = { [p.roomId]: { [p.key]: [s.bit] } };
+      const drawnAlone = cleared({ parts: [], lifted: [{ roomId: p.roomId, piece: { key: p.key }, parts: mine }] }, bits).lifted![0]!.parts;
+      expect(drawnAlone.some((q) => q.bit === s.bit)).toBe(false);
+      expect(mine.length - drawnAlone.length).toBe(mine.filter((q) => q.bit === s.bit).length);
     });
 });

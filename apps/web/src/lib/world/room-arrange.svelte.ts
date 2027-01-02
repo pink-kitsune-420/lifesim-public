@@ -7,6 +7,8 @@ import {
   furnitureDefOf,
   groundPiles,
   keepable,
+  takesFloor,
+  uprightOf,
   ownedDesigns,
   roomTemplate,
   worldKitOf,
@@ -25,6 +27,7 @@ import {
 } from '@lifesim/bundled';
 import type { World } from '@lifesim/engine';
 import { session } from '../session.svelte';
+import { standsAt } from './fallen-pieces';
 import { plainPiece, setDraft, type PileOn, type Pose, type RoomDraft, type StandingPiece } from './arranged-room';
 import {
   atHeight,
@@ -110,7 +113,8 @@ export class RoomArrangeState {
     return this.pieces.find((p) => p.key === this.selected) ?? null;
   }
   get changed(): boolean {
-    return this.undos > 0;
+    // What had fallen over was stood up at the start, and that counts too.
+    return this.undos > 0 || this.first.some((p) => p.fallen);
   }
   get away(): readonly StandingPiece[] {
     return this.pieces.filter((p) => p.hidden);
@@ -157,9 +161,13 @@ export class RoomArrangeState {
     const no = this.whyNot();
     const { game } = session;
     // Whatever was being pushed stands where it is now.
-    if (!no && this.ctrl?.getPushing().active) {
-      session.mutate(() => this.ctrl!.getPushing().settle());
-      this.ctrl.syncFromGame(false);
+    const { ctrl } = this;
+    if (!no && (ctrl?.getPushing().active || ctrl?.getTumbling().active)) {
+      session.mutate(() => {
+        ctrl.getPushing().settle();
+        ctrl.getTumbling().settle();
+      });
+      ctrl.syncFromGame(false);
     }
     const now = this.ctrl?.getRoomNow();
     if (no || !game || !now) return (this.notice = no);
@@ -170,7 +178,14 @@ export class RoomArrangeState {
     this.here = true;
     this.space = { w: now.w, d: now.d, inset: now.inset, doors: now.doors, built: now.built };
     this.arranged = !!roomLayout(game.world, now.place, now.room);
-    this.pieces = this.first = now.standing;
+    this.first = now.standing;
+    // What has fallen over stands again, where there is room for it.
+    this.pieces = now.standing.map((p) => {
+      if (!p.fallen) return p;
+      const { fallen: _, ...up } = p;
+      const at = standsAt(p, now, (q) => takesFloor(q) && q.h > 0.12) ?? uprightOf(p);
+      return { ...up, ...at };
+    });
     this.past = [];
     this.future = [];
     this.extra = new Map();

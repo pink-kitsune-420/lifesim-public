@@ -58,7 +58,11 @@ export function layDown(game: Game, item: Id, at: LaidDown | null, qty = 1, who:
 
 /** As fast as they can throw so many kilograms, in metres a second. Both hands from as much as one can hold out. */
 export function throwSpeed(game: Game, kg: number, who: Id = game.player.id): number {
-  const arm = forceOf(game, who, 'lift') * 0.5;
+  return throwSpeedWith(forceOf(game, who, 'lift'), kg);
+}
+/** The same for so many newtons, when several throw together. */
+export function throwSpeedWith(lift: number, kg: number): number {
+  const arm = lift * 0.5;
   // The arm itself has to be swung as well, and the last metre of it is what counts.
   return Math.min(20, Math.sqrt((2 * arm * 0.9) / (Math.max(0, kg) + 0.8)));
 }

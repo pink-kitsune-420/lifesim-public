@@ -146,6 +146,43 @@ export function inFront(things: readonly LooseThing[], me: Holder): LooseThing |
   return best?.t ?? null;
 }
 
+/** What is under a spot, no higher than `from`: a table, or the floor. */
+export const topUnder = (around: Around, x: number, z: number, from: number, floor: number): number =>
+  around.surfaces.reduce((y, s) => (s.y <= from && s.y > y && over(s, x, z) ? s.y : y), floor);
+/** How hard it is thrown after winding up for so many seconds: from a gentle toss to all they have. */
+export const powerOf = (wound: number): number => LEAST_POWER + (1 - LEAST_POWER) * clamp((wound - 0.2) / WIND_UP_S, 0, 1);
+/** Which way that goes: a little upward, and less so the harder it is. */
+export function flungAt(yawRad: number, speed: number, power: number): V3 {
+  const up = 0.55 - 0.38 * power;
+  return { x: Math.sin(yawRad) * Math.cos(up) * speed, y: Math.sin(up) * speed, z: Math.cos(yawRad) * Math.cos(up) * speed };
+}
+/** The way something flies from a spot, ending where it lands. `tall` is how far down it reaches, twice. */
+export function flight(
+  from: V3,
+  v: V3,
+  pull: number,
+  tall: number,
+  under: (x: number, z: number, from: number) => number,
+  blocked?: HandsEnv['blocked'],
+): V3[] {
+  const p = { ...from };
+  const go = { ...v };
+  const out = [{ ...p }];
+  for (let i = 0; i < 240; i++) {
+    const before = p.y - tall / 2;
+    go.y -= pull / 60;
+    for (const a of ['x', 'y', 'z'] as const) p[a] += go[a] / 60;
+    if (blocked?.(p.x, p.y, p.z)) break;
+    const floor = under(p.x, p.z, Math.max(before, p.y) + 0.02);
+    if (p.y - tall / 2 <= floor) {
+      out.push({ x: p.x, y: floor + 0.01, z: p.z });
+      break;
+    }
+    if (i % 4 === 3) out.push({ ...p });
+  }
+  return out;
+}
+
 /** What is in the hands has this id among the loose things. */
 export const IN_HAND = 'in-hand';
 
@@ -320,7 +357,7 @@ export class Hands {
   private under(x: number, z: number, from = Infinity): number {
     const around = this.env!.around();
     const floor = around.room ? around.room.mid.y : around.ground(x, z);
-    return around.surfaces.reduce((y, s) => (s.y <= from && s.y > y && over(s, x, z) ? s.y : y), Math.max(floor, this.me && !around.room ? Math.min(this.me.y, floor + 0.35) : floor)); // prettier-ignore
+    return topUnder(around, x, z, from, Math.max(floor, this.me && !around.room ? Math.min(this.me.y, floor + 0.35) : floor));
   }
 
   // -------------------------------------------------------------------------------------------------- taking and leaving
@@ -470,7 +507,7 @@ export class Hands {
   // ---------------------------------------------------------------------------------------------------- throwing
 
   private get power(): number {
-    return this.wind === null ? 0 : LEAST_POWER + (1 - LEAST_POWER) * clamp((this.wind - 0.2) / WIND_UP_S, 0, 1);
+    return this.wind === null ? 0 : powerOf(this.wind);
   }
   windUp(): void {
     if (this.held && !this.held.pile && this.me && this.wind === null) this.wind = 0;
@@ -487,33 +524,15 @@ export class Hands {
   }
   private speedOf(): V3 {
     const { held, me } = this;
-    const speed = throwSpeed(this.game, held!.kg) * this.power;
-    // A little upward, and less so the harder it goes.
-    const up = 0.55 - 0.38 * this.power;
-    return { x: Math.sin(me!.yawRad) * Math.cos(up) * speed, y: Math.sin(up) * speed, z: Math.cos(me!.yawRad) * Math.cos(up) * speed };
+    return flungAt(me!.yawRad, throwSpeed(this.game, held!.kg) * this.power, this.power);
   }
   /** The way it would fly now, ending where it lands. */
   line(): V3[] | null {
     const { held, me, env } = this;
     if (this.wind === null || !held || !me || !env) return null;
-    const v = this.speedOf();
-    const pull = 9.81 * gravityAt(this.game);
     const p = this.leaves(held, me, env);
     p.y += held.h / 2;
-    const out = [{ ...p }];
-    for (let i = 0; i < 240; i++) {
-      const before = p.y - held.h / 2;
-      v.y -= pull / 60;
-      for (const a of ['x', 'y', 'z'] as const) p[a] += v[a] / 60;
-      if (env.blocked?.(p.x, p.y, p.z)) break;
-      const floor = this.under(p.x, p.z, Math.max(before, p.y) + 0.02);
-      if (p.y - held.h / 2 <= floor) {
-        out.push({ x: p.x, y: floor + 0.01, z: p.z });
-        break;
-      }
-      if (i % 4 === 3) out.push({ ...p });
-    }
-    return out;
+    return flight(p, this.speedOf(), 9.81 * gravityAt(this.game), held.h, (x, z, from) => this.under(x, z, from), env.blocked);
   }
   /** Throw it, as hard as they have wound up. Changes the game. */
   throwIt(): void {

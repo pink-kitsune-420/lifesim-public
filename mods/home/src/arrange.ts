@@ -3,6 +3,7 @@
 
 import { money, type Game, type Id, type ModApi } from '@lifesim/engine';
 import {
+  cleanFallen,
   cleanTilt,
   changeLayouts,
   containerItemCount,
@@ -19,12 +20,18 @@ import {
   readFurnitureDesign,
   roomFurniture,
   roomLayout,
+  roomLayouts,
   roomsOfPlace,
   sandboxRulesOf,
   vehicleCargoSummary,
+  roomToStand,
+  takesFloor,
+  uprightOf,
+  type FallenPiece,
   type FurnitureDesign,
   type MovedPile,
   type RoomArrangement,
+  type RoomPiece,
 } from '@lifesim/mod-core-life';
 import { canFurnishPlace, DESIGN_COST, furnitureAt, MAX_DESIGNS, type FurnitureDef } from './placed';
 
@@ -40,6 +47,10 @@ export interface RoomPieceMove {
   x: number;
   z: number;
   turn: number;
+  /** Off the floor, or on it again: only when that has changed. */
+  y?: number;
+  /** It fell over, or landed on something. Without this it stands. */
+  fallen?: FallenPiece;
 }
 
 /** Why somebody can't arrange a room here, or null when they can. */
@@ -223,7 +234,7 @@ export function arrangeRoom(
   return { ok: true, message: `${room.name} is arranged.${bill.total > 0 ? ` You paid ${money(bill.total)}.` : ''}` };
 }
 
-/** Things that were pushed have come to rest. `whole`: the room as it stood, where nobody had arranged it before. */
+/** Things that were pushed have come to rest. `whole`: the room as it stood before, at the size it has here. */
 export function settlePushed(
   game: Game,
   who: Id,
@@ -234,7 +245,9 @@ export function settlePushed(
   piles: readonly MovedPile[] = [],
 ): boolean {
   if (!moves.length || pushingRule(game, who, placeId) === 'off') return false;
-  if (!roomLayout(game.world, placeId, roomId)) {
+  // Spots count from the room as it is seen now. One that was arranged at another size is written down anew first.
+  const saved = roomLayout(game.world, placeId, roomId);
+  if (!saved || Math.abs(saved.w - whole.w) > 0.02 || Math.abs(saved.d - whole.d) > 0.02) {
     const { arrangement } = readArrangement(whole);
     if (!arrangement) return false;
     game.emit('home.arrange', { place: placeId, room: roomId, layout: arrangement });
@@ -243,7 +256,55 @@ export function settlePushed(
   return true;
 }
 
+const movedTo = (p: RoomPiece, { x, z, turn, y, fallen: lies }: RoomPieceMove): RoomPiece => {
+  const { fallen: _, ...stood } = p;
+  const fallen = cleanFallen(lies);
+  const next = { ...stood, x, z, turn, ...(fallen ? { fallen } : {}) };
+  if (y === undefined) return next;
+  if (y > 0) return { ...next, y };
+  delete next.y;
+  return next;
+};
+
+/** Everything in a place that has fallen over. */
+export const fallenIn = (game: Game, placeId: Id): { room: string; piece: RoomPiece; label: string }[] =>
+  Object.entries(roomLayouts(game.world)[placeId] ?? {}).flatMap(([room, r]) =>
+    r.pieces.flatMap((piece) => {
+      if (!piece.fallen || piece.hidden) return [];
+      const plain = piece.of.charAt(0).toUpperCase() + piece.of.slice(1).replace(/-/g, ' ');
+      const name = piece.own ? furnitureDefOf<FurnitureDef>(game, piece.of)?.name : undefined;
+      return [{ room, piece, label: piece.own ? furnitureLabel(game, piece.of, name ?? plain) : plain }];
+    }),
+  );
+/** Put a fallen piece up again, where there is room for it. False when nothing lies there. */
+export function standUp(game: Game, placeId: Id, roomId: string, key: string): boolean {
+  const room = roomLayout(game.world, placeId, roomId);
+  const p = room?.pieces.find((q) => q.key === key);
+  if (!room || !p?.fallen) return false;
+  const taken = room.pieces.filter((q) => q !== p && takesFloor(q));
+  const at = roomToStand(p, room, taken) ?? uprightOf(p);
+  game.emit('home.nudge', { place: placeId, room: roomId, moves: [{ key, ...at, ...((p.y ?? 0) > 0 ? { y: 0 } : {}) }] });
+  return true;
+}
+
 export function registerArranging(api: ModApi): void {
+  // In the views where one walks about they stand it up themselves, if they are strong enough. This always works, and takes its time.
+  api.action({
+    id: 'home.stand-up',
+    label: 'Stand up what fell over',
+    category: 'Home',
+    urgency: () => 0,
+    visible: (ctx) => !!ctx.actor.isPlayer && fallenIn(ctx.game, ctx.actor.location).length > 0,
+    available: (ctx) => whyNotArrange(ctx.game, ctx.actor.id, ctx.actor.location) ?? true,
+    variants: (ctx) => fallenIn(ctx.game, ctx.actor.location).map((f) => ({ key: `${f.room}|${f.piece.key}`, label: `Stand up: ${f.label}` })),
+    minutes: 5,
+    perform(ctx) {
+      const [room, key] = (ctx.variant?.key ?? '').split('|');
+      const it = fallenIn(ctx.game, ctx.actor.location).find((f) => f.room === room && f.piece.key === key);
+      if (!it || !standUp(ctx.game, ctx.actor.location, it.room, it.piece.key)) return;
+      ctx.game.narrate(`Bit by bit you get it up again: ${it.label.toLowerCase()}.`, 'info');
+    },
+  });
   api.worldOption({
     id: ARRANGE_WHERE,
     anytime: true,
@@ -316,7 +377,7 @@ export function registerArranging(api: ModApi): void {
         const room = rooms[d.room];
         if (!room) return;
         const to = new Map(d.moves.map((m) => [m.key, m]));
-        rooms[d.room] = { ...room, pieces: room.pieces.map((p) => (to.has(p.key) && !p.fixed ? { ...p, ...to.get(p.key)!, key: p.key } : p)) };
+        rooms[d.room] = { ...room, pieces: room.pieces.map((p) => (to.has(p.key) && !p.fixed ? movedTo(p, to.get(p.key)!) : p)) };
       });
       movePiles(world, d.piles);
     },

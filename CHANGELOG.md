@@ -7,8 +7,9 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 ## [Unreleased]
 
 - **Arrange your rooms.** Move, turn, copy and put away furniture in the world itself or on a floor plan, to the centimetre, with undo, in every view and on a phone. Press the name of the place to start. Rooms you don't touch stay as they were.
-- **Move furniture by hand.** Take hold of it (**G**), then drag it, turn it (**Q**, **R**) or lift it (**F**). Too heavy for you alone? Lift one end, or ask a friend to take the other. Walking into furniture only stops you; running into it knocks it aside. Weight, strength, what is stored inside, what it stands on, and a rug or a wet floor all count. Runs on a small physics engine of our own that costs nothing while everything stands still.
+- **Move furniture by hand.** Take hold of it (**G**), then drag it, turn it (**Q**, **R**) or lift it (**F**). Too heavy for you alone? Lift one end, or ask a friend to take the other. Walking into furniture only stops you; running into it knocks it aside, or over when it is light. Weight, strength, what is stored inside, what it stands on, and a rug or a wet floor all count. Runs on a small physics engine of our own that costs nothing while everything stands still.
 - **Things fall, roll and pile up.** What you put down drops out of your hand and lies as it fell: an apple rolls, a bottle ends up on its side. Walk into it and it is kicked along; bump a table and what stands on it may fall off. The same in every view, in your home and on the street, and it all still lies there after a reload. Nothing is worked out while nothing moves. Turn it off with **How things behave**.
+- **Furniture falls over, and can be thrown.** Take hold of a wardrobe and push it over (**Z**): its books and lamps come down with it, it lies there in every view and after a reload, and somebody has to stand it up again. A row of bookcases goes over like dominoes. Lift a chair and throw it, as far as your strength allows. Nobody is buried or hurt. **How things behave** sets what can tip over.
 - **Use your hands.** Take a thing in your hands (**Z**), set it down where you like (**F**), or throw it: hold the key longer for a harder throw, and a line shows where it lands. Or press on a thing with the mouse or a finger and it follows your hand; flick to throw. An empty hand pushes things away or knocks them over (**Shift + Z**). Your figure reaches, bends down and carries big things in both arms, in every view. Your strength counts. Somebody who is hit says so, and nobody gets hurt.
 - **The small things on furniture are real.** The mug on your table, the books in the bookcase, pillows, cushions, bottles behind the bar, goods in a shop, chess pieces: take one, push it over, throw it. It looks the way it did where it stood, and the furniture is drawn without it. In your own home it stays where you leave it. Elsewhere you put it back before you go, and the next morning everything is in its place again. In every world style.
 - Fixed things put down on a table in a building in town standing inside what was drawn there.
@@ -21,6 +22,9 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Things you put down stay separate, unless you put down a great many in one spot.
 - Fixed things put down in a walk-in home lying under the floor, where nobody could see them.
 - Two new world settings: **Arrange rooms** (your own places, or anywhere) and **Moving furniture by hand** (like real life, easy, or off).
+- Made the game smoother in Firefox whenever something is within reach: the panel at the bottom slowed the whole picture down.
+- Fixed the day's hints covering what is within reach on a phone.
+- Fixed furniture jumping when it was pushed in a room that had been arranged at another size.
 - Fixed the bar with what to do next covering the story and its buttons in the Visual Novel view.
 - Fixed people vanishing from the room you are in when the traffic outside picked them as a driver.
 - Fixed the whole life being saved at every step inside a walk-in home. Being at home now takes far less of your computer.

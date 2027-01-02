@@ -4,6 +4,7 @@
 // Setting-free: nothing here knows what the pieces are for, or which world it is.
 
 import type { World } from '@lifesim/engine';
+import { cleanTilt, type Tilt } from './things';
 
 export const ROOM_LIMITS = { pieces: 120, minM: 0.02, maxM: 6, roomMinM: 1, roomMaxM: 60, highM: 12 } as const;
 
@@ -34,6 +35,13 @@ export interface RoomPiece {
   fixed?: true;
   /** Put away. Kept, so that it can be put back. */
   hidden?: true;
+  /** It has fallen over, or landed on something. `turn` no longer counts then. */
+  fallen?: FallenPiece;
+}
+/** How a piece lies that doesn't stand: all of its turning, and how high the middle of its foot is. */
+export interface FallenPiece {
+  q: Tilt;
+  y: number;
 }
 
 export interface RoomArrangement {
@@ -100,7 +108,58 @@ export function depthBetween(a: Footprint, b: Footprint): number {
 
 const FLAT = new Set(['mat', 'rug', 'home-yoga-mat']);
 /** Whether it takes up floor: what hangs, lies flat or is put away doesn't. */
-export const takesFloor = (p: RoomPiece): boolean => !p.hidden && !p.wall && !FLAT.has(p.of) && (p.y ?? 0) < 0.1;
+export const takesFloor = (p: RoomPiece): boolean => !p.hidden && !p.fallen && !p.wall && !FLAT.has(p.of) && (p.y ?? 0) < 0.1;
+
+// ------------------------------------------------------------------------------------------------ what has fallen over
+
+/** What a file or an event says about how a piece lies, made safe. */
+export function cleanFallen(raw: unknown): FallenPiece | undefined {
+  if (!isObj(raw)) return undefined;
+  const y = num(raw.y ?? 0, -ROOM_LIMITS.maxM, ROOM_LIMITS.highM);
+  const q = cleanTilt(raw.q) ?? (y && y > 0.02 ? ([0, 0, 0, 1] as const) : undefined);
+  return q && y !== null ? { q: [...q], y } : undefined;
+}
+/** Which way is up for it, across the floor: 0 when it stands or is on its head, 1 when it lies flat. */
+export function fallenTo({ q: [x, y, z, w] }: FallenPiece): { x: number; z: number; up: number } {
+  return { x: 2 * (x * y - z * w), z: 2 * (y * z + x * w), up: 1 - 2 * (x * x + z * z) };
+}
+/** Where a fallen piece stands once it is put up again over the edge it lies on. */
+export function uprightOf(p: RoomPiece): { x: number; z: number; turn: number } {
+  if (!p.fallen) return { x: p.x, z: p.z, turn: p.turn };
+  const [x, y, z, w] = p.fallen.q;
+  // Its front and its side: whichever of them is still level says which way round it is.
+  const front = { x: 2 * (x * z + y * w), z: 1 - 2 * (x * x + y * y) };
+  const side = { x: 1 - 2 * (y * y + z * z), z: 2 * (x * z - y * w) };
+  const level = Math.hypot(side.x, side.z) > Math.hypot(front.x, front.z);
+  const turn = cleanTurn(((level ? Math.atan2(-side.z, side.x) : Math.atan2(front.x, front.z)) * 180) / Math.PI);
+  const to = fallenTo(p.fallen);
+  const half = (level ? p.d : p.w) / 2;
+  return { x: mm(p.x - to.x * half), z: mm(p.z - to.z * half), turn };
+}
+/** The nearest spot where it can be put up again, clear of `taken` and the walls. Null when there is none about. */
+export function roomToStand(
+  p: RoomPiece,
+  room: { w: number; d: number },
+  taken: readonly Footprint[],
+): { x: number; z: number; turn: number } | null {
+  const first = uprightOf(p);
+  const fits = (x: number, z: number) => {
+    const at = { ...first, x, z, w: p.w, d: p.d };
+    const r = pieceReach(at);
+    if (Math.abs(x) + r.x > room.w / 2 + 0.005 || Math.abs(z) + r.z > room.d / 2 + 0.005) return false;
+    return !taken.some((t) => depthBetween(at, t) > 0.015);
+  };
+  const r = pieceReach({ ...first, w: p.w, d: p.d });
+  const within = (v: number, half: number) => Math.max(-Math.max(0, half), Math.min(Math.max(0, half), v));
+  const [x, z] = [within(first.x, room.w / 2 - r.x), within(first.z, room.d / 2 - r.z)];
+  for (let far = 0; far <= 1.2; far += 0.1)
+    for (let i = 0; i < (far ? 12 : 1); i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const [px, pz] = [mm(x + Math.sin(a) * far), mm(z + Math.cos(a) * far)];
+      if (fits(px, pz)) return { x: px, z: pz, turn: first.turn };
+    }
+  return null;
+}
 
 // ------------------------------------------------------------------------------------------------ another room
 
@@ -197,6 +256,7 @@ export function readArrangement(raw: unknown): { arrangement: RoomArrangement | 
     const key = freeKey(safeName(q.key) ? q.key : q.of, keys);
     keys.add(key);
     const y = num(q.y ?? 0, 0, L.highM) ?? 0;
+    const fallen = cleanFallen(q.fallen);
     pieces.push({
       key,
       of: q.of,
@@ -211,6 +271,7 @@ export function readArrangement(raw: unknown): { arrangement: RoomArrangement | 
       ...(WALLS.includes(q.wall as RoomWall) ? { wall: q.wall as RoomWall } : {}),
       ...(q.fixed === true ? { fixed: true as const } : {}),
       ...(q.hidden === true ? { hidden: true as const } : {}),
+      ...(fallen && !q.hidden && !q.fixed ? { fallen } : {}),
     });
   }
   return { arrangement: { w, d, pieces }, notes: [...new Set(notes)] };

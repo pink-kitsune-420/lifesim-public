@@ -333,12 +333,24 @@ what it weighs and what you can do with it:
 - An ordinary person carries about 35 kg alone, and nothing longer than about 1.35 m. Your strength counts, and how tired you are. So does what is stored
   inside. The heavier it is, the slower you go.
 - Friends help unless they are at work, asleep or in the shower. Those who already stand beside it lend a shoulder by themselves.
-- **Run** into something and you knock it aside, once: a chair by a hand's length or two, a wardrobe hardly at all.
+- **Run** into something and you knock it aside, once, or over: a chair falls, a wardrobe hardly moves.
 - It matters what a piece stands on, and on what. Rubber feet hold better than felt pads, castors roll, and a rug holds more than bare boards.
   Getting something going takes more than keeping it going.
 - When you stop, your hands stop it too. It doesn't glide on.
 - On a wet or icy floor things slide more easily, but so do your feet.
 - Nothing is moved while somebody sits or lies on it, and nobody is pushed over.
+
+**Furniture falls over.** Take hold of it and **Push over** (**Z**): it tips over the far edge. Tall and narrow goes easily, low and wide hardly, and heavy
+takes strength. What stands on it falls off, the books in a bookcase tumble out, and what you keep inside stays inside. A tall piece can take its neighbour
+along.
+
+- It lies where it fell, in every view, until somebody stands it up. It is in the way, and nobody can use it. People are never buried under it.
+- **Stand it up** with **G**. A piece that lies empty is lighter. If it is still too heavy for you, somebody who stands beside it helps, or use **Stand up
+  what fell over** in the Actions menu: that takes five minutes and always works, also in the Text and Visual Novel views. Arranging the room stands
+  everything up too.
+- **Throw** what you have lifted: hold **Z**, then let go. The longer you hold, the harder. A chair flies a few metres, heavier things less far. **Esc**
+  calls it off.
+- With **How things behave** on Easy only light pieces tip over, up to 25 kg. On Off nothing does.
 
 **Loose things fall and roll.** Whatever you put down drops from your hand and comes to rest as it lands. Walk into it and it is kicked aside, unless it is
 heavy. What stands on furniture goes along when you move it gently, and may slide off when it is jerked or bumped. Everything stays where it came to rest.

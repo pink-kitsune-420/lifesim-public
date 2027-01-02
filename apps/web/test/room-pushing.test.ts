@@ -56,6 +56,11 @@ const rest = (l: Life) => {
   walk(l, null, 1.5);
   const p = l.ctrl.getPushing();
   if (p.ripe) p.settle();
+  // What went over falls first, and then it is saved.
+  if (l.ctrl.getTumbling().active) {
+    walk(l, null, 3);
+    settlePushing(l.game);
+  }
   l.ctrl.syncFromGame(false);
 };
 const far = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -133,7 +138,7 @@ describe('pushing furniture about', () => {
       expect(l.game.log.slice(events).filter((e) => e.type.startsWith('home.'))).toEqual([]);
     }
   });
-  it('is knocked aside by somebody who runs into it, the lighter the further', () => {
+  it('is knocked over or aside by somebody who runs into it, and what is heavy only moves a little', () => {
     const after = (key: string, way: { x: number; z: number }) => {
       const l = life();
       const p = standing(l, key);
@@ -142,14 +147,16 @@ describe('pushing furniture about', () => {
       Object.assign(player, { x: player.x - go.x * 0.02, z: player.z - go.z * 0.02, vx: go.x * 3.2, vz: go.z * 3.2 });
       for (let i = 0; i < 90; i++) l.ctrl.step(1 / 60, { moveX: go.x, moveZ: go.z, sprint: true });
       rest(l);
-      return far(standing(l, p.key), p);
+      const now = standing(l, p.key);
+      return { far: far(now, p), over: !!now.fallen };
     };
     const chair = after('chair', { x: 1, z: 0 });
     const sofa = after('sofa', { x: -1, z: 0 });
-    expect(chair).toBeGreaterThan(0.1);
-    expect(chair).toBeLessThan(1);
-    expect(sofa).toBeGreaterThan(0.02);
-    expect(sofa).toBeLessThan(chair);
+    expect(chair.over).toBe(true);
+    expect(chair.far).toBeLessThan(1);
+    expect(sofa.over).toBe(false);
+    expect(sofa.far).toBeGreaterThan(0.02);
+    expect(sofa.far).toBeLessThan(0.5);
   });
   it('shakes off what stands on it when somebody runs into it, and takes it along when it is dragged', () => {
     const laden = () => {

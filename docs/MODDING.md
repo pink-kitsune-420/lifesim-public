@@ -415,7 +415,7 @@ writes these for you: **Export… → LifeSim pack** gives a file you can share 
 - **Physics of a world**: the registry `physics-rules` holds ways for things to behave (`{ id, label, gravity, strength, bounce, grip, tips, breaks, still }`, all
   relative to real life), and `world-physics` says which one a world goes by (`{ id: <scenario id>, rules }`; left out, it is like real life). The player
   can choose another with the option `core-life.physics`. A ground's `pull` comes on top, so things weigh less on a moon. `physicsRulesOf(game)` and
-  `gravityAt(game, place?)` read them. Gravity, strength and grip count for moving furniture now; the others are for things that fall.
+  `gravityAt(game, place?)` read them. `tips` says which furniture goes over: `all`, `light` (up to 25 kg) or `none`.
   `still: true` means that nothing falls or rolls at all. Your items need no physics of their own: shape and roundness come from how an item is drawn
   (its `shape`), and weight from `weightKg`. Shapes: `bottle`, `tall-bottle`, `carton`, `jar`, `tin`, `pills`, `packet`, `sack`, `loaf`, `eggs`, `produce`,
   `fruit`, `ball`, `pearl`, `fish`, `rock`, `phone`, `laptop`, `gadget`, `umbrella`, `roller`, `kettlebell`, `toolbox`, `book`, `mug`, `plate`, `bag`,
@@ -423,6 +423,9 @@ writes these for you: **Export… → LifeSim pack** gives a file you can share 
 - **Things in hand**: `takeInHand(game, item | null)` and `inHandOf(game)` say what somebody holds, which stays in their inventory. `takeUp(game, pile)`
   and `layDown(game, item, at)` go between the ground and the hands, and `throwSpeed(game, kg)` is how hard somebody can throw. The actions
   `core-life.hold`, `core-life.stow` and `core-life.throw` do the same in words.
+- **Fallen furniture** has `fallen: { q, y }` on its piece in the room's layout: all of its turning as a quaternion, and how high the middle of its foot is.
+  `fallenIn(game, place)` lists such pieces, `standUp(game, place, room, key)` puts one on its feet where there is room, and the action `home.stand-up`
+  does that in words. Furniture needs nothing of its own for this: how it falls comes from how it is drawn and what it weighs.
 - **Small things on furniture** are parts of its drawing with a name: in `apps/web`, wrap them in `bit('mug.1', …)` (`prop-parts.ts`), each one once per
   piece. The word before the dot is the kind, and the item `small.<kind>` is what it becomes when somebody takes it, so a new kind needs an item
   (`SMALL_KINDS` lists those there are; an unknown one becomes `small.thing`). Draw it standing on something and clear of its neighbours, or it jumps when it is

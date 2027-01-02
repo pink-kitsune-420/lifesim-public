@@ -64,6 +64,7 @@ import {
   type RoomLayoutNow,
   type StandingPiece,
 } from './arranged-room';
+import { fallenSolids } from './fallen-pieces';
 import { without } from './small-parts';
 import { boundsOf, onPiece, splitTurn } from './facing';
 import { approachOf, guardsOf, openingOf, stairPieces, type Flight } from './stairs';
@@ -106,6 +107,8 @@ export interface PlacedProp {
   gone?: readonly string[];
   /** The small things on it, where its own parts aren't at hand to look them up in. */
   small?: Pick<StandingPiece, 'small' | 'boards'>;
+  /** What it is drawn with, unturned, where its own parts are drawn as part of the building. */
+  made?: () => readonly PropPart[];
 }
 
 /** A step or a railing. `tread`: how high whoever stands on it is. `sunk`: below the floor, so only seen through the opening. */
@@ -1359,7 +1362,8 @@ function arrangedPlan(input: ScenePlanInput, layout: RoomLayoutNow): ScenePlan {
     props[puddle] = { ...props[puddle]!, x: keep(out.x, bounds.minX, bounds.maxX), z: keep(out.z, bounds.minZ, bounds.maxZ) };
   }
 
-  const moved = followed(input, base, [...props, ...lifted]);
+  // What has fallen over is no use to anybody until it stands again.
+  const moved = followed(input, base, [...props, ...lifted.filter((p) => !p.piece?.fallen)]);
   return {
     ...base,
     props,
@@ -1368,7 +1372,11 @@ function arrangedPlan(input: ScenePlanInput, layout: RoomLayoutNow): ScenePlan {
     away,
     ...(lifted.length ? { lifted } : {}),
     unplaced: noRoom.length ? noRoom : undefined,
-    colliders: [...props.filter((p) => p.solid).flatMap(collidersOf), ...(input.flights ?? []).flatMap((f) => guardsOf(f, bounds))],
+    colliders: [
+      ...props.filter((p) => p.solid).flatMap(collidersOf),
+      ...lifted.flatMap((p) => fallenSolids(p)),
+      ...(input.flights ?? []).flatMap((f) => guardsOf(f, bounds)),
+    ],
   };
 }
 

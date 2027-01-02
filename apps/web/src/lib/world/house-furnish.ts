@@ -46,6 +46,7 @@ import {
   type BuiltIn,
 } from './arranged-room';
 import { facingOf, madeSize } from './facing';
+import { fallenSolids } from './fallen-pieces';
 import { plinthOf, houseStorey, type HouseLook } from './house-parts';
 import {
   box,
@@ -777,6 +778,7 @@ export function furnishHouse(
         };
         if (!lifted) return [piece];
         held.push({ ...piece, roomId: r.roomId, floorY: r.floorY });
+        solids.push(...fallenSolids(piece, r.floorY));
         return [];
       });
     }

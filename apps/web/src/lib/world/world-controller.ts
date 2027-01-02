@@ -1,5 +1,7 @@
 import type { BuiltSpot } from './room-arrange';
-import { belongingsOf, draftIn, layoutStamp, poseOf, type Belongings, type StandingPiece } from './arranged-room';
+import { belongingsOf, draftIn, layoutStamp, liftedNow, poseOf, type Belongings, type Pose as PieceAt, type StandingPiece } from './arranged-room';
+import { liesAt, madeParts } from './fallen-pieces';
+import type { Quat } from '../physics/solid';
 import { madeSize, spinParts } from './facing';
 import {
   designOf,
@@ -148,7 +150,7 @@ import { buildRoomActivityStations, type ActivityStation } from './activity-stat
 import { within, type Cell } from './cells';
 import { benchIn, benchOf, cellFor, cellsOf, heldLook, heldThings, stocksSpot, tableOf } from './held-here';
 import { lookOf, smallOn } from './small-parts';
-import { yawed } from './tilted';
+import { lieOf, yawed } from './tilted';
 import { houseEntrySpot, type HouseRoomZone } from './house-furnish';
 import { bookOf } from './house-scene';
 import { CHUNK_METRES, OpenWorld, type OutdoorDoor } from './open-world';
@@ -191,7 +193,7 @@ import { clearView, handsFrom, hullAt, lineOf, lockOf, Loose, outThere, REACH_M,
 import { aloftRide, stepDrift, stepFlight, type Sky, type Stick } from './flying';
 import { boxesFor, canShift } from './shove';
 import { lyingAt } from './room-piles';
-import { Hands, type HandsEnv, type Holder } from './hands-on';
+import { flight, Hands, topUnder, type HandsEnv, type Holder } from './hands-on';
 import type { HandsAt } from './hand-body';
 import { ThingPhysics, type Around } from './thing-physics';
 import { RoomPushing, type HoldNow, type Pushed, type PushInput, type Someone } from './room-pushing';
@@ -422,6 +424,11 @@ export function goToBuildingRoomForGame(game: Game, roomId: string): boolean {
 }
 
 /** Both hands on the bar of a cart, or flat against the back of a car. */
+/** Hands that have just pushed something away: further out, and then down again. */
+const outward = (at: HandsAt, left: number): HandsAt => {
+  const go = (p?: { x: number; y: number; z: number }) => p && { x: p.x, y: p.y * (0.55 + 0.45 * left), z: p.z + 0.16 * Math.sin(left * Math.PI) };
+  return { left: go(at.left), right: go(at.right) } as HandsAt;
+};
 const HANDS_ON_CART: HandsAt = { left: { x: 0.22, y: 0.96, z: 0.4 }, right: { x: -0.22, y: 0.96, z: 0.4 } };
 
 /** Pick up the saved spot, the first time anything asks where this life is standing. */
@@ -429,11 +436,11 @@ function openOutside(game: Game): OutsideState {
   const known = outsideOf.get(game);
   if (known) return known;
   const open = new OpenWorld(game.world, game.content.customRegistry<WildPlant>('wild-plants')?.all(), bookOf(game), scaleTraditionsOf(game.content));
-  const tumbling = new ThingPhysics(game);
+  const tumbling = new ThingPhysics(game, () => out.controller?.syncFromGame(false));
   const out: OutsideState = {
     open,
     shoving: new Shoving(game, open),
-    pushing: new RoomPushing(game, () => out.controller?.syncFromGame(false)),
+    pushing: new RoomPushing(game, () => out.controller?.syncFromGame(false), tumbling),
     tumbling,
     hands: new Hands(game, tumbling),
     active: false,
@@ -4272,15 +4279,16 @@ export class WorldController {
   private inHand: { from: readonly PlacedProp[]; made: Map<string, LooseThing> } = { from: [], made: new Map() };
   /** Furniture that is being moved about at this moment, where it is. */
   private liftedThings(): LooseThing[] {
-    const draft = draftIn(this.game.world);
-    if (!draft?.lifted.size) return [];
     const now = this.getRoomNow();
-    if (!now || now.place !== draft.place || now.room !== draft.room) return [];
+    if (!now?.lifted.length) return [];
+    const moving = liftedNow(this.game.world, now.place, now.room);
     const { mid } = now;
     return now.lifted.flatMap((p): LooseThing[] => {
       const key = p.piece!.key;
-      const pose = draft.lifted.get(key);
+      const lies = liesAt(p.piece!);
+      const pose = moving.get(key) ?? (lies && { x: lies.x, z: lies.z, turn: 0, up: lies.y, q: lies.q });
       if (!pose) return [];
+      if (pose.q) return [this.lyingThing(now, p, pose, pose.q)];
       const at = { x: mid.x + pose.x, y: mid.y + p.y + (pose.up ?? 0), z: mid.z + pose.z, yawRad: (pose.turn * Math.PI) / 180 };
       const known = this.inHand.made.get(key);
       const same = known && this.inHand.from.includes(p);
@@ -4303,18 +4311,45 @@ export class WorldController {
       return [thing];
     });
   }
+  /** A piece that falls or has fallen, the way it lies. */
+  private lyingThing(now: RoomNow, p: PlacedProp, pose: PieceAt, q: Quat): LooseThing {
+    const key = p.piece!.key;
+    if (this.inHand.from !== now.lifted && !this.inHand.from.includes(p)) this.inHand = { from: now.lifted, made: new Map() };
+    const known = this.inHand.made.get(key);
+    const was = known?.lie ? this.lay.get(known) : undefined;
+    if (known && was && was.p === p && was.x === pose.x && was.y === pose.up && was.z === pose.z && was.q.every((v, i) => v === q[i])) return known;
+    const parts = was?.p === p ? known!.parts : [...madeParts({ ...p, made: undefined })];
+    const { lie, w, h, d } = lieOf(parts, q);
+    const { mid } = now;
+    const thing: LooseThing = {
+      key: was?.p === p ? known!.key : `piece:${key}:${++this.pieces}`,
+      kind: 'piece',
+      id: key,
+      label: '',
+      x: mid.x + pose.x - lie.x,
+      y: mid.y + pose.up! - lie.y,
+      z: mid.z + pose.z - lie.z,
+      yawRad: 0,
+      ...{ lie, w, h, d, parts },
+    };
+    this.lay.set(thing, { p, x: pose.x, y: pose.up!, z: pose.z, q: [...q] });
+    this.inHand.made.set(key, thing);
+    return thing;
+  }
+  private readonly lay = new WeakMap<LooseThing, { p: PlacedProp; x: number; y: number; z: number; q: Quat }>();
   private pieces = 0;
   private smallNow: { now: RoomNow; list: readonly LooseThing[] } | null = null;
   /** The small things on the furniture of this room that nobody has touched yet. They are drawn as part of it. */
   getSmallThings(): readonly LooseThing[] {
     const now = this.getRoomNow();
     if (!now) return [];
-    if (this.smallNow?.now !== now) this.smallNow = { now, list: now.standing.flatMap((p) => smallOn(this.game, now, p)) };
-    const draft = draftIn(this.game.world);
-    if (!draft?.lifted.size || draft.place !== now.place || draft.room !== now.room) return this.smallNow.list;
-    // On furniture that is being moved about, they are where that is.
+    if (this.smallNow?.now !== now) this.smallNow = { now, list: now.standing.flatMap((p) => (p.fallen ? [] : smallOn(this.game, now, p))) };
+    const moving = liftedNow(this.game.world, now.place, now.room);
+    if (!moving.size) return this.smallNow.list;
+    // On furniture that is being moved about, they are where that is. What falls has shaken them off.
     return now.standing.flatMap((p) => {
-      const pose = draft.lifted.get(p.key);
+      const pose = moving.get(p.key);
+      if (pose?.q) return [];
       return smallOn(this.game, now, pose ? { ...p, x: pose.x, z: pose.z, turn: pose.turn } : p, pose?.up);
     });
   }
@@ -4772,9 +4807,17 @@ export class WorldController {
         pushing.active ? pushing.moving() : [],
         this.outside.active ? '' : this.zone.zoneId,
       );
+    if (tumbling.said) [this.height.notice, tumbling.said] = [tumbling.said, null];
+    // Out from under what falls: they step back.
+    if (tumbling.active && walks) {
+      const clear = this.roundPushed(me.x, me.z, this.playerRadius());
+      if (clear.x !== me.x || clear.z !== me.z) Object.assign(me, this.outside.active ? this.outside.open.nearestFree(clear.x, clear.z, this.playerRadius()) : this.zone.clampPosition(clear.x, clear.z, this.playerRadius())); // prettier-ignore
+    }
     this.handle(dt, walks && !jumped && Math.hypot(vx, vz) > 0.05);
   }
   private armsFor = 0;
+  /** Where their hands were on furniture, and how long they still follow it after a push or a throw. */
+  private letsGo: { at: HandsAt | null; left: number } = { at: null, left: 0 };
   /** What they have in their hands goes along, and their arms with it. */
   private handle(dt: number, walking: boolean): void {
     const { hands, pushing, shoving, ride } = this.outside;
@@ -4793,14 +4836,26 @@ export class WorldController {
       me.yawRad = stepShortestAngleYaw(me.yawRad, face, dt * 7).yawRad;
       if (this.outside.active) this.outside.yawRad = me.yawRad;
     }
-    const at = free ? hands.reach() : pushing.hold ? this.handsOnPiece() : shoving.hold ? HANDS_ON_CART : null;
+    if (pushing.hold) this.letsGo = { at: this.handsOnPiece(), left: 0 };
+    if (pushing.sent) [pushing.sent, this.letsGo.left] = [false, 0.35];
+    this.letsGo.left = Math.max(0, this.letsGo.left - dt);
+    const at =
+      this.letsGo.left && this.letsGo.at
+        ? outward(this.letsGo.at, this.letsGo.left / 0.35)
+        : free
+          ? hands.reach()
+          : pushing.hold
+            ? this.handsOnPiece()
+            : shoving.hold
+              ? HANDS_ON_CART
+              : null;
     if (at) me.hands = at;
     else if (me.hands) delete me.hands;
     this.fx.marks = this.throwMarks();
   }
   /** The way a throw would go: dots through the air, and a ring where it comes down. */
   private throwMarks(): Blob[] {
-    const line = this.outside.hands.line();
+    const line = this.outside.hands.line() ?? this.pieceLine();
     if (!line) return [];
     const above = (p: { x: number; y: number; z: number }) => ({ x: p.x, y: p.y - this.groundAt(p.x, p.z), z: p.z });
     const end = line.at(-1)!;
@@ -4809,6 +4864,15 @@ export class WorldController {
       { ...above(end), r: 0.17, c: '#f59e0b', a: 0.55, flat: true },
       { ...above(end), r: 0.07, c: '#fff3d0', a: 0.95, flat: true },
     ];
+  }
+  private pieceLine(): { x: number; y: number; z: number }[] | null {
+    const { pushing } = this.outside;
+    const aim = pushing.aiming ? pushing.aim(this.holdInput()) : null;
+    const room = aim && this.getRoomNow();
+    if (!aim || !room) return null;
+    const around = this.aroundThings();
+    const under = (x: number, z: number, from: number) => topUnder(around, x, z, from, room.mid.y);
+    return flight(aim.from, aim.v, 9.81 * this.might.gravity, aim.h, under, (x, y, z) => this.inWall(x, y, z));
   }
   /** How big they are drawn, next to an ordinary grown-up: the stage says so when it isn't by their height. */
   handSize: number | null = null;
@@ -4954,8 +5018,28 @@ export class WorldController {
     return this.pushInput(this.getRoomNow(), null);
   }
   /** Furniture they stand at and could take hold of. */
-  pieceInReach(): { key: string; label: string; x: number; z: number } | null {
-    return this.player.posture === 'stand' ? this.outside.pushing.inReach(this.player, this.playerRadius(), this.getRoomNow()) : null;
+  pieceInReach(): { key: string; label: string; x: number; z: number; fallen?: true } | null {
+    if (this.player.posture !== 'stand') return null;
+    const { pushing } = this.outside;
+    const [room, r] = [this.getRoomNow(), this.playerRadius()];
+    const lies = pushing.fallenInReach(this.player, r, room);
+    return lies ? { ...lies, fallen: true } : pushing.inReach(this.player, r, room);
+  }
+  /** Get up again what has fallen over in front of them. Returns why not. */
+  standUpPiece(): string | null {
+    const it = this.pieceInReach();
+    return it?.fallen ? this.outside.pushing.standUp(it.key, this.holdInput()) : 'It’s out of reach.';
+  }
+  /** Push over what they hold. Returns why not. */
+  pushOverPiece(): string | null {
+    return this.outside.pushing.pushOver(this.holdInput());
+  }
+  /** Get ready to throw what they carry, and let it fly. Returns why not. */
+  windUpPiece(): string | null {
+    return this.outside.pushing.windUp(this.holdInput());
+  }
+  throwPiece(): void {
+    this.outside.pushing.throwIt(this.holdInput());
   }
   grabPiece(): boolean {
     return this.outside.pushing.grab(this.player, this.playerRadius(), this.getRoomNow());
@@ -4988,7 +5072,8 @@ export class WorldController {
   }
   /** Out of furniture that is on the move: the room doesn't know about it until it stands again. */
   private roundPushed(x: number, z: number, r: number): { x: number; z: number } {
-    for (const b of [...this.outside.pushing.obstacles(), ...this.outside.pushing.leanedOn()]) {
+    const { pushing, tumbling } = this.outside;
+    for (const b of [...pushing.obstacles(), ...pushing.leanedOn(), ...tumbling.obstacles()]) {
       const [left, right, near, far] = [x - b.minX + r, b.maxX + r - x, z - b.minZ + r, b.maxZ + r - z];
       const least = Math.min(left, right, near, far);
       if (least <= 0) continue;

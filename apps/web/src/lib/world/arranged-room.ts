@@ -37,6 +37,8 @@ import type { FurnShape } from './room-sets';
 import type { PlacedProp } from './scene-plan';
 import { boxesFor } from './shove';
 import type { WorldAABB } from './world-interfaces';
+import type { Quat } from '../physics/solid';
+import { madeParts } from './fallen-pieces';
 import type { Lie } from './tilted';
 
 // What the three ways a room is furnished have in common once somebody arranges it: single rooms (`scene-plan.ts`),
@@ -51,6 +53,10 @@ export interface StandingPiece extends RoomPiece {
   /** The small things on it that can be taken away, and what it is made of round them if they stand in it. */
   small?: readonly Small[];
   boards?: readonly Board[];
+  /** How many of them have gone from it: it weighs less without. */
+  out?: number;
+  /** How it is drawn, facing +z: what it is made of once it falls over. */
+  made?: () => readonly PropPart[];
   /** No room was found for it: where one would have to put it oneself. */
   lost?: true;
 }
@@ -421,11 +427,12 @@ export function pairsOf<P extends PlacedProp>(
   });
 }
 /** The small things on a piece, as it was made. Most have none, and that costs nothing. */
-function holdsOf(p: PlacedProp): Pick<StandingPiece, 'small' | 'boards'> {
-  if (p.small) return p.small;
-  if (!p.gone && !p.parts.some((q) => q.bit)) return {};
-  const made = p.turns || p.spin ? turnParts(spinParts(p.parts, -(p.spin ?? 0)), -p.turns) : p.parts;
-  return smallOf(made, !!p.gone);
+function holdsOf(p: PlacedProp): Pick<StandingPiece, 'small' | 'boards' | 'made' | 'out'> {
+  let parts: readonly PropPart[] | undefined;
+  const made = () => (parts ??= madeParts(p));
+  if (p.small) return { ...p.small, made };
+  if (!p.gone && !p.parts.some((q) => q.bit)) return { made };
+  return { ...smallOf(made(), !!p.gone), ...(p.gone?.length ? { out: p.gone.length } : {}), made };
 }
 /** `held`: something stood in it that somebody has taken, so it is boards and not a block, whatever is left. */
 export function smallOf(made: readonly PropPart[], held = false): Pick<StandingPiece, 'small' | 'boards'> {
@@ -441,7 +448,7 @@ export const awayPieces = (away: readonly RoomPiece[], labelOf?: (own: string) =
   away.map((p) => ({ ...p, hidden: true, h: 0, label: (p.own && labelOf?.(p.of)) || shapeLabel(p.of) }));
 
 /** Without what only the view needs to know. */
-export const plainPiece = ({ label: _l, h: _h, lost: _o, small: _s, boards: _b, ...p }: StandingPiece): RoomPiece => p;
+export const plainPiece = ({ label: _l, h: _h, lost: _o, small: _s, boards: _b, made: _m, out: _u, ...p }: StandingPiece): RoomPiece => p;
 
 /** What stands on a piece and goes where it goes: the till on a counter. */
 export const ridersOf = <T extends RoomPiece>(p: RoomPiece, all: readonly T[]): T[] =>
@@ -480,7 +487,7 @@ export interface Stood<T> {
   /** What of the usual furniture it is, which knows what is done there. Another one of the kind has it as `like`. */
   usual?: T;
   like?: T;
-  /** In somebody's hands: not part of the room as it is drawn. */
+  /** In somebody's hands, or fallen over: not part of the room as it is drawn, but drawn by itself. */
   lifted?: true;
   h: number;
 }
@@ -532,7 +539,7 @@ export function standArrangement<T>(room: RoomToArrange<T>): { stood: Stood<T>[]
       piece: p,
       ...(mine ? { thing: mine } : {}),
       ...(it ? { usual: it.it } : like ? { like: like.it } : {}),
-      ...(room.lifted.has(p.key) ? { lifted: true as const } : {}),
+      ...(room.lifted.has(p.key) || p.fallen ? { lifted: true as const } : {}),
       h: mine ? (mine.drawn?.h ?? room.tall(mine)) : (like?.piece.h ?? 1),
     });
   }
@@ -658,7 +665,26 @@ export interface Pose {
   turn: number;
   /** Carried, this far off the floor. */
   up?: number;
+  /** Falling, or fallen: all of its turning is in here, `turn` is 0, and `up` is how high the middle of its foot is. */
+  q?: Quat;
 }
+/** Pieces our physics has just now: they fall, tumble or are being stood up, and are drawn by themselves. */
+export interface Tumbling {
+  place: string;
+  room: string;
+  /** The room as it is, for one that nobody has arranged yet. */
+  arrangement: RoomArrangement;
+  poses: ReadonlyMap<string, Pose>;
+}
+const tumbling = new WeakMap<World, Tumbling>();
+export function setTumbling(world: World, now: Tumbling | null): void {
+  if (now?.poses.size) tumbling.set(world, now);
+  else tumbling.delete(world);
+}
+const tumblingIn = (world: World, place: string, room?: string): Tumbling | undefined => {
+  const now = tumbling.get(world);
+  return now && now.place === place && (room === undefined || now.room === room) ? now : undefined;
+};
 export type RoomLayoutNow = Pick<RoomDraft, 'arrangement' | 'lifted'>;
 const drafts = new WeakMap<World, RoomDraft>();
 export const draftIn = (world: World): RoomDraft | undefined => drafts.get(world);
@@ -670,9 +696,18 @@ const NONE: ReadonlyMap<string, Pose> = new Map();
 /** How a room is arranged as it is to be drawn now. */
 export function layoutNow(world: World, place: string, room: string): RoomLayoutNow | null {
   const draft = drafts.get(world);
-  if (draft && draft.place === place && draft.room === room) return draft;
-  const arrangement = roomLayout(world, place, room);
-  return arrangement ? { arrangement, lifted: NONE } : null;
+  const falls = tumblingIn(world, place, room);
+  const mine = draft && draft.place === place && draft.room === room ? draft : undefined;
+  if (mine && !falls) return mine;
+  const arrangement = mine?.arrangement ?? roomLayout(world, place, room) ?? falls?.arrangement;
+  return arrangement ? { arrangement, lifted: liftedNow(world, place, room) } : null;
+}
+/** What is on the move in a room, pushed about or falling, and where it is. */
+export function liftedNow(world: World, place: string, room: string): ReadonlyMap<string, Pose> {
+  const draft = drafts.get(world);
+  const falls = tumblingIn(world, place, room);
+  const mine = draft && draft.place === place && draft.room === room ? draft.lifted : NONE;
+  return falls ? new Map([...mine, ...falls.poses]) : mine;
 }
 
 /** Everything somebody has in a place, out of the game. */
@@ -716,11 +751,15 @@ export function layoutStamp(world: World, place: string, room?: string): string 
   const saved = (world.flags.roomLayouts as unknown as Record<string, Record<string, RoomArrangement>> | undefined)?.[place];
   const own = room === undefined ? saved : saved?.[room];
   const mine = draft && draft.place === place && (room === undefined || draft.room === room) ? draft : undefined;
-  return `${own ? markOf(own) : ''}${mine ? `~${markOf(mine.arrangement)}:${[...mine.lifted.keys()].join()}` : ''}${smallStamp(world, place)}`;
+  const falls = tumblingIn(world, place, room);
+  const fell = falls ? `^${own || mine ? '' : markOf(falls.arrangement)}:${[...falls.poses.keys()].join()}` : '';
+  return `${own ? markOf(own) : ''}${fell}${mine ? `~${markOf(mine.arrangement)}:${[...mine.lifted.keys()].join()}` : ''}${smallStamp(world, place)}`;
 }
 
 /** The same for all places together. */
 export function allLayoutsStamp(world: World): string {
   const [saved, draft] = [world.flags.roomLayouts as unknown as object | undefined, drafts.get(world)];
-  return `${saved ? markOf(saved) : ''}${draft ? `~${layoutStamp(world, draft.place, draft.room)}` : ''}${smallStamp(world)}`;
+  const falls = tumbling.get(world);
+  const of = (at: { place: string; room: string } | undefined) => (at ? `~${layoutStamp(world, at.place, at.room)}` : '');
+  return `${saved ? markOf(saved) : ''}${of(draft)}${of(falls)}${smallStamp(world)}`;
 }

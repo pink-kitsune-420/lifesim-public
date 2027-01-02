@@ -114,7 +114,9 @@ export function heftOf(game: Game, place: string, p: StandingPiece, extra?: Read
   let kg = known ? known[0] * (area / (known[1] * known[2])) : Math.max(3, area * Math.min(2, Math.max(0.3, p.h)) * 75);
   const holds = HOLDS[shape];
   if (holds) {
-    kg += holds[0] * area;
+    // What stands in it for everybody to see may have been taken out of it, or have fallen out.
+    const [left, out] = [p.small?.length ?? 0, p.out ?? 0];
+    kg += holds[0] * area * (holds[1] || !out ? 1 : left / (left + out));
     const inside = holds[1] ? containerContents(game, homeContainerId(place, holds[1])) : {};
     for (const [id, n] of Object.entries(inside)) {
       const item = game.content.items.get(id);

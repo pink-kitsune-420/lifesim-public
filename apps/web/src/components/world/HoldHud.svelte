@@ -6,17 +6,19 @@
   let { street, held }: { street: StreetState; held: HoldNow } = $props();
 
   const how = $derived(
-    held.coming
-      ? 'Help is on the way.'
-      : held.lift === 'all'
-        ? held.helpers
-          ? 'You carry it together. Walk.'
-          : 'You carry it. Walk.'
-        : held.lift === 'end'
-          ? 'You have one end up. Walk.'
-          : held.helpers
-            ? 'You both have hold of it. Walk.'
-            : 'Walk to drag it.',
+    held.aiming
+      ? 'Let go to throw it.'
+      : held.coming
+        ? 'Help is on the way.'
+        : held.lift === 'all'
+          ? held.helpers
+            ? 'You carry it together. Walk.'
+            : 'You carry it. Walk.'
+          : held.lift === 'end'
+            ? 'You have one end up. Walk.'
+            : held.helpers
+              ? 'You both have hold of it. Walk.'
+              : 'Walk to drag it.',
   );
   const turn = (way: 1 | -1) => ({
     onpointerdown: (e: PointerEvent) => {
@@ -42,6 +44,28 @@
       <span class="kbd" aria-hidden="true">[F]</span>
       {held.lift ? 'Put it down' : held.can === 'end' ? 'Lift one end' : 'Lift'}
     </button>
+    {#if held.lift === 'all'}
+      <button
+        type="button"
+        disabled={!!held.over}
+        title={held.over ?? 'Hold for a harder throw'}
+        onpointerdown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          street.windUpPiece();
+        }}
+        onpointerup={() => street.throwPiece()}
+        onpointercancel={() => street.calmPiece()}
+        onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && !e.repeat && street.windUpPiece()}
+        onkeyup={(e) => (e.key === 'Enter' || e.key === ' ') && street.throwPiece()}
+        onblur={() => street.calmPiece()}
+      >
+        <span class="kbd" aria-hidden="true">[Z]</span> Throw
+      </button>
+    {:else}
+      <button type="button" disabled={!!held.over} title={held.over ?? 'Over its far edge, away from you'} onclick={() => street.pushOverPiece()}>
+        <span class="kbd" aria-hidden="true">[Z]</span> Push over
+      </button>
+    {/if}
     <button type="button" aria-label="Turn left (hold)" title="Hold to turn" {...turn(1)}><span class="kbd" aria-hidden="true">[Q]</span> ↺</button>
     <button type="button" aria-label="Turn right (hold)" title="Hold to turn" {...turn(-1)}><span class="kbd" aria-hidden="true">[R]</span> ↻</button>
     {#each held.ask as who (who.id)}
@@ -63,11 +87,10 @@
     padding: 0.5rem 0.75rem;
     border: 1px solid var(--glass-border-accent);
     border-radius: var(--r-md);
-    background: var(--glass-bg-strong);
-    backdrop-filter: var(--glass-blur);
+    background: var(--glass-bg-live);
     color: var(--paper);
     font-size: 0.82rem;
-    box-shadow: var(--glass-shadow);
+    box-shadow: var(--glass-live-shadow);
   }
   small {
     display: block;

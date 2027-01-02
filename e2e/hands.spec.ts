@@ -5,7 +5,7 @@ import { expect, test, watchErrors } from './fixtures';
 
 // Take a jar in your hands, set it down on a book on the table, throw another thing, drag one with the pointer: in every
 // view that has room to walk in, with the buttons, the keys and the pointer, and it all still lies there after a reload.
-type Lies = { id: string; x: number; z: number; y?: number; up?: true };
+type Lies = { id: string; x: number; z: number; y?: number; up?: true; home?: object };
 type Live = { lifesim: { session: { game: Game } } };
 
 const lies = (page: Page) =>
@@ -109,14 +109,16 @@ for (const view of ['top-down', 'side-2d', '3d'] as const)
     await expect.poll(async () => JSON.stringify(await lies(page)) !== JSON.stringify(before), { timeout: 15_000 }).toBe(true);
     await page.waitForTimeout(2500);
     const after = await lies(page);
-    expect(after.length).toBe(3);
+    // The pointer may have swept something small off the furniture as well, and that has a home there.
+    const own = (all: Lies[]) => all.filter((t) => !t.home).length;
+    expect(own(after)).toBe(3);
 
     // With an empty hand, something within reach is pushed away.
     await page.getByRole('button', { name: 'Push', exact: true }).first().click();
     await expect.poll(async () => JSON.stringify(await lies(page)) !== JSON.stringify(after), { timeout: 15_000 }).toBe(true);
     await page.waitForTimeout(2500);
     const pushed = await lies(page);
-    expect(pushed.length).toBe(3);
+    expect(own(pushed)).toBe(3);
     await shot('pushed');
 
     await page.reload();

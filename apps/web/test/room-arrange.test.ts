@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BUNDLED_MODS, DEFAULT_MODS, groundPiles, putOnSurface, roomFurniture, roomLayout, toPiece, type RoomPiece } from '@lifesim/bundled';
 import { Game, loadMods } from '@lifesim/engine';
-import { draftIn, type StandingPiece } from '../src/lib/world/arranged-room';
+import { draftIn, plainPiece, type StandingPiece } from '../src/lib/world/arranged-room';
 import { copyOf, freeFor, keepInside, movedWith, pieceAt, snapTo, warningsOf, type ArrangeSpace } from '../src/lib/world/room-arrange';
 import { RoomArrangeState } from '../src/lib/world/room-arrange.svelte';
 import { recordWorldPosition, WorldController } from '../src/lib/world/world-controller';
@@ -103,6 +103,28 @@ describe('arranging a room in the life itself', () => {
   });
   const look = (ctrl: WorldController) => ctrl.getRoomNow()!.standing;
 
+  it('stands up what fell over, for good when one is done and not when it is called off', () => {
+    const { game, ctrl, state } = life();
+    const now = ctrl.getRoomNow()!;
+    const chair = now.standing.find((p) => p.of === 'chair')!;
+    const s = Math.SQRT1_2;
+    const pieces = now.standing.map((p) => ({
+      ...plainPiece(p),
+      ...(p.key === chair.key ? { fallen: { q: [-s, 0, 0, s] as const, y: p.d / 2 } } : {}),
+    }));
+    game.emit('home.arrange', { place: now.place, room: now.room, layout: { w: now.w, d: now.d, pieces } } as never);
+    ctrl.syncFromGame(true);
+    const saved = () => roomLayout(game.world, now.place, now.room)!.pieces.find((p) => p.key === chair.key)!;
+    expect(saved().fallen).toBeDefined();
+    expect(state.start()).toBeNull();
+    expect(state.pieces.find((p) => p.key === chair.key)!.fallen).toBeUndefined();
+    state.cancel();
+    expect(saved().fallen).toBeDefined();
+    ctrl.syncFromGame(false);
+    expect(state.start()).toBeNull();
+    expect(state.done()).toBe(true);
+    expect(saved().fallen).toBeUndefined();
+  });
   it('shows a draft, and nothing is left of it when it is called off', () => {
     const { game, ctrl, state } = life();
     const events = game.log.length;

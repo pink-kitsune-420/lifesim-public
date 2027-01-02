@@ -307,11 +307,10 @@
     padding: 0.42rem 0.72rem;
     border: 1px solid var(--glass-border-accent);
     border-radius: var(--r-md);
-    background: var(--glass-bg-strong);
-    backdrop-filter: var(--glass-blur);
+    background: var(--glass-bg-live);
     color: var(--paper);
     font-size: 0.82rem;
-    box-shadow: var(--glass-shadow);
+    box-shadow: var(--glass-live-shadow);
     transition:
       transform 0.12s ease,
       border-color 0.12s ease;
@@ -339,11 +338,10 @@
     padding: 0.3rem 0.68rem;
     border: 1px solid var(--glass-border);
     border-radius: var(--r-pill);
-    background: var(--glass-bg-strong);
-    backdrop-filter: var(--glass-blur);
+    background: var(--glass-bg-live);
     color: var(--paper);
     font-size: 0.76rem;
-    box-shadow: var(--glass-pill-shadow);
+    box-shadow: var(--glass-live-shadow);
   }
   .breath {
     display: flex;
@@ -352,11 +350,10 @@
     padding: 0.3rem 0.58rem;
     border: 1px solid var(--glass-border);
     border-radius: var(--r-pill);
-    background: var(--glass-bg-strong);
-    backdrop-filter: var(--glass-blur);
+    background: var(--glass-bg-live);
     color: var(--paper);
     font-size: 0.74rem;
-    box-shadow: var(--glass-pill-shadow);
+    box-shadow: var(--glass-live-shadow);
   }
   .breath i {
     width: 5.5rem;
@@ -394,13 +391,12 @@
     padding: 0.28rem 0.68rem;
     border: 1px solid var(--glass-border);
     border-radius: var(--r-pill);
-    background: var(--glass-bg-strong);
-    backdrop-filter: var(--glass-blur);
+    background: var(--glass-bg-live);
     color: var(--paper);
     font-size: 0.76rem;
     font-weight: 600;
     white-space: nowrap;
-    box-shadow: var(--glass-pill-shadow);
+    box-shadow: var(--glass-live-shadow);
     transition:
       background 0.14s ease,
       border-color 0.14s ease;
@@ -457,6 +453,10 @@
     .prompt {
       padding: 0.32rem 0.55rem;
       font-size: 0.76rem;
+    }
+    /* One with many buttons doesn't fit beside the day's hints, so it goes above them. */
+    .prompts:has(> .prompt:last-child button:nth-of-type(3)) {
+      margin-bottom: 3.1rem;
     }
     .street-bar {
       position: static;
