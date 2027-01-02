@@ -33,7 +33,7 @@
 </script>
 
 {#snippet studioContent()}
-  <div class="wcs-tabs" role="tablist" aria-label="World & Content Studio mode" data-testid="wcs-tabs" onkeydown={handleWcsTabKeydown}>
+  <div class="wcs-tabs" role="tablist" tabindex="-1" aria-label="World & Content Studio mode" data-testid="wcs-tabs" onkeydown={handleWcsTabKeydown}>
     <button
       type="button"
       role="tab"

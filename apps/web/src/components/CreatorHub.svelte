@@ -448,7 +448,7 @@
       ← LifeSim
     </a>
     <strong class="hub-brand">Creator Hub</strong>
-    <div class="hub-tabs" role="tablist" aria-label="Creator workspaces" onkeydown={handleHubTabKeydown}>
+    <div class="hub-tabs" role="tablist" tabindex="-1" aria-label="Creator workspaces" onkeydown={handleHubTabKeydown}>
       {#each [['characters', 'Characters'], ['scenes', 'Scenes (2D/3D)'], ['animations', 'Animations'], ['props', 'Props & Builds'], ['worlds', 'Worlds & Packs'], ['library', 'My Library']] as [id, label]}
         <button
           type="button"
