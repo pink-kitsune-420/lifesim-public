@@ -404,12 +404,13 @@ export const MOCK_XR_INIT_SCRIPT = `(() => {
         : { x: 0, y: 0, width: half, height: this.framebufferHeight };
     }
   }
-  if (!globalThis.XRRigidTransform) globalThis.XRRigidTransform = MockXRRigidTransform;
-  if (!globalThis.XRWebGLLayer) globalThis.XRWebGLLayer = MockXRWebGLLayer;
-  if (typeof WebGL2RenderingContext !== 'undefined' && !WebGL2RenderingContext.prototype.makeXRCompatible) {
+  globalThis.XRRigidTransform = MockXRRigidTransform;
+  globalThis.XRWebGLLayer = MockXRWebGLLayer;
+  globalThis.XRWebGLBinding = undefined;
+  if (typeof WebGL2RenderingContext !== 'undefined') {
     WebGL2RenderingContext.prototype.makeXRCompatible = function() { return Promise.resolve(); };
   }
-  if (typeof WebGLRenderingContext !== 'undefined' && !WebGLRenderingContext.prototype.makeXRCompatible) {
+  if (typeof WebGLRenderingContext !== 'undefined') {
     WebGLRenderingContext.prototype.makeXRCompatible = function() { return Promise.resolve(); };
   }
   const head = { pos: { x: 0, y: 1.62, z: 0 }, yaw: 0, pitch: 0 };
